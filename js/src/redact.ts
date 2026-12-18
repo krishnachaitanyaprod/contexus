@@ -1,0 +1,177 @@
+import type { Facts, Attrs } from './facts.js';
+
+// Keeps secrets and personal data out of .ctx: what looks like a credential or identifies a person becomes [masked]
+// and is listed in gaps.md. The same rules as the .NET version.
+export const Mark = '[masked]';
+export const Reason = 'value left out: it looked like a secret or personal data';
+
+const SecretWords = [
+  'password', 'passwd', 'pwd', 'passphrase', 'secret', 'token', 'apikey', 'accountkey', 'accesskey', 'sharedaccesskey',
+  'privatekey', 'subscriptionkey', 'sharedaccesssignature', 'credential', 'connectionstring', 'encryptionkey',
+  'signingkey', 'licensekey', 'clientkey', 'authkey', 'masterkey', 'instrumentationkey', 'sastoken',
+];
+
+// A name that contains a secret word but describes it: PasswordMinLength, TokenEndpoint, ApiKeyHeaderName.
+const DescribingTails = [
+  'name', 'names', 'publickeytoken', 'url', 'uri', 'endpoint', 'path', 'file', 'type', 'lifetime', 'expiry',
+  'expiration', 'expires', 'minutes', 'seconds', 'hours', 'days', 'length', 'size', 'header', 'enabled', 'required',
+  'format', 'policy', 'provider', 'validation', 'issuer', 'audience', 'scheme', 'timeout', 'count', 'source',
+];
+
+export function secretName(name: string | null | undefined): boolean {
+  if (!name) return false;
+  const n = name.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+  if (n.includes('cancellationtoken')) return false;
+  return SecretWords.some(w => n.includes(w)) && !DescribingTails.some(t => n.endsWith(t));
+}
+
+const Pair = /(?<key>[A-Za-z0-9_.\-]{2,60})(?<eq>\s*=\s*)(?<value>"[^"\n]*"|'[^'\n]*'|(?:[^;&\s"'|,()\]}]|\([^()\s;]*\))+)/g;
+const UserInfo = /(?<=:\/\/)[^/\s:@"']+:[^/\s@"']+(?=@)/g;
+const Jwt = /eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,}/g;
+const Pem = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g;
+// Tokens that announce themselves: AWS, GitHub, Slack, Stripe, OpenAI-style, Google.
+const KnownToken = /\b(AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bxox[baprs]-[A-Za-z0-9\-]{10,}|\b[sr]k[-_](live|test|proj)?[-_]?[A-Za-z0-9]{20,}|\bAIza[0-9A-Za-z_\-]{35}/g;
+const AuthHeader = /\b(bearer|basic)\s+[A-Za-z0-9._~+/\-]{16,}=*/gi;
+// The last part has to be letters, so "checkout@v2.1" (a version) is not taken for an address.
+const Email = /[A-Za-z0-9._%+\-]+@(?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9\-]|\.[A-Za-z0-9])/g;
+const Ssn = /(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)/g;
+const Phone = /(?<![\w.])(\+?1[-. ])?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}(?![\w.])/g;
+const CardLike = /(?<!\d)(?:\d[ \-]?){12,18}\d(?!\d)/g;
+const LongToken = /[A-Za-z0-9+/_\-]{24,}={0,2}/g;
+// A folder that carries a person's account name: /Users/jane, /home/jane, C:\Users\jane.
+const HomeDir = /(?:\/Users\/|\/home\/|[A-Za-z]:[\\/]+Users[\\/]+)[^/\\\s"'`)\]]+/g;
+
+const Trivial = new Set(['null', 'default', 'true', 'false', 'string.empty', '""', "''", 'new()', 'nothing', 'undefined']);
+const Numeric = /^\s*[+-]?(\d[\d,]*)?\.?\d+\s*$/;
+
+/** Safe for any text: masks only what is never part of a name or an ordinary sentence. */
+export function text(s: string | null | undefined, root?: string): string {
+  if (!s) return s ?? '';
+  if (root) {
+    // A path inside the repository says where; the folder the repository sits in says whose machine.
+    const prefix = root.replace(/[\\/]+$/, '');
+    s = s.split(prefix + '/').join('').split(prefix + '\\').join('').split(prefix).join('.');
+  }
+  if (s.includes('PRIVATE KEY')) s = s.replace(Pem, Mark);
+  if (s.includes('=')) {
+    s = s.replace(Pair, (whole, ...args) => {
+      const groups = args[args.length - 1] as { key: string; eq: string; value: string };
+      const value = groups.value;
+      const bare = value.replace(/^["']+|["']+$/g, '');
+      if (!secretName(groups.key) || Trivial.has(value.toLowerCase()) || bare.length === 0 || Numeric.test(bare) ||
+          '{<$%#'.includes(bare[0]) || Mark.startsWith(bare) || value.includes(Mark) ||
+          bare.startsWith('default') || bare.startsWith('new ') || bare.startsWith('nameof') || bare.startsWith('process.env'))
+        return whole;
+      const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
+      return groups.key + groups.eq + quote + Mark + quote;
+    });
+  }
+  if (s.includes('://')) s = s.replace(UserInfo, Mark);
+  if (s.includes('eyJ')) s = s.replace(Jwt, Mark);
+  s = s.replace(KnownToken, Mark);
+  s = s.replace(AuthHeader, (_m, scheme: string) => scheme + ' ' + Mark);
+  if (s.includes('@')) s = s.replace(Email, Mark);
+  if (s.includes('-')) s = s.replace(Ssn, Mark);
+  if (s.includes('Users') || s.includes('/home/')) s = s.replace(HomeDir, '~');
+  return s;
+}
+
+/** For a value written in code: also long random-looking tokens, phone and card numbers. */
+export function value(s: string | null | undefined, root?: string): string {
+  if (!s) return s ?? '';
+  s = text(s, root);
+  s = s.replace(Phone, Mark);
+  s = s.replace(CardLike, m => (luhn(m) ? Mark : m));
+  return s.replace(LongToken, m => (randomLooking(m) ? Mark : m));
+}
+
+/** For a value that has a name. A secret-sounding name hides the value unless it is plainly not a secret. */
+export function named(name: string | null | undefined, v: string | null | undefined, root?: string): string {
+  if (!v) return v ?? '';
+  const masked = value(v, root);
+  if (!secretName(name) || masked.includes(Mark) || plain(v)) return masked;
+  return Mark;
+}
+
+function plain(v: string): boolean {
+  v = v.trim();
+  if (v.length === 0 || v === 'true' || v === 'false' || Numeric.test(v)) return true;
+  if (/^[A-Za-z][A-Za-z0-9+.\-]*:\/\//.test(v)) return true;
+  if (v.includes('=') && v.length > 3) return true;
+  return '<{%#'.includes(v[0]) || v.startsWith('$(') || v.startsWith('${') || v.startsWith('__');
+}
+
+function luhn(t: string): boolean {
+  const digits = [...t].filter(c => c >= '0' && c <= '9').map(Number);
+  if (digits.length < 13 || digits.length > 19 || new Set(digits).size < 2) return false;
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = digits[digits.length - 1 - i];
+    if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
+const Guid = /^[{(]?[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}[)}]?$/;
+
+function randomLooking(token: string): boolean {
+  const t = token.replace(/=+$/, '');
+  if (Guid.test(t)) return false;
+  let digits = 0, upper = 0, lower = 0;
+  for (const c of t) {
+    if (c >= '0' && c <= '9') digits++;
+    else if (c >= 'A' && c <= 'Z') upper++;
+    else if (c >= 'a' && c <= 'z') lower++;
+  }
+  if (/^[0-9a-fA-F]+$/.test(t)) return t.length >= 32 && digits >= 4 && upper + lower >= 4;
+  if (digits < 3 || upper < 2 || lower < 2) return false;
+  const kind = (c: string) => (c >= '0' && c <= '9' ? 0 : c >= 'A' && c <= 'Z' ? 1 : c >= 'a' && c <= 'z' ? 2 : 3);
+  let switches = 0;
+  for (let i = 1; i < t.length; i++) if (kind(t[i]) !== kind(t[i - 1])) switches++;
+  return switches >= t.length * 0.45;
+}
+
+/** Code is words, not values: only what is written between quotes can be a secret, so only that is looked at. */
+export function maskCode(line: string): string {
+  line = line.replace(/(["'`])((?:[^"'`\\]|\\.)*)\1/g, (m, q: string, inner: string) => (inner.length > 0 ? q + value(inner) + q : m));
+  return line.replace(/[A-Za-z_$][A-Za-z0-9_$]*\s*[=:]\s*(["'])[^"']*\1/g, m => text(m));
+}
+
+/** The last check before anything is written: each fact holding a masked value gets a line in the gaps. */
+export function apply(facts: Facts, root: string): number {
+  let masked = 0;
+  const clean = (attrs: Attrs): boolean => {
+    let hit = false;
+    for (const key of Object.keys(attrs)) {
+      const v = attrs[key];
+      if (typeof v === 'string') {
+        const t = text(v, root);
+        if (t !== v) attrs[key] = t;
+        hit ||= t.includes(Mark);
+      } else if (Array.isArray(v)) {
+        for (let i = 0; i < v.length; i++) {
+          if (typeof v[i] !== 'string') continue;
+          v[i] = text(v[i] as string, root);
+          hit ||= (v[i] as string).includes(Mark);
+        }
+      }
+    }
+    return hit;
+  };
+  for (const e of [...facts.entities.values()]) {
+    const hit = clean(e.attrs);
+    if (hit || e.name.includes(Mark)) {
+      masked++;
+      facts.gap(Reason, e.id, e.file, e.lineStart, e.kind);
+    }
+  }
+  for (const e of [...facts.edges.values()]) {
+    if (clean(e.attrs)) {
+      masked++;
+      facts.gap(Reason, e.src, e.file, e.line, e.rel.replace(/_/g, ' '));
+    }
+  }
+  for (const g of facts.gaps.values()) clean(g.attrs);
+  return masked;
+}

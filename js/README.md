@@ -1,0 +1,50 @@
+# Contexus for JavaScript and TypeScript
+
+See how your whole JavaScript or TypeScript system fits together, and let your AI coding tool see it too.
+
+Contexus reads your code with the TypeScript compiler and writes what it finds into a `.ctx/` folder in the
+repository: what each service offers and calls, how the services connect across repositories, and what really
+runs when a route is handled. Every fact names its file and line. Nothing leaves your machine.
+
+## Install
+
+```sh
+npm install -g contexus
+```
+
+Needs Node.js 22.13 or later. Or run it once without installing: `npx contexus index`.
+
+## Use
+
+```sh
+contexus index            # read the repository and write .ctx/
+contexus link             # connect it to the other services of the system
+contexus find <words>     # find code by what it does: "place order"
+contexus flow <route>     # what happens when a route or function runs
+contexus callers <name>   # who calls a function (--up: back to the routes)
+contexus show <name>      # everything known about one thing
+```
+
+Every command takes `--json`, so AI tools can use it directly. `contexus --help` lists them all.
+
+## What it understands
+
+- TypeScript and JavaScript, ES modules and CommonJS, JSX, and the script blocks of Vue and Svelte files
+- Routes served by Express, NestJS and Next.js (app and pages routers, route handlers, API routes)
+- HTTP calls made with fetch, axios and Angular's HttpClient, matched to the routes that answer them,
+  in this repository and across repositories
+- Settings read from `process.env`, `import.meta.env` and NestJS `ConfigService`, and set in `.env` files
+- Monorepos: npm, yarn and pnpm workspaces, Nx, Turborepo and Lerna
+
+It writes the same `.ctx/` as the .NET version, so `contexus link` connects JavaScript and .NET services
+of one system.
+
+## Safe by design
+
+The code is read in memory and never run. Nothing is installed, no database is opened, and no data file is
+read. Secrets and personal data are masked, and `.env` files give only the names of their settings, never the
+values. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
+
+## Licence
+
+Apache 2.0, © 2026 Chaitanya Mutyala. See `LICENSE`.

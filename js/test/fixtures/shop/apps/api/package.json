@@ -1,0 +1,5 @@
+{
+  "name": "api",
+  "dependencies": { "express": "^4.19.0", "axios": "^1.7.0", "@shop/shared": "*" },
+  "devDependencies": { "typescript": "^5.4.0" }
+}

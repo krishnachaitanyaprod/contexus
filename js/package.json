@@ -1,0 +1,45 @@
+{
+  "name": "contexus",
+  "version": "1.0.0-preview.1",
+  "description": "See how your JavaScript and TypeScript system fits together, and let your AI coding tool see it too: routes, calls, services and settings read from the code into a .ctx/ folder.",
+  "type": "module",
+  "bin": {
+    "contexus": "bin/contexus.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node --test \"test/*.test.js\"",
+    "prepack": "npm run build"
+  },
+  "keywords": [
+    "context",
+    "ai",
+    "coding-agent",
+    "typescript",
+    "javascript",
+    "express",
+    "nestjs",
+    "nextjs",
+    "angular",
+    "monorepo",
+    "code-search"
+  ],
+  "author": "Chaitanya Mutyala",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "typescript": "6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5"
+  }
+}
