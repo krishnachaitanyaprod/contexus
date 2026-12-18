@@ -21,6 +21,10 @@
     <Copyright>Copyright 2026 Chaitanya Mutyala</Copyright>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/krishnachaitanyaprod/contexus</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/krishnachaitanyaprod/contexus.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageTags>contexus;dotnet-tool;roslyn;code-context;ai-agents;static-analysis;microservices;architecture</PackageTags>
   </PropertyGroup>
 
