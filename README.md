@@ -1,9 +1,10 @@
 # Contexus
 
-Shows people and AI coding tools how a whole .NET system fits together: what each service offers and calls, how
-the services connect across repositories, and what really runs when a route or a message is handled. It reads the
-code with the C# compiler (Roslyn) and writes the answers into the repository as plain files, `.ctx/`, so they can
-be looked up instead of re-read. Every fact names its file and line, and nothing leaves the machine.
+See how your whole .NET system fits together, and let your AI coding tool see it too.
+
+Contexus reads your code with the C# compiler and writes what it finds into a `.ctx/` folder in the repository:
+what each service offers and calls, how the services connect across repositories, and what really runs when a
+route or a message is handled. Every fact names its file and line. Nothing leaves your machine.
 
 ## Install
 
@@ -11,117 +12,35 @@ be looked up instead of re-read. Every fact names its file and line, and nothing
 dotnet tool install -g Contexus --prerelease
 ```
 
+Needs the .NET 8, 9 or 10 SDK.
+
 ## Use
 
 ```sh
-contexus index            # in the repository; or: contexus index path/to/repo
-contexus link [address]   # several repositories: how this one connects to the others (asks where each is)
-contexus find <words>     # find code by what it does: "place order"; also show <name>, sql "<select>"
+contexus index            # read the repository and write .ctx/
+contexus link             # connect it to the other services of the system
+contexus find <words>     # find code by what it does: "place order"
 contexus flow <route>     # what happens when a route, method or message runs
-contexus callers <name>   # who calls a method; --up follows them to the routes and pages
-contexus code <name>      # the lines of one method, secrets masked; --lines from-to or --about <words>: part of it; --at <commit>: as it was then; --vs: what changed in it
-contexus diff <commit>    # what changed in the code since a commit (or between two)
+contexus callers <name>   # who calls a method (--up: back to the routes)
+contexus diff <commit>    # what changed in the code since a commit
 ```
 
-Every question takes `--json`, for tools, and `--project <name, folder or project file>` when the same name is in several projects.
+Every command takes `--json`, so AI tools can use it directly. `contexus --help` lists them all.
 
-It needs the .NET 8, 9 or 10 SDK. It finds every `.csproj` and `.vbproj` under the folder, loads each the way
-the build does, and writes:
+## What it understands
 
-| Path | What it holds | Git |
-|---|---|---|
-| `.ctx/README.md` | What is there, how complete it is | yours to commit or ignore |
-| `.ctx/specs/projects/` | One page per project: references, packages, types | same |
-| `.ctx/specs/types/<project>/` | Only with `index --pages full`: one page per type (`show` prints the same) | same |
-| `.ctx/boundary.md`, `boundary.json` | What the repository serves and calls: HTTP routes, messages, queues, gRPC, WCF | same |
-| `.ctx/connections.md` | Which project calls which inside the repository, and the calls nothing in it answers | same |
-| `.ctx/data.md`, `config.md`, `wiring.md`, `ui.md`, `infra.md` | Tables, settings, registrations, pages and views, deployment files | same |
-| `.ctx/gaps.md` | What could not be resolved | same |
-| `.ctx/store.db` | The same facts in SQLite: what the questions above read | ignored by default |
-| `.ctx/cache/` | Kept on this machine: commits read by `diff`, services read by `link`, the calls still open | ignored |
-| `.ctx/services.txt` | The other services of the system, one git address or folder per line, and the places outside it | commit |
-| `.ctx/neighbours.md` | Written by `link`: what this repository calls, who calls it, what each service offers | ignored by default |
+- Routes, HTTP calls, messages, queues, gRPC and WCF, matched across services and repositories
+- Dependency injection, MediatR handlers, EF Core, EF6 and Dapper tables, settings, Docker, Kubernetes, Aspire
+- C# and Visual Basic, from .NET Framework apps (Web Forms, WCF) to .NET 10
 
-`link` fetches only the `.ctx/boundary.json` each listed service has committed on its default branch (never
-its code, and with your own git access), and matches its routes and messages with this repository's. A folder on
-this machine with no context of its own is read here from its source files and kept in `.ctx/cache/`; nothing is
-written into it.
+## Safe by design
 
-`index` ends with the calls nothing in the repository answers, and where each service may be: a folder beside it
-whose context serves the calls, one a compose file builds the service from, one named like the host. At a
-terminal, `link` with nothing named asks about each one. `link --open [--json]` lists them for an agent to ask
-its user, and `link --external <host>` marks one as outside the system (a payment provider), so it is not asked
-about again. `index --json` gives the same list with the rest of the summary.
+The code is compiled in memory and never run. No database is opened, no data file is read, and secrets are
+masked. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
 
-The code is compiled in memory and never run. Projects whose packages are not on disk are restored first
-(`dotnet restore`, which writes to `obj/` only); `--no-restore` skips that. Two runs over the same code write
-the same files, so the Markdown diffs cleanly.
-
-Nothing leaves the machine, no database is opened and no data file is read. Names and structure are written,
-values are not: anything that looks like a secret or personal data is written as `[masked]` and listed in
-`gaps.md`, and rows of test data are named, not copied.
-
-## What it reads today
-
-The core layer, which every .NET project has: solutions, projects, target frameworks, project and package
-references; types and members with inheritance, interface implementations and attributes; who calls, creates,
-reads and writes what, as the compiler resolved it. C# and Visual Basic.
-
-The boundary: routes served (ASP.NET controllers, minimal APIs, Azure Functions) and called (HttpClient, Refit,
-RestSharp), messages (MassTransit, NServiceBus, Rebus, Wolverine, an event bus of your own), queues and topics
-(Azure Service Bus, RabbitMQ, Kafka, CAP), gRPC, WCF. An address or name taken from settings is filled in from
-the settings files; a message sent through a helper or an outbox is followed. What is still unknown is a gap.
-
-Around the code: registrations (the built-in container, Autofac, Scrutor), tables (EF Core, EF6, Dapper and
-SQL in code, migrations), settings (`appsettings*.json`, `web.config`, `.env`) and who reads them, Razor, Blazor
-and Web Forms files, Dockerfiles, compose, Kubernetes, pipelines, Bicep, Terraform, Aspire.
-
-C# written inside `.razor` and `.cshtml` files is read as done by that file. A call on an interface leads to
-the class registered for it (`resolves_to`). A minimal-API route leads to the method it names, and a command or
-event sent through a mediator (MediatR, or one of your own) leads to its handler. A repository of an entity
-(`IRepository<Order>`) reads and writes that entity's table, and a table saved with its parent row (`OrderItems`
-with `Orders`) is named with it. A gRPC call leads to the method that answers it, an event of a control to the
-method it runs, a view component and a form in a shared view to the code behind them.
-
-`diff` reads the older commit in a temporary folder (your files and branch are not touched) and compares what
-the code is and does: types, members, attributes, routes, tables, settings, registrations, calls. It reads no
-commit messages and no author names. A member whose own code changed is listed, and `code <name> --at <commit>`
-prints what it was. `global.json` and `Directory.Packages.props` are compared too.
-
-Not yet: F#, an MCP server, the plugin. Checked with an answer key: see `bench/`.
-
-A project the build cannot load on this machine (an old .NET Framework project on macOS or Linux, an SDK
-that is not installed) is read from its project file and source files, with its packages and framework
-resolved separately, and marked with a gap. Source files that belong to no project are read together.
-
-## Build and test
-
-```sh
-dotnet test                                   # needs the .NET 10 SDK (the tool is built for 8 and 10)
-dotnet pack src/Ctx -c Release -o ./nupkg
-dotnet tool install -g Contexus --prerelease --add-source ./nupkg
-```
-
-## Layout
-
-| File | Job |
-|---|---|
-| `src/Ctx/Loader.cs` | Find projects, restore, load through MSBuild |
-| `src/Ctx/SourceProject.cs` | Read a project MSBuild would not load: files, packages, framework |
-| `src/Ctx/Env.cs` | Find the .NET the tool runs on |
-| `src/Ctx/CoreReader.cs` | Turn symbols and operations into facts |
-| `src/Ctx/Boundary.cs`, `Routes.cs`, `RouteTables.cs` | Routes, calls, messages and gRPC; routes in a form that can be compared; the application's own route table |
-| `src/Ctx/BoundaryFile.cs`, `Linker.cs`, `Connections.cs` | `boundary.json`, and matching it across and inside repositories |
-| `src/Ctx/Notes.cs`, `Finish.cs` | Registrations, tables, SQL, settings read; values filled in once every project is read |
-| `src/Ctx/ConfigFiles.cs`, `Views.cs`, `Infra.cs` | Settings files, pages and views, deployment files |
-| `src/Ctx/Redact.cs` | Masking of secrets and personal data |
-| `src/Ctx/Dispatch.cs` | Mediator: who handles what is sent |
-| `src/Ctx/Search.cs`, `Query.cs`, `Ask.cs` | The search table; `find`, `show`, `sql`; `callers`, `flow` |
-| `src/Ctx/Diff.cs` | `diff`: two commits compared |
-| `src/Ctx/Facts.cs`, `Store.cs` | The facts in memory and in SQLite (same tables as the Rails engine) |
-| `src/Ctx/Specs.cs`, `Pages.cs` | The Markdown pages |
+More: [all commands and what it writes](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/details.md) ·
+[benchmarks](https://github.com/krishnachaitanyaprod/contexus/tree/main/bench)
 
 ## Licence
 
-Apache License 2.0: see `LICENSE`. Copyright 2026 Chaitanya Mutyala. The libraries it ships with and their
-licences are listed in `THIRD-PARTY-NOTICES.txt`.
+Apache 2.0, © 2026 Chaitanya Mutyala. See `LICENSE`.
