@@ -1,0 +1,44 @@
+[
+ {
+  "id": 101,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "orderItems table not named (only Orders and Buyers); the WebApp basket delete is not linked to the Basket.API gRPC method (answer says so); all other must_name facts present."
+ },
+ {
+  "id": 103,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "IntegrationEventLog table not named (only 'the event log'; answer says the body of SaveEventAndCatalogContextChangesAsync was not fetched); everything else present."
+ },
+ {
+  "id": 105,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "x-requestid header and the requests table name are missing (answer says neither was looked up); ClientRequest and the rest are right."
+ },
+ {
+  "id": 106,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 111,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": "Lists GET catalogbrands, GET catalogtypes and CatalogSearch.razor as ways in reported by the tool but itself calls them a false path, so not counted as wrong."
+ },
+ {
+  "id": 112,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Checkout page and BasketState.CheckoutAsync are named, but the answer says the client-to-gRPC DeleteBasket hop (WebApp and ClientApp) is not in the context."
+ }
+]

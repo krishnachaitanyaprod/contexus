@@ -1,0 +1,65 @@
+[
+  {
+    "id": 313,
+    "A": {
+      "grade": "full",
+      "note": "All five must_name items are written out and correct. 1) The address http://localhost:5113/CatalogService.svc is hard-coded at Reference.cs:609. The parameterless constructor at Reference.cs:448-453 passes the binding and address explicitly, and App.config:25 has the same address. 2) docker-compose.override.yml:9 maps \"5113:80\" for eshopwcfservice. 3) The Dockerfile uses the base image mcr.microsoft.com/dotnet/framework/wcf:4.7.2, which is IIS (Dockerfile:1), with EXPOSE 80 (Dockerfile:2), and copies the published site into /inetpub/wwwroot (Dockerfile:4-5). 4) CatalogService.svc:1 is ServiceHost Service=\"eShopWCFService.CatalogService\". 5) Web.config:39 is a basicHttpBinding endpoint with contract eShopWCFService.ICatalogService. The handler is CatalogService.svc.cs:14. Extra claims checked and true: FolderProfile.pubxml:15 sets publishUrl to obj\\Docker\\publish; eShopWCFService.csproj:73 publishes CatalogService.svc as Content; CatalogServiceClient.cs is not among the Compile items at csproj:76-93; IIS Express runs on localhost:5200 (csproj:18 and csproj:126); App.config:21 and App.config:28 hold the commented-out alternatives; docker-compose.dcproj:6 records the URL; CatalogConfiguration.cs:16-17 reads the connection string."
+    },
+    "B": {
+      "grade": "part",
+      "note": "Correct as far as it goes: the address hard-coded at Reference.cs:609 with the same value at App.config:25, the 5113:80 mapping for eshopwcfservice, CatalogService.svc:1 naming eShopWCFService.CatalogService, and the handler CatalogService (CatalogService.svc.cs:14). Two items are missing. 1) Dockerfile item: B names only the wcf:4.7.2 base image and EXPOSE 80. It never says the image is IIS-hosted, and never mentions copying the published site into /inetpub/wwwroot (Dockerfile:4-5). 2) Web.config item: B says Web.config:39 'declares the WCF service endpoint for ICatalogService', then writes 'The binding element that Web.config:39 configures ... was not established'. The binding is basicHttpBinding (Web.config:39), so that part of the item counts as missing. Line citation is off: B twice cites docker-compose.override.yml:6 for the port mapping, but line 6 is 'environment:' and the \"5113:80\" mapping is at docker-compose.override.yml:9. The mapping it describes is correct."
+    },
+    "key_error": false,
+    "key_note": "",
+    "judgment_calls": [
+      "B: the wrong line number (docker-compose.override.yml:6 instead of :9) was treated as a citation slip, not a false statement, because the mapping B describes is correct. B is part either way, for the missing items.",
+      "A: the reading of App.config:24 as a note that localhost/loopback to the Docker container may not work on some Windows versions was accepted as a fair paraphrase of that comment."
+    ]
+  },
+  {
+    "id": 314,
+    "A": {
+      "grade": "full",
+      "note": "All must_name items are present and correct. The only client is the WinForms CatalogController, calling through the generated CatalogServiceClient (Reference.cs:438, Program.cs:23-24, CatalogController.cs:11). Call sites: GetDiscount at CatalogController.cs:63 (CheckForDiscounts) and CatalogController.cs:80 (LoadCatalogItems). GetCatalogItems at CatalogController.cs:78 and CatalogController.cs:90 (SetShipmentView, with (0,0)). GetCatalogBrands at CatalogController.cs:101 (LoadBrandFilters). GetCatalogTypes at CatalogController.cs:127 (LoadTypeFilters). CreateAvailableStock at CatalogController.cs:42 (addAvailability, raised from CatalogView.cs:157-168). GetAvailableStock at CatalogController.cs:52 (searchStockAvailable, raised from CatalogView.cs:142-152). Never called: FindCatalogItem, CreateCatalogItem, UpdateCatalogItem and RemoveCatalogItem (ICatalogService.cs:16, 28, 30, 32). Extra claims checked and true: ApplicationModule.cs:14-34 is all commented out; the service-side CatalogServiceClient.cs is not compiled (csproj:76-93); no *Async method is called outside Reference.cs."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All must_name items are present and correct, with the same call sites as the key: CatalogController.cs:63/80 (GetDiscount), CatalogController.cs:78/90 (GetCatalogItems, with (0,0) in SetShipmentView), CatalogController.cs:101 (GetCatalogBrands), CatalogController.cs:127 (GetCatalogTypes), CatalogController.cs:52 (GetAvailableStock) and CatalogController.cs:42 (CreateAvailableStock). Event wiring is at CatalogController.cs:19-20; the four unused operations are at ICatalogService.cs:16, 28, 30, 32. Extra claims checked and true: CatalogController.cs is compiled into eShopWinForms.csproj (net6.0-windows) and into eShopWinForms.fx.csproj (fx.csproj:87, v4.7.1); no *Async method is called. B's side remark that nothing in catalog-wcf-service calls the operations holds in effect. CatalogServiceClient.cs:28-53 contains base.Channel forwarding calls, but nothing instantiates that class and the file is not compiled (csproj:76-93)."
+    },
+    "key_error": false,
+    "key_note": "",
+    "judgment_calls": [
+      "B: the side remark 'Within catalog-wcf-service itself nothing calls the service operations' was accepted as true. The only base.Channel calls there are in CatalogServiceClient.cs, which is never instantiated and is excluded from compilation (eShopWCFService.csproj:76-93). The remark is also outside the question's scope, which is other repositories."
+    ]
+  },
+  {
+    "id": 315,
+    "A": {
+      "grade": "full",
+      "note": "All five must_name items are present and correct. 1) The proxy is a checked-in copy, so the client still compiles (Reference.cs:424-428 and 571-579; no project reference: eShopWinForms.csproj:21-28, eShopWinForms.sln:6). 2) At run time the SOAP action http://tempuri.org/ICatalogService/GetDiscount is no longer served, so the call comes back as a fault and the client throws. 3) CheckForDiscounts runs at startup (CatalogController.cs:153, Program.cs:26, before ShowDialog at Program.cs:27); there is no try/catch anywhere in catalog-winforms, so the app fails at startup. 4) LoadCatalogItems calls GetDiscount on every filter change (CatalogController.cs:29 and :80). 5) Compile errors appear only after the service reference is regenerated (ConnectedService.json:9). Extra claims checked and true: DiscountItem is reachable only through GetDiscount (in the service, only ICatalogService.cs:34 uses it as a contract type), so the regenerated proxy would drop it; CatalogServiceMock.GetDiscount is at CatalogServiceMock.cs:118-121; neither ntier repository has a test project."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All five must_name items are present and correct. 1) The generated copy of the contract keeps compiling (Reference.cs:424-428 and 571-579; both csproj files). 2) Run-time SOAP fault or exception for the action http://tempuri.org/ICatalogService/GetDiscount. 3) CheckForDiscounts is on the startup path through LoadView (CatalogController.cs:153, Program.cs:26), with no exception handling, so the window never opens. 4) LoadCatalogItems runs on every filter change (CatalogController.cs:27-30 and :80). 5) The build fails only after the reference is regenerated, at CatalogController.cs:63 and :80. Extra claims checked and true: CatalogServiceMock.GetDiscount throws NotImplementedException (CatalogServiceMock.cs:118-121); CatalogDBInitializer.AddDiscountItems is at CatalogDBInitializer.cs:46; the service project still builds."
+    },
+    "key_error": false,
+    "key_note": "",
+    "judgment_calls": []
+  },
+  {
+    "id": 316,
+    "A": {
+      "grade": "full",
+      "note": "All must_name items are present and correct. CatalogController.addAvailability (CatalogController.cs:35-44) calls _service.CreateAvailableStock over SOAP to http://localhost:5113/CatalogService.svc (Reference.cs:609). The handler is CatalogService.CreateAvailableStock (CatalogService.svc.cs:99-118). On the same item and calendar date it overwrites AvailableStock and marks the row Modified (CatalogService.svc.cs:105-110); otherwise it inserts with StockId = Max + 1 (CatalogService.svc.cs:113-114). The table is CatalogItemsStock (CatalogItemsStock.cs:10), through the EF6 EntityModel DbSet (EntityModel.cs:20). The connection comes from the ConnectionString environment variable, sql.data/eShopDatabase under docker-compose (docker-compose.override.yml:7), else Web.config EntityModel (CatalogConfiguration.cs:16-17, Web.config:63). Extra claims checked and true: StockId uses DatabaseGeneratedOption.None (CatalogItemsStock.cs:22-23); no lock or transaction is held around Max + 1; EF Max over an empty int column throws; the database is created and seeded by CatalogDBInitializer (CatalogDBInitializer.cs:11, EntityModel.cs:15)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All must_name items are present and correct. CatalogController.addAvailability calls CreateAvailableStock, and the proxy posts SOAP action CreateAvailableStock to localhost:5113 (Reference.cs:400-401, 531-534, 609). The handler is CatalogService.CreateAvailableStock (CatalogService.svc.cs:99-118): same item and same calendar date overwrites the row (CatalogService.svc.cs:105-110), otherwise it inserts with Max(StockId) + 1 (CatalogService.svc.cs:113-114). The table is CatalogItemsStock through the EF6 EntityModel (CatalogItemsStock.cs:10, EntityModel.cs:20). The connection comes from the environment variable, sql.data/eShopDatabase (docker-compose.override.yml:7), else Web.config EntityModel on LocalDB (Web.config:63). Extra claims checked and true: the button is wired at CatalogView.Designer.cs:436; the seed rows have StockId 1-6, so the next insert gets 7 (PreconfiguredData.cs:69-74); includeExceptionDetailInFaults=\"false\" (Web.config:29); there is no FK or navigation property (CatalogItemsStock.cs); there is no try/catch in the client; CatalogServiceMock.CreateAvailableStock is at CatalogServiceMock.cs:100-116 and is not hosted (CatalogService.svc:1); sql.data is published on host port 5433 (docker-compose.override.yml:16)."
+    },
+    "key_error": false,
+    "key_note": "",
+    "judgment_calls": [
+      "A: the must_name item 'CatalogController.addAvailability -> CreateAvailableStock via the proxy' was counted as written out. A does not use the word 'proxy', but it states that _service.CreateAvailableStock(shipment) goes over SOAP to http://localhost:5113/CatalogService.svc, which is the generated client's call."
+    ]
+  }
+]

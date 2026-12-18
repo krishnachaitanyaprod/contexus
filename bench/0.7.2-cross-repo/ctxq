@@ -1,0 +1,13 @@
+#!/bin/sh
+# usage: ctxq <question id> <repository> <ctx command and arguments...>
+# <repository> is one folder under the repos root, e.g. eshop/webapp or ntier/catalog-winforms.
+# Runs the frozen 0.7.2 tool in that repository and logs: question id, reply size in characters, repository, command.
+S=/private/tmp/claude-501/s/380637835605/scratchpad
+ROOT=/Users/chaitanya/Downloads/dotnet-bench/repos
+q="$1"; repo="$2"; shift 2
+case "$repo" in eshop/*|ntier/*) ;; *) echo "ctxq: the repository must be eshop/<name> or ntier/<name>" >&2; exit 1;; esac
+[ -d "$ROOT/$repo/.ctx" ] || { echo "ctxq: no repository $repo" >&2; exit 1; }
+case "$1" in find|flow|callers|show|code|sql|link|--help|-h|help) ;; *) echo "ctxq: only find, flow, callers, show, code, sql, link and --help are allowed" >&2; exit 1;; esac
+out=$(cd "$ROOT/$repo" && dotnet "$S/ctx-0.7.2/Ctx.dll" "$@" < /dev/null 2>&1)
+printf '%s\t%s\t%s\t%s\n' "$q" "$(printf '%s' "$out" | wc -m | tr -d ' ')" "$repo" "$(echo "$*" | tr '\t\n' '  ')" >> "$S/run072x/calls-${repo%%/*}.tsv"
+printf '%s\n' "$out"

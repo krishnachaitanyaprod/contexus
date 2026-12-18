@@ -1,0 +1,51 @@
+[
+ {
+  "id": 101,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "catalog_hilo sequence (the SQL the id generator runs) is not named; everything else present."
+ },
+ {
+  "id": 103,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 104,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 105,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 106,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 111,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "The form handlers catalogBrandComboBox_SelectedIndexChanged and catalogTypeComboBox_SelectedIndexChanged are not given as entry points; answer says the view handlers are not in the context."
+ },
+ {
+  "id": 112,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Missing the TempImageName condition and the UseAzureStorage condition; routes given as .aspx paths, not Catalog/Create and Catalog/Edit/{id}."
+ }
+]

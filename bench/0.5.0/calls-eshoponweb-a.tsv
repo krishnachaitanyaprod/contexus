@@ -1,0 +1,30 @@
+1	74	find DELETE api/catalog-items/{catalogItemId} --kind route
+2	55	find POST api/authenticate --kind route
+3	51	find api/catalog-items --kind route
+4	233	callers IBasketService.SetQuantities
+5	310	callers ITokenClaimsService.GetTokenAsync
+6	226	callers IBasketService.TransferBasketAsync
+1	12915	page boundary.md
+7	6046	page wiring.md
+1	428	flow DELETE /api/catalog-items/{catalogItemId}
+10	7232	page data.md
+13	8018	page config.md
+21	5891	page infra.md
+10	8923	show Microsoft.eShopWeb.ApplicationCore.Entities.CatalogItem
+11	5766	show CatalogContext
+12	1623	show FixBuyerId
+14	228	sql select name from sqlite_master
+17	11116	page ui.md
+19	2027	show BlazorShared.Interfaces.ICatalogItemService
+20	2448	show EfRepository<T>
+15	625	flow BlazorAdmin.Services.CatalogItemService.Create
+10	3622	show Microsoft.eShopWeb.Infrastructure.Data.Config.CatalogItemConfiguration.Configure
+12	949	show Microsoft.eShopWeb.Infrastructure.Data.Migrations.FixBuyerId.Up
+13	1595	show Microsoft.eShopWeb.Infrastructure.Dependencies.ConfigureServices
+14	1006	sql select sql from sqlite_master where type='table'
+15	2297	flow BlazorAdmin.Services.CatalogItemService.Create --steps
+18	2582	show BlazorAdmin.Pages.CatalogItemPage.List
+12	5957	sql select src, rel, dst, disc, attrs, evidence_line from edges where evidence_file like '%20211026175614_FixBuyerId.cs'
+14	355	sql select e.src, e.rel, e.dst, e.attrs, e.evidence_file, e.evidence_line from edges e where e.evidence_file in ('src/Web/appsettings.Docker.json','src/Web/appsettings.json') and (e.dst like '%apiBase%' or e.src like '%apiBase%')
+22	387	sql select id, kind, name, attrs from entities where file like '%dotnetcore.yml'
+18	166	find Administrators role constant

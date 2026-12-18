@@ -1,0 +1,226 @@
+[
+ {
+  "id": 1,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 2,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 3,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 4,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 5,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 6,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 7,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 8,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 9,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 10,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 11,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 12,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 13,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 14,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 15,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 16,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 17,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 18,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 19,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 20,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 101,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 102,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 103,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 104,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 105,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 106,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 107,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 108,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 109,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 110,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "part: two must_name items are not written out. (a) 'IdentifiedCommandHandler / CancelOrderIdentifiedCommandHandler' is absent entirely: the route path is given as OrdersApi.CancelOrderAsync -> CancelOrderCommandHandler.Handle, skipping the IdentifiedCommand wrapper. (b) 'CancelOrderCommand' is never named as the command; the string occurs only inside 'CancelOrderCommandHandler'. Everything stated (single caller, the two entry points, downstream OrderCancelledDomainEventHandler / OrderStatusChangedToCancelledIntegrationEvent in WebApp) is correct per source."
+ },
+ {
+  "id": 111,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 112,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ }
+]

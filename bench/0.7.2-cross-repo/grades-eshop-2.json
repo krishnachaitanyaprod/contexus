@@ -1,0 +1,97 @@
+[
+  {
+    "id": 307,
+    "A": {
+      "grade": "full",
+      "note": "All seven must_name items are stated correctly: GracePeriodConfirmedIntegrationEventHandler -> SetAwaitingValidationOrderStatusCommand, which only acts from Submitted (Order.cs:99); catalog stock check (catalog OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs:20,27-32); Confirmed/Rejected events; stock rejected -> Cancelled with no event (Order.cs:153-166); StockConfirmed -> payment-processor PaymentSucceeded (payment-processor handler .cs:21-28, appsettings.json:15); Paid -> catalog RemoveStock / webapp / webhooks (subscriptions at catalog Extensions.cs:33, webapp Extensions.cs:46, webhooks Extensions.cs:23); payment failed -> CancelOrderCommand -> OrderStatusChangedToCancelledIntegrationEvent, handled only by the webapp (webapp Extensions.cs:49). Extra claims also check out: the RabbitMQ consumer acks the message even when the handler throws (ordering RabbitMQEventBus.cs:170-180); the only caller of api/orders/ship is the mobile-bff route (platform Extensions.cs:155-156); cancel is refused only for Paid/Shipped (Order.cs:142-146); payment-processor publishes straight to the bus (handler .cs:32)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All seven must_name items are stated correctly and cited, with the same source checks as A. The extras are also right: order-processor republishes every 30 s while the order is Submitted (GracePeriodManagerService.cs:25-35, appsettings.json:16); handlers return false when the order is missing (e.g. SetAwaitingValidationOrderStatusCommandHandler.cs:22-25); RemoveStock throws at 0 stock before SaveChanges (CatalogItem.cs:64-67, catalog OrderStatusChangedToPaidIntegrationEventHandler.cs:17-20); messages are acked with no retry (RabbitMQEventBus.cs:170-180)."
+    },
+    "key_error": false,
+    "key_note": "The key matches the source.",
+    "judgment_calls": [
+      "A full: A's opening says 'Every ordering status change below is written to ordering's outbox'. That doesn't hold for the stock-rejected change, which raises no event (Order.cs:153-166). But A's own Branch A says outright that no domain or integration event is raised there, so I treated the opening as loose framing, not a false claim."
+    ]
+  },
+  {
+    "id": 308,
+    "A": {
+      "grade": "wrong",
+      "note": "All five must_name items are present and correct: GracePeriodOrdersRepository; raw SQL on ordering.orders (GracePeriodOrdersRepository.cs:24-28); 'orderingdb' (order-processor Extensions.cs:13) wired by WithReference(orderDb) (AppHost.cs:49); HasConversion<string>() (OrderEntityTypeConfiguration.cs:20); NpgsqlException caught, empty list returned (GracePeriodOrdersRepository.cs:41-45), orders stay Submitted, nothing caught at build time. False statement about what happens on a schema change: 'Change \"Id\" to bigint: GetInt32 on a bigint column throws InvalidCastException ... escapes ... and the background service stops.' Npgsql's read mappings let a bigint (int8) column be read as int with a checked narrowing conversion. So reader.GetInt32(0) (GracePeriodOrdersRepository.cs:36) keeps working for ids within int range, and nothing breaks at the time of the change; only an id past int.MaxValue would throw (an overflow). This says something breaks when it doesn't, and it answers the 'what happens if I change that' part of the question."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All five must_name items are present and correct, with the same source checks as A. B also correctly says that renaming the Submitted value or changing its casing is silent (no rows), and that order-processor never migrates the schema (AppHost.cs:47-50). Its OrderDate remark is hedged ('computed wrongly or the query errors'), so it isn't a false claim."
+    },
+    "key_error": false,
+    "key_note": "The key matches the source (AppHost.cs:18,49-50; OrderingContext.cs:36; OrderEntityTypeConfiguration.cs:7,20; GracePeriodOrdersRepository.cs:24-45).",
+    "judgment_calls": [
+      "A wrong: the bigint claim is beyond the key, and the repo source can't settle it; the Npgsql library isn't in the folder. The verdict rests on Npgsql's documented read mappings (bigint can be read as byte/short/int/float/double/decimal with a checked conversion; Npgsql 8+ Int8Converter<int>). The claim sits in A's answer to 'what happens if I change that', so I graded it as false about what was asked, not as a side remark. If it were judged a side remark, or unverifiable, A would be 'part'. The lower grade was taken."
+    ]
+  },
+  {
+    "id": 309,
+    "A": {
+      "grade": "full",
+      "note": "All six must_name items are correct: POST /api/webhooks on webhooks-api with RequireAuthorization (WebHooksApi.cs:11,35; Program.cs:20-21; webhook-client Extensions.cs:19-21); TestGrantUrl's same-origin check plus OPTIONS with X-eshop-whtoken, which must be echoed (GrantUrlTesterService.cs:7,14-15,22-27); WebhookSubscription of type OrderPaid saved to webhooksdb (WebHooksApi.cs:45-55); triggered by ordering's OrderStatusChangedToPaidIntegrationEvent (OrderStatusChangedToPaidDomainEventHandler.cs:32-39); handler plus WebhooksSender POST with the token header (webhooks OrderStatusChangedToPaidIntegrationEventHandler.cs:10-16, WebhooksSender.cs:17-24); /webhook-received stores into HooksRepository, with the token checked only when the top-level 'ValidateToken' key is set (WebhookEndpoints.cs:13,37,46). The extra claims are right: WebhookClientOptions.ValidateToken exists but is unused (WebhookClientOptions.cs:7 vs WebhookEndpoints.cs:13); the default token (appsettings.json:10); subscriptions are retrieved by type only (WebhooksRetriever.cs:7); the price-change handler is a no-op (ProductPriceChangedIntegrationEventHandler.cs:7)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All six must_name items are correct and cited, with the same source checks as A. The extras are right too: the token header is added only when a token is set (WebhooksSender.cs:22-25); /check returns 400 'Invalid token' when validation fails (WebhookEndpoints.cs:28); the only trigger for OrderShipped is PUT api/orders/ship (OrdersApi.cs:11)."
+    },
+    "key_error": false,
+    "key_note": "The key matches the source.",
+    "judgment_calls": []
+  },
+  {
+    "id": 310,
+    "A": {
+      "grade": "full",
+      "note": "All five must_name items are correct. OrderStockConfirmed and OrderStockRejected go to ordering's handlers (ordering Extensions.cs:58-59; OrderStockConfirmedIntegrationEventHandler.cs:12; OrderStockRejectedIntegrationEventHandler.cs:10-15). ProductPriceChanged is published only when Price is modified (CatalogApi.cs:394-405), and its only subscriber is webhooks' no-op (webhooks Extensions.cs:21; ProductPriceChangedIntegrationEventHandler.cs:7). No CatalogItemPriceChange webhook is sent (WebhookType.cs:5), and basket subscribes only to OrderStarted (basket Extensions.cs:19). The embedding model is Ollama or OpenAI/Foundry, and only when configured (catalog Extensions.cs:38-47; AppHost.cs:81-91; CatalogAI.cs:25). Extras checked: exchange 'eshop_event_bus' (catalog RabbitMQEventBus.cs:20); failed publishes are only marked failed (CatalogIntegrationEventService.cs:21-25); embedding calls on create/update/seed/search (CatalogApi.cs:300,392,431; CatalogContextSeed.cs:61-64)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All five must_name items are correct and cited, with the same source checks as A. B lists the embedding calls only for update and semantic search (create and seeding are left out); that is incomplete, not false."
+    },
+    "key_error": false,
+    "key_note": "The key matches the source.",
+    "judgment_calls": [
+      "A full: A says 'No code in these repositories calls your PUT endpoints either', but catalog's functional tests do call them (catalog/tests/Catalog.FunctionalTests/CatalogApiTests.cs:67-68,103-104). I read it as runtime code, which is the key's own convention in Q312 ('Nothing in these repositories calls that endpoint' despite ordering's tests). It is also about incoming calls, not the outgoing messages that were asked about. At worst it would be a false side remark, which makes A 'part'.",
+      "B full: B says 'no code in these repositories calls the PUT endpoints ... so only outside callers or your tests trigger it'. The wording is self-contradictory but conveys the true situation."
+    ]
+  },
+  {
+    "id": 311,
+    "A": {
+      "grade": "full",
+      "note": "All six must_name items are correct: gRPC basket-api -> Basket.API BasketService (webapp Extensions.cs:31; basket Grpc/BasketService.cs:13,36,59); catalog-api -> CatalogApi endpoints, including the /product-images forwarder -> items/{id}/pic (WebApp Program.cs:32; CatalogApi.cs:47); ordering-api GET/POST api/orders -> OrdersApi (OrderingService.cs:7-18; OrdersApi.cs:13,15); OIDC with Authority = IdentityUrl set by the AppHost (AppHost.cs:78), client 'webapp' (webapp Extensions.cs:75-86; identity Config.cs:78); six OrderStatusChangedTo* subscriptions, all published by ordering, none published by the webapp (webapp Extensions.cs:45-50); chat model is Ollama or OpenAI/Foundry and only when configured (Extensions.cs:94-109; AppHost.cs:81-91)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All six must_name items are correct and cited, with the same source checks as A. The extras are right: ProductImageUrlProvider adds ?api-version=2.0 (ProductImageUrlProvider.cs:8); the logout flow (LogOutService.cs:11-12); the chatbot shows a missing-configuration message when no IChatClient is registered (Chatbot.razor:105-114); OTLP export only when OTEL_EXPORTER_OTLP_ENDPOINT is set (ServiceDefaults Extensions.cs:87-94); Cancelled is not raised on stock rejection (Order.cs:153-166)."
+    },
+    "key_error": false,
+    "key_note": "The key matches the source.",
+    "judgment_calls": [
+      "A and B full on the 'IdentityUrl (config only)' item. Neither answer uses the words 'config only', but both say the Authority is the IdentityUrl configuration value, which the AppHost sets to identity-api's endpoint (AppHost.cs:78). I took that as covering the item."
+    ]
+  },
+  {
+    "id": 312,
+    "A": {
+      "grade": "full",
+      "note": "All five must_name items are correct: OrderShippedDomainEventHandler creates and saves the event (OrderShippedDomainEventHandler.cs:30-31) and TransactionBehavior publishes it (TransactionBehavior.cs:52); Order.SetShippedStatus throws unless the order is Paid (Order.cs:130-137); PUT api/orders/ship via OrdersApi.ShipOrderAsync (OrdersApi.cs:11,49-76) and ShipOrderCommandHandler (ShipOrderCommandHandler.cs:27); the webapp only GETs and POSTs (OrderingService.cs:7-18), with mobile-bff /api/orders/{*any} as the only route in (platform Extensions.cs:155-156); the webapp also handles the event (webapp Extensions.cs:48). The test references are right (OrdersWebApiTest.cs:63,79,161; OrderingApiTests.cs:76,91)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All five must_name items are correct and cited, with the same source checks as A. The extras are right: routing key = type name (ordering RabbitMQEventBus.cs:33); JsonStringEnumConverter makes OrderStatus 'Shipped' (OrderStatus.cs:5) to match webhooks' string field (webhooks OrderStatusChangedToShippedIntegrationEvent.cs:3); a duplicate request id returns true (IdentifiedCommandHandler.cs:41-45; ShipOrderCommandHandler.cs:44-47); the validator requires OrderNumber (ShipOrderCommandValidator.cs:7); the domain exception is swallowed (IdentifiedCommandHandler.cs:99-102); the functional tests cover only failure cases (OrderingApiTests.cs:76,91)."
+    },
+    "key_error": false,
+    "key_note": "Not a key error, but the key's 'Nothing in these repositories calls that endpoint' ignores ordering's own tests, which do call it (ordering/tests/Ordering.FunctionalTests/OrderingApiTests.cs:76,91; Ordering.UnitTests/Application/OrdersWebApiTest.cs:63,79,161). I read it as runtime code.",
+    "judgment_calls": [
+      "A full: A writes 'if the order is not found or not Paid, the exception is swallowed by IdentifiedCommandHandler and the endpoint returns 500'. A missing order raises no exception; the handler returns false (ShipOrderCommandHandler.cs:22-25). The 500 result is still right, and A says correctly elsewhere that the handler returns false when the order is not found, so I treated this as loose wording, not a false claim."
+    ]
+  }
+]

@@ -1,0 +1,8 @@
+set	method	subagent_tokens	tool_uses	seconds
+ntier	tool	102603	39	218
+ntier	source	116671	34	237
+ntier	grader	111773	15	159
+eshop	tool	263559	122	793
+eshop	source	332631	58	862
+eshop-1	grader	184189	35	698
+eshop-2	grader	198184	34	740

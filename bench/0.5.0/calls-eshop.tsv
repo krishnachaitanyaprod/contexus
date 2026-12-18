@@ -1,0 +1,57 @@
+1	730	find PUT api/orders/ship --limit 5
+2	44	find CatalogApi --kind route --limit 30
+3	605	callers IBasketRepository.DeleteBasketAsync
+4	393	callers IWebhooksSender.SendAll
+2	4504	find catalog items --kind http_route --limit 40
+5	2450	show IBasketRepository
+6	1380	show IOrderQueries
+5	46	sql select e.kind, e.props, s.name as src, d.name as dst from edges e join entities s on s.id=e.src join entities d on d.id=e.dst where d.name like '%IBasketRepository' or d.name like '%IOrderQueries' or s.name like '%IBasketRepository' or s.name like '%IOrderQueries'
+5	1376	sql select name, sql from sqlite_master
+5	866	sql select e.rel, e.attrs, s.name as src, d.name as dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src join entities d on d.id=e.dst where e.rel not in ('uses_type','declares','has_member','calls') and (d.name like '%IBasketRepository' or d.name like '%IOrderQueries' or s.name like '%IBasketRepository' or s.name like '%IOrderQueries')
+7	5354	show OrderingContext
+8	601	find 20230925222606_Initial Webhooks migration --limit 8
+9	263	find PaymentOptions PaymentSucceeded --limit 8
+10	525	find BackgroundTaskOptions GracePeriodTime CheckUpdateTime --limit 8
+7	4595	show dotnet:class:Ordering.Infrastructure/eShop.Ordering.Infrastructure.OrderingContext
+8	1263	show Webhooks.API.Migrations.Initial.Up
+9	139	show PaymentOptions:PaymentSucceeded
+10	141	show BackgroundTaskOptions:GracePeriodTime
+10	141	show BackgroundTaskOptions:CheckUpdateTime
+7	10404	page data.md
+9	14546	page config.md
+9	1144	show eShop.PaymentProcessor.PaymentOptions --kind class
+10	1371	show eShop.OrderProcessor.BackgroundTaskOptions --kind class
+11	8341	show OrderStatusChangedToPaidIntegrationEvent
+12	3588	show GracePeriodConfirmedIntegrationEvent
+11	15600	page connections.md
+13	1902	find WebApp basket grpc client address --limit 10
+15	3044	show src/WebApp/Components/Pages/Checkout/Checkout.razor
+16	1645	show src/WebhookClient/Components/Pages/AddWebhook.razor
+15	4216	sql select s.name, e.rel, e.dst, e.attrs, e.evidence_line from edges e join entities s on s.id=e.src where (s.name like '%Checkout/Checkout.razor' or s.name like '%WebhookClient/Components/Pages/AddWebhook.razor') and e.rel not in ('calls','creates','reads','writes','accesses')
+15	160	sql select name, attrs from entities where name like '%Checkout/Checkout.razor' or name like '%WebhookClient/Components/Pages/AddWebhook.razor'
+13	820	sql select s.name, e.rel, e.dst, e.attrs, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where s.id like '%WebApp/%' and (e.dst like '%grpc%' or e.dst like '%basket-api%' or e.attrs like '%basket-api%')
+13	565	sql select s.name, e.rel, e.dst, e.attrs, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.evidence_file like 'src/WebApp/%' and (e.rel like '%grpc%' or e.rel like 'calls_%' or e.rel like '%http%' and e.rel not like 'serves%')
+13	383	sql select distinct rel from edges
+19	2185	page infra.md
+19	237	sql select e.rel, e.dst, e.attrs, e.evidence_line from edges e where e.evidence_file='src/eShop.AppHost/AppHost.cs' order by e.evidence_line
+19	1377	find AppHost postgres AddDatabase catalogdb --limit 8
+20	794	find webapp WithReference AddProject --limit 8
+20	5935	sql select rel, dst, attrs, evidence_file, evidence_line from edges where src like '%eShop.AppHost/Program%' or evidence_file like 'src/eShop.AppHost/%' limit 60
+17	1164	sql select s.name, s.file, s.line_start, e.rel, e.dst, e.attrs from edges e join entities s on s.id=e.src where e.rel in ('implements','inherits') and e.dst like '%IDbSeeder%'
+18	844	sql select s.name, s.file, s.line_start, e.rel, e.dst from edges e join entities s on s.id=e.src where e.rel in ('implements','inherits') and e.src in (select src from edges where rel='implements' and dst like '%IAggregateRoot')
+17	913	sql select id, attrs from entities where name in ('eShop.Identity.API.UsersSeed.SeedAsync','eShop.Catalog.API.Infrastructure.CatalogContextSeed.SeedAsync','eShop.Ordering.API.Infrastructure.OrderingContextSeed.SeedAsync')
+101	9828	flow GET /checkout --steps
+102	3806	flow OrderPaymentSucceededIntegrationEvent
+103	1156	flow PUT /api/catalog/items/{}
+102	5157	flow dotnet:method:Ordering.API/eShop.Ordering.API.Application.IntegrationEvents.EventHandling.OrderPaymentSucceededIntegrationEventHandler.Handle(eShop.Ordering.API.Application.IntegrationEvents.Events.OrderPaymentSucceededIntegrationEvent) --steps
+103	3330	flow PUT /api/catalog/items/{} --steps
+104	769	find payment succeeded or failed --limit 6
+105	246	find duplicate request id already processed --limit 8
+106	1882	find enough stock available for order items --limit 8
+105	814	callers RequestManager.ExistAsync
+107	1656	callers IOrderRepository.GetAsync
+108	1030	callers IOrderingIntegrationEventService.AddAndSaveEventAsync
+109	1045	callers IEventBus.PublishAsync
+110	557	callers Order.SetCancelledStatus --up
+111	907	callers CatalogIntegrationEventService.SaveEventAndCatalogContextChangesAsync --up
+112	1342	callers RedisBasketRepository.DeleteBasketAsync --up

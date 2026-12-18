@@ -1,0 +1,156 @@
+[
+  {
+    "id": 1,
+    "category": "HTTP",
+    "question": "In the PublicApi project, which endpoint class handles HTTP DELETE on the route api/catalog-items/{catalogItemId}, and which of its methods does the mapped route call?",
+    "answer": "DeleteCatalogItemEndpoint (src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs). The route is mapped with app.MapDelete in AddRoute and calls DeleteCatalogItemEndpoint.HandleAsync.",
+    "evidence": ["src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs:16", "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs:20", "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs:24", "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs:30"]
+  },
+  {
+    "id": 2,
+    "category": "HTTP",
+    "question": "Which class and method in the PublicApi project handle HTTP POST api/authenticate?",
+    "answer": "AuthenticateEndpoint.HandleAsync (class Microsoft.eShopWeb.PublicApi.AuthEndpoints.AuthenticateEndpoint), marked [HttpPost(\"api/authenticate\")].",
+    "evidence": ["src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:15", "src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:29", "src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:36"]
+  },
+  {
+    "id": 3,
+    "category": "HTTP",
+    "question": "The PublicApi project maps three different HTTP verbs/handlers onto the exact route api/catalog-items (no id segment). Which endpoint class serves each verb?",
+    "answer": "GET api/catalog-items -> CatalogItemListPagedEndpoint; POST api/catalog-items -> CreateCatalogItemEndpoint; PUT api/catalog-items -> UpdateCatalogItemEndpoint.",
+    "evidence": ["src/PublicApi/CatalogItemEndpoints/CatalogItemListPagedEndpoint.cs:31", "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:29", "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:27"]
+  },
+  {
+    "id": 4,
+    "category": "Callers",
+    "question": "Which methods in non-test code call IBasketService.SetQuantities (implemented by BasketService.SetQuantities)? List all of them.",
+    "answer": "Two callers, both in the Web project: CheckoutModel.OnPost (src/Web/Pages/Basket/Checkout.cshtml.cs) and the basket page IndexModel.OnPostUpdate (src/Web/Pages/Basket/Index.cshtml.cs).",
+    "evidence": ["src/Web/Pages/Basket/Checkout.cshtml.cs:44", "src/Web/Pages/Basket/Checkout.cshtml.cs:56", "src/Web/Pages/Basket/Index.cshtml.cs:55", "src/Web/Pages/Basket/Index.cshtml.cs:64", "src/ApplicationCore/Services/BasketService.cs:47"]
+  },
+  {
+    "id": 5,
+    "category": "Callers",
+    "question": "Which methods in non-test code call ITokenClaimsService.GetTokenAsync (implemented by IdentityTokenClaimService.GetTokenAsync)? List all of them.",
+    "answer": "Two callers: UserController.CreateUserInfo in the Web project (src/Web/Controllers/UserController.cs) and AuthenticateEndpoint.HandleAsync in the PublicApi project (src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs).",
+    "evidence": ["src/Web/Controllers/UserController.cs:60", "src/Web/Controllers/UserController.cs:100", "src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:36", "src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:54", "src/Infrastructure/Identity/IdentityTokenClaimService.cs:23"]
+  },
+  {
+    "id": 6,
+    "category": "Callers",
+    "question": "Which method in non-test code calls IBasketService.TransferBasketAsync (implemented by BasketService.TransferBasketAsync)?",
+    "answer": "Only one caller: LoginModel.TransferAnonymousBasketToUserAsync in src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs.",
+    "evidence": ["src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:14", "src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:106", "src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:114", "src/ApplicationCore/Services/BasketService.cs:66"]
+  },
+  {
+    "id": 7,
+    "category": "Dependency injection",
+    "question": "In the Web project, which concrete class is registered for the interface ICatalogViewModelService, and with what lifetime?",
+    "answer": "CachedCatalogViewModelService, registered Scoped (services.AddScoped<ICatalogViewModelService, CachedCatalogViewModelService>() in ConfigureWebServices.AddWebServices). (CatalogViewModelService is also registered Scoped, but as itself, not for the interface.)",
+    "evidence": ["src/Web/Configuration/ConfigureWebServices.cs:17", "src/Web/Configuration/ConfigureWebServices.cs:14"]
+  },
+  {
+    "id": 8,
+    "category": "Dependency injection",
+    "question": "In the Web project's ConfigureCoreServices.AddCoreServices, which concrete class is registered for IEmailSender, and with what lifetime?",
+    "answer": "EmailSender (Microsoft.eShopWeb.Infrastructure.Services.EmailSender), registered Transient (services.AddTransient<IEmailSender, EmailSender>()).",
+    "evidence": ["src/Web/Configuration/ConfigureCoreServices.cs:26", "src/Infrastructure/Services/EmailSender.cs:8"]
+  },
+  {
+    "id": 9,
+    "category": "Dependency injection",
+    "question": "In BlazorAdmin's ServicesConfiguration.AddBlazorServices, which concrete class is registered for the interface ICatalogItemService, and with what lifetime?",
+    "answer": "CachedCatalogItemServiceDecorator, registered Scoped (services.AddScoped<ICatalogItemService, CachedCatalogItemServiceDecorator>()). (CatalogItemService is registered Scoped as itself on the next line.)",
+    "evidence": ["src/BlazorAdmin/ServicesConfiguration.cs:16", "src/BlazorAdmin/ServicesConfiguration.cs:17"]
+  },
+  {
+    "id": 10,
+    "category": "Database",
+    "question": "Which database table is the entity class CatalogItem (Microsoft.eShopWeb.ApplicationCore.Entities.CatalogItem) stored in, and where is that mapping set?",
+    "answer": "Table \"Catalog\", set by builder.ToTable(\"Catalog\") in CatalogItemConfiguration.Configure (src/Infrastructure/Data/Config/CatalogItemConfiguration.cs). The InitialModel migration creates the table with that name.",
+    "evidence": ["src/Infrastructure/Data/Config/CatalogItemConfiguration.cs:11", "src/Infrastructure/Data/Migrations/20201202111507_InitialModel.cs:101"]
+  },
+  {
+    "id": 11,
+    "category": "Database",
+    "question": "Which entity classes does the DbContext class CatalogContext expose as DbSet properties? List all of them.",
+    "answer": "Seven: Basket (Baskets), CatalogItem (CatalogItems), CatalogBrand (CatalogBrands), CatalogType (CatalogTypes), Order (Orders), OrderItem (OrderItems), BasketItem (BasketItems).",
+    "evidence": ["src/Infrastructure/Data/CatalogContext.cs:14", "src/Infrastructure/Data/CatalogContext.cs:15", "src/Infrastructure/Data/CatalogContext.cs:16", "src/Infrastructure/Data/CatalogContext.cs:17", "src/Infrastructure/Data/CatalogContext.cs:18", "src/Infrastructure/Data/CatalogContext.cs:19", "src/Infrastructure/Data/CatalogContext.cs:20"]
+  },
+  {
+    "id": 12,
+    "category": "Database",
+    "question": "What does the EF Core migration FixBuyerId (src/Infrastructure/Data/Migrations/20211026175614_FixBuyerId.cs) change in its Up method: which column, on which tables, and to what type?",
+    "answer": "It alters the BuyerId column on two tables, Orders and Baskets, to nvarchar(256) (maxLength 256), not nullable. Orders.BuyerId was nvarchar(max) nullable; Baskets.BuyerId was nvarchar(40). It creates no tables.",
+    "evidence": ["src/Infrastructure/Data/Migrations/20211026175614_FixBuyerId.cs:9", "src/Infrastructure/Data/Migrations/20211026175614_FixBuyerId.cs:11", "src/Infrastructure/Data/Migrations/20211026175614_FixBuyerId.cs:12", "src/Infrastructure/Data/Migrations/20211026175614_FixBuyerId.cs:22", "src/Infrastructure/Data/Migrations/20211026175614_FixBuyerId.cs:23"]
+  },
+  {
+    "id": 13,
+    "category": "Settings",
+    "question": "Which code reads the connection string named CatalogConnection, and what is it used for?",
+    "answer": "Dependencies.ConfigureServices in src/Infrastructure/Dependencies.cs reads it with configuration.GetConnectionString(\"CatalogConnection\") and passes it to UseSqlServer when registering the CatalogContext DbContext (the branch used when UseOnlyInMemoryDatabase is not true).",
+    "evidence": ["src/Infrastructure/Dependencies.cs:11", "src/Infrastructure/Dependencies.cs:32", "src/Infrastructure/Dependencies.cs:33"]
+  },
+  {
+    "id": 14,
+    "category": "Settings",
+    "question": "What value does src/Web/appsettings.Docker.json give the setting baseUrls:apiBase, and what value does src/Web/appsettings.json give the same key?",
+    "answer": "appsettings.Docker.json: http://localhost:5200/api/ ; appsettings.json: https://localhost:5099/api/",
+    "evidence": ["src/Web/appsettings.Docker.json:7", "src/Web/appsettings.json:3"]
+  },
+  {
+    "id": 15,
+    "category": "Cross-project",
+    "question": "Which class in the BlazorAdmin project sends the HTTP request that creates a catalog item, which helper class does it go through, and which PublicApi endpoint class and route serve that request?",
+    "answer": "BlazorAdmin.Services.CatalogItemService.Create calls HttpService.HttpPost<CreateCatalogItemResponse>(\"catalog-items\", ...); HttpService prefixes the configured baseUrls ApiBase (which ends in /api/) and does HttpClient.PostAsync. The request is POST api/catalog-items, served by PublicApi's CreateCatalogItemEndpoint.",
+    "evidence": ["src/BlazorAdmin/Services/CatalogItemService.cs:29", "src/BlazorAdmin/Services/CatalogItemService.cs:31", "src/BlazorAdmin/Services/HttpService.cs:22", "src/BlazorAdmin/Services/HttpService.cs:54", "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:29", "src/Web/appsettings.json:3"]
+  },
+  {
+    "id": 16,
+    "category": "Cross-project",
+    "question": "Which class in the Web project (outside the Blazor admin code) makes an HTTP call to the PublicApi project, and which PublicApi route and endpoint class does that call reach?",
+    "answer": "ApiHealthCheck.CheckHealthAsync (src/Web/HealthChecks/ApiHealthCheck.cs) does a GET on BaseUrlConfiguration.ApiBase + \"catalog-items\", i.e. GET api/catalog-items, which is served by PublicApi's CatalogItemListPagedEndpoint.",
+    "evidence": ["src/Web/HealthChecks/ApiHealthCheck.cs:10", "src/Web/HealthChecks/ApiHealthCheck.cs:23", "src/Web/HealthChecks/ApiHealthCheck.cs:25", "src/PublicApi/CatalogItemEndpoints/CatalogItemListPagedEndpoint.cs:31"]
+  },
+  {
+    "id": 17,
+    "category": "UI",
+    "question": "What @model does the MVC view src/Web/Views/Order/MyOrders.cshtml declare, and which controller action returns that view?",
+    "answer": "@model IEnumerable<OrderViewModel>. It is returned by OrderController.MyOrders (src/Web/Controllers/OrderController.cs).",
+    "evidence": ["src/Web/Views/Order/MyOrders.cshtml:1", "src/Web/Controllers/OrderController.cs:23", "src/Web/Controllers/OrderController.cs:28"]
+  },
+  {
+    "id": 18,
+    "category": "UI",
+    "question": "What route does the Blazor component src/BlazorAdmin/Pages/CatalogItemPage/List.razor declare with @page, what base class does it inherit, and which role does its [Authorize] attribute require (give the constant it references)?",
+    "answer": "Route \"/admin\"; it inherits BlazorAdmin.Helpers.BlazorComponent; [Authorize(Roles = BlazorShared.Authorization.Constants.Roles.ADMINISTRATORS)].",
+    "evidence": ["src/BlazorAdmin/Pages/CatalogItemPage/List.razor:1", "src/BlazorAdmin/Pages/CatalogItemPage/List.razor:2", "src/BlazorAdmin/Pages/CatalogItemPage/List.razor:3"]
+  },
+  {
+    "id": 19,
+    "category": "Types",
+    "question": "Which classes in non-test code implement the interface ICatalogItemService (BlazorShared.Interfaces.ICatalogItemService)? List all of them.",
+    "answer": "Two, both in BlazorAdmin.Services: CatalogItemService and CachedCatalogItemServiceDecorator.",
+    "evidence": ["src/BlazorAdmin/Services/CatalogItemService.cs:11", "src/BlazorAdmin/Services/CachedCatalogItemServiceDecorator.cs:12"]
+  },
+  {
+    "id": 20,
+    "category": "Types",
+    "question": "What does the class EfRepository<T> (src/Infrastructure/Data/EfRepository.cs) inherit from, and which interfaces does it implement?",
+    "answer": "It inherits RepositoryBase<T> and implements IReadRepository<T> and IRepository<T> (with the constraint where T : class, IAggregateRoot).",
+    "evidence": ["src/Infrastructure/Data/EfRepository.cs:6"]
+  },
+  {
+    "id": 21,
+    "category": "Infrastructure",
+    "question": "Which services does docker-compose.yml at the repository root define, which Dockerfile does each built service use, and which service do they depend on?",
+    "answer": "Three services: eshopwebmvc (built from src/Web/Dockerfile), eshoppublicapi (built from src/PublicApi/Dockerfile) and sqlserver (image mcr.microsoft.com/azure-sql-edge, no build). Both eshopwebmvc and eshoppublicapi depend_on sqlserver.",
+    "evidence": ["docker-compose.yml:4", "docker-compose.yml:8", "docker-compose.yml:10", "docker-compose.yml:11", "docker-compose.yml:15", "docker-compose.yml:17", "docker-compose.yml:18", "docker-compose.yml:19"]
+  },
+  {
+    "id": 22,
+    "category": "Infrastructure",
+    "question": "What commands does the GitHub Actions workflow .github/workflows/dotnetcore.yml run after setting up .NET, against which solution file, and on which runner?",
+    "answer": "On ubuntu-latest it runs `dotnet build ./eShopOnWeb.sln --configuration Release` and then `dotnet test ./eShopOnWeb.sln --configuration Release`.",
+    "evidence": [".github/workflows/dotnetcore.yml:8", ".github/workflows/dotnetcore.yml:19", ".github/workflows/dotnetcore.yml:22"]
+  }
+]

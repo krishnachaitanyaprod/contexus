@@ -1,0 +1,22 @@
+[
+ {
+  "id": 313,
+  "asked_from": "ntier/catalog-winforms",
+  "question": "Program.Main creates the catalog service client with no arguments. Which address does it connect to, what in the service's repository makes that address answer, and which class handles the calls?"
+ },
+ {
+  "id": 314,
+  "asked_from": "ntier/catalog-wcf-service",
+  "question": "Which of my ICatalogService operations are actually called by client code in other repositories, from where, and which operations does no client in these repositories use?"
+ },
+ {
+  "id": 315,
+  "asked_from": "ntier/catalog-wcf-service",
+  "question": "I'm thinking of removing the GetDiscount operation from ICatalogService. What breaks in other repositories, and would their build catch it?"
+ },
+ {
+  "id": 316,
+  "asked_from": "ntier/catalog-winforms",
+  "question": "When a user adds a shipment (stock availability) in our WinForms app, what does the service do with it on the other side: what is written, where, and when does it update rather than insert?"
+ }
+]

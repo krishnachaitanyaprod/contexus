@@ -1,0 +1,53 @@
+0	3595	--help 
+1	600	flow DELETE api/catalog-items/{catalogItemId} 
+2	398	flow POST api/authenticate 
+3	1847	find api/catalog-items --kind route 
+4	455	callers SetQuantities 
+5	709	callers GetTokenAsync 
+6	721	callers TransferBasketAsync 
+7	1410	show ICatalogViewModelService 
+8	1255	show IEmailSender 
+9	2037	show ICatalogItemService 
+10	494	show CatalogItem --only tables 
+11	4922	show CatalogContext 
+12	727	find FixBuyerId 
+1	1194	flow DELETE /api/catalog-items/{} --steps 
+2	629	show AuthenticateEndpoint --only routes, serves 
+4	433	callers Microsoft.eShopWeb.ApplicationCore.Interfaces.IBasketService.SetQuantities 
+5	310	callers Microsoft.eShopWeb.ApplicationCore.Interfaces.ITokenClaimsService.GetTokenAsync 
+6	878	callers Microsoft.eShopWeb.ApplicationCore.Interfaces.IBasketService.TransferBasketAsync 
+10	9059	show Microsoft.eShopWeb.ApplicationCore.Entities.CatalogItem 
+12	993	code Microsoft.eShopWeb.Infrastructure.Data.Migrations.FixBuyerId.Up 
+13	798	find CatalogConnection 
+14	2005	find baseUrls:apiBase 
+1	801	code DeleteCatalogItemEndpoint.AddRoute 
+13	1041	show ConnectionStrings:CatalogConnection 
+13	1509	code Microsoft.eShopWeb.Infrastructure.Dependencies.ConfigureServices 
+14	1093	show baseUrls:apiBase 
+15	1714	flow POST /api/catalog-items --steps 
+15	1795	show BlazorAdmin.Services.CatalogItemService.Create 
+16	1396	show Microsoft.eShopWeb.Web.HealthChecks.ApiHealthCheck.CheckHealthAsync 
+17	2526	find MyOrders 
+18	3333	show src/BlazorAdmin/Pages/CatalogItemPage/List.razor 
+17	1102	show src/Web/Views/Order/MyOrders.cshtml 
+18	493	code src/BlazorAdmin/Pages/CatalogItemPage/List.razor --limit 6 
+18	940	show BlazorShared.Authorization.Constants.Roles.ADMINISTRATORS 
+20	493	show EfRepository<T> --only inherits, implements 
+21	2218	find docker-compose 
+22	48	find dotnetcore.yml 
+15	1394	show BlazorAdmin.Services.HttpService.HttpPost 
+21	334	sql select kind, count(*) from entities group by kind 
+21	276	sql select path from files where path like '%ocker%' or path like '%.yml' or path like '%.yaml' or path like '%.github%' 
+21	150	find Dockerfile 
+22	114	find workflow build test 
+21	228	sql select name from sqlite_master 
+22	363	show eShopOnWeb Build and Test 
+21	372	sql select id,name,file,line,data from entities where kind='compose_service' 
+21	374	sql select e.src, e.kind, e.dst from edges e where e.src like '%compose%' or e.dst like '%compose%' 
+22	94	code eShopOnWeb Build and Test 
+21	1165	sql select id,name,file,line_start,attrs from entities where kind in ('compose_service','dockerfile') 
+21	38184	sql select src, rel, dst, attrs from edges where src like '%compose%' or dst like '%compose%' 
+21	1228	sql select src, rel, dst, attrs from edges where src like 'infra:compose:%' or dst like 'infra:compose:%' or dst like 'infra:dockerfile:%' or src like 'infra:dockerfile:%' 
+21	352	show eshopwebmvc 
+10	670	code CatalogItemConfiguration --limit 14 
+2	1165	code Microsoft.eShopWeb.PublicApi.AuthEndpoints.AuthenticateEndpoint --limit 22 

@@ -1,0 +1,753 @@
+using Microsoft.CodeAnalysis;
+
+namespace Ctx;
+
+// What can only be said once every project has been read: an address needs the config files and the client
+// registrations, a table needs the model and its fluent configuration, a message handed to a wrapper needs
+// the wrapper's callers.
+public sealed partial class CoreReader
+{
+    readonly List<(Seen S, bool Test)> _seen = [];
+    readonly List<(Note N, bool Test)> _notes = [];
+    readonly List<(INamedTypeSymbol Context, IPropertySymbol Set, INamedTypeSymbol Row)> _dbSets = [];
+    internal readonly List<(string Owner, string Controller, string? Name, bool Partial, string File, int Line)> ViewCalls = [];
+    /// <summary>Addresses given to pages in code: `routes.MapPageRoute("x", "Catalog/Edit/{id}", "~/Catalog/Edit.aspx")`.</summary>
+    internal readonly List<(string Template, string Page, string File, int Line)> PageRoutes = [];
+    ConfigStore _config = new();
+
+    static readonly SymbolEqualityComparer Same = SymbolEqualityComparer.Default;
+
+    // ---------------------------------------------------------------- what the declarations say about data and WCF
+
+    static bool Derives(ITypeSymbol? type, params string[] names)
+    {
+        for (var b = type?.BaseType; b != null; b = b.BaseType) if (names.Contains(b.Name)) return true;
+        return false;
+    }
+
+    static string? Contract(INamedTypeSymbol iface) =>
+        iface.GetAttributes().FirstOrDefault(a => a.AttributeClass?.Name is "ServiceContractAttribute" or "ServiceContract") is { } a
+            ? a.NamedArguments.FirstOrDefault(n => n.Key == "Name").Value.Value as string ?? iface.Name : null;
+
+    void ReadShape(INamedTypeSymbol type)
+    {
+        if (type.TypeKind != TypeKind.Class) return;
+        if (Derives(type, "DbContext", "IdentityDbContext", "ObjectContext"))
+            foreach (var p in type.GetMembers().OfType<IPropertySymbol>())
+                if (p.Type is INamedTypeSymbol { Name: "DbSet" or "IDbSet" or "ObjectSet", TypeArguments: [INamedTypeSymbol row] }) _dbSets.Add((type, p, row));
+        if (Derives(type, "Migration", "DbMigration"))
+        {
+            var e = facts.Entities[DeclareSymbol(type)];
+            e.Attrs["migration"] = type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.Name is "MigrationAttribute" or "Migration") is { } m && AttrArg(m) is { } id ? id : type.Name;
+        }
+        // WCF: a class behind a service contract serves it; a generated proxy (ClientBase<T>) calls it.
+        var entity = new Lazy<Entity>(() => facts.Entities[DeclareSymbol(type)]);
+        var proxy = false;
+        for (var b = type.BaseType; b != null; b = b.BaseType)
+            // gRPC clients derive from a ClientBase too: only the one of WCF counts here.
+            if (b.Name == "ClientBase" && b.TypeArguments is [INamedTypeSymbol called] &&
+                (Contract(called) != null || (b.ContainingNamespace?.ToDisplayString() ?? "") is "System.ServiceModel" or "CoreWCF") && (Contract(called) ?? called.Name) is { } name)
+            {
+                Wcf(entity.Value.Id, "calls_wcf", name, entity.Value.File, entity.Value.LineStart);
+                Operations(called, name, "calls_wcf");
+                proxy = true;
+            }
+        if (!proxy && !type.IsAbstract)
+            foreach (var iface in type.AllInterfaces)
+                if (Contract(iface) is { } served)
+                {
+                    Wcf(entity.Value.Id, "serves_wcf", served, entity.Value.File, entity.Value.LineStart);
+                    Written(facts.Entities[$"wcf:service:{served}"], iface);
+                    Operations(iface, served, "serves_wcf");
+                }
+
+        // A service and its calls are where the contract declares them (the first one read, when two applications share a contract).
+        void Written(Entity e, ISymbol declared)
+        {
+            if (e.File != null || declared.Locations.FirstOrDefault(l => l.IsInSource) is not { } at || RepoPath(at.SourceTree?.FilePath) is not { } file) return;
+            e.File = file;
+            e.LineStart = e.LineEnd = at.GetLineSpan().StartLinePosition.Line + 1;
+        }
+
+        // Each operation of the contract by itself, so a call of one is followed to the method that answers it.
+        void Operations(INamedTypeSymbol contract, string name, string rel)
+        {
+            var all = contract.GetMembers().OfType<IMethodSymbol>().Where(m => m.MethodKind == MethodKind.Ordinary).ToList();
+            foreach (var op in all)
+            {
+                if (type.FindImplementationForInterfaceMember(op) is not IMethodSymbol with || !Same.Equals(with.ContainingType, type) || !InRepo(with)) continue;
+                var bare = op.Name.EndsWith("Async", StringComparison.Ordinal) && all.Any(o => o.Name == op.Name[..^5]) ? op.Name[..^5] : op.Name;
+                var method = facts.Entities[DeclareSymbol(with)];
+                var operation = facts.Entity($"wcf:operation:{name}/{bare}", "wcf_operation", $"{name}/{bare}");
+                if (rel == "serves_wcf") Written(operation, op);
+                Door(facts.Edge(method.Id, rel, operation.Id, method.File, method.LineStart), "WCF");
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- finishing
+
+    (string File, int Line, string Src)? Site(ISymbol owner, Location location)
+    {
+        if (RazorSite(location) is { } razor) return razor;
+        var file = RepoPath(location.SourceTree?.FilePath);
+        if (file == null || !InRepo(owner)) return null; // generated during the build
+        return (file, location.GetLineSpan().StartLinePosition.Line + 1, DeclareSymbol(owner));
+    }
+
+    Entity ConfigKey(string key) => facts.Entity(ConfigFiles.KeyId(key), "config_key", key);
+
+    Entity Table(string name, string? schema = null, string provenance = "parsed")
+    {
+        // One table whether the code says Orders, dbo.Orders or ordering.Orders: the schema is kept beside the name.
+        var dot = name.LastIndexOf('.');
+        if (dot > 0) { schema ??= name[..dot]; name = name[(dot + 1)..]; }
+        var e = facts.Entity($"db:table:{name.ToLowerInvariant()}", "db_table", name, provenance: provenance);
+        if (!string.IsNullOrEmpty(schema) && !schema.Equals("dbo", StringComparison.OrdinalIgnoreCase)) e.Attrs["schema"] = schema;
+        return e;
+    }
+
+    void Finish()
+    {
+        var notes = _notes.OrderBy(x => x.N.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(x => x.N.Location.SourceSpan.Start)
+            .ThenBy(x => x.N.Kind, StringComparer.Ordinal).ThenBy(x => x.N.Text, StringComparer.Ordinal).ThenBy(x => x.N.Index).ToList();
+        IEnumerable<(Note N, bool Test)> Of(string kind) => notes.Where(x => x.N.Kind == kind);
+
+        // ---- which options class is filled from which config section
+        var binds = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var (n, _) in Of("config-bind"))
+        {
+            if (!binds.TryGetValue(IdOf(n.A!), out var sections)) binds[IdOf(n.A!)] = sections = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            sections.Add(n.Text!);
+        }
+        string? Option(string type, string property, string file) =>
+            binds.TryGetValue(type, out var sections) && sections.Count == 1 ? _config.Get(sections.First() + ":" + property, file) : null;
+        string Fill(string text, string file, List<string>? used = null) =>
+            Eval.Resolve(text, k => _config.Get(k, file), (t, p) => Option(t, p, file), used);
+
+        // ---- the address a typed HTTP client starts every call with
+        var bases = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var (n, _) in Of("base-address"))
+        {
+            if (RepoPath(n.Location.SourceTree?.FilePath) is not { } file) continue;
+            var address = Redact.Value(Fill(n.Text!, file));
+            if (Routes.CallPath(address) is (null, null)) continue;
+            if (!bases.TryGetValue(IdOf(n.A!), out var set)) bases[IdOf(n.A!)] = set = new HashSet<string>(StringComparer.Ordinal);
+            set.Add(address);
+        }
+
+        // ---- an address or a name that a method is given by its callers
+        var textArgs = notes.Where(x => x.N.Kind == "text-arg").ToLookup(x => (IdOf(x.N.A!), x.N.Index));
+        var declaredBy = facts.Edges.Values.Where(e => e.Rel is "implements" or "overrides").ToLookup(e => e.Src, e => e.Dst, StringComparer.Ordinal);
+        List<(string Text, Note? At, bool Test)> Expand(string text, Note? at, bool test, int depth)
+        {
+            if (Eval.Parameter(text) is not var (start, length, method, ordinal)) return [(text, at, test)];
+            string With(string value) => text[..start] + value + text[(start + length)..];
+            // Callers may hold the interface or the base class rather than the class the call is written in.
+            var callers = new[] { method }.Concat(declaredBy[method]).SelectMany(m => textArgs[(m, ordinal)]).Take(200).ToList();
+            if (callers.Count == 0 || depth >= 3) return Expand(With("{}"), at, test, depth);
+            return callers.SelectMany(c => Expand(With(c.N.Text!), c.N, c.Test, depth + 1)).Take(500).ToList();
+        }
+
+        // ---- ways in and out
+        foreach (var (s, test) in _seen.OrderBy(x => x.S.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(x => x.S.Location.SourceSpan.Start)
+                     .ThenBy(x => x.S.Rel, StringComparer.Ordinal).ThenBy(x => x.S.Text, StringComparer.Ordinal))
+        {
+            if (Site(s.Owner, s.Location) is not var (file, line, src)) continue;
+            _inTests = test;
+            switch (s.Kind)
+            {
+                case "http" when s.Rel == "serves_http":
+                    var space = s.Text.IndexOf(' ');
+                    var named = s.Handler != null && InRepo(s.Handler);
+                    Serve(named ? DeclareSymbol(s.Handler!) : src, s.Text[..space], s.Text[(space + 1)..], s.Via, file, line, s.Partial,
+                          mappedIn: named ? facts.Entities[src].Name : null, body: s.Body,
+                          // A lambda that only hands the request over: the method it hands it to answers the route.
+                          handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version);
+                    break;
+                case "http":
+                    var holder = (s.Owner as INamedTypeSymbol ?? s.Owner.ContainingType)?.OriginalDefinition;
+                    var start = holder != null && bases.TryGetValue(IdOf(holder), out var known) && known.Count == 1 ? known.First() : null;
+                    foreach (var x in Expand(s.Text, null, test, 0))
+                    {
+                        if (x.At == null) { HttpCall(src, x.Text, s.Via, file, line, Fill, start); continue; }
+                        if (Site(x.At.Owner, x.At.Location) is not var (callerFile, callerLine, caller)) continue;
+                        _inTests = x.Test;
+                        HttpCall(caller, x.Text, $"{s.Via}, sent through {s.Owner.Name}", callerFile, callerLine, Fill, start);
+                    }
+                    break;
+                case "queue":
+                    foreach (var x in Expand(s.Text, null, test, 0))
+                    {
+                        var (qFile, qLine, qSrc, through) = (file, line, src, "");
+                        if (x.At != null)
+                        {
+                            if (Site(x.At.Owner, x.At.Location) is not var (callerFile, callerLine, caller)) continue;
+                            (qFile, qLine, qSrc, through) = (callerFile, callerLine, caller, $", sent through {s.Owner.Name}");
+                            _inTests = x.Test;
+                        }
+                        var used = new List<string>();
+                        var name = Fill(x.Text, qFile, used);
+                        Queue(qSrc, s.Rel, name, s.Via + through + (used.Count > 0 ? $", name from config ({string.Join(", ", used.Distinct())})" : ""), qFile, qLine, inferred: used.Count > 0);
+                    }
+                    break;
+                case "message":
+                    if (Target(s.Type!, allowSystem: true) is { } message)
+                        Door(facts.Edge(src, s.Rel, message, file, line, s.Via == BodyDoors.OwnBusLabel ? "inferred" : "parsed"), s.Via);
+                    else facts.Gap(BodyDoors.NoMessageType, src, file, line);
+                    break;
+                case "grpc":
+                    var wire = Grpc(src, s.Rel, GrpcName((INamedTypeSymbol)s.Type!) + (s.Key.Length > 0 ? "/" + s.Key : ""), file, line);
+                    if (s.Host != null) wire.Attrs["host"] = s.Host;
+                    break;
+            }
+        }
+
+        // ---- tables: the model first, so uses of a class can be turned into uses of its table
+        var toTable = new Dictionary<string, (string Name, string? Schema)>(StringComparer.Ordinal);
+        var namedAt = new Dictionary<string, (string File, int Line)>(StringComparer.Ordinal); // where ToTable gives the name
+        foreach (var (n, _) in Of("to-table"))
+            if (toTable.TryAdd(IdOf(n.A!), (n.Text!, n.Extra)) && Site(n.Owner, n.Location) is var (toFile, toLine, _)) namedAt[IdOf(n.A!)] = (toFile, toLine);
+        var mapped = new Dictionary<string, string>(StringComparer.Ordinal); // row type id -> table id
+        var rows = new List<INamedTypeSymbol>();
+        void Map(INamedTypeSymbol row, string fallback, string? file, int? line, string? context, string? property)
+        {
+            row = row.OriginalDefinition;
+            var id = IdOf(row);
+            if (mapped.ContainsKey(id) || Target(row, allowSystem: true) is not { } typeId) return;
+            var attr = row.GetAttributes().FirstOrDefault(a => a.AttributeClass?.Name is "TableAttribute" or "Table");
+            var (name, schema) = toTable.TryGetValue(id, out var fluent) ? fluent
+                : attr != null && AttrArg(attr) is { } named ? (named, attr.NamedArguments.FirstOrDefault(x => x.Key == "Schema").Value.Value as string)
+                : (fallback, null);
+            name = BodyNotes.Table(name);
+            var table = Table(name, schema);
+            mapped[id] = table.Id;
+            rows.Add(row);
+            var type = facts.Entities[typeId];
+            table.File ??= type.File;
+            table.LineStart ??= type.LineStart;
+            table.LineEnd ??= type.LineStart;
+            // The line that gives the table its name is the proof, when there is one; the DbSet is said beside it.
+            if (namedAt.TryGetValue(id, out var at)) (file, line) = (at.File, at.Line);
+            var edge = facts.Edge(typeId, "maps_to", table.Id, file ?? type.File, line ?? type.LineStart);
+            if (namedAt.ContainsKey(id)) edge.Attrs["named_by"] = "ToTable";
+            if (context != null) edge.Attrs["context"] = context;
+            if (property != null) edge.Attrs["property"] = property;
+            var columns = Columns(row);
+            if (columns.Count > 0) table.Attrs["columns"] = columns;
+        }
+        foreach (var (context, set, row) in _dbSets.OrderBy(d => IdOf(d.Set), StringComparer.Ordinal))
+        {
+            var at = RepoLocation(set)?.GetLineSpan();
+            Map(row, set.Name, RepoPath(at?.Path), at?.StartLinePosition.Line + 1, context.Name, set.Name);
+        }
+        foreach (var (n, _) in Of("to-table"))
+            if (n.A is INamedTypeSymbol configured && Site(n.Owner, n.Location) is var (file, line, _)) Map(configured, configured.Name, file, line, null, null);
+        // Relations: a property whose type is another mapped class, or a collection of one.
+        // A collection is saved with the row that holds it: Order.OrderItems goes into OrderItems when the order is saved.
+        var held = new Dictionary<string, List<(string Table, string By)>>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        foreach (var p in Properties(row))
+        {
+            var one = p.Type as INamedTypeSymbol;
+            var many = one?.TypeArguments.Length == 1 && one.AllInterfaces.Concat([one]).Any(i => i.Name == "IEnumerable") ? one.TypeArguments[0] as INamedTypeSymbol
+                : (p.Type as IArrayTypeSymbol)?.ElementType as INamedTypeSymbol;
+            var other = many ?? one;
+            if (other == null || !mapped.ContainsKey(IdOf(other.OriginalDefinition)) || Target(row) is not { } from || Target(other.OriginalDefinition) is not { } to) continue;
+            var at = RepoLocation(p)?.GetLineSpan();
+            var edge = facts.Edge(from, "relates_to", to, RepoPath(at?.Path), at?.StartLinePosition.Line + 1);
+            edge.Attrs["property"] = p.Name;
+            edge.Attrs["kind"] = many != null ? "many" : "one";
+            if (many == null || mapped[IdOf(row)] == mapped[IdOf(other.OriginalDefinition)]) continue;
+            if (!held.TryGetValue(mapped[IdOf(row)], out var below)) held[mapped[IdOf(row)]] = below = [];
+            if (!below.Any(x => x.Table == mapped[IdOf(other.OriginalDefinition)])) below.Add((mapped[IdOf(other.OriginalDefinition)], $"{row.Name}.{p.Name}"));
+        }
+        void WithHeld(string src, string table, string file, int line, int depth = 0)
+        {
+            if (depth > 2 || !held.TryGetValue(table, out var below)) return;
+            foreach (var (child, by) in below)
+            {
+                var known = facts.Edges.Count;
+                var edge = facts.Edge(src, "writes_table", child, file, line, "inferred");
+                if (facts.Edges.Count == known) continue;
+                edge.Attrs["via"] = $"saved together with {facts.Entities[table].Name}, through {by}";
+                edge.Attrs["with"] = facts.Entities[table].Name;
+                WithHeld(src, child, file, line, depth + 1);
+            }
+        }
+
+        // Where each options class is filled, and by which method: each application binds its own.
+        var bindSites = new List<(string Options, string Section, string By, string File, int Line)>();
+        foreach (var (n, test) in notes)
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, src)) continue;
+            _inTests = test;
+            switch (n.Kind)
+            {
+                case "register":
+                    var impl = Target(n.A!, allowSystem: true);
+                    var service = Target(n.B!, allowSystem: true);
+                    if (impl == null || service == null || (!InRepo(Canon(n.A!)) && !InRepo(Canon(n.B!)))) break;
+                    var reg = facts.Edge(impl, "registered_as", service, file, line);
+                    reg.Attrs["lifetime"] = n.Text;
+                    reg.Attrs["in"] = facts.Entities[src].Name;
+                    if (n.Extra != null) reg.Attrs["how"] = n.Extra;
+                    if (n.More is [var when]) reg.Attrs["when"] = when;
+                    break;
+                case "table-use":
+                    var row = (INamedTypeSymbol)n.A!.OriginalDefinition;
+                    string? table = null;
+                    for (var b = row; b != null && table == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out table);
+                    table ??= Table(row.Name, provenance: "inferred").Id; // used as a table, but no DbSet or mapping was found for it
+                    facts.Edge(src, n.Flag ? "writes_table" : "reads_table", table, file, line).Attrs["via"] = "Entity Framework";
+                    if (n.Flag && n.More is not [BodyNotes.NewRow]) WithHeld(src, table, file, line);
+                    break;
+                case "include-use":
+                    // `.Include(o => o.OrderItems)`: the rows of that table are read along.
+                    if (mapped.TryGetValue(IdOf(n.A!.OriginalDefinition), out var along)) facts.Edge(src, "reads_table", along, file, line).Attrs["via"] = "Entity Framework, Include";
+                    break;
+                case "repository-use":
+                    // Only for an entity that is mapped: a repository of something else says nothing about tables.
+                    string? kept = null;
+                    for (var b = (INamedTypeSymbol)n.A!.OriginalDefinition; b != null && kept == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out kept);
+                    if (kept != null) facts.Edge(src, n.Flag ? "writes_table" : "reads_table", kept, file, line, "inferred").Attrs["via"] = n.Extra!.StartsWith("Set<", StringComparison.Ordinal) ? $"Entity Framework, read from the words {n.Extra}" : $"the repository call {n.Extra}";
+                    if (kept != null && n.Flag && n.More is not [BodyNotes.NewRow]) WithHeld(src, kept, file, line);
+                    break;
+                case "sql":
+                    foreach (var part in n.Text!.Split(';'))
+                    {
+                        var cut = part.IndexOf(' ');
+                        var (what, name) = (part[..cut], part[(cut + 1)..]);
+                        var dst = what == "calls" ? facts.Entity($"db:procedure:{name.ToLowerInvariant()}", "db_procedure", name).Id
+                            : what == "takes" ? facts.Entity($"db:sequence:{name.ToLowerInvariant()}", "db_sequence", name).Id : Table(name).Id;
+                        facts.Edge(src, what switch { "calls" => "calls_procedure", "takes" => "uses_sequence", "writes" => "writes_table", _ => "reads_table" }, dst, file, line).Attrs["via"] = n.Extra;
+                    }
+                    break;
+                case "migration":
+                    var change = facts.Edge(src, "migrates", Table(BodyNotes.Table(n.Text!)).Id, file, line);
+                    change.Attrs["change"] = n.Extra;
+                    if (n.More is { Count: > 0 }) change.Attrs["detail"] = n.More;
+                    break;
+                case "config-read":
+                    var read = facts.Edge(src, "reads_config", ConfigKey(n.Text!).Id, file, line);
+                    if (n.Flag) read.Attrs["section"] = true;
+                    if (n.Extra != null) read.Attrs["via"] = n.Extra;
+                    break;
+                case "config-bind":
+                    if (Target(n.A!) is { } options && InRepo(Canon(n.A!)))
+                    {
+                        facts.Edge(options, "binds_config", ConfigKey(n.Text!).Id, file, line);
+                        bindSites.Add((options, ConfigKey(n.Text!).Id, src, file, line));
+                    }
+                    break;
+                case "view":
+                    if (n.Owner.ContainingType is { } controller)
+                        ViewCalls.Add((src, n.Extra == "component" ? "Components/" + ComponentName(controller.Name) : controller.Name, n.Text ?? (n.Extra == "component" ? "Default" : null), n.Flag, file, line));
+                    break;
+                case "serve":
+                    var gap = n.Text!.IndexOf(' ');
+                    Serve(src, n.Text[..gap], n.Text[(gap + 1)..], n.Extra!, file, line);
+                    break;
+                case "call":
+                    HttpCall(src, n.Text!, n.Extra!, file, line, Fill, null);
+                    break;
+                case "grpc-syntax":
+                    // The generated client was not there to resolve against: the name written in the code and a
+                    // .proto file of the repository that declares that service (and that call) stand in for it.
+                    if (n.Text!.EndsWith("Client", StringComparison.Ordinal) && ProtoServices().TryGetValue(n.Text[..^6], out var proto) &&
+                        (n.Extra == null || ProtoCalls().Contains($"{proto}/{n.Extra}")))
+                    {
+                        var called = Grpc(src, "calls_grpc", proto + (n.Extra != null ? "/" + n.Extra : ""), file, line);
+                        if (n.More is [var address]) called.Attrs["host"] = address;
+                    }
+                    break;
+                case "ui-event":
+                    // Of the screen in its project: two applications of one repository can have a screen of the same name.
+                    var happens = facts.Entity($"ui:event:{src[(src.IndexOf(':', src.IndexOf(':') + 1) + 1)..]}:{n.Text}", "ui_event", $"{n.Text} ({n.Extra})", file, line);
+                    if (Target(n.A!) is { } handler) Door(facts.Edge(handler, "handles_event", happens.Id, file, line), n.Extra!);
+                    break;
+                case "page-route":
+                    PageRoutes.Add((n.Text!, n.Extra!, file, line));
+                    break;
+                case "wcf-call":
+                    if (n.A is INamedTypeSymbol contract) Wcf(src, "calls_wcf", Contract(contract) ?? contract.Name, file, line);
+                    break;
+                case "app-project" or "app-resource" or "app-uses" or "app-in" or "app-project-named" when test:
+                    break; // a test that builds its own small app host does not describe the application
+                case "app-project":
+                    var wanted = n.A!.Name;
+                    var project = facts.Entities.Values.FirstOrDefault(e => e.Kind == "project" && new string(e.Name.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray()) == wanted);
+                    var part2 = AppPart(n.Text!, "Project", file, line);
+                    if (project != null)
+                    {
+                        facts.Edge(part2.Id, "runs", project.Id, file, line);
+                        var names = project.Attrs.GetValueOrDefault("service_names") as List<string> ?? [];
+                        if (!names.Contains(n.Text!)) names.Add(n.Text!);
+                        project.Attrs["service_names"] = names;
+                    }
+                    break;
+                case "app-project-named":
+                    // Read from the words alone (the app host did not resolve): the project is the one named or the one in that folder.
+                    var hint = new string(n.Extra!.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
+                    var meant = facts.Entities.Values.Where(e => e.Kind == "project").OrderBy(e => e.Id, StringComparer.Ordinal)
+                        .FirstOrDefault(e => new string(e.Name.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray()).Equals(hint, StringComparison.OrdinalIgnoreCase));
+                    var part3 = AppPart(n.Text!, "Project", file, line);
+                    part3.Provenance = "inferred";
+                    if (meant != null)
+                    {
+                        facts.Edge(part3.Id, "runs", meant.Id, file, line, "inferred");
+                        var runsAs = meant.Attrs.GetValueOrDefault("service_names") as List<string> ?? [];
+                        if (!runsAs.Contains(n.Text!)) runsAs.Add(n.Text!);
+                        meant.Attrs["service_names"] = runsAs;
+                    }
+                    break;
+                case "app-resource":
+                    AppPart(n.Text!, n.Extra!, file, line);
+                    break;
+                case "app-in":
+                    facts.Edge(AppPart(n.Text!, null, null, null).Id, "hosted_by", AppPart(n.Extra!, null, null, null).Id, file, line);
+                    break;
+                case "app-uses":
+                    // WaitFor only orders the start; WithReference hands the address over.
+                    facts.Edge(AppPart(n.Text!, null, null, null).Id, n.Flag ? "waits_for" : "uses_resource", AppPart(n.Extra!, null, null, null).Id, file, line);
+                    break;
+            }
+        }
+        // ---- a row that is loaded, changed and saved in one method is a write to its table, though no
+        // call says "update": Entity Framework writes what changed when SaveChanges runs.
+        var saving = Of("saves").Select(x => Site(x.N.Owner, x.N.Location)?.Src).Where(x => x != null).ToHashSet(StringComparer.Ordinal);
+        var written = facts.Edges.Values.Where(e => e.Rel == "writes_table").Select(e => (e.Src, e.Dst)).ToHashSet();
+        foreach (var (n, test) in Of("row-change"))
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, src) || !saving.Contains(src)) continue;
+            string? table = null;
+            for (var b = (INamedTypeSymbol)n.A!.OriginalDefinition; b != null && table == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out table);
+            if (table == null || !written.Add((src, table))) continue;
+            _inTests = test;
+            facts.Edge(src, "writes_table", table, file, line, "inferred").Attrs["via"] = $"a row is changed here ({n.Extra}) and saved in the same method";
+        }
+        // ---- an event declared in the repository: where it is raised, its subscribers run
+        var subscribedAt = Of("own-event").Select(x => Site(x.N.Owner, x.N.Location)).Where(x => x != null).Select(x => (x!.Value.File, x.Value.Line)).ToHashSet();
+        foreach (var (n, test) in Of("own-event"))
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, _) || Target(n.A!) is not { } handler || Target(n.B!) is not { } raised) continue;
+            // The subscriber often holds the interface; the class that implements the event is the one that raises it.
+            var family = new[] { raised }.Concat(facts.Edges.Values.Where(e => e.Rel is "implements" or "overrides" && (e.Dst == raised || e.Src == raised)).Select(e => e.Dst == raised ? e.Src : e.Dst)).Distinct().ToList();
+            foreach (var one in family)
+            {
+                var holder = facts.Edges.Values.FirstOrDefault(e => e.Rel == "has_member" && e.Dst == one)?.Src;
+                if (holder == null) continue;
+                var members = facts.Edges.Values.Where(m => m.Rel == "has_member" && m.Src == holder).Select(m => m.Dst).ToHashSet(StringComparer.Ordinal);
+                foreach (var use in facts.Edges.Values.Where(e => e.Rel == "uses" && e.Dst == one && e.File != null && members.Contains(e.Src) && !subscribedAt.Contains((e.File, e.Line ?? 0))).OrderBy(e => e.Id, StringComparer.Ordinal).ToList())
+                {
+                    _inTests = test;
+                    facts.Edge(use.Src, "calls", handler, use.File, use.Line, "inferred").Attrs["via"] = $"the event {facts.Entities[raised].Name.Split('.')[^1]}, which this method is subscribed to at {file}:{line}";
+                }
+            }
+        }
+        // ---- a cache key: one place writes it, another reads it
+        foreach (var (n, test) in Of("cache"))
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, src)) continue;
+            _inTests = test;
+            var key = facts.Entity($"cache:{n.Extra}:{n.Text}", "cache_key", n.Text!);
+            key.Attrs["store"] = n.Extra!;
+            if ((n.Index & 1) != 0) facts.Edge(src, "reads_cache", key.Id, file, line);
+            if ((n.Index & 2) != 0) { var w = facts.Edge(src, "writes_cache", key.Id, file, line); if (n.Flag) w.Attrs["removes"] = true; }
+        }
+        // ---- an exception thrown here, and the middleware, handler or filter that turns it into a response
+        var handled = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (n, test) in Of("catches"))
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, src) || Target(n.A!, allowSystem: true) is not { } caught) continue;
+            _inTests = test;
+            var edge = facts.Edge(src, "handles_exception", caught, file, line);
+            edge.Attrs["via"] = n.Extra!;
+            if (n.Text != null) edge.Attrs["status"] = n.Text;
+            if (((INamedTypeSymbol)n.A!).Name != "Exception") handled.Add(caught);
+        }
+        // An ordinary try/catch, with the lines of the try it covers: an exception thrown below those lines stops there.
+        foreach (var (n, test) in Of("caught"))
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, src) || Target(n.A!, allowSystem: true) is not { } caught) continue;
+            _inTests = test;
+            var edge = facts.Edge(src, "catches", caught, file, line);
+            edge.Attrs["try_lines"] = n.Text!;
+            if (n.Flag) edge.Attrs["throws_again"] = true;
+        }
+        foreach (var (n, test) in Of("throws"))
+        {
+            // The repository's own exceptions, and the ones a handler of the repository looks for by name.
+            if (Site(n.Owner, n.Location) is not var (file, line, src) || Target(n.A!, allowSystem: true) is not { } thrown) continue;
+            if (!InRepo(n.A!) && !handled.Contains(thrown)) continue;
+            _inTests = test;
+            facts.Edge(src, "throws", thrown, file, line);
+        }
+        // ---- a setting read through an options class: reading CatalogOptions.PicBaseUrl reads the setting Catalog:PicBaseUrl
+        var memberOf = facts.Edges.Values.Where(e => e.Rel == "has_member").ToLookup(e => e.Src, e => e.Dst, StringComparer.Ordinal);
+        var projectsOf = Graph.Projects(facts);
+        var usedBy = facts.Edges.Values.Where(e => e.Rel == "uses").ToLookup(e => e.Dst, StringComparer.Ordinal);
+        // The binding that fills the class for a reader is the one of the application its code runs in: its own
+        // project's, or else those of the projects that use its project. A binding in another application says nothing.
+        var usersOf = facts.Edges.Values.Where(e => e.Rel == "references_project").ToLookup(e => e.Dst, e => e.Src, StringComparer.Ordinal);
+        List<string> RunIn(string project)
+        {
+            var seen = new List<string> { project };
+            for (var i = 0; i < seen.Count && seen.Count < 200; i++)
+                foreach (var user in usersOf[seen[i]].Order(StringComparer.Ordinal)) if (!seen.Contains(user)) seen.Add(user);
+            return seen;
+        }
+        foreach (var group in bindSites.GroupBy(b => b.Options).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            if (!facts.Entities.TryGetValue(group.Key, out var options)) continue;
+            var sites = group.Select(b => (b.Section, Project: projectsOf.GetValueOrDefault(b.By), b.File, b.Line))
+                .OrderBy(b => b.File, StringComparer.Ordinal).ThenBy(b => b.Line).DistinctBy(b => (b.Section, b.Project)).ToList();
+            var own = memberOf[group.Key].ToHashSet(StringComparer.Ordinal);
+            foreach (var property in own.Where(m => facts.Entities.TryGetValue(m, out var p) && p.Kind == "property").Order(StringComparer.Ordinal))
+                foreach (var use in usedBy[property].Where(u => !own.Contains(u.Src) && u.Src != group.Key).ToList())
+                {
+                    var mine = projectsOf.GetValueOrDefault(use.Src);
+                    var chosen = mine == null ? [] : sites.Where(s => s.Project == mine).ToList();
+                    var through = "";
+                    if (chosen.Count == 0 && mine != null)
+                    {
+                        var running = RunIn(mine);
+                        chosen = sites.Where(s => s.Project != null && running.Contains(s.Project)).ToList();
+                        through = " in the applications that use this project";
+                    }
+                    if (chosen.Count == 0) continue;
+                    _inTests = mine != null && _testProjects.GetValueOrDefault(mine);
+                    foreach (var bySection in chosen.GroupBy(s => s.Section))
+                    {
+                        if (!facts.Entities.TryGetValue(bySection.Key, out var section)) continue;
+                        var key = ConfigKey($"{section.Name}:{facts.Entities[property].Name.Split('.')[^1]}");
+                        var where = string.Join(", ", bySection.Select(s => through.Length > 0 && s.Project != null && facts.Entities.TryGetValue(s.Project, out var p)
+                            ? $"{p.Name} at {s.File}:{s.Line}" : $"{s.File}:{s.Line}"));
+                        facts.Edge(use.Src, "reads_config", key.Id, use.File, use.Line, "inferred").Attrs["via"] =
+                            $"through the options class {options.Name.Split('.')[^1]}, filled from {section.Name}{through} ({where})";
+                    }
+                }
+        }
+        _inTests = false;
+        Wrappers(notes);
+        Dispatches(notes);
+        Resolve();
+        _inTests = false;
+    }
+
+    /// <summary>BasketViewComponent is the view component "Basket".</summary>
+    internal static string ComponentName(string type) => type.EndsWith("ViewComponent", StringComparison.Ordinal) && type.Length > 13 ? type[..^13] : type;
+
+    /// <summary>A part of a distributed application declared in code (an Aspire app host): a project, a
+    /// database, a message broker.</summary>
+    Entity AppPart(string name, string? kind, string? file, int? line)
+    {
+        var e = facts.Entity($"infra:app:{name}", "app_part", name, file, line);
+        if (kind != null) e.Attrs["type"] = kind;
+        return e;
+    }
+
+    void HttpCall(string src, string text, string via, string file, int line, Func<string, string, List<string>?, string> fill, string? baseAddress)
+    {
+        var space = text.IndexOf(' ');
+        var verb = text[..space];
+        var used = new List<string>();
+        var raw = Redact.Value(fill(text[(space + 1)..], file, used));
+        var (host, path) = Routes.CallPath(raw);
+        // A relative address on a client that was registered with a base address: the two belong together.
+        if (host == null && baseAddress != null)
+        {
+            var rest = raw.StartsWith("{}", StringComparison.Ordinal) ? raw[2..] : raw;
+            raw = baseAddress.TrimEnd('/') + "/" + rest.TrimStart('/');
+            (host, path) = Routes.CallPath(raw);
+            via += ", base address from its registration";
+        }
+        if (path == null) { facts.Gap(BodyDoors.NoAddress, src, file, line); return; }
+        if (used.Count > 0) via += $", address from config ({string.Join(", ", used.Distinct())})";
+        var edge = facts.Edge(src, "calls_http", RouteEntity($"{verb} {path}"), file, line, used.Count > 0 ? "inferred" : "parsed");
+        edge.Attrs["text"] = $"{verb} {raw}";
+        Door(edge, via);
+        if (host != null) edge.Attrs["host"] = host;
+    }
+
+    // ---------------------------------------------------------------- columns
+
+    static readonly HashSet<string> ValueTypes = new(StringComparer.Ordinal)
+        { "DateTime", "DateTimeOffset", "DateOnly", "TimeOnly", "TimeSpan", "Guid", "Decimal" };
+
+    static bool IsColumn(ITypeSymbol t)
+    {
+        if (t is INamedTypeSymbol { Name: "Nullable", TypeArguments: [var inner] }) t = inner;
+        return t.SpecialType is not (SpecialType.None or SpecialType.System_Object) || t.TypeKind == TypeKind.Enum || ValueTypes.Contains(t.Name) ||
+               t is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte };
+    }
+
+    static IEnumerable<IPropertySymbol> Properties(INamedTypeSymbol row)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var b = row; b != null && b.SpecialType != SpecialType.System_Object; b = b.BaseType)
+            foreach (var p in b.GetMembers().OfType<IPropertySymbol>())
+                if (!p.IsStatic && !p.IsIndexer && p.DeclaredAccessibility == Accessibility.Public && seen.Add(p.Name) &&
+                    !p.GetAttributes().Any(a => a.AttributeClass?.Name is "NotMappedAttribute" or "NotMapped"))
+                    yield return p;
+    }
+
+    /// <summary>The columns a mapped class says its table has: "Id: int (key)", "Name: string (max 100)".</summary>
+    static List<string> Columns(INamedTypeSymbol row)
+    {
+        var list = new List<string>();
+        foreach (var p in Properties(row).Where(p => IsColumn(p.Type) && p.SetMethod != null))
+        {
+            var attrs = p.GetAttributes().Where(a => a.AttributeClass != null).ToList();
+            var column = attrs.FirstOrDefault(a => AttrName(a) == "Column") is { } c && AttrArg(c) is { } renamed ? renamed : p.Name;
+            var notes = new List<string>();
+            if (attrs.Any(a => AttrName(a) == "Key") || p.Name.Equals("Id", StringComparison.OrdinalIgnoreCase) || p.Name.Equals(row.Name + "Id", StringComparison.OrdinalIgnoreCase)) notes.Add("key");
+            if (attrs.Any(a => AttrName(a) == "Required")) notes.Add("required");
+            if (attrs.FirstOrDefault(a => AttrName(a) is "MaxLength" or "StringLength") is { ConstructorArguments: [{ Value: int max }, ..] }) notes.Add($"max {max}");
+            if (column != p.Name) notes.Add($"property {p.Name}");
+            list.Add($"{column}: {p.Type.ToDisplayString(Short)}{(notes.Count > 0 ? $" ({string.Join(", ", notes)})" : "")}");
+        }
+        return list;
+    }
+
+    // ---------------------------------------------------------------- messages sent through a wrapper
+
+    /// <summary>
+    /// Most code does not call the message bus directly: it calls its own method (`PublishThroughEventBus(evt)`),
+    /// which calls the bus with whatever it was given. The method is found where it hands its parameter to the
+    /// bus; the real message is the type its callers pass in. Messages that are saved first and sent later (an
+    /// outbox) cannot be followed that way, so a class derived from the type the bus takes counts as published
+    /// where it is created, and the fact is marked as worked out.
+    /// </summary>
+    /// <summary>
+    /// Code that holds an interface calls the interface's member. Which class answers is decided by the
+    /// registrations: interface member --resolves_to--> the member of the class registered for the interface.
+    /// With no registration found, a single implementing class outside the tests is taken to be the one.
+    /// </summary>
+    void Resolve()
+    {
+        var typeOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var e in facts.Edges.Values.Where(e => e.Rel == "has_member")) typeOf.TryAdd(e.Dst, e.Src);
+        var registered = facts.Edges.Values.Where(e => e.Rel == "registered_as").ToLookup(e => e.Dst, StringComparer.Ordinal);
+        var projectOf = Graph.Projects(facts);
+        bool InTests(string id) => projectOf.TryGetValue(id, out var pid) && _testProjects.GetValueOrDefault(pid);
+        var links = facts.Edges.Values.Where(e => e.Rel == "implements" && typeOf.ContainsKey(e.Src) && typeOf.TryGetValue(e.Dst, out var t) && facts.Entities[t].Kind == "interface")
+            .GroupBy(e => e.Dst, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        foreach (var g in links)
+        {
+            var iface = typeOf[g.Key];
+            var members = g.Select(e => e.Src).Distinct().Order(StringComparer.Ordinal).ToList();
+            var chosen = new List<(string Member, string Why)>();
+            foreach (var m in members)
+                if (registered[iface].Where(r => r.Src == typeOf[m]).OrderBy(r => r.File, StringComparer.Ordinal).ThenBy(r => r.Line).ToList() is [var r, .. var others])
+                {
+                    // Two applications of one repository each register it: both places are named, so neither reads as the other's.
+                    var also = others.Where(o => o.File != r.File).Select(o => $"{o.File}:{o.Line}").Distinct().ToList();
+                    chosen.Add((m, $"registered for {facts.Entities[iface].Name}{(r.Attrs.GetValueOrDefault("lifetime") is string life && life.Length > 0 ? $" ({life})" : "")} at {r.File}:{r.Line}{(r.Attrs.GetValueOrDefault("when") is string when ? ", " + when : "")}{(also.Count > 0 ? $"; also registered at {string.Join(", ", also.Take(4))}{(also.Count > 4 ? ", …" : "")}" : "")}"));
+                }
+            if (chosen.Count == 0 && members.Where(m => !InTests(m)).ToList() is [var only] && !InTests(g.Key))
+                chosen.Add((only, "no registration was found; it is the only class outside the tests that implements the interface"));
+            foreach (var (member, why) in chosen)
+            {
+                var target = facts.Entities[member];
+                facts.Edge(g.Key, "resolves_to", member, target.File, target.LineStart, "inferred").Attrs["via"] = why;
+            }
+        }
+    }
+
+    void Wrappers(List<(Note N, bool Test)> notes)
+    {
+        var bases = notes.Where(x => x.N.Kind == "message-base").Select(x => Target(x.N.A!)).Where(id => id != null).ToHashSet(StringComparer.Ordinal);
+        var forwards = new Dictionary<(string Method, int Parameter), string>(); // -> the bus
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (n, _) in notes.Where(x => x.N.Kind == "forward"))
+        {
+            forwards.TryAdd((IdOf(n.A!), n.Index), n.Text!);
+            names.TryAdd(IdOf(n.A!), n.A!.Name);
+        }
+        var hit = new HashSet<(string, int)>();
+        if (forwards.Count > 0)
+        {
+            var declaredBy = facts.Edges.Values.Where(e => e.Rel is "implements" or "overrides").ToLookup(e => e.Src, e => e.Dst, StringComparer.Ordinal);
+            var relays = notes.Where(x => x.N.Kind == "relay" && x.N.B is IParameterSymbol { ContainingSymbol: IMethodSymbol })
+                .Select(x => (Target: (IdOf(x.N.A!), x.N.Index), Caller: (IdOf(((IParameterSymbol)x.N.B!).ContainingSymbol.OriginalDefinition), ((IParameterSymbol)x.N.B!).Ordinal),
+                              Name: x.N.B!.ContainingSymbol.Name)).Distinct().ToList();
+            var links = new List<((string, int) From, (string, int) To)>(); // a hit on From is a hit on To
+            for (var round = 0; round < 8; round++)
+            {
+                var before = forwards.Count;
+                // Callers hold the interface, not the class: the interface's method forwards too.
+                foreach (var key in forwards.Keys.ToList())
+                foreach (var above in declaredBy[key.Method])
+                    if (forwards.TryAdd((above, key.Parameter), forwards[key])) { links.Add(((above, key.Parameter), key)); names.TryAdd(above, names[key.Method]); }
+                // A method that hands its own parameter to a forwarding method forwards as well.
+                foreach (var r in relays)
+                    if (forwards.TryGetValue(r.Target, out var bus) && forwards.TryAdd(r.Caller, bus)) { links.Add((r.Caller, r.Target)); names.TryAdd(r.Caller.Item1, r.Name); }
+                if (forwards.Count == before) break;
+            }
+            foreach (var (n, test) in notes.Where(x => x.N.Kind == "pass"))
+            {
+                var key = (IdOf(n.A!), n.Index);
+                if (!forwards.TryGetValue(key, out var bus) || Site(n.Owner, n.Location) is not var (file, line, src)) continue;
+                // Handed over as the very type the bus takes: still not a message, only the kind of thing a message is.
+                if (Target(n.B!, allowSystem: true) is not { } message || bases.Contains(message)) continue;
+                hit.Add(key);
+                _inTests = test;
+                Door(facts.Edge(src, "publishes", message, file, line, "inferred"), $"{bus}, sent through {names.GetValueOrDefault(key.Item1, n.A!.Name)}");
+            }
+            for (var changed = true; changed;)
+            {
+                changed = false;
+                foreach (var (from, to) in links) if (hit.Contains(from) && hit.Add(to)) changed = true;
+            }
+        }
+        // A wrapper nobody was seen calling with a concrete message stays a gap.
+        foreach (var (n, _) in notes.Where(x => x.N.Kind == "forward"))
+            if (!hit.Contains((IdOf(n.A!), n.Index)) && Site(n.Owner, n.Location) is var (file, line, src))
+                facts.Gap(BodyDoors.NoMessageType, src, file, line);
+
+        // The outbox case: classes derived from what the bus takes, published where they are created.
+        var roots = notes.Where(x => x.N.Kind == "message-base").Select(x => (Id: Target(x.N.A!), Bus: x.N.Text!)).Where(x => x.Id != null)
+            .GroupBy(x => x.Id!).ToDictionary(g => g.Key, g => g.First().Bus, StringComparer.Ordinal);
+        if (roots.Count == 0) return;
+        var children = facts.Edges.Values.Where(e => e.Rel is "inherits" or "implements").ToLookup(e => e.Dst, e => e.Src, StringComparer.Ordinal);
+        var messages = new Dictionary<string, string>(StringComparer.Ordinal);
+        var queue = new Queue<(string Id, string Bus)>(roots.Select(r => (r.Key, r.Value)));
+        while (queue.Count > 0)
+        {
+            var (id, bus) = queue.Dequeue();
+            foreach (var child in children[id])
+                if (messages.TryAdd(child, bus)) queue.Enqueue((child, bus));
+        }
+        var published = facts.Edges.Values.Where(e => e.Rel == "publishes").Select(e => (e.Src, e.Dst)).ToHashSet();
+        var projects = Graph.Projects(facts);
+        foreach (var e in facts.Edges.Values.Where(e => e.Rel == "creates" && messages.ContainsKey(e.Dst)).OrderBy(e => e.Id, StringComparer.Ordinal).ToList())
+        {
+            if (published.Contains((e.Src, e.Dst)) || facts.Entities[e.Dst].Kind is not ("class" or "record" or "struct")) continue;
+            _inTests = projects.TryGetValue(e.Src, out var project) && _testProjects.GetValueOrDefault(project);
+            Door(facts.Edge(e.Src, "publishes", e.Dst, e.File, e.Line, "inferred"), $"{messages[e.Dst]}: the message is created here, where it is sent was not followed");
+        }
+    }
+}
+
+/// <summary>Questions about the facts as a graph.</summary>
+public static class Graph
+{
+    /// <summary>The project every type and member belongs to: entity id -> project id.</summary>
+    public static Dictionary<string, string> Projects(Facts facts)
+    {
+        var owner = new Dictionary<string, string>(StringComparer.Ordinal);
+        var members = facts.Edges.Values.Where(e => e.Rel == "has_member").ToLookup(e => e.Src, e => e.Dst, StringComparer.Ordinal);
+        foreach (var d in facts.Edges.Values.Where(e => e.Rel == "declares"))
+        {
+            var stack = new Stack<string>([d.Dst]);
+            while (stack.Count > 0)
+            {
+                var id = stack.Pop();
+                if (!owner.TryAdd(id, d.Src)) continue;
+                foreach (var m in members[id]) stack.Push(m);
+            }
+        }
+        return owner;
+    }
+}

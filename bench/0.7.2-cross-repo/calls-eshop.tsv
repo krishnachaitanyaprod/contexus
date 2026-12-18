@@ -1,0 +1,269 @@
+0	4940	eshop/webapp	--help 
+0	1493	eshop/webapp	sql select name, sql from sqlite_master 
+301	301	eshop/webapp	find checkout place order 
+301	953	eshop/webapp	flow src/WebApp/Components/Pages/Checkout/Checkout.razor 
+301	133	eshop/webapp	find CheckoutAsync 
+301	1510	eshop/webapp	code BasketState.CheckoutAsync 
+301	515	eshop/webapp	code OrderingService.CreateOrder 
+301	14833	eshop/ordering	flow POST /api/orders --steps 
+301	2492	eshop/ordering	code OrdersApi.CreateOrderAsync 
+301	1578	eshop/ordering	code CreateOrderCommandHandler.Handle 
+301	554	eshop/ordering	code Order --lines 40-70 
+301	1765	eshop/ordering	code ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.Handle 
+301	709	eshop/ordering	code UpdateOrderWhenBuyerAndPaymentMethodVerifiedDomainEventHandler.Handle 
+301	4675	eshop/ordering	code dotnet:class:Ordering.Domain/eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order --lines 1-110 
+301	1607	eshop/ordering	show OrderStartedIntegrationEvent 
+0	95	eshop/ordering	sql select key, substr(value,1,200) from meta 
+0	738	eshop/ordering	link --open 
+0	851	eshop/ordering	link /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webapp /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/basket /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/catalog /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/order-processor /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/payment-processor /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/identity /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webhooks /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webhook-client /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/platform --no-ask 
+0	916	eshop/ordering	link --no-ask --json 
+301	143	eshop/ordering	flow OrderStartedIntegrationEvent 
+301	420	eshop/ordering	show OrderStartedIntegrationEvent --only consumed, handled, other, neighbour 
+301	3804	eshop/ordering	flow POST /api/orders 
+0	247	eshop/ordering	sql select kind, count(*) from entities group by kind 
+0	806	eshop/ordering	sql select provenance, rel, count(*) from edges group by provenance, rel order by 3 desc 
+0	5726	eshop/webapp	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	1638	eshop/basket	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	11410	eshop/catalog	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	7216	eshop/ordering	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	1058	eshop/order-processor	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	1908	eshop/payment-processor	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	7532	eshop/identity	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	2889	eshop/webhooks	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	1494	eshop/webhook-client	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	40	eshop/platform	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	5726	eshop/webapp	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	1638	eshop/basket	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	11410	eshop/catalog	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') order by e.rel 
+0	5547	eshop/ordering	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') and coalesce(e.evidence_file,'') not like 'tests/%' order by e.rel 
+0	1058	eshop/order-processor	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') and coalesce(e.evidence_file,'') not like 'tests/%' order by e.rel 
+0	1908	eshop/payment-processor	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') and coalesce(e.evidence_file,'') not like 'tests/%' order by e.rel 
+0	7532	eshop/identity	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') and coalesce(e.evidence_file,'') not like 'tests/%' order by e.rel 
+0	2142	eshop/webhooks	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') and coalesce(e.evidence_file,'') not like 'tests/%' order by e.rel 
+0	1494	eshop/webhook-client	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') and coalesce(e.evidence_file,'') not like 'tests/%' order by e.rel 
+0	40	eshop/platform	sql select e.rel, s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel in ('publishes','consumes','handles_event','calls_http','serves_http','calls_grpc','serves_grpc','subscribes') and coalesce(e.evidence_file,'') not like 'tests/%' order by e.rel 
+301	2102	eshop/ordering	code TransactionBehavior.Handle 
+301	3041	eshop/ordering	code IdentifiedCommandHandler.Handle 
+301	1250	eshop/ordering	code RequestManager 
+0	1265	eshop/ordering	sql select id, name, file, line_start, substr(attrs,1,250) from entities where kind='db_table' 
+301	698	eshop/basket	code OrderStartedIntegrationEventHandler 
+301	546	eshop/basket	flow OrderStartedIntegrationEventHandler.Handle 
+301	896	eshop/webapp	code OrderStatusChangedToSubmittedIntegrationEventHandler 
+301	290	eshop/basket	code RedisBasketRepository.DeleteBasketAsync 
+301	1201	eshop/basket	code RedisBasketRepository --lines 1-30 
+0	3664	eshop/ordering	code RabbitMQEventBus.PublishAsync 
+311	1522	eshop/webapp	code Extensions.AddApplicationServices 
+301	2453	eshop/webapp	code OrderStatusNotificationService 
+301	314	eshop/webapp	callers OrderStatusNotificationService.SubscribeToOrderStatusNotifications 
+311	1098	eshop/webapp	code AddEventBusSubscriptions 
+303	345	eshop/basket	find AddSubscription 
+303	161	eshop/basket	find AddApplicationServices 
+303	726	eshop/basket	code eShop.Basket.API.Extensions.Extensions.AddApplicationServices 
+0	1415	eshop/basket	code EventBusBuilderExtensions.AddSubscription 
+302	3988	eshop/basket	code eShop.Basket.API.Grpc.BasketService 
+302	353	eshop/basket	find GetUserIdentity 
+302	289	eshop/basket	code GetUserIdentity 
+302	364	eshop/basket	find MapGrpcService 
+302	264	eshop/basket	callers Microsoft.AspNetCore.Builder.GrpcEndpointRouteBuilderExtensions.MapGrpcService<TService> 
+302	306	eshop/basket	find Program --kind file 
+302	402	eshop/basket	find AddDefaultAuthentication 
+302	429	eshop/basket	code Program.<Main>$ 
+302	2050	eshop/basket	code AuthenticationExtensions.AddDefaultAuthentication 
+302	113	eshop/platform	find basket-api 
+0	4072	eshop/platform	sql select kind, name, file, line_start from entities where kind not in ('external','package') limit 80 
+302	5780	eshop/platform	code Program.<Main>$ 
+302	155	eshop/webapp	find AddAuthToken 
+302	531	eshop/webapp	code AddAuthToken 
+302	440	eshop/basket	sql select name, file, line_start, substr(attrs,1,200) from entities where kind='config_key' 
+302	218	eshop/webapp	sql select kind, name, file, line_start, substr(attrs,1,300) from entities where kind like 'grpc%' 
+302	218	eshop/basket	sql select kind, name, file, line_start, substr(attrs,1,300) from entities where kind like 'grpc%' 
+304	1746	eshop/webapp	find basket.proto 
+304	785	eshop/webapp	find Quantity 
+304	1737	eshop/basket	find basket.proto 
+302	1544	eshop/webapp	code eShop.WebApp.Services.BasketService 
+0	238	eshop/webapp	show BasketApi.Basket 
+303	1874	eshop/webapp	callers eShop.WebApp.Services.BasketService.GetBasketAsync --up 
+303	1240	eshop/webapp	callers eShop.WebApp.Services.BasketService.UpdateBasketAsync --up 
+303	506	eshop/webapp	callers eShop.WebApp.Services.BasketService.DeleteBasketAsync --up 
+303	1324	eshop/basket	callers RedisBasketRepository.DeleteBasketAsync --up 
+303	938	eshop/basket	code RedisBasketRepository --lines 30-70 
+303	4990	eshop/platform	code eShop.AppHost.Extensions.ConfigureMobileBffRoutes 
+303	2844	eshop/webapp	code eShop.WebApp.Services.BasketState --lines 1-77 
+303	2414	eshop/webapp	code eShop.WebApp.Services.BasketState --lines 106-170 
+304	815	eshop/ordering	code OrderItem.OrderItem 
+304	865	eshop/ordering	code BasketItemExtensions 
+304	2483	eshop/ordering	code OrderingIntegrationEventService 
+304	875	eshop/ordering	code dotnet:constructor:Ordering.Domain/eShop.Ordering.Domain.AggregatesModel.OrderAggregate.OrderItem.#ctor(System.Int32,System.String,System.Decimal,System.Decimal,System.String,System.Int32) 
+304	234	eshop/ordering	code IntegrationEventLogService.SaveEventAsync 
+304	3158	eshop/ordering	find CreateOrderCommandValidator 
+304	1202	eshop/ordering	code CreateOrderCommandValidator 
+304	1339	eshop/ordering	code ValidatorBehavior.Handle 
+305	1266	eshop/ordering	code OrdersApi --lines 1-30 
+305	110	eshop/ordering	find MapOrdersApiV1 
+305	833	eshop/webapp	code eShop.WebApp.Services.OrderingService 
+305	323	eshop/webapp	callers OrderingService.GetOrders --up 
+305	329	eshop/webapp	callers OrderingService.CreateOrder --up 
+306	1150	eshop/ordering	code OrderStatusChangedToPaidDomainEventHandler.Handle 
+306	997	eshop/ordering	code eShop.Ordering.API.Application.IntegrationEvents.Events.OrderStatusChangedToPaidIntegrationEvent 
+306	1120	eshop/catalog	code eShop.Catalog.API.IntegrationEvents.EventHandling.OrderStatusChangedToPaidIntegrationEventHandler 
+306	299	eshop/catalog	code eShop.Catalog.API.IntegrationEvents.Events.OrderStatusChangedToPaidIntegrationEvent 
+306	3123	eshop/catalog	find OrderStockItem 
+306	2648	eshop/catalog	code RabbitMQEventBus.OnMessageReceived 
+306	1226	eshop/catalog	code RabbitMQEventBus.ProcessEvent 
+306	3057	eshop/catalog	code RabbitMQEventBus.StartAsync 
+306	1018	eshop/webhooks	code Webhooks.API.IntegrationEvents.OrderStatusChangedToPaidIntegrationEventHandler 
+306	293	eshop/webhooks	code Webhooks.API.IntegrationEvents.OrderStatusChangedToPaidIntegrationEvent 
+306	810	eshop/webapp	code eShop.WebApp.Services.OrderStatus.IntegrationEvents.OrderStatusChangedToPaidIntegrationEvent 
+306	558	eshop/webapp	code OrderStatusChangedToPaidIntegrationEventHandler.Handle 
+307	2822	eshop/order-processor	code eShop.OrderProcessor.Services.GracePeriodManagerService 
+307	532	eshop/order-processor	find GetConfirmedGracePeriodOrdersAsync 
+308	3012	eshop/order-processor	sql select kind, name, file, line_start from entities where kind in ('class','method','db_table','config_key','record') and file not like 'tests/%' and file not like 'src/EventBus%' and file not like 'src/eShop.ServiceDefaults%' 
+308	1740	eshop/order-processor	code eShop.OrderProcessor.Services.GracePeriodOrdersRepository 
+308	846	eshop/order-processor	code eShop.OrderProcessor.Extensions.Extensions 
+308	76	eshop/order-processor	sql select id, name, file, line_start, attrs from entities where kind='db_table' 
+308	1957	eshop/ordering	find OrderEntityTypeConfiguration 
+308	1334	eshop/ordering	code OrderEntityTypeConfiguration.Configure 
+308	2140	eshop/ordering	find DEFAULT_SCHEMA 
+308	285	eshop/ordering	code eShop.Ordering.Infrastructure.OrderingContext --about schema 
+308	178	eshop/ordering	find OrderStatus --kind enum 
+308	377	eshop/ordering	code eShop.Ordering.Domain.AggregatesModel.OrderAggregate.OrderStatus 
+307	270	eshop/order-processor	code eShop.OrderProcessor.BackgroundTaskOptions 
+307	411	eshop/order-processor	sql select name from entities where kind='config_key' 
+307	5580	eshop/order-processor	sql select e.src, e.rel, e.dst, e.evidence_file, e.evidence_line, substr(e.attrs,1,200) from edges e where e.dst like '%BackgroundTaskOptions%' or e.src like '%BackgroundTaskOptions%' 
+307	461	eshop/order-processor	show BackgroundTaskOptions:GracePeriodTime 
+307	1982	eshop/ordering	flow GracePeriodConfirmedIntegrationEventHandler.Handle 
+307	891	eshop/ordering	code GracePeriodConfirmedIntegrationEventHandler.Handle 
+307	691	eshop/ordering	code SetAwaitingValidationOrderStatusCommandHandler.Handle 
+307	1105	eshop/ordering	code OrderStatusChangedToAwaitingValidationDomainEventHandler.Handle 
+307	2088	eshop/catalog	code eShop.Catalog.API.IntegrationEvents.EventHandling.OrderStatusChangedToAwaitingValidationIntegrationEventHandler 
+307	791	eshop/catalog	find PublishThroughEventBusAsync 
+307	883	eshop/ordering	code OrderStockConfirmedIntegrationEventHandler.Handle 
+307	1101	eshop/ordering	code OrderStockRejectedIntegrationEventHandler.Handle 
+307	879	eshop/ordering	code OrderPaymentSucceededIntegrationEventHandler.Handle 
+307	863	eshop/ordering	code OrderPaymentFailedIntegrationEventHandler.Handle 
+307	3253	eshop/ordering	code dotnet:class:Ordering.Domain/eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order --lines 106-200 
+307	903	eshop/ordering	code OrderStatusChangedToStockConfirmedDomainEventHandler.Handle 
+307	835	eshop/ordering	code OrderCancelledDomainEventHandler.Handle 
+307	825	eshop/ordering	code OrderShippedDomainEventHandler.Handle 
+307	847	eshop/ordering	code SetStockRejectedOrderStatusCommandHandler.Handle 
+307	619	eshop/ordering	code CancelOrderCommandHandler.Handle 
+307	768	eshop/ordering	code SetPaidOrderStatusCommandHandler.Handle 
+307	806	eshop/ordering	code SetStockConfirmedOrderStatusCommandHandler.Handle 
+307	1925	eshop/payment-processor	code eShop.PaymentProcessor.IntegrationEvents.EventHandling.OrderStatusChangedToStockConfirmedIntegrationEventHandler 
+307	4461	eshop/payment-processor	sql select s.name, e.rel, e.dst, e.evidence_file, e.evidence_line, substr(e.attrs,1,100) from edges e join entities s on s.id=e.src where e.rel in ('sets','reads_config','binds_config') and e.evidence_file not like 'tests/%' 
+307	719	eshop/catalog	code CatalogItem.RemoveStock 
+307	2795	eshop/catalog	code CatalogIntegrationEventService 
+312	1036	eshop/webhooks	code Webhooks.API.IntegrationEvents.OrderStatusChangedToShippedIntegrationEventHandler 
+312	2361	eshop/webhooks	find SendAll 
+312	1466	eshop/webhooks	code WebhooksSender 
+312	372	eshop/ordering	callers Order.SetShippedStatus --up 
+312	1360	eshop/ordering	code OrdersApi.ShipOrderAsync 
+312	611	eshop/ordering	code ShipOrderCommandHandler.Handle 
+305	163	eshop/ordering	callers OrdersApi.MapOrdersApiV1 
+305	87	eshop/ordering	find Program --kind class 
+305	856	eshop/ordering	code Program.<Main>$ 
+309	341	eshop/webhook-client	flow src/WebhookClient/Components/Pages/AddWebhook.razor 
+309	2294	eshop/webhook-client	code src/WebhookClient/Components/Pages/AddWebhook.razor 
+309	573	eshop/webhook-client	code eShop.WebhookClient.Services.WebhooksClient 
+309	2523	eshop/webhook-client	code WebhookEndpoints.MapWebhookEndpoints 
+309	707	eshop/webhook-client	find AddHttpClient 
+309	380	eshop/webhook-client	callers Microsoft.Extensions.DependencyInjection.HttpClientFactoryServiceCollectionExtensions.AddHttpClient<TClient> 
+309	167	eshop/webhook-client	find AddApplicationServices 
+309	747	eshop/webhook-client	code eShop.WebhookClient.Extensions.Extensions.AddApplicationServices 
+309	3551	eshop/webhooks	code Webhooks.API.WebHooksApi.MapWebHooksApiV1 
+309	604	eshop/webhooks	find TestGrantUrl 
+309	2297	eshop/webhooks	code GrantUrlTesterService 
+309	950	eshop/webhooks	find ValidateWebhookSubscriptionRequest 
+309	1147	eshop/webhooks	code RouteHandlerBuilderExtensions.ValidateWebhookSubscriptionRequest 
+309	1220	eshop/webhooks	code Webhooks.API.Model.WebhookSubscriptionRequest 
+309	223	eshop/webhooks	code WebhookType 
+310	443	eshop/webhooks	code Webhooks.API.IntegrationEvents.ProductPriceChangedIntegrationEventHandler 
+309	411	eshop/webhooks	code WebhooksRetriever 
+309	822	eshop/webhooks	code Program.<Main>$ 
+309	500	eshop/webhooks	sql select name, file, line_start, substr(attrs,1,200) from entities where kind='db_table' 
+309	134	eshop/webhooks	find AddApplicationServices 
+309	1698	eshop/webhook-client	code HooksRepository 
+309	818	eshop/webhooks	code Extensions.AddApplicationServices 
+309	509	eshop/webhooks	code WebhookData 
+309	625	eshop/webhooks	code AddEventBusSubscriptions 
+310	2306	eshop/catalog	code CatalogApi.UpdateItem 
+310	2063	eshop/catalog	find CatalogAI 
+310	402	eshop/catalog	find AddApplicationServices 
+310	2495	eshop/catalog	code Extensions.AddApplicationServices 
+310	2398	eshop/catalog	code eShop.Catalog.API.Services.CatalogAI --lines 7-60 
+310	572	eshop/catalog	link /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webapp /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/basket /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/ordering /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/order-processor /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/payment-processor /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/identity /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webhooks /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webhook-client /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/platform --open 
+310	849	eshop/catalog	link /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webapp /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/basket /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/ordering /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/order-processor /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/payment-processor /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/identity /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webhooks /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webhook-client /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/platform --no-ask 
+310	121	eshop/catalog	link --open 
+311	2181	eshop/webapp	code AddAuthenticationServices 
+311	870	eshop/webapp	code AddAIServices 
+311	1195	eshop/platform	code eShop.AppHost.Extensions.AddFoundry 
+311	1000	eshop/platform	code eShop.AppHost.Extensions.AddOllama 
+311	268	eshop/platform	code eShop.AppHost.Extensions.IsFoundryEnabled 
+311	1142	eshop/webapp	code Program.<Main>$ 
+311	316	eshop/webapp	code ProductImageUrlProvider 
+311	848	eshop/webapp	link /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/basket /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/catalog /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/ordering /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/order-processor /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/payment-processor /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/identity /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webhooks /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/webhook-client /Users/chaitanya/Downloads/dotnet-bench/repos/eshop/platform --no-ask 
+311	121	eshop/webapp	link --open 
+311	1884	eshop/identity	find webapp client 
+311	2315	eshop/identity	find GetClients 
+311	249	eshop/identity	code Config.GetClients --about webapp 
+311	2029	eshop/identity	code Config.GetClients --lines 75-110 
+309	268	eshop/identity	code Config.GetClients --about webhooksclient 
+311	1282	eshop/webapp	sql select s.name, e.dst, e.evidence_file, e.evidence_line, substr(e.attrs,1,120) from edges e join entities s on s.id=e.src where e.rel='sets' and e.evidence_file not like 'tests/%' 
+311	1658	eshop/webapp	find ChatState 
+311	1154	eshop/webapp	code ChatState.AddUserMessageAsync 
+311	3528	eshop/webapp	code eShop.WebAppComponents.Services.CatalogService 
+308	28	eshop/webapp	sql select name, file, substr(attrs,1,80) from entities where kind='db_table' 
+308	4	eshop/webapp	sql select name from entities where kind='config_key' and lower(name) like '%ordering%' 
+308	28	eshop/basket	sql select name, file, substr(attrs,1,80) from entities where kind='db_table' 
+308	4	eshop/basket	sql select name from entities where kind='config_key' and lower(name) like '%ordering%' 
+308	522	eshop/catalog	sql select name, file, substr(attrs,1,80) from entities where kind='db_table' 
+308	4	eshop/catalog	sql select name from entities where kind='config_key' and lower(name) like '%ordering%' 
+308	28	eshop/payment-processor	sql select name, file, substr(attrs,1,80) from entities where kind='db_table' 
+308	4	eshop/payment-processor	sql select name from entities where kind='config_key' and lower(name) like '%ordering%' 
+308	164	eshop/identity	sql select name, file, substr(attrs,1,80) from entities where kind='db_table' 
+308	22	eshop/identity	sql select name from entities where kind='config_key' and lower(name) like '%ordering%' 
+308	324	eshop/webhooks	sql select name, file, substr(attrs,1,80) from entities where kind='db_table' 
+308	4	eshop/webhooks	sql select name from entities where kind='config_key' and lower(name) like '%ordering%' 
+308	28	eshop/webhook-client	sql select name, file, substr(attrs,1,80) from entities where kind='db_table' 
+308	4	eshop/webhook-client	sql select name from entities where kind='config_key' and lower(name) like '%ordering%' 
+308	25	eshop/order-processor	sql select kind, name, file, line_start from entities where file like 'tests/%' and kind in ('class','method') 
+308	583	eshop/ordering	find Initial migration 
+308	2317	eshop/ordering	sql select name, file, line_start from entities where file like '%Migrations%' and kind='method' 
+308	1739	eshop/ordering	code UseEnumForOrderStatus.Up 
+308	4053	eshop/ordering	code OrderingContextModelSnapshot.BuildModel --about OrderStatus 
+312	1595	eshop/ordering	sql select s.name, e.dst, e.evidence_file, e.evidence_line from edges e join entities s on s.id=e.src where e.rel='calls_http' 
+312	502	eshop/ordering	callers OrdersApi.ShipOrderAsync 
+305	1530	eshop/ordering	code OrdersApi --lines 78-110 
+305	90	eshop/ordering	code OrdersApi --lines 159-200 
+301	301	eshop/ordering	find CreateOrderRequest --kind record 
+301	408	eshop/ordering	code CreateOrderRequest 
+301	408	eshop/webapp	code eShop.WebApp.Services.CreateOrderRequest 
+301	1411	eshop/webapp	code src/WebApp/Components/Pages/Checkout/Checkout.razor --about CheckoutAsync 
+301	820	eshop/webapp	code src/WebApp/Components/Pages/Checkout/Checkout.razor --lines 100-122 
+301	1197	eshop/ordering	code OrderingContext.SaveEntitiesAsync 
+302	826	eshop/webapp	code HttpClientAuthorizationDelegatingHandler.SendAsync 
+302	934	eshop/basket	sql select e.dst, e.evidence_file, e.evidence_line, substr(e.attrs,1,120) from edges e where e.rel='sets' and e.evidence_file not like 'tests/%' 
+310	743	eshop/catalog	code CatalogApi.UpdateItemV1 
+310	3446	eshop/catalog	code CatalogApi.MapCatalogApi --about MapPut 
+310	277	eshop/catalog	code eShop.Catalog.API.IntegrationEvents.Events.ProductPriceChangedIntegrationEvent 
+310	271	eshop/webhooks	code Webhooks.API.IntegrationEvents.ProductPriceChangedIntegrationEvent 
+309	818	eshop/webhook-client	find WebhookData 
+309	175	eshop/webhook-client	find WebhookSubscriptionRequest --kind class 
+309	1041	eshop/webhook-client	sql select e.dst, e.evidence_file, e.evidence_line, substr(e.attrs,1,120) from edges e where e.rel='sets' and e.evidence_file not like 'tests/%' 
+306	1130	eshop/catalog	code eShop.EventBus.Abstractions.EventBusSubscriptionInfo 
+306	763	eshop/catalog	code RabbitMQEventBus.DeserializeMessage 
+304	702	eshop/ordering	code IntegrationEventLogService<TContext>.SaveEventAsync 
+304	1009	eshop/ordering	code OrderingContext.CommitTransactionAsync 
+304	949	eshop/webapp	code ChatState.AddToCart 
+304	3341	eshop/webapp	code src/WebApp/Components/Pages/Item/ItemPage.razor --about AddToCartAsync 
+302	531	eshop/webapp	find GrpcBasketClient 
+302	342	eshop/webapp	sql select id, kind, name, file, line_start from entities where name like '%BasketClient%' or name like 'eShop.Basket%' or name like 'BasketApi%' limit 20 
+302	125	eshop/basket	show BasketApi.Basket 
+302	205	eshop/basket	sql select reason, file, line, substr(attrs,1,150) from gaps where file like '%Grpc%' or reason like '%proto%' limit 10 
+301	907	eshop/ordering	code Buyer.VerifyOrAddPaymentMethod 
+301	837	eshop/ordering	code eShop.Ordering.API.Application.IntegrationEvents.Events.OrderStatusChangedToSubmittedIntegrationEvent 
+301	3407	eshop/ordering	find CreateOrderIdentifiedCommandHandler 
+301	342	eshop/ordering	code CreateOrderIdentifiedCommandHandler.CreateResultForDuplicateRequest 
+312	2085	eshop/ordering	find OrderStatusChangedToShippedIntegrationEvent --kind record 
+312	295	eshop/webhooks	code Webhooks.API.IntegrationEvents.OrderStatusChangedToShippedIntegrationEvent 
+312	392	eshop/webapp	callers OrderStatusChangedToShippedIntegrationEventHandler.Handle 

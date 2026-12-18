@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Two builds in one package. The .NET 10 build uses the newest compiler packages; the .NET 8 build
+         (which also runs on .NET 9) uses 5.6.0, the last version that still supports .NET 8. The compiler
+         has to be at least as new as the SDK on the machine, or that SDK's source generators will not load. -->
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RollForward>Major</RollForward>
+    <!-- The collector is an analyzer only so the compiler hands us every operation; it is never shipped as one. -->
+    <NoWarn>$(NoWarn);RS1030;RS1036;RS1038;RS1041;RS2008;RS1008</NoWarn>
+    <Version>1.0.0-preview.1</Version>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>contexus</ToolCommandName>
+    <PackageId>Contexus</PackageId>
+    <Product>Contexus</Product>
+    <Description>Shows people and AI coding tools how a whole .NET system fits together: what each service offers and calls, how the services connect across repositories, and what really runs, as the C# compiler sees it. Writes plain files into the repository; nothing leaves the machine.</Description>
+    <Authors>Chaitanya Mutyala</Authors>
+    <Copyright>Copyright 2026 Chaitanya Mutyala</Copyright>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>contexus;dotnet-tool;roslyn;code-context;ai-agents;static-analysis;microservices;architecture</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+    <None Include="..\..\NOTICE" Pack="true" PackagePath="\" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <RoslynVersion Condition="'$(TargetFramework)' == 'net8.0'">5.6.0</RoslynVersion>
+    <RoslynVersion Condition="'$(TargetFramework)' != 'net8.0'">5.13.0</RoslynVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="$(RoslynVersion)" />
+    <PackageReference Include="Microsoft.CodeAnalysis.VisualBasic.Workspaces" Version="$(RoslynVersion)" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="$(RoslynVersion)" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.23" />
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ctx.Tests" />
+  </ItemGroup>
+
+</Project>

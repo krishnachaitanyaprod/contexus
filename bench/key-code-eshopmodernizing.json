@@ -1,0 +1,319 @@
+[
+ {
+  "id": 101,
+  "kind": "flow",
+  "question": "In the legacy MVC application (eShopLegacyMVCSolution/src/eShopLegacyMVC), what happens when a user submits the form to create a new catalog item?",
+  "answer": "The POST to Catalog/Create is handled by CatalogController.Create(CatalogItem) (HttpPost, anti-forgery token, default route {controller}/{action}/{id}). If ModelState is valid it calls ICatalogService.CreateCatalogItem, implemented by CatalogService.CreateCatalogItem (CatalogServiceMock instead when UseMockData is true). That method gets a new Id from CatalogItemHiLoGenerator.GetNextSequenceValue, which runs 'SELECT NEXT VALUE FOR catalog_hilo' on the database when its block of ids is used up, then adds the item to CatalogDBContext.CatalogItems and calls SaveChanges, inserting a row into the Catalog table. The controller then redirects to Index; if the model is invalid it reloads the brand and type lists (GetCatalogBrands, GetCatalogTypes) and re-shows the form. No call to another application.",
+  "must_name": [
+   "CatalogController.Create",
+   "POST Catalog/Create",
+   "CatalogService.CreateCatalogItem",
+   "CatalogItemHiLoGenerator.GetNextSequenceValue",
+   "catalog_hilo",
+   "Catalog table (CatalogItem)",
+   "RedirectToAction Index"
+  ],
+  "evidence": [
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:60",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:62",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:67",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:68",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Services/CatalogService.cs:51",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Services/CatalogService.cs:53",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Services/CatalogService.cs:54",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Services/CatalogService.cs:55",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Models/CatalogItemHiLoGenerator.cs:16",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Models/CatalogItemHiLoGenerator.cs:22",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Models/CatalogDBContext.cs:59",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/App_Start/RouteConfig.cs:15",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Modules/ApplicationModule.cs:26"
+  ]
+ },
+ {
+  "id": 102,
+  "kind": "flow",
+  "question": "In the legacy N-tier application (eShopLegacyNTier: WinForms client plus WCF service), what happens when the user fills in a product, quantity and arrival date in the desktop client and clicks the 'Add Shipment' button?",
+  "answer": "The button click is handled in the WinForms form by CatalogView.addAvailabilityButton_Click, which returns early if a field is empty, otherwise builds AvailabilityEventArgs and raises the availabilityButtonClicked event. The WinForms CatalogController subscribed to that event in its constructor, so CatalogController.addAvailability runs: it builds a CatalogItemsStock (CatalogItemId, AvailableStock, Date) and calls ICatalogService.CreateAvailableStock on the WCF proxy (CatalogServiceClient, endpoint CatalogService.svc) - a cross-application service call. In the WCF service, CatalogService.CreateAvailableStock looks for an existing CatalogItemsStock row for the same item and date: if found it overwrites AvailableStock (state Modified), otherwise it sets StockId to max StockId + 1 and adds a new row; either way SaveChanges writes the CatalogItemsStock table through EntityModel. Back in the client the controller calls ICatalogView.NotifyAvailabilityUpdated, which shows the 'Shipment has been added to the database.' message box and clears the inputs.",
+  "must_name": [
+   "CatalogView.addAvailabilityButton_Click",
+   "availabilityButtonClicked event",
+   "CatalogController.addAvailability",
+   "ICatalogService.CreateAvailableStock (WCF operation)",
+   "CatalogService.CreateAvailableStock",
+   "CatalogItemsStock table",
+   "NotifyAvailabilityUpdated"
+  ],
+  "evidence": [
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.Designer.cs:456",
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.cs:157",
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.cs:167",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:19",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:35",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:42",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:43",
+   "eShopLegacyNTier/src/eShopWinForms/Program.cs:23",
+   "eShopLegacyNTier/src/eShopWinForms/App.config:26",
+   "eShopLegacyNTier/src/eShopWCFService/ICatalogService.cs:26",
+   "eShopLegacyNTier/src/eShopWCFService/CatalogService.svc.cs:99",
+   "eShopLegacyNTier/src/eShopWCFService/CatalogService.svc.cs:109",
+   "eShopLegacyNTier/src/eShopWCFService/CatalogService.svc.cs:116",
+   "eShopLegacyNTier/src/eShopWCFService/Models/CatalogItemsStock.cs:10",
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.cs:189"
+  ]
+ },
+ {
+  "id": 103,
+  "kind": "flow",
+  "question": "In the modernized MVC application (eShopModernizedMVCSolution/src/eShopModernizedMVC), what happens when a signed-in user saves an edited catalog item after having uploaded a new picture for it?",
+  "answer": "The POST to Catalog/Edit is handled by CatalogController.Edit(CatalogItem), which is marked [Authorize] and binds TempImageName along with the item fields. If ModelState is valid and TempImageName is not empty, it first calls IImageService.UpdateImage: with Azure storage enabled this is ImageAzureStorage.UpdateImage, which in the 'pics' blob container deletes the item's existing blobs under '<Id>/', copies the temporary blob to '<Id>/<file name>' and deletes the temporary blob (ImageMockStorage.UpdateImage does nothing). The controller then sets PictureFileName to the file name of TempImageName and calls ICatalogService.UpdateCatalogItem; CatalogService.UpdateCatalogItem marks the entity Modified and calls SaveChanges, updating the row in the Catalog table. It then redirects to Index. (The temporary picture itself was uploaded earlier by a separate POST /uploadimage to PicController.UploadImage.)",
+  "must_name": [
+   "CatalogController.Edit",
+   "POST Catalog/Edit",
+   "[Authorize]",
+   "TempImageName",
+   "IImageService.UpdateImage / ImageAzureStorage.UpdateImage",
+   "pics blob container",
+   "CatalogService.UpdateCatalogItem",
+   "Catalog table (CatalogItem)",
+   "RedirectToAction Index"
+  ],
+  "evidence": [
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:122",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:123",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:124",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:129",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:131",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:133",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:136",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:137",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Services/ImageAzureStorage.cs:67",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Services/ImageAzureStorage.cs:70",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Services/ImageAzureStorage.cs:85",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Services/ImageMockStorage.cs:30",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Services/CatalogService.cs:57",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Services/CatalogService.cs:59",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Models/CatalogDBContext.cs:60",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Modules/ApplicationModule.cs:35",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/PicController.cs:26"
+  ]
+ },
+ {
+  "id": 104,
+  "kind": "intent",
+  "question": "In the legacy MVC application (eShopLegacyMVCSolution/src/eShopLegacyMVC), where is the id of a newly created catalog item generated, given that the database does not assign it?",
+  "answer": "In CatalogItemHiLoGenerator.GetNextSequenceValue (Models/CatalogItemHiLoGenerator.cs:16). Under a lock it hands out ids in blocks of 10 (HiLoIncrement): when the block is exhausted it runs the raw SQL 'SELECT NEXT VALUE FOR catalog_hilo;' against the database sequence, otherwise it increments the last value in memory. It is called from CatalogService.CreateCatalogItem (Services/CatalogService.cs:53) before the item is added, and also from CatalogDBInitializer.AddCatalogItems when seeding (Models/Infrastructure/CatalogDBInitializer.cs:87). The Id column is configured with DatabaseGeneratedOption.None (Models/CatalogDBContext.cs:64), and the generator is registered as a single instance in ApplicationModule.Load (Modules/ApplicationModule.cs:37).",
+  "must_name": [
+   "CatalogItemHiLoGenerator.GetNextSequenceValue",
+   "catalog_hilo",
+   "CatalogService.CreateCatalogItem"
+  ],
+  "evidence": [
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Models/CatalogItemHiLoGenerator.cs:16",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Models/CatalogItemHiLoGenerator.cs:11",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Models/CatalogItemHiLoGenerator.cs:22",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Services/CatalogService.cs:53",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Models/Infrastructure/CatalogDBInitializer.cs:87",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Models/CatalogDBContext.cs:64",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Modules/ApplicationModule.cs:37"
+  ]
+ },
+ {
+  "id": 105,
+  "kind": "intent",
+  "question": "In the legacy N-tier application (eShopLegacyNTier), which code decides whether a discount is running on a given day, and where is that discount applied to the prices shown in the desktop client?",
+  "answer": "The decision is made in the WCF service: CatalogService.GetDiscount(DateTime) (eShopWCFService/CatalogService.svc.cs:28) loads DiscountItems and returns the first one whose Start date <= the day and End date >= the day, or null. It is exposed as the GetDiscount operation on ICatalogService (eShopWCFService/ICatalogService.cs:34). The WinForms client calls it with DateTime.Now from CatalogController.CheckForDiscounts (banner text, eShopWinForms/Controllers/CatalogController.cs:63) and CatalogController.LoadCatalogItems (line 80), which passes discount.Size to the view; the price is actually reduced in CatalogView.SetCatalogItems as price * (1 - discountVal) (eShopWinForms/Views/CatalogView.cs:53).",
+  "must_name": [
+   "CatalogService.GetDiscount",
+   "DiscountItems / DiscountItem",
+   "CatalogController.LoadCatalogItems",
+   "CatalogController.CheckForDiscounts",
+   "CatalogView.SetCatalogItems"
+  ],
+  "evidence": [
+   "eShopLegacyNTier/src/eShopWCFService/CatalogService.svc.cs:28",
+   "eShopLegacyNTier/src/eShopWCFService/CatalogService.svc.cs:30",
+   "eShopLegacyNTier/src/eShopWCFService/ICatalogService.cs:34",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:60",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:63",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:80",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:84",
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.cs:48",
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.cs:53"
+  ]
+ },
+ {
+  "id": 106,
+  "kind": "intent",
+  "question": "In the modernized Web Forms application (eShopModernizedWebFormsSolution/src/eShopModernizedWebForms), where is an uploaded product picture checked to be a real image of an allowed format before it is stored?",
+  "answer": "In PicUploader.IsValidImage (Catalog/PicUploader.asmx.cs:64): it tries to load the posted file with Image.FromStream and checks that its RawFormat is one of ValidFormats (Jpeg, Png, Gif, declared at line 28); any exception means invalid. It is called from the web method PicUploader.UploadImage (line 43, endpoint /Catalog/PicUploader.asmx/UploadImage), which answers status 400 'image is not valid' when the check fails and otherwise calls IImageService.UploadTempImage (line 52).",
+  "must_name": [
+   "PicUploader.IsValidImage",
+   "PicUploader.UploadImage",
+   "ValidFormats (Jpeg, Png, Gif)"
+  ],
+  "evidence": [
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/PicUploader.asmx.cs:64",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/PicUploader.asmx.cs:28",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/PicUploader.asmx.cs:32",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/PicUploader.asmx.cs:43",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/PicUploader.asmx.cs:45",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/PicUploader.asmx.cs:52",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Scripts/site.js:15"
+  ]
+ },
+ {
+  "id": 107,
+  "kind": "callers",
+  "question": "In the legacy MVC application (eShopLegacyMVCSolution/src/eShopLegacyMVC), which methods call ICatalogService.GetCatalogBrands (including calls that reach CatalogService.GetCatalogBrands through the interface)?",
+  "answer": "Eight methods, all through the ICatalogService interface: CatalogController.Create() [GET] (line 52), CatalogController.Create(CatalogItem) [POST] (line 71), CatalogController.Edit(int?) [GET] (line 90), CatalogController.Edit(CatalogItem) [POST] (line 108), WebApi BrandsController.Get() (line 24), BrandsController.Get(int id) (line 31), BrandsController.Delete(int id) (line 42), and WebApi FilesController.Get() (line 23). No other callers in this project (the sibling eShopPorted project is a separate application with its own copies).",
+  "must_name": [
+   "CatalogController.Create (GET)",
+   "CatalogController.Create (POST)",
+   "CatalogController.Edit (GET)",
+   "CatalogController.Edit (POST)",
+   "BrandsController.Get()",
+   "BrandsController.Get(int)",
+   "BrandsController.Delete",
+   "FilesController.Get"
+  ],
+  "evidence": [
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:52",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:71",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:90",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:108",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/WebApi/BrandsController.cs:24",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/WebApi/BrandsController.cs:31",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/WebApi/BrandsController.cs:42",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/WebApi/FilesController.cs:23",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Services/ICatalogService.cs:11",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Services/CatalogService.cs:46"
+  ]
+ },
+ {
+  "id": 108,
+  "kind": "callers",
+  "question": "In the modernized MVC application (eShopModernizedMVCSolution/src/eShopModernizedMVC), which methods call FindCatalogItem (ICatalogService.FindCatalogItem and its implementations)?",
+  "answer": "Five methods. Through the ICatalogService interface: CatalogController.Details(int?) (line 41), CatalogController.Edit(int?) [GET] (line 106), CatalogController.Delete(int?) [GET] (line 154) and CatalogController.DeleteConfirmed(int) [POST Delete] (line 170). Directly on the mock implementation: CatalogServiceMock.UpdateCatalogItem calls its own FindCatalogItem (Services/CatalogServiceMock.cs:56). PicController in this application does not call it.",
+  "must_name": [
+   "CatalogController.Details",
+   "CatalogController.Edit (GET)",
+   "CatalogController.Delete (GET)",
+   "CatalogController.DeleteConfirmed",
+   "CatalogServiceMock.UpdateCatalogItem"
+  ],
+  "evidence": [
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:41",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:106",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:154",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Controllers/CatalogController.cs:170",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Services/CatalogServiceMock.cs:56",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Services/ICatalogService.cs:10",
+   "eShopModernizedMVCSolution/src/eShopModernizedMVC/Services/CatalogService.cs:36"
+  ]
+ },
+ {
+  "id": 109,
+  "kind": "callers",
+  "question": "In the legacy Web Forms application (eShopLegacyWebFormsSolution/src/eShopLegacyWebForms), which methods call FindCatalogItem (ICatalogService.FindCatalogItem and its implementations)?",
+  "answer": "Four methods. Through the ICatalogService property injected into the pages: Edit.Page_Load (Catalog/Edit.aspx.cs:25, only when not a postback), Delete.Page_Load (Catalog/Delete.aspx.cs:22) and Details.Page_Load (Catalog/Details.aspx.cs:21). Directly on the mock implementation: CatalogServiceMock.UpdateCatalogItem calls its own FindCatalogItem (Services/CatalogServiceMock.cs:57).",
+  "must_name": [
+   "Edit.Page_Load",
+   "Delete.Page_Load",
+   "Details.Page_Load",
+   "CatalogServiceMock.UpdateCatalogItem"
+  ],
+  "evidence": [
+   "eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Catalog/Edit.aspx.cs:25",
+   "eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Catalog/Delete.aspx.cs:22",
+   "eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Catalog/Details.aspx.cs:21",
+   "eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Services/CatalogServiceMock.cs:57",
+   "eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Services/ICatalogService.cs:10",
+   "eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Services/CatalogService.cs:38"
+  ]
+ },
+ {
+  "id": 110,
+  "kind": "impact",
+  "question": "In the legacy MVC application (eShopLegacyMVCSolution/src/eShopLegacyMVC), if I change CatalogService.FindCatalogItem, which routes are affected?",
+  "answer": "Five routes reach it, all through ICatalogService (CatalogService is the implementation registered when UseMockData is false): GET Catalog/Details/{id} -> CatalogController.Details; GET Catalog/Edit/{id} -> CatalogController.Edit(int?); GET Catalog/Delete/{id} -> CatalogController.Delete(int?); POST Catalog/Delete/{id} -> CatalogController.DeleteConfirmed (which then passes the found item to RemoveCatalogItem); and GET items/{catalogItemId}/pic (route name GetPicRouteTemplate) -> PicController.Index, which uses the item's PictureFileName to serve the picture file. The catalog list (Index), the Create actions, the POST Edit and the Web API brands/files controllers do not call it.",
+  "must_name": [
+   "GET Catalog/Details/{id} (CatalogController.Details)",
+   "GET Catalog/Edit/{id} (CatalogController.Edit)",
+   "GET Catalog/Delete/{id} (CatalogController.Delete)",
+   "POST Catalog/Delete/{id} (CatalogController.DeleteConfirmed)",
+   "GET items/{catalogItemId}/pic (PicController.Index)"
+  ],
+  "evidence": [
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Services/CatalogService.cs:37",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:38",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:84",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:121",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:132",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/CatalogController.cs:137",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/PicController.cs:24",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Controllers/PicController.cs:34",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/App_Start/RouteConfig.cs:15",
+   "eShopLegacyMVCSolution/src/eShopLegacyMVC/Modules/ApplicationModule.cs:26"
+  ]
+ },
+ {
+  "id": 111,
+  "kind": "impact",
+  "question": "In the legacy N-tier application (eShopLegacyNTier), if I change CatalogService.GetCatalogItems in the WCF service, which service operation and which entry points of the WinForms client are affected?",
+  "answer": "It implements the WCF operation ICatalogService.GetCatalogItems(brandIdFilter, typeIdFilter) hosted at CatalogService.svc. The WinForms client reaches it through the generated proxy from two controller methods: CatalogController.LoadCatalogItems (line 78) and CatalogController.SetShipmentView (line 90, with 0, 0). Entry points: (1) application start - Program.Main -> CatalogController.LoadView -> LoadCatalogItems(0, 0) and SetShipmentView, filling the catalog grid and the shipment/stock product lists; (2) changing the brand filter dropdown - CatalogView.catalogBrandComboBox_SelectedIndexChanged -> filterChanged event -> CatalogController.filterChanged -> LoadCatalogItems; (3) changing the type filter dropdown - CatalogView.catalogTypeComboBox_SelectedIndexChanged -> filterChanged event -> CatalogController.filterChanged -> LoadCatalogItems.",
+  "must_name": [
+   "GetCatalogItems WCF operation (ICatalogService)",
+   "CatalogController.LoadCatalogItems",
+   "CatalogController.SetShipmentView",
+   "Program.Main / CatalogController.LoadView",
+   "catalogBrandComboBox_SelectedIndexChanged",
+   "catalogTypeComboBox_SelectedIndexChanged",
+   "CatalogController.filterChanged"
+  ],
+  "evidence": [
+   "eShopLegacyNTier/src/eShopWCFService/CatalogService.svc.cs:56",
+   "eShopLegacyNTier/src/eShopWCFService/ICatalogService.cs:20",
+   "eShopLegacyNTier/src/eShopWCFService/CatalogService.svc:1",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:78",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:90",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:154",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:157",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:29",
+   "eShopLegacyNTier/src/eShopWinForms/Controllers/CatalogController.cs:18",
+   "eShopLegacyNTier/src/eShopWinForms/Program.cs:26",
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.cs:106",
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.cs:117",
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.cs:124",
+   "eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.cs:135"
+  ]
+ },
+ {
+  "id": 112,
+  "kind": "impact",
+  "question": "In the modernized Web Forms application (eShopModernizedWebFormsSolution/src/eShopModernizedWebForms), if I change ImageAzureStorage.UpdateImage, which pages are affected?",
+  "answer": "Two pages, both through IImageService (ImageAzureStorage is the implementation registered only when UseAzureStorage is true; otherwise ImageMockStorage is used): the create page, route Catalog/Create (Catalog/Create.aspx) - the Create button's Create_Click calls ImageService.UpdateImage after CatalogService.CreateCatalogItem; and the edit page, route Catalog/Edit/{id} (Catalog/Edit.aspx) - the Save button's Save_Click calls ImageService.UpdateImage before CatalogService.UpdateCatalogItem. In both cases only when the posted TempImageName is not empty, i.e. the user uploaded a new picture. The upload web service (PicUploader.asmx), the list, details and delete pages do not call it.",
+  "must_name": [
+   "Catalog/Create (Create.aspx, Create.Create_Click)",
+   "Catalog/Edit/{id} (Edit.aspx, Edit.Save_Click)",
+   "IImageService.UpdateImage",
+   "TempImageName",
+   "UseAzureStorage"
+  ],
+  "evidence": [
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Services/ImageAzureStorage.cs:65",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Services/IImageService.cs:11",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/Create.aspx.cs:50",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/Create.aspx.cs:75",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/Create.aspx.cs:77",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/Create.aspx:114",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/Edit.aspx.cs:62",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/Edit.aspx.cs:81",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/Edit.aspx.cs:83",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Catalog/Edit.aspx:117",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/App_Start/RouteConfig.cs:24",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/App_Start/RouteConfig.cs:29",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Modules/ApplicationModule.cs:36",
+   "eShopModernizedWebFormsSolution/src/eShopModernizedWebForms/Modules/ApplicationModule.cs:38"
+  ]
+ }
+]

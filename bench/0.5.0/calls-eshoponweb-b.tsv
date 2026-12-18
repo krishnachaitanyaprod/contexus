@@ -1,0 +1,53 @@
+101	2326	find add to basket
+102	2526	find checkout pay now
+103	2949	find create catalog item
+101	53	flow POST /basket/index --steps
+102	3493	flow POST /basket/checkout --steps
+103	6822	flow src/BlazorAdmin/Pages/CatalogItemPage/Create.razor --steps
+101	372	flow IndexModel.OnPost
+102	484	flow POST /basket/checkout
+103	499	flow POST /api/catalog-items
+101	1558	flow IndexModel.OnPost --steps
+101	2681	show BasketService.AddItemToBasket
+102	4622	show OrderService.CreateOrderAsync
+103	6462	show CreateCatalogItemEndpoint.HandleAsync
+104	231	find transfer anonymous basket to user on login
+105	232	find revoke cookie after logout
+106	226	callers BasketGuards.EmptyBasketOnCheckout
+107	734	callers IUriComposer.ComposePicUri
+108	532	callers Order.Total
+109	472	callers BasketService.SetQuantities
+104	1106	flow LoginModel.TransferAnonymousBasketToUserAsync --steps
+105	1620	show RevokeAuthenticationEvents
+110	618	callers IdentityTokenClaimService.GetTokenAsync --up
+111	643	callers CatalogItem.UpdateDetails --up
+112	481	callers BasketQueryService.CountTotalBasketItems --up
+104	350	callers LoginModel.TransferAnonymousBasketToUserAsync --up
+105	1646	show RevokeAuthenticationEvents.ValidatePrincipal
+111	494	callers CatalogItemService.Edit --up
+112	1175	show Basket.InvokeAsync
+112	11116	page ui.md
+201	5041	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about package
+202	6967	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about order
+203	1013	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about DbContext
+204	844	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about UpdateCatalogItemEndpoint
+201	2941	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about framework
+201	1288	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about sdk
+203	2266	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Program
+205	1526	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Entities
+205	657	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about CatalogContext
+205	651	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about migration
+201	653	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about global.json
+205	3002	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about CatalogItem
+205	18524	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Basket
+205	647	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Buyer
+206	17470	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about CatalogItem
+207	2066	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about SetQuantities
+208	2088	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about route
+209	12115	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about repository
+210	652	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about DbContext
+208	2681	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about controller
+208	647	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about serves
+210	657	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about CatalogContext
+210	665	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about AppIdentityDbContext
+208	1386	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about logout

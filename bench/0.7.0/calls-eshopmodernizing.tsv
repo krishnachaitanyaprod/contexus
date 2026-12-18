@@ -1,0 +1,106 @@
+0	3595	--help 
+1	1713	find items/{catalogItemId:int}/pic --kind route 
+2	1032	flow POST /Catalog/Delete/{id} --project eShopLegacyMVC 
+3	413	find api/brands --kind route 
+4	443	callers CatalogItemHiLoGenerator.GetNextSequenceValue --project eShopLegacyMVC 
+5	457	callers AddUriPlaceHolder --project eShopLegacyMVC 
+1	1829	show PicController.Index --project eShopLegacyMVC 
+1	286	show GET /items/{}/pic 
+3	429	show DELETE /api/brands/{} 
+3	1690	show BrandsController.Delete --project eShopLegacyMVC 
+6	123	show ICatalogService --project eShopLegacyMVC --only registration 
+7	1546	show ISqlConnectionFactory --project eShopModernizedMVC 
+6	463	show ICatalogService --project eShopLegacyMVC --only is handed out as 
+8	454	show EntityModel --project eShopWCFService 
+9	526	code CatalogDBContext.OnModelCreating --project eShopLegacyMVC 
+9	1313	code CatalogDBContext.ConfigureCatalogItem --project eShopLegacyMVC 
+10	666	find Initial migration --project eShopPorted 
+11	2787	find UseMockData 
+12	2156	find UseCustomizationData 
+8	2687	show eShopWCFService.EntityModel --project eShopLegacyNTier 
+9	2372	code CatalogDBContext --project eShopLegacyMVC --limit 60 
+10	6772	code eShopPorted.Migrations.Initial.Up --limit 130 
+11	1091	show appSettings:UseMockData 
+12	1007	show appSettings:UseCustomizationData 
+13	1918	show eShopWCFService.ICatalogService --project eShopLegacyNTier 
+14	567	find CatalogService.svc 
+14	815	find endpoint address CatalogService 
+15	846	find Default.aspx --project eShopLegacyWebForms 
+16	1132	find Site.Master --project eShopLegacyWebForms 
+17	3837	find Views/Catalog/Index.cshtml --project eShopLegacyMVC 
+18	536	show IImageService --project eShopModernizedMVC --only implemented by, inherits, implements 
+19	347	show CatalogDBInitializer --project eShopLegacyMVC --only inherits 
+20	2006	find docker-compose 
+20	1146	sql select sql from sqlite_master 
+20	339	sql select kind, count(*) from entities group by kind 
+20	372	sql select kind, count(*) from edges group by kind 
+20	2153	sql select id,name,file,line_start,attrs from entities where kind in ('compose_service','dockerfile') and (file like 'eShopModernizedNTier/%') 
+20	17	sql select src,rel,dst,attrs from edges where src like '%eShopModernizedNTier%' and (src like 'compose%' or src like 'docker%') 
+14	1989	sql select id,name,file,line_start,attrs from entities where kind in ('wcf_service','wcf_operation','ui_event') 
+14	52662	sql select src,rel,dst,attrs,evidence_file,evidence_line from edges where src like '%wcf%' or dst like '%wcf%' 
+15	1715	sql select id,name,attrs from entities where kind='view' and file like 'eShopLegacyWebFormsSolution/%' 
+15	10002	sql select src,rel,dst,attrs from edges where src like '%view%' and src like '%eShopLegacyWebForms/%' and rel not in ('serves') 
+17	787	sql select src,rel,dst,attrs from edges where src like '%eShopLegacyMVC/Views/Catalog/%' 
+20	760	sql select id,name,line_start,attrs from entities where kind in ('compose_service','dockerfile') and file like 'eShopModernizedNTier/%' and file not like '%temp/%' 
+20	740	sql select src,rel,dst,attrs from edges where src like 'infra:%eShopModernizedNTier/%' and src not like '%temp/%' 
+14	1139	sql select id,name,file,line_start,attrs from entities where kind in ('wcf_service','ui_event') 
+14	2374	sql select src,rel,dst,attrs,evidence_file,evidence_line from edges where src like '%wcf_service%' or dst like '%wcf_service%' 
+14	491	sql select id,attrs from entities where file like 'eShopLegacyNTier/src/eShopWCFService/CatalogService.svc' or id like 'config:file:eShopLegacyNTier%' 
+14	1064	sql select src,rel,dst,attrs,evidence_line from edges where src like '%eShopLegacyNTier/src/eShopWCFService/CatalogService.svc' or src like 'config:file:eShopLegacyNTier%' 
+15	1025	sql select id,attrs from entities where kind='view' and file like 'eShopLegacyWebFormsSolution/%' 
+15	17	sql select src,rel,dst,attrs from edges where src like 'ui:view:%eShopLegacyWebForms/%' and rel<>'serves' 
+17	787	sql select src,rel,dst,attrs from edges where src like '%eShopLegacyMVC/Views/Catalog/%' 
+17	709	sql select id,attrs from entities where id like '%eShopLegacyMVC/Views/Catalog/%' 
+15	2795	sql select src,rel,dst,attrs from edges where src like 'view:eShopLegacyWebFormsSolution/%' and rel<>'serves_http' 
+15	1262	sql select src,rel,dst,attrs from edges where dst like 'view:eShopLegacyWebFormsSolution/%' 
+16	223	show eShopLegacyWebForms.SiteMaster --only inherits, code behind 
+13	406	sql select name,file,line_start,attrs from entities where kind='wcf_operation' 
+14	119	code eShopLegacyNTier/src/eShopWCFService/Web.config 
+15	142	find _Default --project eShopLegacyWebForms --kind class 
+101	3428	flow POST /catalog/create --project eShopLegacyMVC --steps 
+101	646	code CatalogController.Create --project eShopLegacyMVC 
+101	408	code CatalogService.CreateCatalogItem --project eShopLegacyMVC 
+104	1160	code CatalogItemHiLoGenerator --project eShopLegacyMVC 
+101	1074	code dotnet:method:eShopLegacyMVC/eShopLegacyMVC.Controllers.CatalogController.Create(eShopLegacyMVC.Models.CatalogItem) 
+104	1050	show CatalogItemHiLoGenerator --project eShopLegacyMVC --only is handed out as, registration, used as a type by 
+104	857	show catalog_hilo 
+102	6175	flow addAvailabilityButton.Click --steps 
+102	2496	find Add Shipment 
+102	822	code CatalogView.addAvailabilityButton_Click --project eShopLegacyNTier 
+102	613	code eShopWinForms.Controllers.CatalogController.addAvailability --project eShopLegacyNTier 
+102	1216	code eShopWCFService.CatalogService.CreateAvailableStock --project eShopLegacyNTier 
+102	442	code CatalogView.NotifyAvailabilityUpdated --project eShopLegacyNTier 
+102	594	sql select name,file,line_start from entities where file like 'eShopLegacyNTier/src/eShopWinForms/Views/CatalogView.Designer.cs' and name like '%vailab%' 
+103	4055	flow POST /catalog/edit --project eShopModernizedMVC --steps 
+103	1256	find upload picture --project eShopModernizedMVC 
+105	4985	find discount --project eShopLegacyNTier --limit 30 
+106	1125	find upload image valid format --project eShopModernizedWebForms 
+103	1496	code dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Controllers.CatalogController.Edit(eShopModernizedMVC.Models.CatalogItem) 
+103	1139	code ImageAzureStorage.UpdateImage --project eShopModernizedMVC 
+103	357	code CatalogService.UpdateCatalogItem --project eShopModernizedMVC 
+103	1156	code eShopModernizedMVC.Controllers.PicController.UploadImage 
+103	142	show eShopModernizedMVC.Controllers.CatalogController --only attributes, has the attributes 
+105	374	code eShopWCFService.CatalogService.GetDiscount --project eShopLegacyNTier 
+105	721	code eShopWinForms.Controllers.CatalogController.CheckForDiscounts --project eShopLegacyNTier 
+105	260	code CatalogView.SetDiscountBanner --project eShopLegacyNTier 
+106	1753	code PicUploader.UploadImage --project eShopModernizedWebForms 
+106	732	code PicUploader.IsValidImage --project eShopModernizedWebForms 
+106	268	code PicUploader.ValidFormats --project eShopModernizedWebForms 
+105	1407	callers GetDiscount --project eShopLegacyNTier 
+105	262	callers eShopWinForms.Controllers.CatalogController.CheckForDiscounts --project eShopLegacyNTier 
+105	3041	sql select src,evidence_file,evidence_line from edges where dst like '%eShopWinForms/%CatalogItem.Price' or dst like '%WcfService1/%CatalogItem.Price' 
+105	625	code eShopWCFService.CatalogService.GetCatalogItems --project eShopLegacyNTier 
+105	6056	code eShopWinForms.Controllers.CatalogController --project eShopLegacyNTier --limit 130 
+105	683	code eShopWinForms.Controllers.CatalogController.LoadCatalogItems --project eShopLegacyNTier 
+105	1257	code CatalogView.SetCatalogItems --project eShopLegacyNTier 
+105	278	code eShopWCFService.CatalogServiceMock.GetDiscount --project eShopLegacyNTier 
+107	746	callers eShopLegacyMVC.Services.ICatalogService.GetCatalogBrands 
+108	658	callers eShopModernizedMVC.Services.ICatalogService.FindCatalogItem 
+109	554	callers eShopLegacyWebForms.Services.ICatalogService.FindCatalogItem 
+110	1310	callers eShopLegacyMVC.Services.CatalogService.FindCatalogItem --up 
+111	986	callers dotnet:method:WcfService1/eShopWCFService.CatalogService.GetCatalogItems(System.Int32,System.Int32) --up 
+111	986	callers eShopWCFService.CatalogService.GetCatalogItems --project eShopLegacyNTier --up 
+112	767	callers eShopModernizedWebForms.Services.ImageAzureStorage.UpdateImage --up 
+111	851	callers eShopWinForms.Controllers.CatalogController.LoadCatalogItems --project eShopLegacyNTier --up 
+111	416	callers eShopWinForms.Controllers.CatalogController.LoadView --project eShopLegacyNTier --up 
+110	693	flow GET /items/{}/pic --project eShopLegacyMVC 

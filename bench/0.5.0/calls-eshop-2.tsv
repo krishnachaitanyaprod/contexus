@@ -1,0 +1,18 @@
+101	1307	find checkout form submit place order --limit 10
+103	2147	find product price changed --limit 10
+111	1794	callers CatalogIntegrationEventService.SaveEventAndCatalogContextChangesAsync --up
+112	1941	callers RedisBasketRepository.DeleteBasketAsync --up
+112	756	callers BasketService.DeleteBasket --up
+101	9147	flow Checkout.razor --steps
+103	3330	flow PUT /api/catalog/items/{} --steps
+105	602	find request id duplicate idempotent already processed --limit 10
+106	2256	find enough stock available order items --limit 10
+105	3041	code IdentifiedCommandHandler<T, R>.Handle
+106	1201	code OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle
+103	2306	code CatalogApi.UpdateItem
+112	376	callers eShop.WebApp.Services.BasketService.DeleteBasketAsync --up
+101	1510	code BasketState.CheckoutAsync
+106	1694	code dotnet:method:Catalog.API/eShop.Catalog.API.IntegrationEvents.EventHandling.OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle(eShop.Catalog.API.IntegrationEvents.Events.OrderStatusChangedToAwaitingValidationIntegrationEvent)
+112	292	flow eShop.WebApp.Services.BasketService.DeleteBasketAsync
+101	5472	code src/WebApp/Components/Pages/Checkout/Checkout.razor
+105	1250	code RequestManager

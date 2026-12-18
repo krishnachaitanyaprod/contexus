@@ -1,0 +1,55 @@
+101	2531	find add to basket
+102	2555	find checkout pay now
+103	2949	find create catalog item
+101	1989	flow POST /basket --steps
+102	4121	flow POST /basket/checkout --steps
+103	6529	flow src/BlazorAdmin/Pages/CatalogItemPage/Create.razor --steps
+101	872	code IndexModel.OnPost
+102	1222	code CheckoutModel.OnPost
+103	2232	code CreateCatalogItemEndpoint.HandleAsync
+104	1887	find transfer anonymous basket to user on sign in
+105	392	find validate cookie after logout revoke
+106	226	callers BasketGuards.EmptyBasketOnCheckout
+104	1358	flow LoginModel.TransferAnonymousBasketToUserAsync --steps
+105	829	code RevokeAuthenticationEvents.ValidatePrincipal
+106	376	code BasketGuards.EmptyBasketOnCheckout
+107	734	callers IUriComposer.ComposePicUri
+108	532	callers Order.Total
+109	472	callers BasketService.SetQuantities
+104	218	callers LoginModel.TransferAnonymousBasketToUserAsync
+105	3039	find logout sign out revoke cache --kind method
+110	916	callers IdentityTokenClaimService.GetTokenAsync --up
+111	1143	callers CatalogItem.UpdateDetails --up
+112	2043	callers BasketQueryService.CountTotalBasketItems --up
+105	989	code UserController.Logout
+201	678	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about target framework sdk version packages
+202	657	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about order details my orders
+203	679	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about database context registration startup
+201	22784	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606
+204	1423	code UpdateCatalogItemEndpoint.HandleAsync --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+202	1172	code GetMyOrdersHandler.Handle --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+202	1258	code GetOrderDetailsHandler.Handle --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+203	1519	code Dependencies.ConfigureServices --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+204	1544	code UpdateCatalogItemEndpoint.HandleAsync --at 4da8212117e87d808d4bbc7da6286fd2147ce606
+202	745	code GetMyOrdersHandler.Handle --at 4da8212117e87d808d4bbc7da6286fd2147ce606
+202	1270	code GetOrderDetailsHandler.Handle --at 4da8212117e87d808d4bbc7da6286fd2147ce606
+203	1521	code Dependencies.ConfigureServices --at 4da8212117e87d808d4bbc7da6286fd2147ce606
+203	495	code Program.<Main>$ --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+203	6437	code dotnet:method:Web/Program.{Main}$(System.String[]) --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+203	6819	code dotnet:method:Web/Program.{Main}$(System.String[]) --at 4da8212117e87d808d4bbc7da6286fd2147ce606
+206	53171	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+206	541	code CatalogItem.UpdateDetails --at 21178b61753168b68df95125afe86b62fc5704c0
+207	1058	code BasketService.SetQuantities --at 21178b61753168b68df95125afe86b62fc5704c0
+209	1938	code CatalogItemGetByIdEndpoint --at 21178b61753168b68df95125afe86b62fc5704c0
+206	593	code CatalogItem.UpdateDetails --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+207	1014	code BasketService.SetQuantities --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+209	1902	code CatalogItemGetByIdEndpoint --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f
+207	656	code BasketGuards --at 21178b61753168b68df95125afe86b62fc5704c0
+210	656	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about AddDbContext --all
+208	3320	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about route --all
+210	1519	code Dependencies.ConfigureServices --at 21178b61753168b68df95125afe86b62fc5704c0
+210	3042	code dotnet:method:PublicApi/Program.{Main}$(System.String[]) --at 21178b61753168b68df95125afe86b62fc5704c0 --limit 60
+210	3018	code dotnet:method:PublicApi/Program.{Main}$(System.String[]) --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --limit 60
+210	2064	code dotnet:method:Web/Program.{Main}$(System.String[]) --at 21178b61753168b68df95125afe86b62fc5704c0 --limit 45
+205	657	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about CatalogContext --all
+205	651	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about migration --all

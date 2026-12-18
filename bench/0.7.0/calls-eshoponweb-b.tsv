@@ -1,0 +1,101 @@
+0	3595	--help 
+101	2742	find add to basket 
+101	1986	flow POST / 
+102	2170	find pay now checkout 
+103	2792	find create catalog item 
+101	2312	flow POST /basket --steps 
+101	872	code Microsoft.eShopWeb.Web.Pages.Basket.IndexModel.OnPost 
+101	777	code Microsoft.eShopWeb.ApplicationCore.Services.BasketService.AddItemToBasket 
+102	4953	flow POST /basket/checkout --steps 
+102	1222	code Microsoft.eShopWeb.Web.Pages.Basket.CheckoutModel.OnPost 
+102	1403	code OrderService.CreateOrderAsync 
+101	1082	find product --kind view 
+101	1532	code IndexModel.GetOrSetBasketCookieAndUserName --project Web 
+101	569	code Basket.AddItem 
+102	558	show POST /basket/checkout 
+102	2510	show Microsoft.eShopWeb.Web.Pages.Basket.CheckoutModel 
+102	376	code BasketGuards.EmptyBasketOnCheckout 
+102	1002	code BasketService.SetQuantities 
+101	945	show src/Web/Pages/Shared/_product.cshtml 
+101	881	code src/Web/Pages/Shared/_product.cshtml 
+103	3184	show src/BlazorAdmin/Pages/CatalogItemPage/Create.razor 
+103	1714	flow POST /api/catalog-items --steps 
+103	2232	code CreateCatalogItemEndpoint.HandleAsync 
+103	762	code CreateCatalogItemEndpoint.AddRoute 
+103	382	code BlazorAdmin.Services.CatalogItemService.Create 
+103	412	code CachedCatalogItemServiceDecorator.Create 
+103	3937	code src/BlazorAdmin/Pages/CatalogItemPage/Create.razor --limit 60 
+103	732	callers DuplicateException --up 
+104	804	find transfer basket anonymous login 
+105	226	find logout cookie revoke 
+106	366	callers BasketGuards.EmptyBasketOnCheckout --up 
+103	8281	code src/BlazorAdmin/Pages/CatalogItemPage/Create.razor --limit 170 
+104	782	code LoginModel.TransferAnonymousBasketToUserAsync 
+104	346	callers LoginModel.TransferAnonymousBasketToUserAsync --up 
+104	1151	code BasketService.TransferBasketAsync 
+104	912	callers BasketService.TransferBasketAsync --up 
+105	1692	show RevokeAuthenticationEvents 
+105	1213	code RevokeAuthenticationEvents 
+106	840	code EmptyBasketOnCheckoutException 
+105	1693	code ConfigureCookieSettings 
+105	187	flow POST /identity/account/logout --steps 
+105	265	flow POST /user/logout --steps 
+105	1126	code LogoutModel.OnPost 
+105	989	code UserController.Logout 
+104	1863	code LoginModel.OnPostAsync 
+107	767	callers UriComposer.ComposePicUri 
+108	532	callers Order.Total 
+109	736	callers BasketService.SetQuantities --up 
+110	892	callers IdentityTokenClaimService.GetTokenAsync --up 
+111	1109	callers CatalogItem.UpdateDetails --up 
+112	1977	callers BasketQueryService.CountTotalBasketItems --up 
+201	21403	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	1172	code GetMyOrdersHandler.Handle --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+202	1258	code GetOrderDetailsHandler.Handle --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+204	1423	code UpdateCatalogItemEndpoint.HandleAsync --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+203	1519	code Dependencies.ConfigureServices --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+202	745	code GetMyOrdersHandler.Handle --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	1270	code GetOrderDetailsHandler.Handle --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+204	1544	code UpdateCatalogItemEndpoint.HandleAsync --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+203	1521	code Dependencies.ConfigureServices --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	261	code OrderDetailViewModel --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	418	code CustomerOrdersSpecification --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	579	code OrderViewModel --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+202	477	code OrderViewModel --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	787	code CustomerOrdersWithItemsSpecification --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+202	510	code Microsoft.eShopWeb.ApplicationCore.Specifications.CustomerOrdersWithItemsSpecification --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+203	3650	code Program.<Main>$ --project Web --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --limit 80 
+203	3928	code Program.<Main>$ --project Web --at 4da8212117e87d808d4bbc7da6286fd2147ce606 --limit 80 
+205	3528	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about CatalogItem 
+205	1503	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Basket 
+205	5297	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Order 
+205	697	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Buyer 
+205	1127	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about CatalogContext 
+205	906	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Migrations 
+205	2241	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Configuration 
+206	33438	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+206	2321	code Microsoft.eShopWeb.ApplicationCore.Entities.CatalogItem --at 21178b61753168b68df95125afe86b62fc5704c0 --limit 90 
+207	1058	code BasketService.SetQuantities --at 21178b61753168b68df95125afe86b62fc5704c0 
+207	704	code IndexModel.OnPostUpdate --at 21178b61753168b68df95125afe86b62fc5704c0 
+207	656	code BasketGuards --at 21178b61753168b68df95125afe86b62fc5704c0 
+210	1519	code Dependencies.ConfigureServices --at 21178b61753168b68df95125afe86b62fc5704c0 
+209	1938	code CatalogItemGetByIdEndpoint --at 21178b61753168b68df95125afe86b62fc5704c0 --limit 70 
+206	2854	code Microsoft.eShopWeb.ApplicationCore.Entities.CatalogItem --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --limit 90 
+207	1014	code BasketService.SetQuantities --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+207	704	code IndexModel.OnPostUpdate --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+207	422	code BasketGuards --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+210	1519	code Dependencies.ConfigureServices --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+209	1902	code CatalogItemGetByIdEndpoint --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --limit 70 
+207	348	code BasketService.DeleteBasketAsync --at 21178b61753168b68df95125afe86b62fc5704c0 
+207	809	code OrderService.CreateOrderAsync --at 21178b61753168b68df95125afe86b62fc5704c0 --limit 10 
+207	407	code BasketService.DeleteBasketAsync --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+207	814	code OrderService.CreateOrderAsync --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --limit 10 
+207	647	find BasketNotFoundException 
+210	994	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about DbContext 
+208	3451	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about route --all 
+208	1565	code UserController --at 21178b61753168b68df95125afe86b62fc5704c0 --limit 40 
+210	7702	code Program.<Main>$ --project Web --at 21178b61753168b68df95125afe86b62fc5704c0 --limit 250 
+210	7757	code Program.<Main>$ --project PublicApi --at 21178b61753168b68df95125afe86b62fc5704c0 --limit 250 
+210	7750	code Program.<Main>$ --project Web --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --limit 250 
+210	7715	code Program.<Main>$ --project PublicApi --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --limit 250 
+207	119	callers BasketNotFoundException 

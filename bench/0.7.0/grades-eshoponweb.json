@@ -1,0 +1,310 @@
+[
+ {
+  "id": 1,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 2,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 3,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 4,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 5,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 6,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 7,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 8,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 9,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 10,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 11,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 12,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 13,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 14,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 15,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 16,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 17,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 18,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 19,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 20,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 21,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 22,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 101,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 102,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 103,
+  "grade": "part",
+  "extra": true,
+  "key_error": false,
+  "note": "must_name 'HttpService.HttpPost': the helper class HttpService is never written by name; the answer only shows the field call `_httpService.HttpPost<CreateCatalogItemResponse>(\"catalog-items\", ...)`. Borderline (method name HttpPost is present, class only as a field name); taken as the lower grade per the no-benefit-of-doubt rule. Also absent (not must_name): how DuplicateException becomes HTTP 409 via ExceptionMiddleware (admitted in 'missing') and the List page reload (ReloadCatalogItems). All other must_name items present and everything stated checks out against source."
+ },
+ {
+  "id": 104,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 105,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 106,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 107,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 108,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 109,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 110,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 111,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 112,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 201,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 202,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 203,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 204,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 205,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 206,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 207,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 208,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 209,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 210,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ }
+]

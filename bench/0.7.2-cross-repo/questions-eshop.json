@@ -1,0 +1,62 @@
+[
+ {
+  "id": 301,
+  "asked_from": "eshop/webapp",
+  "question": "When the checkout page sends the order, what does the service that receives it do with it, and what else happens as a direct result until the order is sitting there as a newly submitted order?"
+ },
+ {
+  "id": 302,
+  "asked_from": "eshop/webapp",
+  "question": "Our basket gRPC client points at http://basket-api and is generated from our own Protos/basket.proto. Which repository and which class actually serve these calls, where does the name basket-api come from, and how does the server decide whose basket it is?"
+ },
+ {
+  "id": 303,
+  "asked_from": "eshop/basket",
+  "question": "What in the other repositories calls the rpcs of my Basket gRPC service, from which code paths, and does anything besides those calls remove a customer's basket?"
+ },
+ {
+  "id": 304,
+  "asked_from": "eshop/basket",
+  "question": "I'd like to rename the UpdateBasket rpc and renumber the quantity field of BasketItem in my basket.proto. What in the other repositories would break, and would it show up as a compile error, a run-time error, or silently wrong data?"
+ },
+ {
+  "id": 305,
+  "asked_from": "eshop/ordering",
+  "question": "Which code in other repositories calls the endpoints under api/orders, and which of my endpoints does nothing in these repositories call?"
+ },
+ {
+  "id": 306,
+  "asked_from": "eshop/ordering",
+  "question": "If I rename OrderStatusChangedToPaidIntegrationEvent, or drop its OrderStockItems list, what in other repositories stops working, how, and would any of them fail to compile?"
+ },
+ {
+  "id": 307,
+  "asked_from": "eshop/order-processor",
+  "question": "Once my GracePeriodManagerService publishes GracePeriodConfirmedIntegrationEvent for an order, what happens to that order across the other services, all the way to the end, including the different ways it can end?"
+ },
+ {
+  "id": 308,
+  "asked_from": "eshop/ordering",
+  "question": "Does any other repository read my ordering database directly instead of going through my API or events? If so, what exactly does it depend on in my schema, and what happens to it if I change that?"
+ },
+ {
+  "id": 309,
+  "asked_from": "eshop/webhook-client",
+  "question": "When a user clicks Register on our Add Webhook page, what does the receiving service do with the request (including anything it calls back on us), and what later makes it call our /webhook-received endpoint?"
+ },
+ {
+  "id": 310,
+  "asked_from": "eshop/catalog",
+  "question": "For each integration event my catalog service publishes, which repository handles it and what does that handler do? Do any of my outgoing messages or calls go nowhere, or to something outside these repositories?"
+ },
+ {
+  "id": 311,
+  "asked_from": "eshop/webapp",
+  "question": "List the web app's outgoing calls (HTTP, gRPC, sign-in, AI) and the integration events it subscribes to: which repository is at the other end of each, and which go outside these repositories?"
+ },
+ {
+  "id": 312,
+  "asked_from": "eshop/webhooks",
+  "question": "My OrderStatusChangedToShippedIntegrationEvent handler sends OrderShipped webhooks. Which repository publishes that event, from which code, under what condition, and does anything in these repositories actually trigger it?"
+ }
+]

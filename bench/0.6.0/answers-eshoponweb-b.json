@@ -1,0 +1,112 @@
+[
+ {
+  "id": 101,
+  "answer": "The form posts to POST /basket (also POST /basket/index), served by IndexModel.OnPost in Web (src/Web/Pages/Basket/Index.cshtml.cs:33). If productDetails.Id is null, or the catalog item is not found by _itemRepository.GetByIdAsync (reads table Catalog, line 40), it redirects to the /Index page. Otherwise it calls IndexModel.GetOrSetBasketCookieAndUserName (line 68) to get the buyer name (user name or the anonymous basket cookie), then IBasketService.AddItemToBasket -> BasketService.AddItemToBasket(username, catalogItemId, item.Price) (src/ApplicationCore/Services/BasketService.cs:23), which reads the basket with BasketWithItemsSpecification (table Baskets, line 26), creates a new Basket if needed, calls Basket.AddItem (Basket.cs:22; creates a BasketItem or BasketItem.AddQuantity on an existing one) and saves (writes Baskets and BasketItems, lines 31/36). OnPost then maps the basket to the view model with BasketViewModelService.Map (src/Web/Services/BasketViewModelService.cs:77; GetBasketItems reads Catalog via CatalogItemsSpecification and builds picture URLs with UriComposer.ComposePicUri) and returns RedirectToPage() (back to the basket page).",
+  "missing": "Which view/button on the home page posts to this route (the form markup) is not in the context replies I used; the context does not show the body of GetOrSetBasketCookieAndUserName in the calls made."
+ },
+ {
+  "id": 102,
+  "answer": "POST /basket/checkout is served by CheckoutModel.OnPost in Web (src/Web/Pages/Basket/Checkout.cshtml.cs:44). Steps: (1) SetBasketModelAsync (line 70) -> BasketViewModelService.GetOrCreateBasketForUser (src/Web/Services/BasketViewModelService.cs:28; reads Baskets, creates a basket via CreateBasketForUser if none, maps it via Map/GetBasketItems reading Catalog) and GetOrSetBasketCookieAndUserName (line 84). (2) If ModelState is invalid it returns BadRequest(). (3) It builds a dictionary of item id -> quantity and calls IBasketService.SetQuantities -> BasketService.SetQuantities (src/ApplicationCore/Services/BasketService.cs:47; BasketItem.SetQuantity, Basket.RemoveEmptyItems, writes Baskets/BasketItems line 62). (4) IOrderService.CreateOrderAsync -> OrderService.CreateOrderAsync(basketId, new Address(\"123 Main St.\", \"Kent\", \"OH\", \"United States\", \"44240\")) (src/ApplicationCore/Services/OrderService.cs:30): reads Baskets (line 33), guards with BasketGuards.EmptyBasketOnCheckout (line 36), reads Catalog (line 39), builds CatalogItemOrdered / OrderItem / Order and writes Orders and OrderItems (line 51). (5) BasketService.DeleteBasketAsync (BasketService.cs:40) deletes the basket (Baskets/BasketItems). (6) Redirects to the page \"Success\". If EmptyBasketOnCheckoutException is thrown, it logs a warning (LoggerAdapter.LogWarning) and redirects to /Basket/Index. The page requires sign-in (Program.cs: options.Conventions.AuthorizePage(\"/Basket/Checkout\")).",
+  "missing": "No payment step exists in the flow the context shows; the 'Pay Now' button markup itself was not looked up."
+ },
+ {
+  "id": 103,
+  "answer": "The admin screen is the Blazor page src/BlazorAdmin/Pages/CatalogItemPage/Create.razor. It calls CachedCatalogItemServiceDecorator.Create (src/BlazorAdmin/Services/CachedCatalogItemServiceDecorator.cs:80) -> CatalogItemService.Create (src/BlazorAdmin/Services/CatalogItemService.cs:29) -> HttpService.HttpPost<T> (HttpService.cs:49), which sends POST /api/catalog-items (CatalogItemService.cs:31; on failure HttpPost shows a toast via ToastService.ShowToast). In PublicApi the route is registered by CreateCatalogItemEndpoint.AddRoute (src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:27) and handled by CreateCatalogItemEndpoint.HandleAsync (line 39): it counts items with the same name using CatalogItemNameSpecification (reads table Catalog, line 44) and throws DuplicateException if one exists; otherwise creates new CatalogItem(typeId, brandId, description, name, price, pictureUri), itemRepository.AddAsync (writes Catalog, line 51); if the new Id != 0 it sets the picture to the placeholder with UpdatePictureUri(\"eCatalog-item-default.png\") and UpdateAsync (line 60); returns Results.Created(\"api/catalog-items/{id}\") with a CatalogItemDto whose PictureUri comes from UriComposer.ComposePicUri. Back in Blazor, the decorator then calls RefreshLocalStorageList (line 104) -> CatalogItemService.List, which calls GET /api/catalog-items (CatalogItemListPagedEndpoint.HandleAsync, reads Catalog) and the lookup lists GET /api/catalog-brands and GET /api/catalog-types (CatalogBrandListEndpoint / CatalogTypeListEndpoint, read CatalogBrands / CatalogTypes) to refresh the cached list. The page also calls Css.HideBodyOverflow / Css.ShowBodyOverflow for the modal.",
+  "missing": "Authorization on the endpoint (which role is required) was not in the replies used."
+ },
+ {
+  "id": 104,
+  "answer": "In LoginModel.TransferAnonymousBasketToUserAsync (src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:106), called from LoginModel.OnPostAsync (Login.cshtml.cs:83, serves POST /identity/account/login). It calls IBasketService.TransferBasketAsync -> BasketService.TransferBasketAsync (src/ApplicationCore/Services/BasketService.cs:66), which does the merge: reads the anonymous basket and the user's basket with BasketWithItemsSpecification (table Baskets, lines 69 and 72), creates a user Basket if none, adds each anonymous item with Basket.AddItem (BasketItem.AddQuantity for existing items), and writes Baskets/BasketItems (lines 76, 82, 83 - update of the user basket and delete of the anonymous one).",
+  "missing": ""
+ },
+ {
+  "id": 105,
+  "answer": "RevokeAuthenticationEvents.ValidatePrincipal (src/Web/Configuration/RevokeAuthenticationEvents.cs:23-34; class RevokeAuthenticationEvents is a CookieAuthenticationEvents). On each cookie validation it takes the Name claim and the identifier cookie (ConfigureCookieSettings.IdentifierCookieName) and looks up the key \"{userName}:{identityKey}\" in the memory cache; if present it logs 'Access has been revoked', calls context.RejectPrincipal() and signs out the cookie scheme. The key is put there at logout by UserController.Logout (POST /user/logout, src/Web/Controllers/UserController.cs:41-58): after SignInManager.SignOutAsync and HttpContext.SignOutAsync it does _cache.Set(\"{userName}:{identityKey}\", identityKey) with an absolute expiration of ConfigureCookieSettings.ValidityMinutesPeriod minutes.",
+  "missing": "Where RevokeAuthenticationEvents is wired as the cookie events type (the registration) was not looked up."
+ },
+ {
+  "id": 106,
+  "answer": "BasketGuards.EmptyBasketOnCheckout (namespace Ardalis.GuardClauses, src/ApplicationCore/Extensions/GuardExtensions.cs:10-14): `if (!basketItems.Any()) throw new EmptyBasketOnCheckoutException();`. Its only caller is OrderService.CreateOrderAsync (src/ApplicationCore/Services/OrderService.cs:36), which runs it after loading the basket and before building the order. The exception is caught in CheckoutModel.OnPost (src/Web/Pages/Basket/Checkout.cshtml.cs:60-65), which logs a warning and redirects to /Basket/Index.",
+  "missing": ""
+ },
+ {
+  "id": 107,
+  "answer": "7 methods: OrderService.CreateOrderAsync (src/ApplicationCore/Services/OrderService.cs:44); CatalogItemGetByIdEndpoint.HandleAsync (src/PublicApi/CatalogItemEndpoints/CatalogItemGetByIdEndpoint.cs:49); CatalogItemListPagedEndpoint.HandleAsync (CatalogItemListPagedEndpoint.cs:59); CreateCatalogItemEndpoint.HandleAsync (CreateCatalogItemEndpoint.cs:70); UpdateCatalogItemEndpoint.HandleAsync (UpdateCatalogItemEndpoint.cs:61); BasketViewModelService.GetBasketItems (src/Web/Services/BasketViewModelService.cs:68); CatalogViewModelService.GetCatalogItems (src/Web/Services/CatalogViewModelService.cs:58).",
+  "missing": "The reply listed no test callers for this one (unlike the other callers replies); whether there are none or they were just not shown is not stated."
+ },
+ {
+  "id": 108,
+  "answer": "Production code: GetMyOrdersHandler.Handle (src/Web/Features/MyOrders/GetMyOrdersHandler.cs:29) and GetOrderDetailsHandler.Handle (src/Web/Features/OrderDetails/GetOrderDetailsHandler.cs:42). Tests: OrderTotal.IsCorrectGiven1Item (tests/UnitTests/ApplicationCore/Entities/OrderTests/OrderTotal.cs:29), OrderTotal.IsCorrectGiven3Items (:38), OrderTotal.IsZeroForNewOrder (:17).",
+  "missing": ""
+ },
+ {
+  "id": 109,
+  "answer": "Production code, both through IBasketService.SetQuantities: CheckoutModel.OnPost (src/Web/Pages/Basket/Checkout.cshtml.cs:56) and IndexModel.OnPostUpdate (src/Web/Pages/Basket/Index.cshtml.cs:64). Test: SetQuantities.RemoveEmptyQuantities (tests/IntegrationTests/Repositories/BasketRepositoryTests/SetQuantities.cs:36).",
+  "missing": ""
+ },
+ {
+  "id": 110,
+  "answer": "It is called (through ITokenClaimsService.GetTokenAsync) by AuthenticateEndpoint.HandleAsync (src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:54) and UserController.CreateUserInfo (src/Web/Controllers/UserController.cs:100). Entry points affected: (1) POST /api/authenticate (PublicApi) -> AuthenticateEndpoint.HandleAsync; (2) GET /user (Web) -> UserController.GetCurrentUser -> CreateUserInfo; (3) the Blazor admin layout src/BlazorAdmin/Shared/MainLayout.razor -> CustomAuthStateProvider.GetAuthenticationStateAsync -> GetUser -> FetchUser -> GET /user (so every BlazorAdmin page that uses that layout / auth state).",
+  "missing": ""
+ },
+ {
+  "id": 111,
+  "answer": "Callers: UpdateCatalogItemEndpoint.HandleAsync (src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:48) and CatalogItemViewModelService.UpdateCatalogItem (src/Web/Services/CatalogItemViewModelService.cs:25). Affected: (1) POST /admin/editcatalogitem (Web Razor page Admin/EditCatalogItem, EditCatalogItemModel.OnPostAsync); (2) PUT /api/catalog-items (PublicApi, UpdateCatalogItemEndpoint); (3) Blazor admin page src/BlazorAdmin/Pages/CatalogItemPage/Edit.razor (CatalogItemService.Edit -> PUT /api/catalog-items); (4) src/BlazorAdmin/Pages/CatalogItemPage/List.razor (GET /admin), which hosts Edit.razor.",
+  "missing": ""
+ },
+ {
+  "id": 112,
+  "answer": "Only caller: BasketViewModelService.CountTotalBasketItems (src/Web/Services/BasketViewModelService.cs:89, through IBasketQueryService), used by the Basket view component (Basket.InvokeAsync -> Basket.CountTotalBasketItems), which is rendered by src/Web/Views/Shared/_LoginPartial.cshtml inside src/Web/Views/Shared/_Layout.cshtml. So effectively every Web page that uses the shared layout: all pages under src/Web/Pages/ (via Pages/_ViewStart.cshtml, except src/Web/Pages/Admin/Index.cshtml), all pages under src/Web/Areas/Identity/Pages/ (via its _ViewStart.cshtml), all views under src/Web/Views/ (via Views/_ViewStart.cshtml), and the Manage views via src/Web/Views/Manage/_Layout.cshtml.",
+  "missing": "The context gives layouts/_ViewStart files, not an enumerated list of each individual page."
+ },
+ {
+  "id": 201,
+  "answer": "Yes. Target framework went net7.0 -> net8.0 (the TargetFramework setting in Directory.Packages.props, and projects ApplicationCore, BlazorAdmin, BlazorShared, Infrastructure, PublicApi, Web), and global.json sdk version went 7.0.x -> 8.0.x (Dockerfiles for Web and PublicApi moved to dotnet sdk/aspnet 8.0 images). Central package list (Directory.Packages.props): added Azure.Extensions.AspNetCore.Configuration.Secrets 1.3.1, Azure.Identity 1.10.4, NSubstitute 5.1.0, NSubstitute.Analyzers.CSharp 1.0.17; removed Moq 4.18.4. (Also new version settings AspNetVersion 8.0.2, EntityFramworkCoreVersion 8.0.2, SystemExtensionVersion 8.0.0, VSCodeGeneratorVersion 8.0.0; many existing packages were bumped, e.g. Microsoft.AspNetCore.*/EF Core 7.0.3 -> 8.0.2, Ardalis.Specification 6.1.0 -> 7.0.0, xunit 2.4.2 -> 2.7.0.)",
+  "missing": "Target-framework changes for the test projects were not listed in the default diff (test projects hidden)."
+ },
+ {
+  "id": 202,
+  "answer": "Order details: GetOrderDetailsHandler.Handle (src/Web/Features/OrderDetails/GetOrderDetailsHandler.cs:18) now returns a new type OrderDetailViewModel (src/Web/ViewModels/OrderDetailViewModel.cs:3) instead of OrderViewModel; the body is otherwise the same (OrderWithItemsByIdSpec, null when not found, maps OrderItems to OrderItemViewModel). The view src/Web/Views/Order/Detail.cshtml changed its model from OrderViewModel to OrderDetailViewModel. The OrderItems property was removed from OrderViewModel (it now lives on OrderDetailViewModel). My-orders list: GetMyOrdersHandler.Handle (src/Web/Features/MyOrders/GetMyOrdersHandler.cs:18) now uses the new CustomerOrdersSpecification instead of CustomerOrdersWithItemsSpecification and no longer maps order items at all - it returns OrderViewModel with only OrderDate, OrderNumber, ShippingAddress and Total (22 lines -> 14).",
+  "missing": "The body of the new CustomerOrdersSpecification (what it includes/loads) and the members of OrderDetailViewModel were not looked at."
+ },
+ {
+  "id": 203,
+  "answer": "Yes. Before (0542c52), src/Web/Program.cs always called Infrastructure Dependencies.ConfigureServices(builder.Configuration, builder.Services) (line 24). After (4da8212), that call is made only when the environment is Development or \"Docker\" (lines 25-28). Otherwise (production) Program.cs registers the contexts itself: it builds a ChainedTokenCredential(AzureDeveloperCliCredential, DefaultAzureCredential), adds Azure Key Vault to configuration from setting AZURE_KEY_VAULT_ENDPOINT, and calls AddDbContext<CatalogContext> and AddDbContext<AppIdentityDbContext> with UseSqlServer(connection string read from the config key named by AZURE_SQL_CATALOG_CONNECTION_STRING_KEY / AZURE_SQL_IDENTITY_CONNECTION_STRING_KEY, with EnableRetryOnFailure()) (lines 29-43). Dependencies.ConfigureServices itself (src/Infrastructure/Dependencies.cs:11) changed only cosmetically (var -> bool, a null-forgiving '!'); it still registers in-memory or SQL Server contexts from CatalogConnection / IdentityConnection. Packages Azure.Identity and Azure.Extensions.AspNetCore.Configuration.Secrets were added to Web for this.",
+  "missing": ""
+ },
+ {
+  "id": 204,
+  "answer": "A not-found check was added. Before (0542c52), HandleAsync (src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:37) took the result of itemRepository.GetByIdAsync(request.Id) and went straight on to existingItem.UpdateDetails(...), with no null check (a missing id would fail on a null reference). After (4da8212), lines 42-45 add `if (existingItem == null) { return Results.NotFound(); }` right after GetByIdAsync, so a missing catalog item id returns 404 Not Found. The rest of the method is unchanged (26 lines -> 30).",
+  "missing": ""
+ },
+ {
+  "id": 205,
+  "answer": "Nothing, according to the context: the diff between 0542c52 and 4da8212 lists no added, removed or changed type, member or member body on CatalogItem, Basket, Order or Buyer, and none on CatalogContext, the entity configurations (e.g. BasketConfiguration, OrderConfiguration) or migrations; `diff --about CatalogContext --all` and `--about migration --all` both returned 0 of 368 changes. The nearest related changes are outside those classes: BasketWithItemsSpecification and OrderWithItemsByIdSpec no longer implement ISingleResultSpecification, a new CustomerOrdersSpecification was added, and CatalogContext is now also registered directly in Web Program.cs for production.",
+  "missing": "Whether migration files are tracked by the diff at all is not stated by the context; 'no change listed' is what it holds."
+ },
+ {
+  "id": 206,
+  "answer": "On CatalogItem (src/ApplicationCore/Entities/CatalogItem.cs): (1) UpdateDetails changed signature from UpdateDetails(string name, string description, decimal price) to UpdateDetails(CatalogItemDetails details) (line 33); the guards (NullOrEmpty name/description, NegativeOrZero price) and assignments are the same but read from details.Name / details.Description / details.Price. (2) A new nested record CatalogItemDetails (4 members; Name, Description, Price) was added at line 66. (3) The navigation properties became nullable: CatalogType -> CatalogType? (line 14) and CatalogBrand -> CatalogBrand? (line 16). Callers were updated to build a CatalogItemDetails: CatalogItemViewModelService.UpdateCatalogItem and UpdateCatalogItemEndpoint.HandleAsync.",
+  "missing": ""
+ },
+ {
+  "id": 207,
+  "answer": "BasketService.SetQuantities (src/ApplicationCore/Services/BasketService.cs:47) and IBasketService.SetQuantities changed return type from Task<Basket> to Task<Result<Basket>> (Ardalis.Result 7.0.0 was added to ApplicationCore). Before (21178b6): Guard.Against.Null(quantities), basket loaded with _basketRepository.GetBySpecAsync(basketSpec), then Guard.Against.NullBasket(basketId, basket), which threw BasketNotFoundException(basketId) when the basket was null. After (0542c52): the quantities null guard is gone, the basket is loaded with _basketRepository.FirstOrDefaultAsync(basketSpec), and a missing basket returns `Result<Basket>.NotFound()` instead of throwing. The guard method BasketGuards.NullBasket was removed from GuardExtensions.cs altogether (OrderService.CreateOrderAsync also stopped calling it). The loop that sets quantities, RemoveEmptyItems and UpdateAsync are unchanged.",
+  "missing": "What OrderService.CreateOrderAsync does now for a missing basket was not looked at (only that its NullBasket call was removed)."
+ },
+ {
+  "id": 208,
+  "answer": "One was added, none removed: UserController.Logout (src/Web/Controllers/UserController.cs:41) - `Task<IActionResult> Logout()` with [Route(\"Logout\")], [HttpPost], [Authorize], [AllowAnonymous], i.e. POST /user/logout (the UserController constructor gained SignInManager, ILogger and IMemoryCache for it). The Blazor admin page src/BlazorAdmin/Pages/Logout.razor now calls POST /user/logout instead of POST /identity/account/logout. No other Web route or controller action was added or removed (existing actions only changed bodies / nullability).",
+  "missing": "The diff shows the new action as a new member; it did not list a new http_route row for POST /user/logout under 'Routes', so the route path is taken from the attributes and the Blazor call."
+ },
+ {
+  "id": 209,
+  "answer": "Before (21178b6) each PublicApi catalog endpoint kept the repository in a private field (e.g. CatalogItemGetByIdEndpoint._itemRepository, CatalogBrandListEndpoint._catalogBrandRepository, CatalogTypeListEndpoint._catalogTypeRepository): the lambda in AddRoute received IRepository<T> from DI, assigned it to the field, and HandleAsync(request) read the field. After (0542c52) the fields are removed; AddRoute passes the injected repository straight into HandleAsync as a parameter, e.g. HandleAsync(GetByIdCatalogItemRequest request, IRepository<CatalogItem> itemRepository), and the classes implement the MinimalApi.Endpoint interface with one more type argument (IEndpoint<IResult, TRequest, IRepository<CatalogItem>> instead of IEndpoint<IResult, TRequest>; the list endpoints IEndpoint<IResult, IRepository<CatalogBrand/CatalogType>> instead of IEndpoint<IResult>). This applies to all seven: CatalogItemGetByIdEndpoint, CatalogItemListPagedEndpoint, CreateCatalogItemEndpoint, UpdateCatalogItemEndpoint, DeleteCatalogItemEndpoint, CatalogBrandListEndpoint, CatalogTypeListEndpoint (MinimalApi.Endpoint package 1.1.1 -> 1.3.0).",
+  "missing": ""
+ },
+ {
+  "id": 210,
+  "answer": "No. Dependencies.ConfigureServices (src/Infrastructure/Dependencies.cs:11-39) is identical at both commits: if UseOnlyInMemoryDatabase is true it registers AddDbContext<CatalogContext> with UseInMemoryDatabase(\"Catalog\") and AddDbContext<AppIdentityDbContext> with UseInMemoryDatabase(\"Identity\"); otherwise UseSqlServer with connection strings CatalogConnection and IdentityConnection. Both src/Web/Program.cs (line 24) and src/PublicApi/Program.cs (line 37 before, 35 after) call it unconditionally at both commits. Related but not a registration change: the Docker connection strings in src/Web/appsettings.Docker.json gained TrustServerCertificate=true, and EF Core packages went 6.0.x -> 7.0.3.",
+  "missing": ""
+ }
+]

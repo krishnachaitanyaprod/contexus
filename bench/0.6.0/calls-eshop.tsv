@@ -1,0 +1,54 @@
+1	215	find PUT api/orders/ship --kind route
+2	1815	show CatalogApi
+3	605	callers IBasketRepository.DeleteBasketAsync
+4	393	callers IWebhooksSender.SendAll
+2	44	sql select kind, name, file, line from entities where kind='http_route' and file like '%Catalog.API%'
+5	2450	show IBasketRepository
+6	1380	show IOrderQueries
+7	4595	show OrderingContext
+2	4504	find catalog items --kind http_route --limit 40
+5	7613	page wiring.md
+7	11702	page data.md
+8	136	code WebhooksAPI.Migrations.Initial.Up
+9	14546	page config.md
+11	8341	show OrderStatusChangedToPaidIntegrationEvent
+12	3588	show GracePeriodConfirmedIntegrationEvent
+11	16072	page connections.md
+9	25	show PaymentOptions --only used as a type by
+10	32	show BackgroundTaskOptions --only used as a type by
+8	201	find Initial migration Subscriptions --limit 8
+8	1251	code Webhooks.API.Migrations.Initial.Up
+9	1144	show PaymentOptions --kind class
+10	1371	show BackgroundTaskOptions --kind class
+13	178	code dotnet:method:WebApp/Extensions.AddApplicationServices
+13	1502	find basket grpc client --limit 8
+15	3087	show src/WebApp/Components/Pages/Checkout/Checkout.razor
+16	1720	show src/WebhookClient/Components/Pages/AddWebhook.razor
+17	1771	show IDbSeeder
+18	562	show IAggregateRoot
+17	1049	sql select name, sql from sqlite_master where type='table'
+17	46	sql select * from edges where target like '%IDbSeeder%' limit 30
+17	3914	sql select src, rel, dst, attrs, evidence_file, evidence_line from edges where dst like '%IDbSeeder%' and rel not in ('declares','has_member')
+18	971	sql select src, rel, dst, evidence_file, evidence_line from edges where rel in ('inherits','extends','implements','derives_from','base') and (src like '%BuyerAggregate.Buyer' or src like '%OrderAggregate.Order')
+19	4243	page infra.md
+13	1064	sql select id, file, line_start, line_end from entities where kind='method' and (file='src/WebApp/Extensions/Extensions.cs' or file='src/eShop.AppHost/AppHost.cs')
+13	1522	code dotnet:method:WebApp/Extensions.AddApplicationServices(Microsoft.Extensions.Hosting.IHostApplicationBuilder)
+20	5592	code dotnet:method:eShop.AppHost/Program.{Main}$(System.String[])
+101	10595	flow BasketState.CheckoutAsync --steps
+102	4900	flow OrderPaymentSucceededIntegrationEventHandler.Handle --steps
+103	3496	flow CatalogApi.UpdateItem --steps
+103	2306	code CatalogApi.UpdateItem
+104	779	find payment succeeded or failed for order --limit 6
+105	246	find duplicate request id already processed --limit 6
+106	1370	find enough stock for order items --limit 6
+104	1577	code eShop.PaymentProcessor.IntegrationEvents.EventHandling.OrderStatusChangedToStockConfirmedIntegrationEventHandler.Handle
+105	3041	code IdentifiedCommandHandler<T, R>.Handle
+105	1250	code RequestManager
+106	1694	code eShop.Catalog.API.IntegrationEvents.EventHandling.OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle
+107	1656	callers IOrderRepository.GetAsync
+108	1030	callers IOrderingIntegrationEventService.AddAndSaveEventAsync
+109	1045	callers IEventBus.PublishAsync
+110	709	callers Order.SetCancelledStatus --up
+111	1212	callers CatalogIntegrationEventService.SaveEventAndCatalogContextChangesAsync --up
+112	1806	callers RedisBasketRepository.DeleteBasketAsync --up
+1	1527	flow PUT /api/orders/ship

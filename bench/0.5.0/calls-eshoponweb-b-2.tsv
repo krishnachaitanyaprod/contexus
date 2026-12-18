@@ -1,0 +1,32 @@
+101	1353	find add to basket --limit 8
+102	1560	find checkout pay now --limit 8
+103	1764	find create catalog item --limit 8
+101	1843	flow POST /basket --steps
+102	3664	flow POST /basket/checkout --steps
+103	6529	flow src/BlazorAdmin/Pages/CatalogItemPage/Create.razor --steps
+101	872	code Microsoft.eShopWeb.Web.Pages.Basket.IndexModel.OnPost
+102	1222	code Microsoft.eShopWeb.Web.Pages.Basket.CheckoutModel.OnPost
+103	2232	code CreateCatalogItemEndpoint.HandleAsync
+105	386	find logout cookie revoke validate --limit 8
+110	916	callers IdentityTokenClaimService.GetTokenAsync --up
+112	481	callers BasketQueryService.CountTotalBasketItems --up
+105	1213	code Microsoft.eShopWeb.Web.Configuration.RevokeAuthenticationEvents
+105	185	find logout sign out --limit 6
+112	1175	show Basket.InvokeAsync
+112	406	find basket component --kind view --limit 10
+101	159	find product add to basket --kind view --limit 6
+105	1705	code Microsoft.eShopWeb.Web.Areas.Identity.Pages.Account.LogoutModel
+112	11184	page ui.md
+201	3840	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about package
+203	1013	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about DbContext
+204	844	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about UpdateCatalogItemEndpoint
+201	2098	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about framework
+201	1246	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about sdk
+203	1191	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Program
+204	1532	code UpdateCatalogItemEndpoint.HandleAsync
+203	934	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about ConfigureServices
+203	146	code Microsoft.eShopWeb.Web.Program.<Main>$
+203	390	find Program Main --kind method --limit 6
+203	106	code src/Web/Program.cs
+203	298	sql select id, name, file from entities where name like '%<Main>%'
+203	6740	code dotnet:method:Web/Program.{Main}$(System.String[])

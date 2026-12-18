@@ -1,0 +1,42 @@
+101	2730	find create catalog item eShopLegacyMVC --limit 10
+104	2027	find generate next catalog item id hilo sequence --limit 10
+105	2288	find discount --limit 15
+106	1465	find validate uploaded image format --limit 10
+111	6225	callers CatalogService.GetCatalogItems --up
+112	753	callers ImageAzureStorage.UpdateImage --up
+103	1562	find edit catalog item eShopModernizedMVC --limit 10
+101	660	flow eShopLegacyMVC.Controllers.CatalogController.Create --steps
+103	730	flow eShopModernizedMVC.Controllers.CatalogController.Edit --steps
+111	417	callers dotnet:method:WcfService1/eShopWCFService.CatalogService.GetCatalogItems(System.Int32,System.Int32) --up
+112	732	callers eShopModernizedWebForms.Services.ImageAzureStorage.UpdateImage --up
+106	1753	code eShopModernizedWebForms.Catalog.PicUploader.UploadImage
+105	206	code dotnet:method:WcfService1/eShopWCFService.CatalogService.GetDiscount
+105	2009	callers eShopWinForms.eShopServiceReference.ICatalogService.GetDiscount --up
+101	2249	flow dotnet:method:eShopLegacyMVC/eShopLegacyMVC.Controllers.CatalogController.Create(eShopLegacyMVC.Models.CatalogItem) --steps
+103	2469	flow dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Controllers.CatalogController.Edit(eShopModernizedMVC.Models.CatalogItem) --steps
+111	553	callers dotnet:method:eShopWinForms/eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogItems(System.Nullable{System.Int32},System.Nullable{System.Int32}) --up
+106	732	code eShopModernizedWebForms.Catalog.PicUploader.IsValidImage
+105	374	code dotnet:method:WcfService1/eShopWCFService.CatalogService.GetDiscount(System.DateTime)
+105	551	callers dotnet:method:eShopWinForms/eShopWinForms.eShopServiceReference.ICatalogService.GetDiscount(System.DateTime) --up
+101	1074	code dotnet:method:eShopLegacyMVC/eShopLegacyMVC.Controllers.CatalogController.Create(eShopLegacyMVC.Models.CatalogItem)
+101	408	code eShopLegacyMVC.Services.CatalogService.CreateCatalogItem
+104	1160	code eShopLegacyMVC.Models.CatalogItemHiLoGenerator
+103	1496	code dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Controllers.CatalogController.Edit(eShopModernizedMVC.Models.CatalogItem)
+103	1139	code eShopModernizedMVC.Services.ImageAzureStorage.UpdateImage
+103	357	code eShopModernizedMVC.Services.CatalogService.UpdateCatalogItem
+105	222	code dotnet:method:eShopWinForms/eShopWinForms.CatalogController.LoadCatalogItems
+105	224	code dotnet:method:eShopWinForms/eShopWinForms.CatalogController.CheckForDiscounts
+111	222	callers dotnet:method:eShopWinForms/eShopWinForms.CatalogController.LoadCatalogItems --up
+111	220	callers dotnet:method:eShopWinForms/eShopWinForms.CatalogController.SetShipmentView --up
+106	230	find ValidFormats eShopModernizedWebForms PicUploader
+106	268	code eShopModernizedWebForms.Catalog.PicUploader.ValidFormats
+105	44	sql select id, kind, file, line from entities where id like 'dotnet:method:eShopWinForms/%CatalogController%'
+105	341	sql select * from entities limit 1
+105	4019	sql select id, line_start from entities where kind='method' and file like 'eShopLegacyNTier/src/eShopWinForms/%' and file not like '%Reference.cs' and file not like '%Designer.cs'
+105	683	code dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.LoadCatalogItems(System.Int32,System.Int32)
+105	721	code dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.CheckForDiscounts
+105	1257	code dotnet:method:eShopWinForms/eShopWinForms.CatalogView.SetCatalogItems(System.Collections.Generic.IEnumerable{eShopWinForms.eShopServiceReference.CatalogItem},System.Double)
+111	525	callers dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.LoadCatalogItems(System.Int32,System.Int32) --up
+111	459	callers dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.SetShipmentView --up
+111	465	callers dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.filterChanged(eShopWinForms.Controllers.ICatalogView,eShopWinForms.Controllers.FilterEventArgs) --up
+111	416	callers dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.LoadView --up

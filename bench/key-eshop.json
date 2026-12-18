@@ -1,0 +1,240 @@
+[
+  {
+    "id": 1,
+    "category": "HTTP",
+    "question": "In the Ordering.API service, which method handles PUT api/orders/ship?",
+    "answer": "OrdersApi.ShipOrderAsync (mapped in OrdersApi.MapOrdersApiV1 on the route group \"api/orders\").",
+    "evidence": [
+      "src/Ordering.API/Apis/OrdersApi.cs:8",
+      "src/Ordering.API/Apis/OrdersApi.cs:11"
+    ]
+  },
+  {
+    "id": 2,
+    "category": "HTTP",
+    "question": "In Catalog.API, which write routes (PUT, POST, DELETE) does the CatalogApi class map, and which handler method does each one use?",
+    "answer": "Four, all under the group api/catalog: PUT /items -> UpdateItemV1 (API v1); PUT /items/{id:int} -> UpdateItem (API v2); POST /items -> CreateItem; DELETE /items/{id:int} -> DeleteItemById.",
+    "evidence": [
+      "src/Catalog.API/Apis/CatalogApi.cs:17",
+      "src/Catalog.API/Apis/CatalogApi.cs:100",
+      "src/Catalog.API/Apis/CatalogApi.cs:105",
+      "src/Catalog.API/Apis/CatalogApi.cs:110",
+      "src/Catalog.API/Apis/CatalogApi.cs:114"
+    ]
+  },
+  {
+    "id": 3,
+    "category": "Callers",
+    "question": "In Basket.API, which methods call IBasketRepository.DeleteBasketAsync (non-test code)?",
+    "answer": "Two: BasketService.DeleteBasket (the gRPC service in Basket.API/Grpc) and OrderStartedIntegrationEventHandler.Handle.",
+    "evidence": [
+      "src/Basket.API/Grpc/BasketService.cs:59",
+      "src/Basket.API/Grpc/BasketService.cs:67",
+      "src/Basket.API/IntegrationEvents/EventHandling/OrderStartedIntegrationEventHandler.cs:14",
+      "src/Basket.API/Repositories/IBasketRepository.cs:9"
+    ]
+  },
+  {
+    "id": 4,
+    "category": "Callers",
+    "question": "In Webhooks.API, which methods call IWebhooksSender.SendAll (non-test code)?",
+    "answer": "Two: OrderStatusChangedToPaidIntegrationEventHandler.Handle and OrderStatusChangedToShippedIntegrationEventHandler.Handle (both in Webhooks.API/IntegrationEvents).",
+    "evidence": [
+      "src/Webhooks.API/IntegrationEvents/OrderStatusChangedToPaidIntegrationEventHandler.cs:16",
+      "src/Webhooks.API/IntegrationEvents/OrderStatusChangedToShippedIntegrationEventHandler.cs:16",
+      "src/Webhooks.API/Services/IWebhooksSender.cs:5"
+    ]
+  },
+  {
+    "id": 5,
+    "category": "Dependency injection",
+    "question": "In Basket.API, which concrete class is registered for IBasketRepository, and with what lifetime?",
+    "answer": "RedisBasketRepository, registered as a singleton (AddSingleton).",
+    "evidence": [
+      "src/Basket.API/Extensions/Extensions.cs:16",
+      "src/Basket.API/Repositories/RedisBasketRepository.cs:6"
+    ]
+  },
+  {
+    "id": 6,
+    "category": "Dependency injection",
+    "question": "In Ordering.API, which concrete class is registered for IOrderQueries, and with what lifetime?",
+    "answer": "OrderQueries, registered as scoped (AddScoped).",
+    "evidence": [
+      "src/Ordering.API/Extensions/Extensions.cs:49"
+    ]
+  },
+  {
+    "id": 7,
+    "category": "Database",
+    "question": "Which entity classes does OrderingContext expose as DbSet properties, and what are the property names?",
+    "answer": "Four: Order (Orders), OrderItem (OrderItems), PaymentMethod (Payments), Buyer (Buyers).",
+    "evidence": [
+      "src/Ordering.Infrastructure/OrderingContext.cs:12",
+      "src/Ordering.Infrastructure/OrderingContext.cs:13",
+      "src/Ordering.Infrastructure/OrderingContext.cs:14",
+      "src/Ordering.Infrastructure/OrderingContext.cs:15"
+    ]
+  },
+  {
+    "id": 8,
+    "category": "Database",
+    "question": "What does the Initial migration (20230925222606_Initial) of Webhooks.API create: which table, which columns and which primary key?",
+    "answer": "One table, \"Subscriptions\", with columns Id, Type, Date, DestUrl, Token, UserId; primary key PK_Subscriptions on Id.",
+    "evidence": [
+      "src/Webhooks.API/Migrations/20230925222606_Initial.cs:15",
+      "src/Webhooks.API/Migrations/20230925222606_Initial.cs:19",
+      "src/Webhooks.API/Migrations/20230925222606_Initial.cs:25",
+      "src/Webhooks.API/Migrations/20230925222606_Initial.cs:29"
+    ]
+  },
+  {
+    "id": 9,
+    "category": "Settings",
+    "question": "In PaymentProcessor, what value does appsettings.json give PaymentOptions:PaymentSucceeded, and which class reads PaymentOptions?",
+    "answer": "The value is true. It is read by OrderStatusChangedToStockConfirmedIntegrationEventHandler (through IOptionsMonitor<PaymentOptions>); the section is bound in PaymentProcessor/Program.cs.",
+    "evidence": [
+      "src/PaymentProcessor/appsettings.json:15",
+      "src/PaymentProcessor/Program.cs:8",
+      "src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:5"
+    ]
+  },
+  {
+    "id": 10,
+    "category": "Settings",
+    "question": "In OrderProcessor, which class reads the BackgroundTaskOptions settings, and what values does appsettings.json give GracePeriodTime and CheckUpdateTime?",
+    "answer": "GracePeriodManagerService reads it (through IOptions<BackgroundTaskOptions>; the section is bound in Extensions.AddApplicationServices). GracePeriodTime = \"1\", CheckUpdateTime = \"30\".",
+    "evidence": [
+      "src/OrderProcessor/Services/GracePeriodManagerService.cs:8",
+      "src/OrderProcessor/Extensions/Extensions.cs:15",
+      "src/OrderProcessor/appsettings.json:15",
+      "src/OrderProcessor/appsettings.json:16"
+    ]
+  },
+  {
+    "id": 11,
+    "category": "Messages",
+    "question": "Which service and class publishes OrderStatusChangedToPaidIntegrationEvent, and which classes in which services handle it (non-test code)?",
+    "answer": "Published by Ordering.API: OrderStatusChangedToPaidDomainEventHandler.Handle creates it and passes it to IOrderingIntegrationEventService.AddAndSaveEventAsync. Handled by three classes, each named OrderStatusChangedToPaidIntegrationEventHandler: one in Catalog.API, one in WebApp and one in Webhooks.API.",
+    "evidence": [
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs:32",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs:39",
+      "src/Catalog.API/Extensions/Extensions.cs:33",
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs:6",
+      "src/WebApp/Extensions/Extensions.cs:46",
+      "src/WebApp/Services/OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs:8",
+      "src/Webhooks.API/Extensions/Extensions.cs:23",
+      "src/Webhooks.API/IntegrationEvents/OrderStatusChangedToPaidIntegrationEventHandler.cs:6"
+    ]
+  },
+  {
+    "id": 12,
+    "category": "Messages",
+    "question": "Which service and class publishes GracePeriodConfirmedIntegrationEvent, and which class in which service handles it (non-test code)?",
+    "answer": "Published by OrderProcessor: GracePeriodManagerService.CheckConfirmedGracePeriodOrders calls eventBus.PublishAsync. Handled by GracePeriodConfirmedIntegrationEventHandler in Ordering.API (the only handler).",
+    "evidence": [
+      "src/OrderProcessor/Services/GracePeriodManagerService.cs:56",
+      "src/OrderProcessor/Services/GracePeriodManagerService.cs:60",
+      "src/Ordering.API/Extensions/Extensions.cs:57",
+      "src/Ordering.API/Application/IntegrationEvents/EventHandling/GracePeriodConfirmedIntegrationEventHandler.cs:5"
+    ]
+  },
+  {
+    "id": 13,
+    "category": "Cross-service",
+    "question": "How does WebApp call the basket service: over which protocol, through which client class, and at which address?",
+    "answer": "Over gRPC, through the generated client Basket.BasketClient (registered with AddGrpcClient and used by WebApp's BasketService), at address http://basket-api.",
+    "evidence": [
+      "src/WebApp/Extensions/Extensions.cs:31",
+      "src/WebApp/Services/BasketService.cs:17"
+    ]
+  },
+  {
+    "id": 14,
+    "category": "Cross-service",
+    "question": "Which service does the WebhookClient project call over HTTP, through which client class, and with which base address?",
+    "answer": "It calls Webhooks.API (webhooks-api) through the typed HTTP client class WebhooksClient, base address http://webhooks-api.",
+    "evidence": [
+      "src/WebhookClient/Extensions/Extensions.cs:19",
+      "src/WebhookClient/Services/WebhooksClient.cs:3"
+    ]
+  },
+  {
+    "id": 15,
+    "category": "UI",
+    "question": "What route does the WebApp Blazor component Components/Pages/Checkout/Checkout.razor have, and what does it inject?",
+    "answer": "Route \"/checkout\". It injects BasketState (as Basket) and NavigationManager (as Nav). It also has [Authorize].",
+    "evidence": [
+      "src/WebApp/Components/Pages/Checkout/Checkout.razor:1",
+      "src/WebApp/Components/Pages/Checkout/Checkout.razor:4",
+      "src/WebApp/Components/Pages/Checkout/Checkout.razor:5",
+      "src/WebApp/Components/Pages/Checkout/Checkout.razor:6"
+    ]
+  },
+  {
+    "id": 16,
+    "category": "UI",
+    "question": "What route does the WebhookClient Blazor component Components/Pages/AddWebhook.razor have, and what does it inject?",
+    "answer": "Route \"/add-webhook\". It injects IOptions<WebhookClientOptions> (as options), NavigationManager (as Nav) and WebhooksClient (as WebhooksClient).",
+    "evidence": [
+      "src/WebhookClient/Components/Pages/AddWebhook.razor:1",
+      "src/WebhookClient/Components/Pages/AddWebhook.razor:3",
+      "src/WebhookClient/Components/Pages/AddWebhook.razor:4",
+      "src/WebhookClient/Components/Pages/AddWebhook.razor:5"
+    ]
+  },
+  {
+    "id": 17,
+    "category": "Types",
+    "question": "Which classes implement the IDbSeeder<TContext> interface (defined in src/Shared/MigrateDbContextExtensions.cs) in non-test code, and for which DbContext each?",
+    "answer": "Three: CatalogContextSeed (IDbSeeder<CatalogContext>, Catalog.API), OrderingContextSeed (IDbSeeder<OrderingContext>, Ordering.API) and UsersSeed (IDbSeeder<ApplicationDbContext>, Identity.API).",
+    "evidence": [
+      "src/Shared/MigrateDbContextExtensions.cs:90",
+      "src/Catalog.API/Infrastructure/CatalogContextSeed.cs:11",
+      "src/Ordering.API/Infrastructure/OrderingContextSeed.cs:5",
+      "src/Identity.API/UsersSeed.cs:4"
+    ]
+  },
+  {
+    "id": 18,
+    "category": "Types",
+    "question": "Which classes implement IAggregateRoot in Ordering.Domain, and what base class do they inherit?",
+    "answer": "Two: Order and Buyer. Both inherit Entity.",
+    "evidence": [
+      "src/Ordering.Domain/SeedWork/IAggregateRoot.cs:3",
+      "src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs:6",
+      "src/Ordering.Domain/AggregatesModel/BuyerAggregate/Buyer.cs:6"
+    ]
+  },
+  {
+    "id": 19,
+    "category": "Infrastructure",
+    "question": "Which databases does the Aspire AppHost (src/eShop.AppHost/AppHost.cs) add to the postgres resource, and which project references each one?",
+    "answer": "Four: catalogdb (referenced by catalog-api), identitydb (identity-api), orderingdb (ordering-api and order-processor), webhooksdb (webhooks-api).",
+    "evidence": [
+      "src/eShop.AppHost/AppHost.cs:16",
+      "src/eShop.AppHost/AppHost.cs:17",
+      "src/eShop.AppHost/AppHost.cs:18",
+      "src/eShop.AppHost/AppHost.cs:19",
+      "src/eShop.AppHost/AppHost.cs:26",
+      "src/eShop.AppHost/AppHost.cs:39",
+      "src/eShop.AppHost/AppHost.cs:43",
+      "src/eShop.AppHost/AppHost.cs:49",
+      "src/eShop.AppHost/AppHost.cs:57"
+    ]
+  },
+  {
+    "id": 20,
+    "category": "Infrastructure",
+    "question": "In the Aspire AppHost, which resources does the \"webapp\" project reference with WithReference directly in src/eShop.AppHost/AppHost.cs (ignoring the optional AI model references added in Extensions.cs)?",
+    "answer": "Four: basket-api, catalog-api, ordering-api and the RabbitMQ resource \"eventbus\". (It also waits for eventbus and identity-api.) Separately, Extensions.cs adds a chat model reference only when Foundry or Ollama is enabled (src/eShop.AppHost/Extensions.cs:68, :90).",
+    "evidence": [
+      "src/eShop.AppHost/AppHost.cs:70",
+      "src/eShop.AppHost/AppHost.cs:73",
+      "src/eShop.AppHost/AppHost.cs:74",
+      "src/eShop.AppHost/AppHost.cs:75",
+      "src/eShop.AppHost/AppHost.cs:76",
+      "src/eShop.AppHost/AppHost.cs:77"
+    ]
+  }
+]

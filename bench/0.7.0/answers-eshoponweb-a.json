@@ -1,0 +1,112 @@
+[
+ {
+  "id": 1,
+  "answer": "DeleteCatalogItemEndpoint (Microsoft.eShopWeb.PublicApi.CatalogItemEndpoints, src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs). Its AddRoute method (line 18) maps the route with app.MapDelete(\"api/catalog-items/{catalogItemId}\", ...) and the mapped lambda calls DeleteCatalogItemEndpoint.HandleAsync (line 30) with a new DeleteCatalogItemRequest(catalogItemId) and the IRepository<CatalogItem>. HandleAsync reads and writes the table Catalog.",
+  "missing": ""
+ },
+ {
+  "id": 2,
+  "answer": "Microsoft.eShopWeb.PublicApi.AuthEndpoints.AuthenticateEndpoint, method HandleAsync (src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:29, attribute [HttpPost(\"api/authenticate\")]). The class derives from EndpointBaseAsync.WithRequest<AuthenticateRequest>.WithActionResult<AuthenticateResponse>; HandleAsync calls IdentityTokenClaimService.GetTokenAsync.",
+  "missing": ""
+ },
+ {
+  "id": 3,
+  "answer": "GET api/catalog-items -> CatalogItemListPagedEndpoint (AddRoute); POST api/catalog-items -> CreateCatalogItemEndpoint (AddRoute); PUT api/catalog-items -> UpdateCatalogItemEndpoint (AddRoute). (Each AddRoute maps the route to its HandleAsync.)",
+  "missing": ""
+ },
+ {
+  "id": 4,
+  "answer": "Two non-test callers, both in Web (src/Web/Pages/Basket/): CheckoutModel.OnPost (Checkout.cshtml.cs:56) and IndexModel.OnPostUpdate (Index.cshtml.cs:64). (The only other caller is a test: IntegrationTests SetQuantities.RemoveEmptyQuantities.)",
+  "missing": ""
+ },
+ {
+  "id": 5,
+  "answer": "Two callers: AuthenticateEndpoint.HandleAsync in PublicApi (src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:54) and UserController.CreateUserInfo in Web (src/Web/Controllers/UserController.cs:100).",
+  "missing": ""
+ },
+ {
+  "id": 6,
+  "answer": "LoginModel.TransferAnonymousBasketToUserAsync in Web (src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:114). All other callers are unit tests (TransferBasket.*).",
+  "missing": ""
+ },
+ {
+  "id": 7,
+  "answer": "CachedCatalogViewModelService (Microsoft.eShopWeb.Web.Services.CachedCatalogViewModelService), registered scoped, in ConfigureWebServices.AddWebServices (src/Web/Configuration/ConfigureWebServices.cs:17).",
+  "missing": ""
+ },
+ {
+  "id": 8,
+  "answer": "EmailSender (Microsoft.eShopWeb.Infrastructure.Services.EmailSender), registered transient, at src/Web/Configuration/ConfigureCoreServices.cs:26.",
+  "missing": ""
+ },
+ {
+  "id": 9,
+  "answer": "CachedCatalogItemServiceDecorator (BlazorAdmin.Services.CachedCatalogItemServiceDecorator), registered scoped, at src/BlazorAdmin/ServicesConfiguration.cs:16.",
+  "missing": ""
+ },
+ {
+  "id": 10,
+  "answer": "The table Catalog. The mapping is set in CatalogItemConfiguration.Configure (src/Infrastructure/Data/Config/CatalogItemConfiguration.cs:11) with builder.ToTable(\"Catalog\"); CatalogItemConfiguration implements IEntityTypeConfiguration<CatalogItem>. The entity is exposed as CatalogContext.CatalogItems.",
+  "missing": ""
+ },
+ {
+  "id": 11,
+  "answer": "Seven DbSets: Baskets (Basket), CatalogItems (CatalogItem), CatalogBrands (CatalogBrand), CatalogTypes (CatalogType), Orders (Order), OrderItems (OrderItem), BasketItems (BasketItem). (src/Infrastructure/Data/CatalogContext.cs:14-20)",
+  "missing": ""
+ },
+ {
+  "id": 12,
+  "answer": "Up alters the column BuyerId on two tables, Orders and Baskets, to type nvarchar(256) (maxLength 256, nullable: false). On Orders the old type was nvarchar(max), nullable, and a defaultValue \"\" is added; on Baskets the old type was nvarchar(40) (oldMaxLength 40).",
+  "missing": ""
+ },
+ {
+  "id": 13,
+  "answer": "Microsoft.eShopWeb.Infrastructure.Dependencies.ConfigureServices (src/Infrastructure/Dependencies.cs:33) reads it with configuration.GetConnectionString(\"CatalogConnection\") and passes it to UseSqlServer in services.AddDbContext<CatalogContext>(...), i.e. it configures the CatalogContext EF Core DbContext for SQL Server. This happens only in the else branch, when the setting UseOnlyInMemoryDatabase is not true (otherwise UseInMemoryDatabase(\"Catalog\") is used). The key ConnectionStrings:CatalogConnection is set in src/Web/appsettings.json, src/Web/appsettings.Docker.json, src/PublicApi/appsettings.json and src/PublicApi/appsettings.Docker.json.",
+  "missing": "The tool lists only Dependencies.ConfigureServices as reader; I did not establish who calls ConfigureServices."
+ },
+ {
+  "id": 14,
+  "answer": "src/Web/appsettings.Docker.json (line 7): http://localhost:5200/api/ ; src/Web/appsettings.json (line 3): https://localhost:5099/api/",
+  "missing": ""
+ },
+ {
+  "id": 15,
+  "answer": "BlazorAdmin.Services.CatalogItemService, method Create (src/BlazorAdmin/Services/CatalogItemService.cs:31), goes through the helper BlazorAdmin.Services.HttpService (method HttpPost<T>, src/BlazorAdmin/Services/HttpService.cs:49). The request is POST api/catalog-items, served by CreateCatalogItemEndpoint in PublicApi (AddRoute at src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:27, which runs HandleAsync). (CachedCatalogItemServiceDecorator.Create calls CatalogItemService.Create.)",
+  "missing": ""
+ },
+ {
+  "id": 16,
+  "answer": "Microsoft.eShopWeb.Web.HealthChecks.ApiHealthCheck, method CheckHealthAsync (src/Web/HealthChecks/ApiHealthCheck.cs:25), makes GET api/catalog-items (address from BaseUrlConfiguration.ApiBase), which is served by CatalogItemListPagedEndpoint (AddRoute) in PublicApi.",
+  "missing": ""
+ },
+ {
+  "id": 17,
+  "answer": "@model IEnumerable<OrderViewModel> (Microsoft.eShopWeb.Web.ViewModels.OrderViewModel). The view is returned by OrderController.MyOrders (src/Web/Controllers/OrderController.cs:22, view returned at line 28), which serves GET /order/myorders.",
+  "missing": ""
+ },
+ {
+  "id": 18,
+  "answer": "@page \"/admin\"; @inherits BlazorAdmin.Helpers.BlazorComponent; [Authorize(Roles = BlazorShared.Authorization.Constants.Roles.ADMINISTRATORS)] - the constant ADMINISTRATORS (src/BlazorShared/Authorization/Constants.cs:7) whose value is \"Administrators\".",
+  "missing": ""
+ },
+ {
+  "id": 19,
+  "answer": "Two: BlazorAdmin.Services.CatalogItemService (src/BlazorAdmin/Services/CatalogItemService.cs:11) and BlazorAdmin.Services.CachedCatalogItemServiceDecorator (src/BlazorAdmin/Services/CachedCatalogItemServiceDecorator.cs:12).",
+  "missing": ""
+ },
+ {
+  "id": 20,
+  "answer": "It inherits Ardalis.Specification.EntityFrameworkCore.RepositoryBase<T> and implements Microsoft.eShopWeb.ApplicationCore.Interfaces.IReadRepository<T> and Microsoft.eShopWeb.ApplicationCore.Interfaces.IRepository<T> (src/Infrastructure/Data/EfRepository.cs:6).",
+  "missing": ""
+ },
+ {
+  "id": 21,
+  "answer": "docker-compose.yml defines three services: eshopwebmvc (line 5, image ${DOCKER_REGISTRY-}eshopwebmvc, build context \".\", builds src/Web/Dockerfile), eshoppublicapi (line 12, image ${DOCKER_REGISTRY-}eshoppublicapi, build context \".\", builds src/PublicApi/Dockerfile), and sqlserver (line 19, image mcr.microsoft.com/azure-sql-edge, ports 1433:1433, not built). Both eshopwebmvc and eshoppublicapi depend on sqlserver.",
+  "missing": "Only reachable through `sql`; `find docker-compose` and `show eshopwebmvc` did not present it."
+ },
+ {
+  "id": 22,
+  "answer": "On runner ubuntu-latest (job build; workflow 'eShopOnWeb Build and Test'; uses actions/checkout@v2 and actions/setup-dotnet@v1), it runs: dotnet build ./eShopOnWeb.sln --configuration Release, then dotnet test ./eShopOnWeb.sln --configuration Release. Solution file: ./eShopOnWeb.sln.",
+  "missing": "The tool gives the dotnet commands only; step names, the .NET version set up, and any non-dotnet run steps are not shown."
+ }
+]

@@ -1,0 +1,122 @@
+[
+ {
+  "id": 1,
+  "answer": "eShopLegacyMVC.Controllers.PicController, action method Index(int catalogItemId) (Controllers/PicController.cs:23), marked [HttpGet] and [Route(\"items/{catalogItemId:int}/pic\", Name = \"GetPicRouteTemplate\")]. The route name is \"GetPicRouteTemplate\" (also held in the const field PicController.GetPicRouteName = \"GetPicRouteTemplate\").",
+  "found_in": "boundary.md (route -> handler); ctx sql on edges rel='annotated_with' and entities attrs for the Route attribute text and the const value",
+  "effort": "several lookups"
+ },
+ {
+  "id": 2,
+  "answer": "eShopLegacyMVC.Controllers.CatalogController.DeleteConfirmed(int id) (Controllers/CatalogController.cs:132), annotated [HttpPost], [ActionName(\"Delete\")] and [ValidateAntiForgeryToken]. (The GET/ANY side of /Catalog/Delete/{id?} is Delete(int? id) at line 114.)",
+  "found_in": "boundary.md (POST /Catalog/Delete/{id?}); ctx sql annotated_with edges for the attributes",
+  "effort": "direct"
+ },
+ {
+  "id": 3,
+  "answer": "Controller eShopLegacyMVC.Controllers.WebApi.BrandsController, action Delete(int id) (Controllers/WebApi/BrandsController.cs:38); the context lists it as DELETE /api/Brands/{id}, 'Web API controller, route by convention; worked out, not written in the code'. The route template that maps it is not found in the context: WebApiConfig.Register (App_Start/WebApiConfig.cs:7-17, called from MvcApplication.Application_Start) is listed, but its page shows no calls and no route template text or route name is stored.",
+  "found_in": "boundary.md; specs/types/eShopLegacyMVC/eShopLegacyMVC.WebApiConfig.md; ctx sql on edges for WebApiConfig.cs (nothing)",
+  "effort": "several lookups"
+ },
+ {
+  "id": 4,
+  "answer": "Two methods in eShopLegacyMVC: (1) eShopLegacyMVC.Services.CatalogService.CreateCatalogItem(CatalogItem) at Services/CatalogService.cs:53; (2) eShopLegacyMVC.Models.Infrastructure.CatalogDBInitializer.AddCatalogItems(CatalogDBContext) at Models/Infrastructure/CatalogDBInitializer.cs:87.",
+  "found_in": "ctx sql: edges where rel='calls' and dst like '%GetNextSequenceValue%' (filtered to the eShopLegacyMVC project)",
+  "effort": "direct"
+ },
+ {
+  "id": 5,
+  "answer": "Four methods of eShopLegacyMVC.Controllers.CatalogController: Details(int? id) (line 43), Edit(int? id) (line 89), Delete(int? id) (line 126), and ChangeUriPlaceholder(IEnumerable<CatalogItem>) (line 156).",
+  "found_in": "ctx sql: edges where rel='calls' and dst like '%AddUriPlaceHolder%' (filtered to eShopLegacyMVC)",
+  "effort": "direct"
+ },
+ {
+  "id": 6,
+  "answer": "The context records two Autofac registrations for ICatalogService in eShopLegacyMVC.Modules.ApplicationModule.Load: CatalogServiceMock as singleton (SingleInstance, ApplicationModule.cs:20) and CatalogService as scoped (InstancePerLifetimeScope, ApplicationModule.cs:26). The field useMockData is read at line 18, just before the line-20 registration. So: useMockData true -> CatalogServiceMock, singleton; useMockData false -> CatalogService, per lifetime scope. Caveat: which branch belongs to which value of useMockData is NOT stated in the context (wiring.md says to read the code for conditions); the true/false mapping is inferred from line order and the class names.",
+  "found_in": "wiring.md; specs/types/eShopLegacyMVC/eShopLegacyMVC.Modules.ApplicationModule.md",
+  "effort": "several lookups"
+ },
+ {
+  "id": 7,
+  "answer": "The context records two Autofac registrations for ISqlConnectionFactory in eShopModernizedMVC.Modules.ApplicationModule.Load, both singleton (SingleInstance): ManagedIdentitySqlConnectionFactory (ApplicationModule.cs:60) and AppSettingsSqlConnectionFactory (ApplicationModule.cs:66). useManagedIdentity is read at line 58, just before the line-60 registration. So: useManagedIdentity true -> ManagedIdentitySqlConnectionFactory; false -> AppSettingsSqlConnectionFactory; lifetime singleton in both cases. Caveat: the condition-to-class mapping is not stated in the context; it is inferred from line order and class names.",
+  "found_in": "wiring.md; specs/types/eShopModernizedMVC/eShopModernizedMVC.Modules.ApplicationModule.md",
+  "effort": "several lookups"
+ },
+ {
+  "id": 8,
+  "answer": "EntityModel (eShopLegacyNTier/src/eShopWCFService/EntityModel.cs) exposes five DbSets: CatalogBrands -> eShopWCFService.Models.CatalogBrand (line 18); CatalogItems -> eShopWCFService.Models.CatalogItem (line 19); CatalogItemsStocks -> eShopWCFService.CatalogItemsStock (line 20); CatalogTypes -> eShopWCFService.Models.CatalogType (line 21); DiscountItems -> eShopWCFService.Models.DiscountItem (line 22).",
+  "found_in": "data.md (Class lines per table); confirmed with ctx sql on edges rel='maps_to'",
+  "effort": "direct"
+ },
+ {
+  "id": 9,
+  "answer": "Tables: CatalogItem -> \"Catalog\", CatalogBrand -> \"CatalogBrand\", CatalogType -> \"CatalogType\" (ToTable calls at CatalogDBContext.cs lines 59, 45, 31 in ConfigureCatalogItem / ConfigureCatalogBrand / ConfigureCatalogType, which OnModelCreating calls). Foreign keys on CatalogItem: CatalogBrandId (for the required navigation CatalogBrand, HasRequired/WithMany/HasForeignKey at lines 79-81) and CatalogTypeId (for the navigation CatalogType, lines 83-85). Caveat: the context does not label the FK properties as such; it shows HasForeignKey calls at lines 79 and 83 and that ConfigureCatalogItem reads CatalogBrandId (line 81) and CatalogTypeId (line 85), plus the columns CatalogTypeId/CatalogBrandId in data.md.",
+  "found_in": "data.md (table names, columns, relations); specs/types/eShopLegacyMVC/eShopLegacyMVC.Models.CatalogDBContext.md (calls and property reads)",
+  "effort": "several lookups"
+ },
+ {
+  "id": 10,
+  "answer": "Tables created by Initial.Up (CreateTable): CatalogBrand (20201130044339_Initial.cs:10), CatalogType (line 23), Catalog (line 36). Indexes: two CreateIndex calls, both on table Catalog (lines 112 and 117). The index names and indexed columns are not found in the context (given the two ForeignKey calls at lines 56 and 62 they are presumably on CatalogBrandId and CatalogTypeId, but that is not recorded). The method also calls InsertData at lines 70, 82, 93.",
+  "found_in": "data.md (Migrations lines per table); specs/types/eShopPorted/eShopPorted.Migrations.Initial.md; ctx sql edges rel='migrates'",
+  "effort": "several lookups"
+ },
+ {
+  "id": 11,
+  "answer": "Web.config (eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Web.config:15) sets appSettings UseMockData = \"true\". It is read in Global.asax.cs: eShopLegacyWebForms.Global.ConfigureContainer (line 53) and Global.ConfigDataBase (line 61).",
+  "found_in": "ctx sql: edges rel='sets' and rel='reads_config' for config:key:appsettings:usemockdata (config.md holds the same)",
+  "effort": "direct"
+ },
+ {
+  "id": 12,
+  "answer": "It is read by the constructor of eShopLegacyMVC.Models.Infrastructure.CatalogDBInitializer, CatalogDBInitializer(CatalogItemHiLoGenerator) (Models/Infrastructure/CatalogDBInitializer.cs:29). Web.config (eShopLegacyMVCSolution/src/eShopLegacyMVC/Web.config:20) sets UseCustomizationData = \"false\".",
+  "found_in": "ctx sql: edges rel='reads_config' and rel='sets' for config:key:appsettings:usecustomizationdata",
+  "effort": "direct"
+ },
+ {
+  "id": 13,
+  "answer": "Ten [OperationContract] operations on eShopWCFService.ICatalogService ([ServiceContract], also IDisposable): CatalogItem FindCatalogItem(int id); List<CatalogBrand> GetCatalogBrands(); List<CatalogItem> GetCatalogItems(int brandIdFilter, int typeIdFilter); List<CatalogType> GetCatalogTypes(); int GetAvailableStock(DateTime date, int catalogItemId); void CreateAvailableStock(CatalogItemsStock catalogItemsStock); void CreateCatalogItem(CatalogItem catalogItem); void UpdateCatalogItem(CatalogItem catalogItem); void RemoveCatalogItem(CatalogItem catalogItem); DiscountItem GetDiscount(DateTime day).",
+  "found_in": "specs/types/eShopWCFService/eShopWCFService.ICatalogService.md",
+  "effort": "direct"
+ },
+ {
+  "id": 14,
+  "answer": "Hosted class: eShopWCFService.CatalogService (CatalogService.svc.cs:14) - CatalogService.svc has it as its code-behind, and Web.config:39 holds a WCF endpoint for ICatalogService (the context does not show which class name Web.config itself names; CatalogServiceMock also implements the contract). Consumer: the eShopWinForms project (eShopLegacyNTier/src/eShopWinForms), through the generated client eShopWinForms.eShopServiceReference.CatalogServiceClient (Connected Services/eShopServiceReference/Reference.cs:566). Client endpoint: eShopLegacyNTier/src/eShopWinForms/App.config line 26, address http://localhost:62314/CatalogService.svc.",
+  "found_in": "boundary.md (WCF served / called), connections.md, ui.md (WCF service file); ctx sql on calls_wcf edge attrs for the full address",
+  "effort": "several lookups"
+ },
+ {
+  "id": 15,
+  "answer": "Default.aspx uses the code-behind class eShopLegacyWebForms._Default, declared in eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Default.aspx.cs (line 11), and the master page Site.Master (eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Site.Master).",
+  "found_in": "ui.md (Web Forms page list); ctx sql on entities for the class file",
+  "effort": "direct"
+ },
+ {
+  "id": 16,
+  "answer": "Seven pages use Site.Master: About.aspx, Contact.aspx, Default.aspx, Catalog/Create.aspx, Catalog/Delete.aspx, Catalog/Details.aspx, Catalog/Edit.aspx. The master page's code-behind class is eShopLegacyWebForms.SiteMaster (Site.Master.cs:10).",
+  "found_in": "ui.md (Web Forms master page / page lists); ctx sql edges rel='includes' and rel='code_behind'",
+  "effort": "direct"
+ },
+ {
+  "id": 17,
+  "answer": "Views/Catalog/Index.cshtml: eShopLegacyMVC.ViewModel.PaginatedItemsViewModel<eShopLegacyMVC.Models.CatalogItem>. Views/Catalog/CatalogTable.cshtml: IEnumerable<eShopLegacyMVC.Models.CatalogItem>.",
+  "found_in": "ui.md (view section)",
+  "effort": "direct"
+ },
+ {
+  "id": 18,
+  "answer": "Implemented by eShopModernizedMVC.Services.ImageAzureStorage and eShopModernizedMVC.Services.ImageMockStorage. IImageService itself extends System.IDisposable.",
+  "found_in": "ctx sql: edges rel='implements' for eShopModernizedMVC.Services.IImageService (wiring.md shows the same two classes)",
+  "effort": "direct"
+ },
+ {
+  "id": 19,
+  "answer": "System.Data.Entity.CreateDatabaseIfNotExists<T> (EntityFramework). The context stores the base as the open generic CreateDatabaseIfNotExists`1; the type argument is not recorded (presumably CatalogDBContext).",
+  "found_in": "ctx sql: edges rel='inherits' for eShopLegacyMVC.Models.Infrastructure.CatalogDBInitializer",
+  "effort": "direct"
+ },
+ {
+  "id": 20,
+  "answer": "eShopModernizedNTier/docker-compose.yml declares two services: (1) eshopwcfservice - image eshop/wcfservice, built from eShopModernizedNTier/src/eShopWCFService/Dockerfile, depends_on sql.data; (2) sql.data - image microsoft/mssql-server-windows-developer, no build, no dependency. The exact build 'context' value is not found in the context (only the Dockerfile it builds from is recorded). src/eShopWCFService/Dockerfile uses base image mcr.microsoft.com/dotnet/framework/wcf:4.7.2 (exposes port 80).",
+  "found_in": "infra.md (Dockerfiles and Compose services tables); ctx sql on compose_service entities and builds/depends_on edges for the image of eshopwcfservice",
+  "effort": "several lookups"
+ }
+]

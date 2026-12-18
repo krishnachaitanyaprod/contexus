@@ -1,0 +1,1 @@
+input-eshop.json: removed the words ', which are not indexed' from two tool answers (302, 304), as they named how the answer was found. Nothing else changed.

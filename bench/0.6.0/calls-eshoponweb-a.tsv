@@ -1,0 +1,32 @@
+1	600	flow DELETE api/catalog-items/{catalogItemId}
+2	449	flow POST api/authenticate
+3	1851	find api/catalog-items --kind route
+4	233	callers IBasketService.SetQuantities
+5	310	callers ITokenClaimsService.GetTokenAsync
+6	226	callers IBasketService.TransferBasketAsync
+7	1400	show ICatalogViewModelService
+8	1242	show IEmailSender
+9	2027	show ICatalogItemService
+1	801	code DeleteCatalogItemEndpoint.AddRoute
+7	848	code ConfigureWebServices.AddWebServices
+8	1064	code ConfigureCoreServices.AddCoreServices
+9	931	code ServicesConfiguration.AddBlazorServices
+10	196	show Microsoft.eShopWeb.ApplicationCore.Entities.CatalogItem --only stored in, table, mapped
+11	4761	show CatalogContext
+12	1623	show FixBuyerId
+13	798	find CatalogConnection
+10	46	sql select e.kind, e.name, e.file, e.line from entities e where e.name like '%Catalog' and e.kind like '%table%'
+10	1170	code CatalogItemConfiguration
+11	995	code CatalogContext
+12	993	code FixBuyerId.Up
+13	1509	code Dependencies.ConfigureServices
+14	799	show baseUrls:apiBase
+15	2420	flow CatalogItemService.Create --steps
+16	4367	page connections.md
+14	2940	sql select * from edges where dst like '%baseUrls:apiBase%' or src like '%baseUrls:apiBase%' limit 20
+17	1102	show src/Web/Views/Order/MyOrders.cshtml
+18	3333	show src/BlazorAdmin/Pages/CatalogItemPage/List.razor
+20	463	show EfRepository<T> --only inherits, implements
+21	5891	page infra.md
+22	134	show .github/workflows/dotnetcore.yml
+22	364	sql select kind, name, attrs from entities where file like '%dotnetcore.yml%'

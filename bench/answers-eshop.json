@@ -1,0 +1,122 @@
+[
+ {
+  "id": 1,
+  "answer": "OrdersApi.ShipOrderAsync. The route PUT /api/orders/ship is mapped in OrdersApi.MapOrdersApiV1 at src/Ordering.API/Apis/OrdersApi.cs:11, and that line calls OrdersApi.ShipOrderAsync.",
+  "found_in": "boundary.md (route -> MapOrdersApiV1, line 11) + specs/types/Ordering.API/OrdersApi.md (calls on line 11)",
+  "effort": "several lookups"
+ },
+ {
+  "id": 2,
+  "answer": "All mapped in CatalogApi.MapCatalogApi (src/Catalog.API/Apis/CatalogApi.cs): PUT /api/catalog/items -> CatalogApi.UpdateItemV1 (line 100); PUT /api/catalog/items/{id:int} -> CatalogApi.UpdateItem (line 105); POST /api/catalog/items -> CatalogApi.CreateItem (line 110); DELETE /api/catalog/items/{id:int} -> CatalogApi.DeleteItemById (line 114).",
+  "found_in": "boundary.md (routes and lines) + specs/types/Catalog.API/eShop.Catalog.API.CatalogApi.md (handler called on the same line)",
+  "effort": "several lookups"
+ },
+ {
+  "id": 3,
+  "answer": "Two non-test callers: eShop.Basket.API.Grpc.BasketService.DeleteBasket (src/Basket.API/Grpc/BasketService.cs:67) and eShop.Basket.API.IntegrationEvents.EventHandling.OrderStartedIntegrationEventHandler.Handle (src/Basket.API/IntegrationEvents/EventHandling/OrderStartedIntegrationEventHandler.cs:14). (Test callers exist in Basket.UnitTests and were left out.)",
+  "found_in": "ctx sql on edges (rel='calls', dst like '%DeleteBasketAsync%')",
+  "effort": "direct"
+ },
+ {
+  "id": 4,
+  "answer": "Two non-test callers: Webhooks.API.IntegrationEvents.OrderStatusChangedToPaidIntegrationEventHandler.Handle (src/Webhooks.API/IntegrationEvents/OrderStatusChangedToPaidIntegrationEventHandler.cs:16) and Webhooks.API.IntegrationEvents.OrderStatusChangedToShippedIntegrationEventHandler.Handle (src/Webhooks.API/IntegrationEvents/OrderStatusChangedToShippedIntegrationEventHandler.cs:16).",
+  "found_in": "ctx sql on edges (rel='calls', dst like '%SendAll%')",
+  "effort": "direct"
+ },
+ {
+  "id": 5,
+  "answer": "RedisBasketRepository, singleton (registered at src/Basket.API/Extensions/Extensions.cs:16 in Extensions.AddApplicationServices).",
+  "found_in": "wiring.md",
+  "effort": "direct"
+ },
+ {
+  "id": 6,
+  "answer": "OrderQueries, scoped (registered at src/Ordering.API/Extensions/Extensions.cs:49 in Extensions.AddApplicationServices).",
+  "found_in": "wiring.md",
+  "effort": "direct"
+ },
+ {
+  "id": 7,
+  "answer": "Four DbSets: Orders (DbSet<Order>), OrderItems (DbSet<OrderItem>), Payments (DbSet<PaymentMethod>), Buyers (DbSet<Buyer>) (src/Ordering.Infrastructure/OrderingContext.cs:12-15).",
+  "found_in": "data.md, confirmed in specs/types/Ordering.Infrastructure/eShop.Ordering.Infrastructure.OrderingContext.md",
+  "effort": "direct"
+ },
+ {
+  "id": 8,
+  "answer": "Partly found. The migration's Up method creates one table, Subscriptions (src/Webhooks.API/Migrations/20230925222606_Initial.cs:15), with six Column calls (lines 19, 21-25) and one PrimaryKey call (line 29). The context does NOT record the column names or the key written in the migration itself. The only column list it has is the current EF model of that table (WebhookSubscription): Id: int (key), Type: WebhookType, Date: DateTime, DestUrl: string (required), Token: string, UserId: string (required) - six columns, matching the six Column calls, so the likely answer is columns Id, Type, Date, DestUrl, Token, UserId with primary key on Id, but this is inferred from the model, not read from the migration. The primary key constraint name is not found in the context.",
+  "found_in": "data.md (Subscriptions) + specs/types/Webhooks.API/Webhooks.API.Migrations.Initial.md + ctx sql on migrates edges",
+  "effort": "several lookups"
+ },
+ {
+  "id": 9,
+  "answer": "PaymentOptions:PaymentSucceeded = true (src/PaymentProcessor/appsettings.json:15). The section is bound to the class eShop.PaymentProcessor.PaymentOptions in src/PaymentProcessor/Program.cs:8; the class that reads the value is eShop.PaymentProcessor.IntegrationEvents.EventHandling.OrderStatusChangedToStockConfirmedIntegrationEventHandler (its Handle method uses PaymentOptions.PaymentSucceeded at line 21).",
+  "found_in": "config.md (value and binding) + ctx sql on edges to PaymentOptions (the consumer)",
+  "effort": "several lookups"
+ },
+ {
+  "id": 10,
+  "answer": "eShop.OrderProcessor.Services.GracePeriodManagerService reads them (field _options of type BackgroundTaskOptions; ExecuteAsync uses CheckUpdateTime at line 17, CheckConfirmedGracePeriodOrders uses GracePeriodTime at line 51). The section is bound to the class eShop.OrderProcessor.BackgroundTaskOptions at src/OrderProcessor/Extensions/Extensions.cs:15. Values in src/OrderProcessor/appsettings.json: GracePeriodTime = 1 (line 15), CheckUpdateTime = 30 (line 16).",
+  "found_in": "config.md (values and binding) + ctx sql on edges to BackgroundTaskOptions (the consumer)",
+  "effort": "several lookups"
+ },
+ {
+  "id": 11,
+  "answer": "Published by Ordering.API: eShop.Ordering.API.Application.DomainEventHandlers.OrderStatusChangedToPaidDomainEventHandler.Handle (src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs:32; the context notes the message is created there and the send itself was not followed). Handled by three classes: Catalog.API - eShop.Catalog.API.IntegrationEvents.EventHandling.OrderStatusChangedToPaidIntegrationEventHandler; WebApp - eShop.WebApp.Services.OrderStatus.IntegrationEvents.OrderStatusChangedToPaidIntegrationEventHandler; Webhooks.API - Webhooks.API.IntegrationEvents.OrderStatusChangedToPaidIntegrationEventHandler. (The context marks these matches as 'possible': matched by the event's short name, since each service declares its own copy of the event type.)",
+  "found_in": "connections.md (Ordering.API -> Catalog.API / WebApp / Webhooks.API), boundary.md",
+  "effort": "direct"
+ },
+ {
+  "id": 12,
+  "answer": "Published by OrderProcessor: eShop.OrderProcessor.Services.GracePeriodManagerService.CheckConfirmedGracePeriodOrders (src/OrderProcessor/Services/GracePeriodManagerService.cs:60). Handled by Ordering.API: eShop.Ordering.API.Application.IntegrationEvents.EventHandling.GracePeriodConfirmedIntegrationEventHandler.Handle (src/Ordering.API/Application/IntegrationEvents/EventHandling/GracePeriodConfirmedIntegrationEventHandler.cs:15). (Match marked 'possible': by short name.)",
+  "found_in": "connections.md (OrderProcessor -> Ordering.API)",
+  "effort": "direct"
+ },
+ {
+  "id": 13,
+  "answer": "Partly found. Protocol: gRPC - WebApp's Extensions.AddApplicationServices calls AddGrpcClient<BasketClient> at src/WebApp/Extensions/Extensions.cs:31 (with AddAuthToken). Client class: the generated gRPC client BasketClient, wrapped by eShop.WebApp.Services.BasketService (constructor takes BasketClient; registered singleton; used by BasketState). The serving side is eShop.Basket.API.Grpc.BasketService (gRPC service BasketApi.Basket). Address: not found in the context - the address given to AddGrpcClient is not recorded, and connections.md / boundary.md do not list a WebApp -> Basket.API gRPC call at all (only ClientApp -> Basket.API).",
+  "found_in": "ctx sql on edges for src/WebApp/Extensions/Extensions.cs + specs/types/WebApp/eShop.WebApp.Services.BasketService.md + boundary.md (gRPC sections)",
+  "effort": "several lookups"
+ },
+ {
+  "id": 14,
+  "answer": "It calls Webhooks.API, through the class eShop.WebhookClient.Services.WebhooksClient (typed HttpClient registered with AddHttpClient<WebhooksClient> at src/WebhookClient/Extensions/Extensions.cs:19), with base address http://webhooks-api. Calls: GET http://webhooks-api/api/webhooks (LoadWebhooks) and POST http://webhooks-api/api/webhooks (AddWebHookAsync), both answered by WebHooksApi.MapWebHooksApiV1.",
+  "found_in": "connections.md (WebhookClient -> Webhooks.API), boundary.md (HTTP calls made)",
+  "effort": "direct"
+ },
+ {
+  "id": 15,
+  "answer": "Route /checkout. It injects BasketState (eShop.WebApp.Services.BasketState, line 4) - the only injection the context records for this file. (It calls BasketState.CheckoutAsync and BasketState.GetBasketItemsAsync.) If the file also injects framework types such as NavigationManager, the context does not show them.",
+  "found_in": "ui.md (Blazor page), confirmed by ctx sql on 'injects' edges",
+  "effort": "direct"
+ },
+ {
+  "id": 16,
+  "answer": "Route /add-webhook. It injects WebhooksClient (eShop.WebhookClient.Services.WebhooksClient, line 5) - the only injection the context records for this file. (It calls WebhooksClient.AddWebHookAsync.) Any framework-type injections are not shown in the context.",
+  "found_in": "ui.md (Blazor page), confirmed by ctx sql on 'injects' edges",
+  "effort": "direct"
+ },
+ {
+  "id": 17,
+  "answer": "Three classes: eShop.Catalog.API.Infrastructure.CatalogContextSeed (Catalog.API) for CatalogContext; eShop.Identity.API.UsersSeed (Identity.API) for ApplicationDbContext; eShop.Ordering.API.Infrastructure.OrderingContextSeed (Ordering.API) for OrderingContext. (The shared file is compiled into each project, so the interface appears once per project; Webhooks.API has the interface but no implementer.)",
+  "found_in": "ctx sql on edges (rel='implements', dst like '%IDbSeeder%'); DbContext taken from each SeedAsync parameter type",
+  "effort": "direct"
+ },
+ {
+  "id": 18,
+  "answer": "Two classes: eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.Buyer and eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order. Both inherit eShop.Ordering.Domain.Seedwork.Entity.",
+  "found_in": "ctx sql on edges (rel='implements' to IAggregateRoot, rel='inherits')",
+  "effort": "direct"
+ },
+ {
+  "id": 19,
+  "answer": "Not found in the context. The AppHost project was read without the build and with compile errors; its page (specs/types/eShop.AppHost/Program.md) holds only one fact for AppHost.cs (it reads the ESHOP_USE_HTTP_ENDPOINTS setting at line 112), and gaps.md lists 30 unresolved lines in AppHost.cs. No AddPostgres / AddDatabase / WithReference call from AppHost.cs is recorded and infra.md covers only GitHub pipelines. What I did find, which is not the AppHost answer: the AppHost references the Aspire.Hosting.PostgreSQL package, and the services' own appsettings.Development.json name databases CatalogDB (Catalog.API), IdentityDB (Identity.API), OrderingDB (Ordering.API, and OrderProcessor under the key ConnectionStrings:postgres) and WebHooksDB (Webhooks.API).",
+  "found_in": "specs/types/eShop.AppHost/Program.md, specs/projects/eShop.AppHost.md, gaps.md, infra.md, config.md, ctx find/sql (AddDatabase, WithReference, postgres)",
+  "effort": "not found"
+ },
+ {
+  "id": 20,
+  "answer": "Not found in the context. No WithReference call made in src/eShop.AppHost/AppHost.cs is recorded (the only WithReference call in the store is in a test fixture), and the AppHost's resources and their references are not modelled anywhere (see answer 19: the file was not resolved by the compiler; 30 lines listed in gaps.md). What I did find about WebApp's dependencies from its own code, not from the AppHost: it calls catalog-api and ordering-api over HTTP, uses a gRPC BasketClient, and subscribes to the event bus.",
+  "found_in": "specs/types/eShop.AppHost/Program.md, gaps.md, ctx sql on edges for src/eShop.AppHost/AppHost.cs, connections.md",
+  "effort": "not found"
+ }
+]

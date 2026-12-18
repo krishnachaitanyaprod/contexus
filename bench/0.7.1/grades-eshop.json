@@ -1,0 +1,226 @@
+[
+ {
+  "id": 1,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 2,
+  "grade": "part",
+  "extra": true,
+  "key_error": false,
+  "note": "All four routes and handlers are right (PUT /items -> UpdateItemV1, PUT /items/{id:int} -> UpdateItem, POST /items -> CreateItem, DELETE /items/{id:int} -> DeleteItemById), but POST /items and DELETE /items/{id:int} are labeled 'API v2.0'. They are mapped on the 'api' group, which HasApiVersion(1,0).HasApiVersion(2,0) (CatalogApi.cs:17), so they serve both v1.0 and v2.0. Set against the v1.0 label on PUT /items, the label suggests v2 only, which misstates the routes' versions. Graded part, not wrong, because 'v2.0' is literally true but incomplete; a stricter reading would grade it wrong."
+ },
+ {
+  "id": 3,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 4,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 5,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 6,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 7,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 8,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 9,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 10,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 11,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 12,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 13,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 14,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 15,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 16,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 17,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 18,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 19,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 20,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 101,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 102,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 103,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 104,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 105,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 106,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 107,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 108,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 109,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 110,
+  "grade": "part",
+  "extra": true,
+  "key_error": false,
+  "note": "Two must_name items are absent. (1) 'IdentifiedCommandHandler / CancelOrderIdentifiedCommandHandler' is never named; the route path is given as OrdersApi.CancelOrderAsync -> CancelOrderCommandHandler.Handle, skipping the IdentifiedCommand<CancelOrderCommand,bool> / CancelOrderIdentifiedCommandHandler layer. (2) 'CancelOrderCommand' is never written as its own name; it appears only inside 'CancelOrderCommandHandler'. Neither the route nor OrderPaymentFailedIntegrationEventHandler is said to create or send a CancelOrderCommand. Everything else is right: PUT /api/orders/cancel (OrdersApi.CancelOrderAsync), OrderPaymentFailedIntegrationEventHandler.Handle, CancelOrderCommandHandler.Handle as the only direct caller, and the downstream OrderCancelledDomainEventHandler -> OrderStatusChangedToCancelledIntegrationEvent -> WebApp handler."
+ },
+ {
+  "id": 111,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 112,
+  "grade": "full",
+  "extra": true,
+  "key_error": false,
+  "note": ""
+ }
+]

@@ -1,0 +1,825 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace Ctx;
+
+/// <summary>
+/// The core layer: facts every .NET project has, whatever framework it uses.
+///   solutions, projects, target frameworks, project and package references
+///   types and members, with inheritance, interface implementations and attributes
+///   who calls, creates, reads and writes what, as the compiler resolved it
+/// It reads symbols and operations, which are the same for C# and Visual Basic, so there is one code path.
+/// </summary>
+public sealed partial class CoreReader(string root, Facts facts)
+{
+    readonly string _root = Path.GetFullPath(root);
+    // Rooted project path -> its entity id.
+    readonly Dictionary<string, string> _projectIds = new(StringComparer.OrdinalIgnoreCase);
+    // Assembly name -> project entity id, to say which project declares a type.
+    readonly Dictionary<string, string> _assemblyProject = new(StringComparer.Ordinal);
+
+    static readonly SymbolDisplayFormat NameFormat = new(
+        globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
+        typeQualificationStyle: SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces,
+        genericsOptions: SymbolDisplayGenericsOptions.IncludeTypeParameters,
+        memberOptions: SymbolDisplayMemberOptions.IncludeContainingType,
+        miscellaneousOptions: SymbolDisplayMiscellaneousOptions.UseSpecialTypes);
+
+    static readonly SymbolDisplayFormat Short = SymbolDisplayFormat.MinimallyQualifiedFormat;
+
+    public async Task ReadAsync(LoadResult load)
+    {
+        _config = ConfigFiles.Read(_root, facts);
+        Apart(load);
+        foreach (var p in load.Projects)
+        {
+            var id = $"dotnet:project:{Rel(p.Path)}";
+            _projectIds[p.Path] = id;
+            _assemblyProject[p.Compilation.AssemblyName ?? p.Name] = id;
+        }
+        ReadSolutions();
+        foreach (var (path, reason) in load.Skipped)
+        {
+            facts.Entity($"dotnet:project:{Rel(path)}", "project", Path.GetFileNameWithoutExtension(path), Rel(path), 1)
+                .Attrs["load"] = "not read";
+            facts.Gap("project not read", $"dotnet:project:{Rel(path)}", Rel(path), 1, reason);
+            AddFile(path);
+        }
+        foreach (var p in load.Projects) ReadProjectFile(p);
+        foreach (var p in load.Projects) _routeTables[p.Path] = RouteTables.Read(p.Compilation);
+        foreach (var p in load.Projects) Declare(p);
+        foreach (var p in load.Projects)
+        {
+            // Said out loud, so nobody takes a page that "calls nothing" for a page that calls nothing.
+            var id = _projectIds[p.Path];
+            if (p.Language != LanguageNames.CSharp || (facts.Entities[id].Attrs.GetValueOrDefault("sdk") as string ?? "none").StartsWith("none", StringComparison.Ordinal)) continue;
+            if (RazorFiles.Compiled(p.Compilation) || RazorFiles.Files(Path.GetDirectoryName(p.Path)!) is not { Count: > 0 } razor) continue;
+            facts.Gap("C# inside Razor files not read", id, Rel(p.Path), 1,
+                      $"{razor.Count} .razor/.cshtml files: the Razor compiler of the installed .NET SDK could not be used by this build of the tool (it is newer than the tool's own compiler). Their routes, models and injections are still read.");
+        }
+        foreach (var p in load.Projects) await ReadBodiesAsync(p);
+        Finish();
+        Views.Read(_root, facts, ViewCalls, PageRoutes);
+        Infra.Read(_root, facts);
+    }
+
+    /// <summary>
+    /// Two projects of one repository can build an assembly of the same name (two copies of a solution, a v1 and
+    /// a v2 folder). Their types would then be taken for one another, so every copy after the first is read under
+    /// a name of its own.
+    /// </summary>
+    static void Apart(LoadResult load)
+    {
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        var renamed = new Dictionary<Compilation, Compilation>();
+        for (var i = 0; i < load.Projects.Count; i++)
+        {
+            var p = load.Projects[i];
+            var name = p.Compilation.AssemblyName ?? p.Name;
+            if (taken.Add(name)) continue;
+            var n = 2;
+            while (!taken.Add($"{name}~{n}")) n++;
+            var apart = p.Compilation.WithAssemblyName($"{name}~{n}");
+            renamed[p.Compilation] = apart;
+            load.Projects[i] = p with { Compilation = apart };
+        }
+        if (renamed.Count == 0) return;
+        for (var i = 0; i < load.Projects.Count; i++)
+        {
+            var p = load.Projects[i];
+            var comp = p.Compilation;
+            foreach (var r in comp.References.OfType<CompilationReference>().ToList())
+                if (renamed.TryGetValue(r.Compilation, out var apart)) comp = comp.ReplaceReference(r, apart.ToMetadataReference(r.Properties.Aliases, r.Properties.EmbedInteropTypes));
+            if (!ReferenceEquals(comp, p.Compilation)) load.Projects[i] = p with { Compilation = comp };
+        }
+    }
+
+    // ---------------------------------------------------------------- paths
+
+    /// <summary>Repo-relative path with forward slashes, or null for a file outside the repo or in bin/obj.</summary>
+    string? RepoPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path)) return null;
+        var rel = Path.GetRelativePath(_root, path).Replace('\\', '/');
+        if (rel.StartsWith("../", StringComparison.Ordinal) || rel == ".." || Path.IsPathRooted(rel)) return null;
+        return Loader.IsIgnoredPath(rel) ? null : rel;
+    }
+
+    string Rel(string path) => Path.GetRelativePath(_root, path).Replace('\\', '/');
+
+    void AddFile(string path)
+    {
+        var rel = Rel(path);
+        if (!facts.Files.ContainsKey(rel) && File.Exists(path)) facts.Files[rel] = Facts.FileHash(path);
+    }
+
+    Location? RepoLocation(ISymbol s) =>
+        s.Locations.Where(l => l.IsInSource && RepoPath(l.SourceTree?.FilePath) != null)
+            .OrderBy(l => l.SourceTree!.FilePath, StringComparer.Ordinal).ThenBy(l => l.SourceSpan.Start).FirstOrDefault();
+
+    bool InRepo(ISymbol s) => RepoLocation(s) != null;
+
+    /// <summary>
+    /// C# written inside a .razor or .cshtml file is compiled as part of a generated class, with each piece
+    /// marked with the line of the file it came from. This is that file's path, as the compiler has it.
+    /// </summary>
+    internal static string? RazorPath(Location l)
+    {
+        if (!l.IsInSource) return null;
+        var mapped = l.GetMappedLineSpan();
+        if (!mapped.HasMappedPath || !Path.IsPathRooted(mapped.Path)) return null;
+        return mapped.Path.EndsWith(".razor", StringComparison.OrdinalIgnoreCase) || mapped.Path.EndsWith(".cshtml", StringComparison.OrdinalIgnoreCase) ? mapped.Path : null;
+    }
+
+    /// <summary>The page or component a piece of generated code came from: what it does is recorded as done by that file.</summary>
+    (string File, int Line, string Src)? RazorSite(Location l)
+    {
+        if (RazorPath(l) is not { } path || RepoPath(path) is not { } file) return null;
+        return (file, l.GetMappedLineSpan().StartLinePosition.Line + 1, facts.Entity($"view:{file}", "view", file, file, 1).Id);
+    }
+
+    // ---------------------------------------------------------------- solutions and project files
+
+    [GeneratedRegex("""^Project\("\{[^}]+\}"\)\s*=\s*"[^"]*",\s*"([^"]+proj)"\s*,""", RegexOptions.Multiline)]
+    private static partial Regex SlnProject();
+
+    void ReadSolutions()
+    {
+        foreach (var sln in Loader.FindFiles(_root, f => Path.GetExtension(f).ToLowerInvariant() is ".sln" or ".slnx").Order(StringComparer.Ordinal))
+        {
+            var id = $"dotnet:solution:{Rel(sln)}";
+            facts.Entity(id, "solution", Path.GetFileName(sln), Rel(sln), 1);
+            AddFile(sln);
+            var dir = Path.GetDirectoryName(sln)!;
+            var text = File.ReadAllText(sln);
+            IEnumerable<(string Path, int Line)> members;
+            if (sln.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    members = XDocument.Parse(text, LoadOptions.SetLineInfo).Descendants()
+                        .Where(e => e.Name.LocalName == "Project" && e.Attribute("Path") != null)
+                        .Select(e => (e.Attribute("Path")!.Value, ((IXmlLineInfo)e).LineNumber)).ToList();
+                }
+                catch (XmlException e) { facts.Gap("solution file not readable", id, Rel(sln), 1, e.Message); continue; }
+            }
+            else
+            {
+                members = SlnProject().Matches(text).Select(m => (m.Groups[1].Value, text.AsSpan(0, m.Index).Count('\n') + 1)).ToList();
+            }
+            foreach (var (path, line) in members)
+            {
+                var full = Path.GetFullPath(Path.Combine(dir, path.Replace('\\', Path.DirectorySeparatorChar)));
+                if (_projectIds.TryGetValue(full, out var pid)) facts.Edge(id, "contains_project", pid, Rel(sln), line);
+            }
+        }
+    }
+
+    void ReadProjectFile(LoadedProject p)
+    {
+        var rel = Rel(p.Path);
+        var id = _projectIds[p.Path];
+        if (p.Mode == "loose")
+        {
+            // Not a project file: the source files in the repository that no project claims.
+            var loose = facts.Entity(id, "project", p.Name);
+            loose.Attrs["language"] = p.Language == LanguageNames.VisualBasic ? "Visual Basic" : "C#";
+            loose.Attrs["assembly"] = p.Compilation.AssemblyName;
+            loose.Attrs["load"] = p.Mode;
+            loose.Provenance = "inferred";
+            facts.Gap("source files without a project", id, null, null, string.Join("; ", p.Problems));
+            return;
+        }
+        var e = facts.Entity(id, "project", p.Name, rel, 1);
+        AddFile(p.Path);
+        e.Attrs["language"] = p.Language == LanguageNames.VisualBasic ? "Visual Basic" : "C#";
+        e.Attrs["assembly"] = p.Compilation.AssemblyName;
+        e.Attrs["load"] = p.Mode;
+        if (p.TargetFrameworks.Count > 0) e.Attrs["target_frameworks"] = p.TargetFrameworks.ToList();
+        if (p.Mode != "msbuild")
+        {
+            e.Provenance = "inferred";
+            facts.Gap("project not loaded by the build", id, rel, 1, string.Join("; ", p.Problems));
+        }
+
+        XDocument doc;
+        try { doc = XDocument.Load(p.Path, LoadOptions.SetLineInfo); }
+        catch (Exception ex) { facts.Gap("project file not readable", id, rel, 1, ex.Message); return; }
+        int Line(XObject o) => ((IXmlLineInfo)o).LineNumber;
+
+        var sdk = doc.Root?.Attribute("Sdk")?.Value ?? doc.Root?.Elements().FirstOrDefault(x => x.Name.LocalName == "Sdk")?.Attribute("Name")?.Value;
+        e.Attrs["sdk"] = sdk ?? "none (old-style project)";
+        var output = doc.Descendants().FirstOrDefault(x => x.Name.LocalName == "OutputType")?.Value;
+        if (output != null) e.Attrs["output_type"] = output;
+
+        foreach (var r in doc.Descendants().Where(x => x.Name.LocalName == "ProjectReference"))
+        {
+            var include = r.Attribute("Include")?.Value;
+            if (string.IsNullOrWhiteSpace(include)) continue;
+            var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(p.Path)!, include.Replace('\\', Path.DirectorySeparatorChar)));
+            if (_projectIds.TryGetValue(full, out var other)) facts.Edge(id, "references_project", other, rel, Line(r));
+            else facts.Gap("referenced project not found", id, rel, Line(r), include);
+        }
+
+        var central = CentralVersions(Path.GetDirectoryName(p.Path)!);
+        var resolved = ResolvedVersions(Path.GetDirectoryName(p.Path)!);
+        foreach (var r in doc.Descendants().Where(x => x.Name.LocalName == "PackageReference"))
+        {
+            var name = r.Attribute("Include")?.Value ?? r.Attribute("Update")?.Value;
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            var version = r.Attribute("Version")?.Value ?? r.Elements().FirstOrDefault(x => x.Name.LocalName == "Version")?.Value
+                          ?? central.GetValueOrDefault(name);
+            // The version the restore actually picked wins: the file may say "$(AspNetVersion)" or a range.
+            var declared = version;
+            if (resolved.TryGetValue(name, out var picked)) version = picked;
+            var edge = Package(id, name, version, rel, Line(r));
+            if (declared != null && declared != version) edge.Attrs["declared_as"] = declared;
+        }
+        // Old-style projects keep their packages in a file next to the project.
+        var config = Path.Combine(Path.GetDirectoryName(p.Path)!, "packages.config");
+        if (File.Exists(config))
+        {
+            AddFile(config);
+            try
+            {
+                foreach (var r in XDocument.Load(config, LoadOptions.SetLineInfo).Descendants().Where(x => x.Name.LocalName == "package"))
+                    if (r.Attribute("id")?.Value is { Length: > 0 } name)
+                        Package(id, name, r.Attribute("version")?.Value, Rel(config), Line(r));
+            }
+            catch (XmlException ex) { facts.Gap("packages.config not readable", id, Rel(config), 1, ex.Message); }
+        }
+        var assemblies = doc.Descendants().Where(x => x.Name.LocalName == "Reference").Select(x => x.Attribute("Include")?.Value)
+            .Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!.Split(',')[0].Trim()).Distinct().Order(StringComparer.Ordinal).ToList();
+        if (assemblies.Count > 0) e.Attrs["assembly_references"] = assemblies;
+    }
+
+    Edge Package(string projectId, string name, string? version, string file, int line)
+    {
+        var pid = $"nuget:package:{name}";
+        facts.Entity(pid, "package", name);
+        var edge = facts.Edge(projectId, "references_package", pid, file, line);
+        if (version != null) edge.Attrs["version"] = version;
+        return edge;
+    }
+
+    /// <summary>Package name -> the version restore resolved, from obj/project.assets.json when it is there.</summary>
+    static Dictionary<string, string> ResolvedVersions(string projectDir)
+    {
+        var versions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var assets = Path.Combine(projectDir, "obj", "project.assets.json");
+        if (!File.Exists(assets)) return versions;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(assets));
+            if (!doc.RootElement.TryGetProperty("libraries", out var libraries)) return versions;
+            foreach (var lib in libraries.EnumerateObject())
+            {
+                if (!lib.Value.TryGetProperty("type", out var type) || type.GetString() != "package") continue;
+                var parts = lib.Name.Split('/');
+                if (parts.Length == 2) versions.TryAdd(parts[0], parts[1]);
+            }
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or IOException) { /* fall back to what the project file says */ }
+        return versions;
+    }
+
+    /// <summary>Versions from Directory.Packages.props files above the project (central package management).</summary>
+    Dictionary<string, string> CentralVersions(string dir)
+    {
+        var versions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (var d = dir; d != null && d.Length >= _root.Length; d = Path.GetDirectoryName(d))
+        {
+            var props = Path.Combine(d, "Directory.Packages.props");
+            if (!File.Exists(props)) continue;
+            AddFile(props);
+            try
+            {
+                foreach (var v in XDocument.Load(props).Descendants().Where(x => x.Name.LocalName == "PackageVersion"))
+                    if (v.Attribute("Include")?.Value is { } n && v.Attribute("Version")?.Value is { } ver)
+                        versions.TryAdd(n, ver);
+            }
+            catch (XmlException) { /* reported by the build, not our fact to state */ }
+        }
+        return versions;
+    }
+
+    // ---------------------------------------------------------------- declarations
+
+    readonly Dictionary<string, List<RouteTables.Template>> _routeTables = new(StringComparer.OrdinalIgnoreCase);
+    List<RouteTables.Template> _routeTable = [];
+
+    void Declare(LoadedProject p)
+    {
+        EnterProject(p);
+        // The route table of the project itself; a class library of controllers answers to the one application's.
+        _routeTable = _routeTables[p.Path] is { Count: > 0 } own ? own
+            : _routeTables.Values.Where(t => t.Count > 0).ToList() is [var only] ? only : [];
+        foreach (var tree in p.Compilation.SyntaxTrees)
+            if (RepoPath(tree.FilePath) is { } inRepo)
+            {
+                AddFile(tree.FilePath);
+                var head = tree.GetText().ToString(new Microsoft.CodeAnalysis.Text.TextSpan(0, Math.Min(tree.Length, 600)));
+                if (head.Contains("<auto-generated", StringComparison.OrdinalIgnoreCase) || head.Contains("Generated by the protocol buffer compiler", StringComparison.OrdinalIgnoreCase) ||
+                    inRepo.EndsWith(".designer.cs", StringComparison.OrdinalIgnoreCase) || inRepo.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase) || inRepo.EndsWith(".designer.vb", StringComparison.OrdinalIgnoreCase))
+                    lock (facts.Generated) facts.Generated.Add(inRepo);
+            }
+
+        var stack = new Stack<INamespaceOrTypeSymbol>([p.Compilation.Assembly.GlobalNamespace]);
+        while (stack.Count > 0)
+        {
+            var s = stack.Pop();
+            if (s is INamespaceSymbol ns) { foreach (var m in ns.GetMembers()) stack.Push(m); continue; }
+            var type = (INamedTypeSymbol)s;
+            if (type.IsImplicitlyDeclared && type.Name != "Program") continue;
+            if (!InRepo(type)) continue;
+            DeclareSymbol(type);
+            foreach (var m in type.GetMembers())
+            {
+                if (m is INamedTypeSymbol nested) { stack.Push(nested); continue; }
+                if (m.IsImplicitlyDeclared || !InRepo(m)) continue;
+                if (m is IMethodSymbol { AssociatedSymbol: not null }) continue; // get_X, set_X, add_X: part of the property or event
+                DeclareSymbol(m);
+            }
+            ImplementedInterfaceMembers(type);
+            ReadDoors(type);
+            ReadShape(type);
+        }
+    }
+
+    public static string KindOf(ISymbol s) => s switch
+    {
+        INamedTypeSymbol { IsRecord: true } => "record",
+        INamedTypeSymbol t => t.TypeKind switch
+        {
+            TypeKind.Interface => "interface",
+            TypeKind.Struct => "struct",
+            TypeKind.Enum => "enum",
+            TypeKind.Delegate => "delegate",
+            TypeKind.Module => "module",
+            _ => "class",
+        },
+        IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } => "constructor",
+        IMethodSymbol => "method",
+        IPropertySymbol => "property",
+        IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } => "enum_member",
+        IFieldSymbol => "field",
+        IEventSymbol => "event",
+        _ => "symbol",
+    };
+
+    /// <summary>The declared symbol behind a use: List&lt;int&gt;.Add -> List&lt;T&gt;.Add, an extension call -> its static method.</summary>
+    static ISymbol Canon(ISymbol s)
+    {
+        if (s is IMethodSymbol { ReducedFrom: { } reduced }) s = reduced;
+        return s.OriginalDefinition;
+    }
+
+    /// <summary>A file of top-level statements compiles to a hidden Main method; it is where most apps wire themselves up.</summary>
+    static bool IsTopLevel(ISymbol s) => s is IMethodSymbol { Name: "<Main>$" };
+
+    static string NameOf(ISymbol s) =>
+        IsTopLevel(s) ? $"{s.ContainingType.ToDisplayString(NameFormat)}.<Main>$" : s.ToDisplayString(NameFormat);
+
+    public static string IdOf(ISymbol s)
+    {
+        s = Canon(s);
+        var doc = s.GetDocumentationCommentId();
+        var body = doc is { Length: > 2 } ? doc[2..] : s.ToDisplayString(NameFormat);
+        return $"dotnet:{KindOf(s)}:{s.ContainingAssembly?.Name ?? "?"}/{body}";
+    }
+
+    /// <summary>Creates the entity for a symbol declared in the repo (once) and returns its id.</summary>
+    string DeclareSymbol(ISymbol symbol)
+    {
+        var s = Canon(symbol);
+        var id = IdOf(s);
+        if (facts.Entities.ContainsKey(id)) return id;
+
+        var loc = RepoLocation(s)!;
+        var file = RepoPath(loc.SourceTree!.FilePath)!;
+        var node = s.DeclaringSyntaxReferences.FirstOrDefault(r => r.SyntaxTree == loc.SourceTree)?.GetSyntax();
+        // Visual Basic declares a member by its first line; the block around it is the whole member.
+        if (node?.Parent is { } parent && s.Language == LanguageNames.VisualBasic && parent.GetType().Name.EndsWith("BlockSyntax", StringComparison.Ordinal))
+            node = parent;
+        var span = (node?.GetLocation() ?? loc).GetLineSpan();
+        var e = facts.Entity(id, KindOf(s), NameOf(s), file, span.StartLinePosition.Line + 1, span.EndLinePosition.Line + 1);
+        var a = e.Attrs;
+        a["accessibility"] = s.DeclaredAccessibility.ToString().ToLowerInvariant();
+        var mods = Modifiers(s);
+        if (mods.Count > 0) a["modifiers"] = mods;
+        if (s.IsImplicitlyDeclared) a["implicit"] = true;
+        if (Summary(s) is { } summary) a["summary"] = summary;
+        var attributes = s.GetAttributes().Where(x => x.AttributeClass != null).ToList();
+        if (attributes.Count > 0) a["attributes"] = attributes.Select(AttributeText).ToList();
+        foreach (var attr in attributes)
+        {
+            var at = attr.ApplicationSyntaxReference?.GetSyntax().GetLocation().GetLineSpan();
+            // An attribute from a package that did not resolve has no target: it stays in the text list above.
+            if (Target(attr.AttributeClass!, allowSystem: true) is not { } attrId) continue;
+            var edge = facts.Edge(id, "annotated_with", attrId,
+                                  RepoPath(at?.Path) ?? file, at?.StartLinePosition.Line + 1 ?? e.LineStart);
+            edge.Attrs["text"] = AttributeText(attr);
+        }
+
+        if (s is INamedTypeSymbol type)
+        {
+            a["namespace"] = type.ContainingNamespace is { IsGlobalNamespace: false } n ? n.ToDisplayString() : "";
+            var files = type.Locations.Select(l => RepoPath(l.SourceTree?.FilePath)).Where(f => f != null).Distinct().Order(StringComparer.Ordinal).ToList();
+            if (files.Count > 1) a["declared_in"] = files;
+            if (type.ContainingType != null) facts.Edge(DeclareSymbol(type.ContainingType), "has_member", id, file, e.LineStart);
+            else if (_assemblyProject.TryGetValue(type.ContainingAssembly.Name, out var pid))
+            {
+                a["project"] = facts.Entities[pid].Name;
+                facts.Edge(pid, "declares", id, file, e.LineStart);
+            }
+            if (type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum or SpecialType.System_MulticastDelegate) } b
+                && b.TypeKind != TypeKind.Error && Target(b, allowSystem: true) is { } baseId)
+            {
+                var inherits = facts.Edge(id, "inherits", baseId, file, e.LineStart);
+                // Repository<Order>: which Repository it is.
+                if (b.TypeArguments.Length > 0)
+                {
+                    inherits.Attrs["type_arguments"] = b.TypeArguments.Select(t => t.ToDisplayString(Short)).ToList();
+                    a["base_type"] = b.ToDisplayString(Short);
+                }
+            }
+            foreach (var i in type.Interfaces.Where(i => i.TypeKind != TypeKind.Error))
+                if (Target(i, allowSystem: true) is { } iid)
+                {
+                    var implements = facts.Edge(id, "implements", iid, file, e.LineStart);
+                    if (i.TypeArguments.Length > 0) implements.Attrs["type_arguments"] = i.TypeArguments.Select(t => t.ToDisplayString(Short)).ToList();
+                }
+            if (type.TypeKind == TypeKind.Delegate && type.DelegateInvokeMethod is { } invoke) a["signature"] = invoke.ToDisplayString(Short);
+            return id;
+        }
+
+        a["signature"] = IsTopLevel(s) ? "top-level statements" : s.ToDisplayString(Short);
+        // What the member's code is, as a fingerprint: two versions can be told apart without keeping the code.
+        if (s is not IFieldSymbol { ContainingType.TypeKind: TypeKind.Enum } && CodeHash(s) is { } fingerprint) a["code_hash"] = fingerprint;
+        facts.Edge(DeclareSymbol(s.ContainingType), "has_member", id, file, e.LineStart);
+        switch (s)
+        {
+            case IMethodSymbol m:
+                if (m.MethodKind == MethodKind.Ordinary || m.MethodKind == MethodKind.ExplicitInterfaceImplementation) a["returns"] = m.ReturnType.ToDisplayString(Short);
+                if (m.Parameters.Length > 0)
+                    a["parameters"] = m.Parameters.Select(p => $"{p.Type.ToDisplayString(Short)} {p.Name}").ToList();
+                if (IsTopLevel(m)) a["top_level_statements"] = true;
+                if (m.OverriddenMethod is { } om && Target(om, allowSystem: true) is { } omId) facts.Edge(id, "overrides", omId, file, e.LineStart);
+                UsesTypes(id, [m.ReturnType, .. m.Parameters.Select(p => p.Type)], file, e.LineStart);
+                break;
+            case IPropertySymbol p:
+                a["type"] = p.Type.ToDisplayString(Short);
+                if (p.OverriddenProperty is { } op && Target(op, allowSystem: true) is { } opId) facts.Edge(id, "overrides", opId, file, e.LineStart);
+                UsesTypes(id, [p.Type, .. p.Parameters.Select(x => x.Type)], file, e.LineStart);
+                break;
+            case IFieldSymbol f:
+                a["type"] = f.Type.ToDisplayString(Short);
+                // A constant's value is kept (it is part of what the code says) unless it looks like a secret.
+                if (f.HasConstantValue) a["value"] = f.ConstantValue is string text ? Redact.Named(f.Name, text) : f.ConstantValue?.ToString();
+                if (f.ContainingType.TypeKind != TypeKind.Enum) UsesTypes(id, [f.Type], file, e.LineStart);
+                break;
+            case IEventSymbol ev:
+                a["type"] = ev.Type.ToDisplayString(Short);
+                UsesTypes(id, [ev.Type], file, e.LineStart);
+                break;
+        }
+        return id;
+    }
+
+    /// <summary>A fingerprint of a member's code: its words in order, without spacing and comments.</summary>
+    static string? CodeHash(ISymbol s)
+    {
+        var words = new System.Text.StringBuilder();
+        foreach (var r in s.DeclaringSyntaxReferences.OrderBy(r => r.SyntaxTree.FilePath, StringComparer.Ordinal).ThenBy(r => r.Span.Start))
+        {
+            var node = r.GetSyntax();
+            if (node.Parent is { } parent && s.Language == LanguageNames.VisualBasic && parent.GetType().Name.EndsWith("BlockSyntax", StringComparison.Ordinal)) node = parent;
+            foreach (var t in node.DescendantTokens()) words.Append(t.Text).Append(' ');
+        }
+        return words.Length == 0 ? null : Facts.Sha(words.ToString())[..12];
+    }
+
+    static List<string> Modifiers(ISymbol s)
+    {
+        var m = new List<string>();
+        if (s.IsStatic) m.Add("static");
+        if (s.IsAbstract && s is not INamedTypeSymbol { TypeKind: TypeKind.Interface }) m.Add("abstract");
+        if (s.IsSealed && s is not INamedTypeSymbol { TypeKind: TypeKind.Struct or TypeKind.Enum or TypeKind.Delegate }) m.Add("sealed");
+        if (s.IsVirtual) m.Add("virtual");
+        if (s.IsOverride) m.Add("override");
+        if (s is IMethodSymbol { IsAsync: true }) m.Add("async");
+        if (s is IMethodSymbol { IsExtensionMethod: true }) m.Add("extension");
+        if (s is IFieldSymbol { IsConst: true }) m.Add("const");
+        if (s is IFieldSymbol { IsReadOnly: true }) m.Add("readonly");
+        if (s is INamedTypeSymbol t && t.DeclaringSyntaxReferences.Length > 1) m.Add("partial");
+        return m;
+    }
+
+    [GeneratedRegex("<summary>(.*?)</summary>", RegexOptions.Singleline)]
+    private static partial Regex SummaryTag();
+    [GeneratedRegex("<[^>]+>")]
+    private static partial Regex AnyTag();
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
+
+    static string? Summary(ISymbol s)
+    {
+        var xml = s.GetDocumentationCommentXml();
+        if (string.IsNullOrEmpty(xml)) return null;
+        var m = SummaryTag().Match(xml);
+        if (!m.Success) return null;
+        var text = Whitespace().Replace(AnyTag().Replace(m.Groups[1].Value, " "), " ").Trim();
+        if (text.Length == 0) return null;
+        return text.Length > 300 ? text[..300] + "…" : text;
+    }
+
+    static string AttributeText(AttributeData a)
+    {
+        var name = a.AttributeClass!.Name;
+        if (name.EndsWith("Attribute", StringComparison.Ordinal) && name.Length > 9) name = name[..^9];
+        // Rows of test data are data, not structure: the attribute is named, its values are left in the code.
+        if (TestData.Contains(name)) return a.ConstructorArguments.Length + a.NamedArguments.Length == 0 ? name : $"{name}(…)";
+        var args = a.ConstructorArguments.Select(c => Constant(c, null))
+            .Concat(a.NamedArguments.Select(n => $"{n.Key} = {Constant(n.Value, n.Key)}")).ToList();
+        return args.Count == 0 ? name : $"{name}({string.Join(", ", args)})";
+    }
+
+    static readonly HashSet<string> TestData = new(StringComparer.Ordinal)
+        { "InlineData", "DataRow", "TestCase", "Arguments", "Values", "Row", "AutoData", "InlineAutoData" };
+
+    static string Constant(TypedConstant c, string? name)
+    {
+        try
+        {
+            if (c.Kind == TypedConstantKind.Array) return "[" + string.Join(", ", c.Values.Select(v => Constant(v, name))) + "]";
+            if (c.Value is string s) return "\"" + Redact.Named(name, s).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+            return c.ToCSharpString();
+        }
+        catch (Exception) { return c.Value is string ? "\"…\"" : c.Value?.ToString() ?? "null"; }
+    }
+
+    /// <summary>Which member of this type stands behind each interface member it implements.</summary>
+    void ImplementedInterfaceMembers(INamedTypeSymbol type)
+    {
+        if (type.TypeKind == TypeKind.Interface) return;
+        foreach (var iface in type.AllInterfaces)
+        foreach (var member in iface.GetMembers().Where(m => m is IMethodSymbol { AssociatedSymbol: null } or IPropertySymbol or IEventSymbol))
+        {
+            var impl = type.FindImplementationForInterfaceMember(member);
+            if (impl == null || !SymbolEqualityComparer.Default.Equals(impl.ContainingType, type) || impl.IsImplicitlyDeclared || !InRepo(impl)) continue;
+            if (Target(member, allowSystem: true) is not { } memberId) continue;
+            var e = facts.Entities[DeclareSymbol(impl)];
+            facts.Edge(e.Id, "implements", memberId, e.File, e.LineStart);
+        }
+    }
+
+    void UsesTypes(string id, IEnumerable<ITypeSymbol> types, string? file, int? line)
+    {
+        foreach (var t in types.SelectMany(Unwrap).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default))
+            if (t is INamedTypeSymbol { IsAnonymousType: false, IsTupleType: false } && InRepo(t)) facts.Edge(id, "uses_type", DeclareSymbol(t), file, line);
+    }
+
+    /// <summary>The named types inside a type: Task&lt;List&lt;Order[]&gt;&gt; -> Task, List, Order.</summary>
+    static IEnumerable<ITypeSymbol> Unwrap(ITypeSymbol t)
+    {
+        switch (t)
+        {
+            case IArrayTypeSymbol a: foreach (var x in Unwrap(a.ElementType)) yield return x; break;
+            case IPointerTypeSymbol p: foreach (var x in Unwrap(p.PointedAtType)) yield return x; break;
+            case INamedTypeSymbol n:
+                yield return n.OriginalDefinition;
+                foreach (var arg in n.TypeArguments) foreach (var x in Unwrap(arg)) yield return x;
+                break;
+        }
+    }
+
+    // ---------------------------------------------------------------- targets outside the repo
+
+    static bool IsSystemAssembly(string? name) =>
+        name == null || name is "mscorlib" or "netstandard" or "Microsoft.CSharp" or "System" ||
+        name.StartsWith("System.", StringComparison.Ordinal) || name.StartsWith("Microsoft.VisualBasic", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The entity id for something a fact points at. A symbol declared in the repo gets its full entity;
+    /// one from a package or the framework gets a small "external" entity. Uses of the base class library
+    /// (string, List, Task ...) are dropped unless allowSystem: they are noise for calls, but they matter
+    /// for "inherits" and "implements".
+    /// </summary>
+    string? Target(ISymbol symbol, bool allowSystem = false)
+    {
+        var s = Canon(symbol);
+        if (s.Kind == SymbolKind.ErrorType || s is ITypeParameterSymbol) return null;
+        // `new { a, b }` and (a, b) have no declaration to point at.
+        if ((s as INamedTypeSymbol ?? s.ContainingType) is { } t && (t.IsAnonymousType || t.IsTupleType)) return null;
+        if (InRepo(s)) return DeclareSymbol(s);
+        var assembly = s.ContainingAssembly?.Name;
+        if (!allowSystem && IsSystemAssembly(assembly)) return null;
+        var id = IdOf(s);
+        if (!facts.Entities.ContainsKey(id))
+        {
+            var e = facts.Entity(id, "external", NameOf(s));
+            e.Attrs["symbol_kind"] = KindOf(s);
+            e.Attrs["assembly"] = assembly;
+            // Source that is generated during the build (not a file in the repo).
+            if (s.Locations.Any(l => l.IsInSource)) e.Attrs["generated"] = true;
+        }
+        return id;
+    }
+
+    // ---------------------------------------------------------------- bodies: calls, creations, reads and writes
+
+    sealed record Use(ISymbol Owner, string Rel, ISymbol Target, Location Location, bool Write, ImmutableArray<ITypeSymbol> TypeArgs, ISymbol? Constructor = null);
+
+    [DiagnosticAnalyzer(LanguageNames.CSharp, LanguageNames.VisualBasic)]
+    sealed class Collector : DiagnosticAnalyzer
+    {
+        static readonly DiagnosticDescriptor Descriptor = new("CTX0001", "ctx", "ctx", "ctx", DiagnosticSeverity.Info, true);
+        public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => [Descriptor];
+        public readonly ConcurrentBag<Use> Uses = [];
+        public readonly ConcurrentBag<(Location Location, string Reason, ISymbol? Owner)> Unresolved = [];
+        public readonly ConcurrentBag<Seen> Doors = [];
+        public readonly ConcurrentBag<Note> Notes = [];
+
+        public override void Initialize(AnalysisContext context)
+        {
+            context.EnableConcurrentExecution();
+            // Generated code is visited only for what came out of a .razor or .cshtml file (see On).
+            context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze);
+            context.RegisterOperationAction(On, OperationKind.Invocation, OperationKind.ObjectCreation,
+                OperationKind.PropertyReference, OperationKind.FieldReference, OperationKind.EventReference,
+                OperationKind.MethodReference, OperationKind.TypeOf, OperationKind.Invalid, OperationKind.SimpleAssignment, OperationKind.EventAssignment, OperationKind.CompoundAssignment,
+                OperationKind.DynamicInvocation, OperationKind.DynamicMemberReference, OperationKind.DynamicObjectCreation,
+                OperationKind.Throw, OperationKind.IsType, OperationKind.IsPattern, OperationKind.CatchClause);
+        }
+
+        void On(OperationAnalysisContext c)
+        {
+            var op = c.Operation;
+            var owner = Owner(c.ContainingSymbol);
+            if (owner == null) return;
+            var loc = op.Syntax.GetLocation();
+            if (c.IsGeneratedCode && RazorPath(loc) == null)
+            {
+                // A designer file is generated, but it is where a form ties its controls to its methods.
+                if (op is IEventAssignmentOperation or ICompoundAssignmentOperation or IInvalidOperation &&
+                    (loc.SourceTree?.FilePath ?? "").Contains(".designer.", StringComparison.OrdinalIgnoreCase)) BodyNotes.Inspect(op, owner, Notes, Unresolved, eventsOnly: true);
+                return;
+            }
+            if (op is IInvocationOperation or IObjectCreationOperation) BodyDoors.Inspect(op, owner, Doors, Unresolved, Notes);
+            BodyNotes.Inspect(op, owner, Notes, Unresolved);
+            if (op is IEventAssignmentOperation or ICompoundAssignmentOperation) return;
+            switch (op)
+            {
+                case IInvocationOperation i:
+                    if (i.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.AnonymousFunction or MethodKind.DelegateInvoke) return;
+                    Uses.Add(new Use(owner, "calls", i.TargetMethod, loc, false, i.TargetMethod.TypeArguments));
+                    break;
+                case IObjectCreationOperation o when o.Type is INamedTypeSymbol created:
+                    Uses.Add(new Use(owner, "creates", created, loc, false, created.TypeArguments, o.Constructor is { IsImplicitlyDeclared: false } made ? made : null));
+                    break;
+                case IMethodReferenceOperation m:
+                    if (m.Method.MethodKind is MethodKind.LocalFunction or MethodKind.AnonymousFunction) return;
+                    Uses.Add(new Use(owner, "references", m.Method, loc, false, m.Method.TypeArguments));
+                    break;
+                case IMemberReferenceOperation r: // property, field, event
+                    Uses.Add(new Use(owner, "uses", r.Member, loc, IsWrite(r), []));
+                    break;
+                case ITypeOfOperation t:
+                    Uses.Add(new Use(owner, "uses_type", t.TypeOperand, loc, false, []));
+                    break;
+                case IInvalidOperation when op.Parent is not IInvalidOperation:
+                    Unresolved.Add((loc, "code the compiler could not resolve", owner));
+                    break;
+                case IDynamicInvocationOperation or IDynamicMemberReferenceOperation or IDynamicObjectCreationOperation:
+                    Unresolved.Add((loc, "dynamic: the target is only known when the program runs", owner));
+                    break;
+            }
+        }
+
+        static bool IsWrite(IOperation op) => op.Parent switch
+        {
+            IAssignmentOperation a => a.Target == op,
+            IIncrementOrDecrementOperation => true,
+            _ => false,
+        };
+
+        /// <summary>The member a piece of code belongs to: a lambda's code belongs to the method around it,
+        /// a getter's to its property.</summary>
+        static ISymbol? Owner(ISymbol? s)
+        {
+            while (s != null)
+            {
+                switch (s)
+                {
+                    case IMethodSymbol { MethodKind: MethodKind.LocalFunction or MethodKind.AnonymousFunction }: s = s.ContainingSymbol; continue;
+                    case IMethodSymbol { AssociatedSymbol: IPropertySymbol or IEventSymbol } m: return m.AssociatedSymbol;
+                    case IMethodSymbol or IPropertySymbol or IFieldSymbol or IEventSymbol or INamedTypeSymbol: return s;
+                    default: s = s.ContainingSymbol; continue;
+                }
+            }
+            return null;
+        }
+    }
+
+    async Task ReadBodiesAsync(LoadedProject p)
+    {
+        var pid = _projectIds[p.Path];
+        var collector = new Collector();
+        var crashes = new ConcurrentBag<string>();
+        var options = new CompilationWithAnalyzersOptions(new AnalyzerOptions([]), (ex, _, _) => crashes.Add(ex.Message),
+                                                          concurrentAnalysis: true, logAnalyzerExecutionTime: false);
+        await p.Compilation.WithAnalyzers([collector], options).GetAnalyzerDiagnosticsAsync();
+        foreach (var c in crashes.Distinct().Order(StringComparer.Ordinal))
+            facts.Gap("reader error: some code in this project was not read", pid, Rel(p.Path), 1, c);
+
+        // Sorted, so the same code always produces the same facts in the same order.
+        foreach (var u in collector.Uses.OrderBy(u => u.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(u => u.Location.SourceSpan.Start))
+        {
+            string? file; int line; string src;
+            if (RazorSite(u.Location) is var (rf, rl, rs))
+            {
+                // Writing the page out is what every line of markup compiles to: it says nothing about the page.
+                if (Canon(u.Target).ContainingNamespace?.ToDisplayString() is { } ns && !InRepo(Canon(u.Target))
+                    && (ns.StartsWith("Microsoft.AspNetCore.Components.Rendering", StringComparison.Ordinal) || ns.StartsWith("Microsoft.AspNetCore.Components.CompilerServices", StringComparison.Ordinal)
+                        || ns.StartsWith("Microsoft.AspNetCore.Razor", StringComparison.Ordinal) || ns == "Microsoft.AspNetCore.Mvc.Razor" || ns == "Microsoft.AspNetCore.Mvc.Razor.Internal"
+                        || ns == "System.Web.WebPages" || ns == "System.Web.Mvc.Razor")) continue;
+                (file, line, src) = (rf, rl, rs);
+            }
+            else
+            {
+                file = RepoPath(u.Location.SourceTree?.FilePath);
+                if (file == null || !InRepo(u.Owner)) continue; // generated during the build
+                line = u.Location.GetLineSpan().StartLinePosition.Line + 1;
+                src = DeclareSymbol(u.Owner);
+            }
+            // Reads and writes are kept for the repo's own members; calls and creations also for packages.
+            var external = u.Rel is "calls" or "creates" or "references";
+            var dst = external || InRepo(Canon(u.Target)) ? Target(u.Target) : null;
+            if (u.Rel == "uses_type" && dst != null && facts.Entities[dst].Kind == "external") dst = null;
+            if (dst != null)
+            {
+                var edge = facts.Edge(src, u.Rel, dst, file, line);
+                if (u.Write) edge.Attrs["write"] = true;
+                if (u.TypeArgs.Length > 0) edge.Attrs["type_arguments"] = u.TypeArgs.Select(t => t.ToDisplayString(Short)).ToList();
+                // Which of its constructors: what runs when it is created is that one, not all of them.
+                if (u.Constructor != null && InRepo(Canon(u.Constructor)) && Target(u.Constructor) is { } ctor)
+                {
+                    var list = edge.Attrs.TryGetValue("constructors", out var had) && had is List<string> known ? known : [];
+                    if (!list.Contains(ctor)) list.Add(ctor);
+                    list.Sort(StringComparer.Ordinal);
+                    edge.Attrs["constructors"] = list;
+                }
+            }
+            UsesTypes(src, u.TypeArgs, file, line);
+        }
+
+        // Ways in and out, registrations, table uses: kept until every project has been read (see Finish).
+        EnterProject(p);
+        _seen.AddRange(collector.Doors.Select(d => (d, _inTests)));
+        _notes.AddRange(collector.Notes.Select(n => (n, _inTests)));
+        // An app host whose own library did not resolve: what it adds and ties together is read from its words.
+        foreach (var tree in p.Compilation.SyntaxTrees.Where(t => t is CSharpSyntaxTree && RepoPath(t.FilePath) != null).OrderBy(t => t.FilePath, StringComparer.Ordinal))
+            if (!collector.Notes.Any(n => n.Kind.StartsWith("app-", StringComparison.Ordinal) && n.Location.SourceTree == tree) &&
+                tree.TryGetText(out var words) && words.ToString().Contains("DistributedApplication.CreateBuilder", StringComparison.Ordinal))
+                _notes.AddRange(BodyNotes.AppHostWords(tree, p.Compilation.GetSemanticModel(tree)).Select(n => (n, _inTests)));
+
+        // One gap per file for unresolved code (a project without its references can have thousands),
+        // one per site for dynamic code.
+        foreach (var g in collector.Unresolved.GroupBy(x => (File: RepoPath(x.Location.SourceTree?.FilePath), x.Reason)).Where(g => g.Key.File != null)
+                     .OrderBy(g => g.Key.File, StringComparer.Ordinal))
+        {
+            var lines = g.Select(x => x.Location.GetLineSpan().StartLinePosition.Line + 1).Distinct().Order().ToList();
+            if (g.Key.Reason.StartsWith("dynamic", StringComparison.Ordinal))
+                foreach (var x in g.OrderBy(x => x.Location.SourceSpan.Start))
+                    facts.Gap(g.Key.Reason, x.Owner != null && InRepo(x.Owner) ? DeclareSymbol(x.Owner) : null, g.Key.File,
+                              x.Location.GetLineSpan().StartLinePosition.Line + 1);
+            else
+                // Every line kept as well, for `callers` to look at lines that may call a member.
+                facts.Gap(g.Key.Reason, pid, g.Key.File, lines[0], $"{lines.Count} lines: {string.Join(", ", lines.Take(20))}{(lines.Count > 20 ? ", …" : "")}").Attrs["lines"] = lines;
+        }
+
+        // CS1705 (a package built against a newer version of another assembly) is settled by binding
+        // redirects in a real build and does not stop names from resolving, so it is not counted.
+        var errors = p.Compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error && !(p.Mode != "msbuild" && d.Id == "CS1705"))
+            .GroupBy(d => d.Id).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).ToList();
+        if (errors.Count > 0)
+        {
+            // CTX_TRACE=1 prints the compiler's own words, for working out why a project does not resolve.
+            if (Environment.GetEnvironmentVariable("CTX_TRACE") == "1")
+                foreach (var d in errors.SelectMany(g => g.Take(4)))
+                    Console.Error.WriteLine($"  [{p.Name}] {d.Id} {RepoPath(d.Location.SourceTree?.FilePath)}:{d.Location.GetLineSpan().StartLinePosition.Line + 1} {d.GetMessage()}");
+            var total = errors.Sum(g => g.Count());
+            facts.Entities[pid].Attrs["compile_errors"] = total;
+            facts.Gap("project does not compile cleanly: facts about it may be incomplete", pid,
+                      p.Mode == "loose" ? null : Rel(p.Path), p.Mode == "loose" ? null : 1,
+                      $"{total} errors: " + string.Join(", ", errors.Take(5).Select(g => $"{g.Key} x{g.Count()}")));
+        }
+    }
+}

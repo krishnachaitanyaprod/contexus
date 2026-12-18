@@ -1,0 +1,85 @@
+1	935	find items/{catalogItemId:int}/pic --limit 5
+2	2438	flow POST /Catalog/Delete/{id}
+3	899	find api/brands/{id} DELETE --limit 8
+4	1827	callers CatalogItemHiLoGenerator.GetNextSequenceValue
+5	1017	callers AddUriPlaceHolder
+1	1829	show eShopLegacyMVC.Controllers.PicController.Index
+3	1690	show eShopLegacyMVC.Controllers.WebApi.BrandsController.Delete
+4	443	callers eShopLegacyMVC.Models.CatalogItemHiLoGenerator.GetNextSequenceValue
+5	457	callers eShopLegacyMVC.Controllers.CatalogController.AddUriPlaceHolder
+6	1185	find ApplicationModule ICatalogService registration --limit 8
+7	504	find ISqlConnectionFactory registration useManagedIdentity --limit 8
+6	3287	show eShopLegacyMVC.Services.ICatalogService
+7	2114	code eShopModernizedMVC.Modules.ApplicationModule.Load
+6	1074	code eShopLegacyMVC.Modules.ApplicationModule.Load
+8	939	find EntityModel DbContext --kind class --limit 6
+9	526	code eShopLegacyMVC.Models.CatalogDBContext.OnModelCreating
+9	3053	code eShopLegacyMVC.Models.CatalogDBContext
+8	3413	show eShopWCFService.EntityModel
+8	1498	code dotnet:class:WcfService1/eShopWCFService.EntityModel
+10	666	find Initial migration --limit 8
+10	2145	show eShopPorted.Migrations.Initial.Up
+11	2137	find UseMockData --limit 12
+10	6772	code eShopPorted.Migrations.Initial.Up
+11	1050	show appSettings:UseMockData
+12	963	show appSettings:UseCustomizationData
+11	5381	sql select * from edges where dst like '%appSettings:UseMockData%' or dst like '%appSettings:UseCustomizationData%' limit 20
+13	1223	code dotnet:interface:WcfService1/eShopWCFService.ICatalogService
+14	1364	show ICatalogService --kind wcf_service
+14	1380	sql select src, rel, dst, attrs, evidence_file, evidence_line from edges where evidence_file in ('eShopLegacyNTier/src/eShopWinForms/App.config','eShopLegacyNTier/src/eShopWCFService/Web.config','eShopLegacyNTier/src/eShopWCFService/CatalogService.svc')
+15	779	show eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Default.aspx
+16	1317	show eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Site.Master
+17	582	show eShopLegacyMVCSolution/src/eShopLegacyMVC/Views/Catalog/Index.cshtml
+17	393	show eShopLegacyMVCSolution/src/eShopLegacyMVC/Views/Catalog/CatalogTable.cshtml
+15	162	find eShopLegacyWebForms._Default --kind class --limit 3
+16	288	find eShopLegacyWebForms.SiteMaster --kind class --limit 3
+18	316	find IImageService --kind interface --limit 5
+19	322	show eShopLegacyMVC.Models.Infrastructure.CatalogDBInitializer --only inherits, implements, base
+18	536	show eShopModernizedMVC.Services.IImageService --only implements, implemented by, inherits
+20	12706	page infra.md
+20	349	sql select id, kind, name, attrs from entities where file='eShopModernizedNTier/docker-compose.yml'
+101	660	flow eShopLegacyMVC.Controllers.CatalogController.Create --steps
+102	1643	find Add Shipment button click available stock --limit 8
+101	2431	flow dotnet:method:eShopLegacyMVC/eShopLegacyMVC.Controllers.CatalogController.Create(eShopLegacyMVC.Models.CatalogItem) --steps
+101	1074	code dotnet:method:eShopLegacyMVC/eShopLegacyMVC.Controllers.CatalogController.Create(eShopLegacyMVC.Models.CatalogItem)
+102	104	flow addAvailabilityButton.Click (Control event) --steps
+102	937	flow eShopWinForms.CatalogView.addAvailabilityButton_Click --steps
+101	408	code eShopLegacyMVC.Services.CatalogService.CreateCatalogItem
+102	352	flow dotnet:method:eShopWinForms/eShopWinForms.CatalogView.addAvailabilityButton_Click(System.Object,System.EventArgs) --steps
+102	822	code dotnet:method:eShopWinForms/eShopWinForms.CatalogView.addAvailabilityButton_Click(System.Object,System.EventArgs)
+102	1799	find availabilityButtonClicked --limit 10
+102	2492	sql select src, rel, dst, evidence_file, evidence_line from edges where (dst like '%vailabilityButtonClicked%' or src like '%vailabilityButtonClicked%') and evidence_file like 'eShopLegacyNTier/%'
+102	6817	code dotnet:class:eShopWinForms/eShopWinForms.Controllers.CatalogController
+102	571	flow dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.addAvailability(eShopWinForms.Controllers.ICatalogView,eShopWinForms.Controllers.AvailabilityEventArgs) --steps
+102	308	code dotnet:method:WcfService1/eShopWCFService.CatalogService.CreateAvailableStock(eShopWCFService.Models.CatalogItemsStock)
+102	442	code dotnet:method:eShopWinForms/eShopWinForms.CatalogView.NotifyAvailabilityUpdated
+102	663	code eShopWCFService.CatalogService.CreateAvailableStock
+102	1216	code dotnet:method:WcfService1/eShopWCFService.CatalogService.CreateAvailableStock(eShopWCFService.CatalogItemsStock)
+103	5982	flow POST /Catalog/Edit/{id} --steps
+103	730	code eShopModernizedMVC.Controllers.CatalogController.Edit
+103	1139	code eShopModernizedMVC.Services.ImageAzureStorage.UpdateImage
+103	357	code eShopModernizedMVC.Services.CatalogService.UpdateCatalogItem
+103	1496	code dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Controllers.CatalogController.Edit(eShopModernizedMVC.Models.CatalogItem)
+103	142	show eShopModernizedMVC.Controllers.CatalogController --only attributes
+104	896	code eShopLegacyMVC.Models.CatalogItemHiLoGenerator.GetNextSequenceValue
+105	582	code eShopWCFService.CatalogService.GetDiscount
+105	1063	code eShopWinForms.CatalogView.SetCatalogItems
+105	374	code dotnet:method:WcfService1/eShopWCFService.CatalogService.GetDiscount(System.DateTime)
+105	1257	code dotnet:method:eShopWinForms/eShopWinForms.CatalogView.SetCatalogItems(System.Collections.Generic.IEnumerable{eShopWinForms.eShopServiceReference.CatalogItem},System.Double)
+106	1488	find check uploaded picture is a real image allowed format --limit 10
+106	2707	code eShopModernizedWebForms.Catalog.PicUploader
+107	705	callers eShopLegacyMVC.Services.ICatalogService.GetCatalogBrands
+108	467	callers eShopModernizedMVC.Services.ICatalogService.FindCatalogItem
+109	360	callers eShopLegacyWebForms.Services.ICatalogService.FindCatalogItem
+108	792	callers eShopModernizedMVC.Services.CatalogServiceMock.FindCatalogItem
+108	506	callers eShopModernizedMVC.Services.CatalogService.FindCatalogItem
+109	645	callers eShopLegacyWebForms.Services.CatalogServiceMock.FindCatalogItem
+109	399	callers eShopLegacyWebForms.Services.CatalogService.FindCatalogItem
+107	745	callers eShopLegacyMVC.Services.CatalogService.GetCatalogBrands
+110	1346	callers eShopLegacyMVC.Services.CatalogService.FindCatalogItem --up
+111	622	callers eShopWCFService.CatalogService.GetCatalogItems --up
+112	775	callers eShopModernizedWebForms.Services.ImageAzureStorage.UpdateImage --up
+111	429	callers dotnet:method:WcfService1/eShopWCFService.CatalogService.GetCatalogItems(System.Int32,System.Int32) --up
+111	2189	callers eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogItems --up
+111	553	callers dotnet:method:eShopWinForms/eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogItems(System.Nullable{System.Int32},System.Nullable{System.Int32}) --up
+111	3347	sql select src, rel, dst, evidence_file, evidence_line from edges where evidence_file like 'eShopLegacyNTier/src/eShopWinForms/%' and (dst like '%CatalogView.filterChanged' or rel in ('handles_event','runs','handled_by') or dst like '%LoadView%')

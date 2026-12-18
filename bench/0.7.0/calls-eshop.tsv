@@ -1,0 +1,83 @@
+0	3595	--help 
+1	1799	flow PUT api/orders/ship 
+2	1815	show CatalogApi 
+3	961	callers IBasketRepository.DeleteBasketAsync 
+4	581	callers IWebhooksSender.SendAll 
+2	228	sql select name from sqlite_master 
+2	94	sql select * from entities where kind='route' limit 3 
+2	313	sql select kind,count(*) from entities group by kind 
+2	372	sql select kind,count(*) from edges group by kind 
+2	4502	find catalog items --kind route --limit 40 --project Catalog.API 
+2	533	sql select e.name, e.attrs, x.rel, d.name, x.evidence_file, x.evidence_line from entities e join edges x on x.dst=e.id join entities d on d.id=x.src where e.kind='http_route' and e.name like '%catalog%' and (e.name like 'PUT%' or e.name like 'POST%' or e.name like 'DELETE%') and d.name not like '%Tests%' 
+5	243	show IBasketRepository --only registration, implemented by 
+6	253	show IOrderQueries --only registration, implemented by 
+7	4717	show OrderingContext 
+5	560	sql select rel,count(*) from edges group by rel 
+5	2463	show IBasketRepository 
+6	1390	show IOrderQueries 
+8	2473	find 20230925222606_Initial 
+8	13274	sql select s.kind,s.name,x.rel,d.kind,d.name,x.attrs,d.attrs,x.evidence_file,x.evidence_line from edges x join entities s on s.id=x.src join entities d on d.id=x.dst where x.rel='migrates' 
+9	3351	find PaymentOptions PaymentSucceeded 
+10	525	find BackgroundTaskOptions GracePeriodTime CheckUpdateTime 
+9	149	show PaymentOptions:PaymentSucceeded 
+9	1152	show eShop.PaymentProcessor.PaymentOptions 
+10	148	show BackgroundTaskOptions:GracePeriodTime 
+10	149	show BackgroundTaskOptions:CheckUpdateTime 
+10	1385	show eShop.OrderProcessor.BackgroundTaskOptions 
+11	2242	sql select x.rel, s.name, d.name, x.evidence_file, x.evidence_line from edges x join entities s on s.id=x.src join entities d on d.id=x.dst where x.rel in ('publishes','consumes','handles_event') and (d.name like '%OrderStatusChangedToPaid%' or d.name like '%GracePeriodConfirmed%' or s.name like '%OrderStatusChangedToPaid%' or s.name like '%GracePeriodConfirmed%') 
+11	1441	flow OrderStatusChangedToPaidIntegrationEvent 
+12	737	flow GracePeriodConfirmedIntegrationEvent 
+13	3496	sql select x.rel, s.name, d.kind, d.name, x.attrs, x.evidence_file, x.evidence_line from edges x join entities s on s.id=x.src join entities d on d.id=x.dst where x.rel in ('calls_grpc','calls_http') and (x.evidence_file like 'src/WebApp/%' or x.evidence_file like 'src/WebhookClient/%' or x.evidence_file like 'src/WebAppComponents/%') 
+13	1299	show BasketService --project WebApp 
+14	388	show WebhooksClient 
+13	1522	code Extensions.AddApplicationServices --project WebApp 
+14	704	find AddApplicationServices --project WebhookClient 
+14	747	code AddApplicationServices --project WebhookClient 
+15	3087	show src/WebApp/Components/Pages/Checkout/Checkout.razor 
+16	1720	show src/WebhookClient/Components/Pages/AddWebhook.razor 
+17	897	show IDbSeeder --only implemented by 
+18	379	show IAggregateRoot --only implemented by 
+18	1474	sql select s.name, x.rel, d.name from edges x join entities s on s.id=x.src join entities d on d.id=x.dst where x.rel in ('inherits','implements') and s.name like 'eShop.Ordering.Domain%' and s.kind='class' 
+19	5988	sql select s.kind,s.name,s.attrs, x.rel, d.kind,d.name,d.attrs, x.attrs,x.evidence_file, x.evidence_line from edges x join entities s on s.id=x.src join entities d on d.id=x.dst where s.kind='app_part' order by x.evidence_line 
+19	1163	sql select name, attrs, file, line_start from entities where kind='app_part' order by line_start 
+19	29	sql select s.name, x.rel, d.name, x.evidence_line from edges x join entities s on s.id=x.src join entities d on d.id=x.dst where d.kind='app_part' and s.kind<>'app_part' 
+17	1275	sql select s.name, s.file, s.line_start, x.rel, d.id, x.attrs from edges x join entities s on s.id=x.src join entities d on d.id=x.dst where x.rel='implements' and d.name like '%IDbSeeder%' 
+19	300	show postgres 
+19	133	show catalogdb 
+19	4202	code Program.<Main>$ --project eShop.AppHost --limit 90 
+101	374	flow /checkout --steps 
+101	9862	flow POST /api/orders --steps 
+101	4041	flow view:src/WebApp/Components/Pages/Checkout/Checkout.razor 
+101	1510	code BasketState.CheckoutAsync 
+102	2348	flow OrderPaymentSucceededIntegrationEvent --project Ordering.API 
+102	155	flow OrderStatusChangedToPaidIntegrationEvent --project Ordering.API 
+104	1577	code OrderStatusChangedToStockConfirmedIntegrationEventHandler.Handle --project PaymentProcessor 
+102	843	code OrderStatusChangedToPaidIntegrationEventHandler.Handle --project Catalog.API 
+102	713	code OrderStatusChangedToPaidIntegrationEventHandler.Handle --project Webhooks.API 
+102	564	code Order.SetPaidStatus 
+102	879	code OrderPaymentSucceededIntegrationEventHandler.Handle 
+102	1150	code OrderStatusChangedToPaidDomainEventHandler.Handle 
+103	1256	flow PUT /api/catalog/items/{} 
+103	1255	flow PUT /api/catalog/items 
+103	2306	code CatalogApi.UpdateItem 
+103	306	code ProductPriceChangedIntegrationEventHandler.Handle 
+103	1117	code CatalogIntegrationEventService.SaveEventAndCatalogContextChangesAsync 
+103	2061	sql select x.rel, s.name, d.name, x.evidence_line from edges x join entities s on s.id=x.src join entities d on d.id=x.dst where x.rel in ('publishes','consumes','handles_event') and (d.name like '%ProductPriceChanged%' or d.name like '%Stock%') 
+103	990	code CatalogIntegrationEventService.PublishThroughEventBusAsync 
+105	3041	code IdentifiedCommandHandler<T, R>.Handle 
+105	1250	code RequestManager 
+105	2470	find idempotency request already exists duplicate --limit 12 
+105	2492	code OrdersApi.CreateOrderAsync 
+106	1694	code OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle --project Catalog.API 
+106	7386	flow OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle --project Catalog.API 
+106	1987	find stock available units remove --limit 10 
+107	1656	callers IOrderRepository.GetAsync 
+108	1030	callers IOrderingIntegrationEventService.AddAndSaveEventAsync 
+109	1045	callers IEventBus.PublishAsync 
+110	697	callers Order.SetCancelledStatus --up 
+111	1198	callers CatalogIntegrationEventService.SaveEventAndCatalogContextChangesAsync --up 
+112	1673	callers RedisBasketRepository.DeleteBasketAsync --up 
+112	329	callers BasketState.DeleteBasketAsync --up 
+112	370	callers BasketService.DeleteBasketAsync --project WebApp --up 
+112	464	sql select s.name, x.rel, d.name, x.evidence_file, x.evidence_line from edges x join entities s on s.id=x.src join entities d on d.id=x.dst where d.name like '%DeleteBasket%' and x.rel in ('calls_grpc','serves_grpc') 
+110	619	code CancelOrderCommandHandler.Handle 

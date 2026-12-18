@@ -1,0 +1,105 @@
+0	4127	--help 
+101	2742	find add to basket 
+101	2635	flow POST /basket --steps 
+101	872	code IndexModel.OnPost --project Web 
+101	1532	code IndexModel.GetOrSetBasketCookieAndUserName --project Web 
+101	777	code BasketService.AddItemToBasket 
+101	569	code Basket.AddItem 
+101	125	find BASKET_COOKIENAME 
+101	341	code Microsoft.eShopWeb.Web.Constants 
+101	1466	find home page product --limit 10 
+101	945	show src/Web/Pages/Shared/_product.cshtml 
+102	6661	flow POST /basket/checkout --steps 
+102	1222	code CheckoutModel.OnPost 
+102	1403	code OrderService.CreateOrderAsync 
+102	1002	code BasketService.SetQuantities 
+102	395	code BasketService.DeleteBasketAsync 
+102	449	show CheckoutModel --only attributes, registration 
+102	688	code CheckoutModel.SetBasketModelAsync 
+106	376	code BasketGuards.EmptyBasketOnCheckout 
+103	2792	find create catalog item --limit 15 
+103	3202	show src/BlazorAdmin/Pages/CatalogItemPage/Create.razor 
+103	2534	flow POST /api/catalog-items --steps 
+103	3202	code CreateCatalogItemEndpoint 
+103	382	code CatalogItemService.Create 
+103	412	code CachedCatalogItemServiceDecorator.Create 
+103	121	code BlazorAdmin.Pages.CatalogItemPage.Create.CreateClick 
+103	486	show BlazorShared.Interfaces.ICatalogItemService --only registration, implemented by, registered as 
+103	2127	code src/BlazorAdmin/Pages/CatalogItemPage/Create.razor --lines 105-160 
+103	546	code CachedCatalogItemServiceDecorator.RefreshLocalStorageList 
+103	907	code HttpService.HttpPost 
+104	2642	find transfer basket --limit 10 
+104	912	callers BasketService.TransferBasketAsync --up 
+104	1151	code BasketService.TransferBasketAsync 
+104	782	code LoginModel.TransferAnonymousBasketToUserAsync 
+104	1863	code LoginModel.OnPostAsync 
+105	348	find revoke cookie logout validate principal --limit 12 
+105	1213	code RevokeAuthenticationEvents 
+105	1126	code LogoutModel.OnPost 
+105	989	code UserController.Logout 
+105	999	show RevokeAuthenticationEvents --only used as a type by, created by, registration, is handed out as 
+105	1693	code ConfigureCookieSettings 
+105	397	find logout --kind http_route 
+107	767	callers UriComposer.ComposePicUri 
+108	532	callers Order.Total 
+109	472	callers BasketService.SetQuantities 
+108	1604	show Order.Total 
+108	360	code Order.Total 
+110	892	callers IdentityTokenClaimService.GetTokenAsync --up 
+111	998	callers CatalogItem.UpdateDetails --up 
+112	1977	callers BasketQueryService.CountTotalBasketItems --up 
+112	1166	sql select name, sql from sqlite_master where type='table' 
+112	4310	sql select kind, name, file from entities where kind in ('view','page','razor_page') and file like 'src/Web/%' order by file 
+112	9	sql select name, file from entities where kind='http_route' and file like 'src/Web/%' order by file, name 
+112	346	sql select kind, count(*) from entities group by kind 
+112	144	sql select name, file, line_start from entities where kind='http_route' limit 5 
+112	10	sql select e.name as route, d.file from edges x join entities e on e.id=x.src join entities d on d.id=x.dst where e.kind='http_route' and x.rel like '%serve%' and d.file like 'src/Web/%' order by d.file 
+112	3	sql select distinct rel from edges where src in (select id from entities where kind='http_route') 
+112	26	sql select distinct x.rel from edges x join entities e on e.id=x.dst where e.kind='http_route' 
+112	1015	sql select e.name, substr(e.attrs,1,200) from entities e where kind='http_route' and name like 'GET %' limit 50 
+112	385	code Basket.InvokeAsync --project Web 
+112	714	code Basket.CountTotalBasketItems --project Web 
+201	21690	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	1039	code GetMyOrdersHandler.Handle --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	575	code GetOrderDetailsHandler.Handle --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	261	code OrderDetailViewModel --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	418	code CustomerOrdersSpecification --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	625	code CustomerOrdersWithItemsSpecification --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+202	343	code OrderViewModel --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	745	code GetMyOrdersHandler.Handle --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	1270	code GetOrderDetailsHandler.Handle --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	7493	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about OrderDetails GetOrderDetails MyOrders OrderController --all 
+202	325	code GetOrderDetails --project Web --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+202	800	code GetOrderDetailsHandler --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+203	3033	code Program.<Main>$ --project Web --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+203	681	code Dependencies.ConfigureServices --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+203	1521	code Dependencies.ConfigureServices --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+203	826	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about CatalogContext AppIdentityDbContext 
+204	541	code UpdateCatalogItemEndpoint.HandleAsync --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+204	1544	code UpdateCatalogItemEndpoint.HandleAsync --at 4da8212117e87d808d4bbc7da6286fd2147ce606 
+205	582	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about CatalogItem Basket Order Buyer CatalogContext Configuration Migration --all 
+205	483	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about migration 
+205	3356	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about CatalogItem 
+205	1167	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Basket 
+205	203	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Buyer 
+205	4851	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about Order 
+205	812	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about CatalogContext 
+205	657	diff 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 4da8212117e87d808d4bbc7da6286fd2147ce606 --about EntityTypeConfiguration 
+205	137	code CatalogContext --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+205	136	code CatalogItem --project ApplicationCore --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --vs 4da8212117e87d808d4bbc7da6286fd2147ce606 
+205	1314	find migration --limit 8 
+206	33529	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+206	1905	code CatalogItem --project ApplicationCore --at 21178b61753168b68df95125afe86b62fc5704c0 --vs 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+206	21824	diff 21178b61753168b68df95125afe86b62fc5704c0 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about CatalogItem --all 
+207	863	code BasketService.SetQuantities --at 21178b61753168b68df95125afe86b62fc5704c0 --vs 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+207	347	code BasketGuards.NullBasket --at 21178b61753168b68df95125afe86b62fc5704c0 
+207	598	code OrderService.CreateOrderAsync --at 21178b61753168b68df95125afe86b62fc5704c0 --vs 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+208	395	code Program.<Main>$ --project Web --at 21178b61753168b68df95125afe86b62fc5704c0 --vs 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+210	1651	code Program.<Main>$ --project PublicApi --at 21178b61753168b68df95125afe86b62fc5704c0 --vs 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+210	183	code Dependencies.ConfigureServices --at 21178b61753168b68df95125afe86b62fc5704c0 --vs 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+210	4509	code Program.<Main>$ --project PublicApi --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about Dependencies AddDbContext CatalogContext AppIdentityDbContext 
+210	5275	code Program.<Main>$ --project Web --at 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f --about Dependencies AddDbContext CatalogContext AppIdentityDbContext 
+209	1233	code CatalogBrandListEndpoint --at 21178b61753168b68df95125afe86b62fc5704c0 --vs 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+209	1464	code CatalogItemGetByIdEndpoint --at 21178b61753168b68df95125afe86b62fc5704c0 --vs 0542c52d79e5ba304a0bf9ea5974ba5bb223a93f 
+102	696	show src/Web/Pages/Basket/Checkout.cshtml --only links to, has the model 
+102	158	find Pay Now --limit 5 

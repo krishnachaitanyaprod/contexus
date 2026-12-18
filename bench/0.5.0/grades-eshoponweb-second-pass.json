@@ -1,0 +1,65 @@
+[
+ {
+  "id": 101,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "BasketItems table and the 'eShop' cookie name are not named; says the Add-to-basket form to route link is not in the context."
+ },
+ {
+  "id": 102,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "OrderItems and BasketItems tables are not named (only Orders and Baskets); everything else present."
+ },
+ {
+  "id": 103,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "CreateClick handler name and the Administrators role on the endpoint are missing (role said to be not shown); rest of the chain is right."
+ },
+ {
+  "id": 105,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "UserController.Logout as second writer of the revoked key is missing, and the wiring in ConfigureCookieSettings.AddCookieSettings is said to be not looked up."
+ },
+ {
+  "id": 110,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 112,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Traces only up to the Basket view component; says which layout/pages invoke it (_LoginPartial -> _Layout, all shared-layout pages, not /Admin/Index) is not in the context, so no page is named."
+ },
+ {
+  "id": 201,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "global.json SDK 7.0.x -> 8.0.x said to be not in the context; NSubstitute (added) and Moq (removed) are missed ('no package is shown as removed'); also cites the framework as line 1 of each .csproj, while it is set in Directory.Packages.props."
+ },
+ {
+  "id": 203,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "New registration is fully right, but the old state (Dependencies.ConfigureServices called unconditionally) is said to be not in the context."
+ },
+ {
+  "id": 204,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": "Added null check returning Results.NotFound is right; answer adds that the old behaviour is not held beyond 'did not call NotFound before'."
+ }
+]

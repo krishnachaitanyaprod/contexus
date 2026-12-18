@@ -1,0 +1,280 @@
+using System.Xml.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.MSBuild;
+using Microsoft.CodeAnalysis.VisualBasic;
+
+namespace Ctx;
+
+/// <summary>One project, compiled in memory and ready to be read.</summary>
+/// <param name="Mode">
+/// msbuild: loaded the way `dotnet build` would, with every reference.
+/// source-only: MSBuild would not load the project here, so it was read from its project file and source files (see SourceProject).
+/// </param>
+public sealed record LoadedProject(string Path, string Name, string Language, Compilation Compilation,
+                                   string Mode, IReadOnlyList<string> TargetFrameworks, IReadOnlyList<string> Problems);
+
+public sealed class LoadResult : IDisposable
+{
+    public List<LoadedProject> Projects { get; } = [];
+    /// <summary>Project files that are not read at all (F#), with the reason.</summary>
+    public List<(string Path, string Reason)> Skipped { get; } = [];
+    public List<string> Problems { get; } = [];
+    internal MSBuildWorkspace? Workspace;
+    public void Dispose() => Workspace?.Dispose();
+}
+
+public static class Loader
+{
+    static readonly HashSet<string> SkipDirs = new(StringComparer.OrdinalIgnoreCase)
+        { "bin", "obj", ".git", ".ctx", ".vs", ".idea", "node_modules", "packages", "TestResults" };
+
+    /// <summary>True when the path has a build-output or tooling folder in it: never part of the source.</summary>
+    public static bool IsIgnoredPath(string relative) =>
+        relative.Split('/', '\\').Any(SkipDirs.Contains);
+
+    public static IEnumerable<string> FindFiles(string root, Func<string, bool> wanted)
+    {
+        var stack = new Stack<string>([root]);
+        while (stack.Count > 0)
+        {
+            var dir = stack.Pop();
+            string[] files, dirs;
+            try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { continue; }
+            foreach (var f in files) if (wanted(f)) yield return f;
+            foreach (var d in dirs) if (!SkipDirs.Contains(System.IO.Path.GetFileName(d))) stack.Push(d);
+        }
+    }
+
+    /// <param name="sourceOnly">Read every project from its project file and source files, without the build.
+    /// Less is resolved, but two commits read this way are read the same way whatever the machine could load.</param>
+    public static async Task<LoadResult> LoadAsync(string root, bool restore, Action<string> log, bool sourceOnly = false)
+    {
+        var result = new LoadResult();
+        var all = FindFiles(root, f => System.IO.Path.GetExtension(f).ToLowerInvariant() is ".csproj" or ".vbproj" or ".fsproj")
+            .Order(StringComparer.Ordinal).ToList();
+        foreach (var f in all.Where(f => f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)))
+            result.Skipped.Add((f, "F# projects are not read: the compiler this tool reads with (Roslyn) covers C# and Visual Basic"));
+        var projects = all.Where(f => !f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)).ToList();
+
+        if (restore && !sourceOnly) Restore(projects, log, result.Problems);
+
+        // 1. The real thing: MSBuild evaluates each project, so references, packages, generated code and
+        //    conditional compilation are exactly what the build sees.
+        var loaded = new Dictionary<string, List<Project>>(StringComparer.OrdinalIgnoreCase);
+        var why = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (projects.Count > 0 && !sourceOnly)
+        {
+            try
+            {
+                // Lets projects for Windows desktop (WPF, Windows Forms) load on macOS and Linux too.
+                var ws = result.Workspace = MSBuildWorkspace.Create(new Dictionary<string, string> { ["EnableWindowsTargeting"] = "true" });
+                ws.RegisterWorkspaceFailedHandler(e => { lock (result.Problems) result.Problems.Add(e.Diagnostic.Message); });
+                foreach (var p in projects)
+                {
+                    if (ws.CurrentSolution.Projects.Any(x => Same(x.FilePath, p))) continue;
+                    int before;
+                    lock (result.Problems) before = result.Problems.Count;
+                    try
+                    {
+                        var open = ws.OpenProjectAsync(p);
+                        if (await Task.WhenAny(open, Task.Delay(TimeSpan.FromMinutes(10))) != open)
+                            throw new TimeoutException("MSBuild did not finish loading it in 10 minutes");
+                        await open;
+                    }
+                    catch (Exception e) { lock (result.Problems) result.Problems.Add($"{Rel(root, p)}: {e.Message}"); }
+                    lock (result.Problems)
+                    {
+                        // The notice about which MSBuild is used comes first; the reason is the message after it.
+                        var mine = result.Problems.Skip(before).ToList();
+                        var reason = mine.FirstOrDefault(m => !m.StartsWith('[')) ?? mine.FirstOrDefault();
+                        if (reason != null) why[p] = FirstLine(reason.Replace(p, System.IO.Path.GetFileName(p)).Replace(root + System.IO.Path.DirectorySeparatorChar, ""));
+                    }
+                }
+                foreach (var p in ws.CurrentSolution.Projects.Where(p => p.FilePath != null))
+                {
+                    if (!loaded.TryGetValue(p.FilePath!, out var list)) loaded[p.FilePath!] = list = [];
+                    list.Add(p);
+                }
+            }
+            catch (Exception e)
+            {
+                result.Problems.Add($"MSBuild could not be started: {e.Message}");
+            }
+        }
+
+        // 2. Whatever would not load is read from its source files, in dependency order so a project
+        //    still sees the types of the projects it references.
+        var compiled = new Dictionary<string, Compilation>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in DependencyOrder(projects))
+        {
+            var name = System.IO.Path.GetFileNameWithoutExtension(p);
+            var lang = p.EndsWith(".vbproj", StringComparison.OrdinalIgnoreCase) ? LanguageNames.VisualBasic : LanguageNames.CSharp;
+            if (loaded.TryGetValue(p, out var flavors))
+            {
+                // A multi-targeted project loads once per target framework: read the first, name them all.
+                var first = flavors[0];
+                var comp = await first.GetCompilationAsync();
+                if (comp != null && first.DocumentIds.Count > 0 && comp.GetSpecialType(SpecialType.System_Object).TypeKind != TypeKind.Error)
+                {
+                    var tfms = flavors.Select(f => Tfm(f.Name)).Where(t => t != null).Select(t => t!).Distinct().ToList();
+                    if (tfms.Count == 0 && TfmOf(comp) is { } built) tfms = [built];
+                    if (tfms.Count == 0) tfms = TargetFrameworksFromFile(p);
+                    compiled[p] = comp;
+                    result.Projects.Add(new LoadedProject(p, name, lang, comp, "msbuild", tfms, []));
+                    continue;
+                }
+            }
+            if (!sourceOnly) log($"  {Rel(root, p)}: did not load through MSBuild, reading it from the project file and source files");
+            var source = SourceProject.Build(p, name, lang, compiled, restore, log);
+            compiled[p] = source.Compilation;
+            var reason = sourceOnly ? "read without the build, as asked" : why.TryGetValue(p, out var w) ? $"did not load through MSBuild ({w})" : "did not load through MSBuild on this machine";
+            var sdkStyle = SdkOf(Xml(p)) != null;
+            result.Projects.Add(new LoadedProject(p, name, lang, source.Compilation, "source-only",
+                                                  TargetFrameworksFromFile(p).Select(t => SourceProject.Tfm(t, sdkStyle)).Distinct().ToList(),
+                                                  [$"{reason}; {source.Note}"]));
+        }
+
+        // 3. Source files that belong to no project at all.
+        var seen = new HashSet<string>(result.Projects.SelectMany(p => p.Compilation.SyntaxTrees).Select(t => t.FilePath), StringComparer.OrdinalIgnoreCase);
+        var owned = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool Owned(string? dir)
+        {
+            if (dir == null || dir.Length < root.Length) return false;
+            if (owned.TryGetValue(dir, out var known)) return known;
+            bool has;
+            try { has = Directory.EnumerateFiles(dir, "*.*proj").Any(); }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException) { has = false; }
+            return owned[dir] = has || Owned(System.IO.Path.GetDirectoryName(dir));
+        }
+        foreach (var (ext, lang, label) in new[] { (".cs", LanguageNames.CSharp, "C#"), (".vb", LanguageNames.VisualBasic, "Visual Basic") })
+        {
+            var loose = FindFiles(root, f => f.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                .Where(f => !seen.Contains(f) && !Owned(System.IO.Path.GetDirectoryName(f))).Order(StringComparer.Ordinal).ToList();
+            if (loose.Count == 0) continue;
+            log($"  {loose.Count} {label} files belong to no project, reading them together");
+            var name = $"Files without a project ({label})";
+            result.Projects.Add(new LoadedProject(System.IO.Path.Combine(root, name), name, lang, SourceProject.Loose(name, lang, loose), "loose", [],
+                [$"{loose.Count} {label} source files are not part of any project file, so they were read together against the running .NET {Environment.Version.Major} with no packages; names from other libraries are unresolved"]));
+        }
+        return result;
+    }
+
+    static string FirstLine(string text)
+    {
+        var line = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
+        return line.Length > 240 ? line[..240] + "…" : line;
+    }
+
+    /// <summary>The SDK a project file names ("Microsoft.NET.Sdk.Web"), or null for an old-style project.</summary>
+    public static string? SdkOf(XDocument? doc) =>
+        doc?.Root?.Attribute("Sdk")?.Value
+        ?? doc?.Root?.Elements().FirstOrDefault(x => x.Name.LocalName == "Sdk")?.Attribute("Name")?.Value
+        ?? doc?.Root?.Elements().FirstOrDefault(x => x.Name.LocalName == "Import" && x.Attribute("Sdk") != null)?.Attribute("Sdk")?.Value;
+
+    static bool Same(string? a, string b) => a != null && string.Equals(System.IO.Path.GetFullPath(a), System.IO.Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+
+    static string Rel(string root, string path) => System.IO.Path.GetRelativePath(root, path).Replace('\\', '/');
+
+    // "Web(net8.0)" -> "net8.0"
+    static string? Tfm(string projectName)
+    {
+        var i = projectName.LastIndexOf('(');
+        return i > 0 && projectName.EndsWith(')') ? projectName[(i + 1)..^1] : null;
+    }
+
+    /// <summary>The framework the build targeted, from the attribute the build stamps on every assembly:
+    /// ".NETCoreApp,Version=v8.0" -> "net8.0".</summary>
+    static string? TfmOf(Compilation comp)
+    {
+        var raw = comp.Assembly.GetAttributes().FirstOrDefault(a => a.AttributeClass?.Name == "TargetFrameworkAttribute")
+            ?.ConstructorArguments.FirstOrDefault().Value as string;
+        if (raw == null) return null;
+        var parts = raw.Split(",Version=v");
+        if (parts.Length != 2) return raw;
+        return parts[0] switch
+        {
+            ".NETCoreApp" => (parts[1].StartsWith("1.") || parts[1].StartsWith("2.") || parts[1].StartsWith("3.") ? "netcoreapp" : "net") + parts[1],
+            ".NETStandard" => "netstandard" + parts[1],
+            ".NETFramework" => "net" + parts[1].Replace(".", ""),
+            _ => raw,
+        };
+    }
+
+    internal static XDocument? Xml(string path)
+    {
+        try { return XDocument.Load(path, LoadOptions.SetLineInfo); }
+        catch (Exception) { return null; }
+    }
+
+    public static List<string> TargetFrameworksFromFile(string project)
+    {
+        // The project file first, then the Directory.Build.props files above it, where shared settings live.
+        var docs = new List<XDocument?> { Xml(project) };
+        for (var d = System.IO.Path.GetDirectoryName(project); d != null; d = System.IO.Path.GetDirectoryName(d))
+            if (File.Exists(System.IO.Path.Combine(d, "Directory.Build.props"))) docs.Add(Xml(System.IO.Path.Combine(d, "Directory.Build.props")));
+        var doc = docs.FirstOrDefault(x => x != null && x.Descendants().Any(e => e.Name.LocalName is "TargetFramework" or "TargetFrameworks" or "TargetFrameworkVersion"));
+        if (doc == null) return [];
+        var values = doc.Descendants().Where(e => e.Name.LocalName is "TargetFramework" or "TargetFrameworks" or "TargetFrameworkVersion")
+            .SelectMany(e => e.Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        return values.Distinct().ToList();
+    }
+
+    public static List<string> ProjectReferencesFromFile(string project)
+    {
+        var doc = Xml(project);
+        if (doc == null) return [];
+        var dir = System.IO.Path.GetDirectoryName(project)!;
+        return doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference")
+            .Select(e => e.Attribute("Include")?.Value).Where(v => !string.IsNullOrWhiteSpace(v))
+            .Select(v => System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, v!.Replace('\\', System.IO.Path.DirectorySeparatorChar))))
+            .ToList();
+    }
+
+    static List<string> DependencyOrder(List<string> projects)
+    {
+        var known = new HashSet<string>(projects, StringComparer.OrdinalIgnoreCase);
+        var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var order = new List<string>();
+        void Visit(string p)
+        {
+            if (!done.Add(p)) return;
+            foreach (var r in ProjectReferencesFromFile(p).Where(known.Contains).Order(StringComparer.Ordinal)) Visit(r);
+            order.Add(p);
+        }
+        foreach (var p in projects) Visit(p);
+        return order;
+    }
+
+    internal static bool OwningProjectDir(string file, string projectDir)
+    {
+        for (var d = System.IO.Path.GetDirectoryName(file); d != null && d.Length >= projectDir.Length; d = System.IO.Path.GetDirectoryName(d))
+        {
+            if (string.Equals(d, projectDir, StringComparison.OrdinalIgnoreCase)) return true;
+            if (Directory.EnumerateFiles(d, "*.*proj").Any()) return false;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Packages have to be on disk for MSBuild to resolve them. `dotnet restore` downloads packages and
+    /// writes only to obj/; it does not build or run the project's code.
+    /// </summary>
+    static void Restore(List<string> projects, Action<string> log, List<string> problems)
+    {
+        foreach (var p in projects)
+        {
+            var assets = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(p)!, "obj", "project.assets.json");
+            if (File.Exists(assets)) continue;
+            // Old-style projects (packages.config) are not restored by `dotnet restore`; their packages are
+            // resolved separately when the project is read (see SourceProject).
+            if (SdkOf(Xml(p)) == null) continue;
+            log($"  restoring packages for {System.IO.Path.GetFileName(p)}");
+            var run = Env.Run(System.IO.Path.GetDirectoryName(p)!, TimeSpan.FromMinutes(5), "restore", p, "-v", "q", "-p:EnableWindowsTargeting=true");
+            if (run == null) { problems.Add("could not run `dotnet restore`: no .NET SDK was found on this machine"); return; }
+            if (run.Value.Code != 0)
+                problems.Add($"restore failed for {System.IO.Path.GetFileName(p)}: {FirstLine(run.Value.Output)}");
+        }
+    }
+}

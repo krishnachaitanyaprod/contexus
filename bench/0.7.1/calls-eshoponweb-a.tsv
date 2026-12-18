@@ -1,0 +1,39 @@
+0	4127	--help 
+1	718	flow DELETE api/catalog-items/{catalogItemId} 
+2	500	flow POST api/authenticate 
+3	1862	find api/catalog-items --kind route 
+4	472	callers BasketService.SetQuantities 
+5	363	callers IdentityTokenClaimService.GetTokenAsync 
+6	748	callers BasketService.TransferBasketAsync 
+7	266	show ICatalogViewModelService --only registration 
+8	265	show IEmailSender --only registration 
+9	245	show ICatalogItemService --only registration 
+10	328	show Microsoft.eShopWeb.ApplicationCore.Entities.CatalogItem --only tables 
+11	4922	show CatalogContext 
+10	244	show Microsoft.eShopWeb.ApplicationCore.Entities.CatalogItem --only is stored in the table 
+10	961	code CatalogItemConfiguration --limit 20 
+12	727	find FixBuyerId 
+12	993	code FixBuyerId.Up 
+13	798	find CatalogConnection 
+14	2313	find baseUrls:apiBase 
+13	1041	show ConnectionStrings:CatalogConnection 
+14	1809	show baseUrls:apiBase 
+13	1509	code Dependencies.ConfigureServices 
+13	211	callers Dependencies.ConfigureServices 
+15	3667	flow CatalogItemService.Create --steps 
+16	666	flow ApiHealthCheck.CheckHealthAsync 
+16	1166	sql select name, sql from sqlite_master where type='table' 
+16	556	sql select rel, count(*) from edges group by rel 
+16	298	sql select e.src, e.dst, e.evidence_file, e.evidence_line from edges e where e.rel='calls_http' and e.evidence_file like 'src/Web/%' 
+17	1214	show src/Web/Views/Order/MyOrders.cshtml 
+18	3333	show src/BlazorAdmin/Pages/CatalogItemPage/List.razor 
+18	353	code src/BlazorAdmin/Pages/CatalogItemPage/List.razor --lines 1-4 
+19	349	show ICatalogItemService --only implemented by 
+20	493	show EfRepository --only inherits, implements 
+21	431	show docker-compose.yml 
+22	440	show .github/workflows/dotnetcore.yml 
+21	228	show infra:compose:docker-compose.yml#eshopwebmvc 
+21	242	show infra:compose:docker-compose.yml#eshoppublicapi 
+21	442	show infra:compose:docker-compose.yml#sqlserver 
+13	1538	code Program.<Main>$ --project Web --lines 20-45 
+14	455	sql select src, dst, evidence_file, evidence_line from edges where rel='binds_config' 

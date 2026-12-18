@@ -1,0 +1,310 @@
+[
+ {
+  "id": 1,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 2,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 3,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 4,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 5,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 6,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 7,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 8,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 9,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 10,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 11,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 12,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Names the two tables (Orders, Baskets) but says the column (BuyerId) and the new type nvarchar(256) not null are not in the context."
+ },
+ {
+  "id": 13,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 14,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 15,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 16,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 17,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 18,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 19,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 20,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 21,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 22,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Build and test commands and solution file are right; the runner (ubuntu-latest) is said to be not in the context."
+ },
+ {
+  "id": 101,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Missing the Baskets/BasketItems table names, the Catalog-table read of the product in OnPost, the eShop cookie name and the redirect; says the button-to-route link is not recorded."
+ },
+ {
+  "id": 102,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Missing the Orders/OrderItems and Baskets/BasketItems table names and the redirect to Success (and the catch/redirect to /Basket/Index); says these are not in the context."
+ },
+ {
+  "id": 103,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Missing the Catalog table name, the Administrators role on the endpoint and the CreateClick handler name; rest of the chain is right."
+ },
+ {
+  "id": 104,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 105,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Names RevokeAuthenticationEvents.ValidatePrincipal correctly but not who writes the revoked key (LogoutModel.OnPost, UserController.Logout) nor the wiring in ConfigureCookieSettings.AddCookieSettings."
+ },
+ {
+  "id": 106,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 107,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 108,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 109,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 110,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Both entry points are right, but the downstream consumer BlazorAdmin CustomAuthStateProvider.FetchUser (calls GET User) is not named."
+ },
+ {
+  "id": 111,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 112,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Traces up to the Basket view component only; says which pages/layout invoke it (_LoginPartial -> _Layout, all shared-layout pages, not /Admin/Index) is not in the context."
+ },
+ {
+  "id": 201,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "SDK version change (global.json 7.0.x -> 8.0.x) is said to be not in the context; also lists Microsoft.AspNetCore.Mvc as removed, which is true only for UnitTests.csproj - it is still in the central package list."
+ },
+ {
+  "id": 202,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 203,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Says which context each AddDbContext registers (CatalogContext, AppIdentityDbContext) and that Dependencies.ConfigureServices is now called only for Development/Docker are not shown."
+ },
+ {
+  "id": 204,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Results.NotFound is right, but the null check on existingItem and the older behaviour (no check, straight to UpdateDetails) are said to be not in the context."
+ },
+ {
+  "id": 205,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 206,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 207,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 208,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 209,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 210,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ }
+]

@@ -1,0 +1,81 @@
+1	63	find items/{catalogItemId:int}/pic --kind route
+2	48	find Catalog/Delete --kind route
+3	44	find api/brands --kind route
+4	1827	callers CatalogItemHiLoGenerator.GetNextSequenceValue
+5	1017	callers AddUriPlaceHolder
+1	44	sql select id, kind, name, file, line from entities where kind='route' and file like 'eShopLegacyMVCSolution/src/eShopLegacyMVC/%'
+4	443	callers eShopLegacyMVC.Models.CatalogItemHiLoGenerator.GetNextSequenceValue
+5	457	callers eShopLegacyMVC.Controllers.CatalogController.AddUriPlaceHolder
+1	297	sql select kind, count(*) from entities group by kind
+1	94	sql select * from entities where kind='route' limit 3
+1	29	sql select id, name, file, line_start, attrs from entities where kind='http_route' and file like 'eShopLegacyMVCSolution/src/eShopLegacyMVC/%'
+1	2379	sql select id, name, file, line_start, attrs from entities where kind='http_route'
+1	286	show GET /items/{}/pic
+2	637	show POST /catalog/delete/{}
+3	376	show DELETE /api/brands/{}
+1	1803	show eShopLegacyMVC.Controllers.PicController.Index
+3	1396	show eShopLegacyMVC.Controllers.WebApi.BrandsController.Delete
+2	1914	show eShopLegacyMVC.Controllers.CatalogController.DeleteConfirmed
+3	533	show eShopLegacyMVC.WebApiConfig.Register
+6	7447	page wiring.md
+6	176	flow eShopLegacyMVC.Modules.ApplicationModule.Load --steps
+7	188	flow eShopModernizedMVC.Modules.ApplicationModule.Load --steps
+3	171	flow eShopLegacyMVC.WebApiConfig.Register --steps
+6	2170	show eShopLegacyMVC.Modules.ApplicationModule.Load
+7	3456	show eShopModernizedMVC.Modules.ApplicationModule.Load
+3	15249	page boundary.md
+3	866	find MapHttpRoute DefaultApi route template
+8	3413	show eShopWCFService.EntityModel
+9	14866	page data.md
+10	4780	show Catalog --kind db_table
+11	24382	page config.md
+10	2119	show eShopPorted.Migrations.Initial.Up
+13	1918	show dotnet:interface:WcfService1/eShopWCFService.ICatalogService
+14	5142	page connections.md
+14	1161	sql select id, kind, name, file, line_start, attrs from entities where kind='wcf_service' or (file like 'eShopLegacyNTier/%' and (file like '%.svc' or file like '%.config'))
+14	44	sql select src, kind, dst, attrs from edges where src like '%eShopLegacyNTier%.svc%' or dst like '%eShopLegacyNTier%.svc' or src like '%eShopLegacyNTier%App.config%' limit 30
+14	392	show view:eShopLegacyNTier/src/eShopWCFService/CatalogService.svc
+14	1364	show wcf:service:ICatalogService
+15	10023	page ui.md
+15	331	show eShopLegacyWebForms._Default --only accessibility, inherits, declared by
+18	2802	show eShopModernizedMVC.Services.IImageService
+19	322	show eShopLegacyMVC.Models.Infrastructure.CatalogDBInitializer --only inherits
+20	12706	page infra.md
+20	701	sql select id, name, line_start, attrs from entities where kind in ('compose_service','dockerfile') and file like 'eShopModernizedNTier/%' and file not like '%temp/%'
+101	6317	flow POST /catalog/create --steps
+102	438	find add shipment button click --limit 8
+104	1685	show eShopLegacyMVC.Models.CatalogItemHiLoGenerator.GetNextSequenceValue
+103	5973	flow POST /catalog/edit --steps
+102	722	sql select id from entities where name like '%addAvailabilityButton_Click%' or (name like 'eShopModernizedMVC.Controllers.CatalogController.Edit%') or name like 'eShopModernizedMVC.Services.ImageAzureStorage.UpdateImage%'
+102	283	flow dotnet:method:eShopWinForms/eShopWinForms.CatalogView.addAvailabilityButton_Click(System.Object,System.EventArgs) --steps
+102	994	show dotnet:method:eShopWinForms/eShopWinForms.CatalogView.addAvailabilityButton_Click(System.Object,System.EventArgs)
+103	4024	show dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Controllers.CatalogController.Edit(eShopModernizedMVC.Models.CatalogItem)
+103	2929	show dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Services.ImageAzureStorage.UpdateImage(eShopModernizedMVC.Models.CatalogItem)
+102	2780	sql select id from entities where file like 'eShopLegacyNTier/src/eShopWinForms/%' and (name like '%vailab%' or name like '%Stock%') and kind in ('method','event')
+102	571	flow dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.addAvailability(eShopWinForms.Controllers.ICatalogView,eShopWinForms.Controllers.AvailabilityEventArgs) --steps
+102	1278	show dotnet:event:eShopWinForms/eShopWinForms.Controllers.ICatalogView.availabilityButtonClicked
+102	2432	show dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.addAvailability(eShopWinForms.Controllers.ICatalogView,eShopWinForms.Controllers.AvailabilityEventArgs)
+102	224	flow dotnet:method:WcfService1/eShopWCFService.CatalogService.CreateAvailableStock --steps
+105	5279	callers GetDiscount --up
+106	1465	find validate uploaded image format --limit 10
+105	551	callers dotnet:method:eShopWinForms/eShopWinForms.eShopServiceReference.ICatalogService.GetDiscount(System.DateTime) --up
+105	1176	show dotnet:method:WcfService1/eShopWCFService.CatalogService.GetDiscount(System.DateTime)
+106	1714	show eShopModernizedWebForms.Catalog.PicUploader.UploadImage
+105	246	show dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.LoadCatalogItems
+105	1341	show dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.CheckForDiscounts
+106	794	show eShopModernizedWebForms.Catalog.PicUploader.IsValidImage
+105	118	sql select id from entities where name like 'eShopWinForms.Controllers.CatalogController.LoadCatalogItems%' and file like 'eShopLegacyNTier/%'
+107	705	callers eShopLegacyMVC.Services.ICatalogService.GetCatalogBrands
+108	467	callers eShopModernizedMVC.Services.ICatalogService.FindCatalogItem
+109	360	callers eShopLegacyWebForms.Services.ICatalogService.FindCatalogItem
+110	1078	callers eShopLegacyMVC.Services.CatalogService.FindCatalogItem --up
+112	604	callers eShopModernizedWebForms.Services.ImageAzureStorage.UpdateImage --up
+105	1701	show dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.LoadCatalogItems(System.Int32,System.Int32)
+108	792	callers eShopModernizedMVC.Services.CatalogServiceMock.FindCatalogItem
+109	645	callers eShopLegacyWebForms.Services.CatalogServiceMock.FindCatalogItem
+111	214	callers dotnet:method:WcfService1/eShopWCFService.CatalogService.GetCatalogItems --up
+111	260	callers dotnet:method:eShopWinForms/eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogItems --up
+111	626	sql select id from entities where kind='method' and name like '%GetCatalogItems' and (id like 'dotnet:method:WcfService1/%' or id like 'dotnet:method:eShopWinForms/%')
+111	213	callers dotnet:method:WcfService1/eShopWCFService.CatalogService.GetCatalogItems(System.Int32,System.Int32) --up
+111	553	callers dotnet:method:eShopWinForms/eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogItems(System.Nullable{System.Int32},System.Nullable{System.Int32}) --up
+111	525	callers dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.LoadCatalogItems(System.Int32,System.Int32) --up

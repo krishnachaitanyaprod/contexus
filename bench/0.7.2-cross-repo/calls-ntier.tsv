@@ -1,0 +1,95 @@
+0	4940	ntier/catalog-winforms	--help 
+313	992	ntier/catalog-winforms	show Program.Main 
+313	880	ntier/catalog-winforms	code Program.Main 
+313	6810	ntier/catalog-winforms	show eShopWinForms.eShopServiceReference.CatalogServiceClient 
+313	527	ntier/catalog-winforms	find endpoint address client config 
+313	8613	ntier/catalog-winforms	code eShopWinForms.eShopServiceReference.CatalogServiceClient --lines 436-640 
+313	2969	ntier/catalog-winforms	code eShopWinForms.eShopServiceReference.CatalogServiceClient --lines 586-640 --limit 80 
+313	452	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.CatalogServiceClient.ConfigureEndpoint 
+313	349	ntier/catalog-winforms	find ConfigureEndpoint 
+313	979	ntier/catalog-winforms	link --json 
+313	238	ntier/catalog-winforms	show src/eShopWinForms/App.config 
+313	156	ntier/catalog-winforms	find App.config 
+313	228	ntier/catalog-winforms	sql select name from sqlite_master 
+313	100	ntier/catalog-winforms	code src/eShopWinForms/App.config 
+313	430	ntier/catalog-winforms	sql select * from edges where src like '%App.config%' or dst like '%App.config%' limit 20 
+313	2700	ntier/catalog-wcf-service	find CatalogService.svc 
+313	114	ntier/catalog-wcf-service	find 5113 
+313	2442	ntier/catalog-wcf-service	find ICatalogService 
+313	324	ntier/catalog-wcf-service	show src/eShopWCFService/CatalogService.svc 
+313	386	ntier/catalog-wcf-service	show eshopwcfservice 
+313	166	ntier/catalog-wcf-service	show ANY /catalogservice.svc 
+313	349	ntier/catalog-wcf-service	show infra:compose:docker-compose.override.yml#eshopwcfservice 
+313	247	ntier/catalog-wcf-service	show infra:compose:docker-compose.yml#eshopwcfservice 
+313	3158	ntier/catalog-wcf-service	show eShopWCFService.CatalogService 
+313	168	ntier/catalog-wcf-service	find CatalogServiceMock --kind class 
+313	373	ntier/catalog-wcf-service	show eShopWCFService.CatalogServiceMock --only is the code, created, registered, called, declared 
+313	731	ntier/catalog-wcf-service	code eShopWCFService.CatalogService --lines 1-32 
+313	606	ntier/catalog-wcf-service	find Web.config 
+313	190	ntier/catalog-wcf-service	find Dockerfile 
+313	256	ntier/catalog-wcf-service	sql select kind, count(*) from entities group by kind 
+313	465	ntier/catalog-wcf-service	show src/eShopWCFService/Web.config 
+313	205	ntier/catalog-wcf-service	show src/eShopWCFService/Dockerfile 
+313	323	ntier/catalog-wcf-service	show wcf:service:ICatalogService 
+313	1971	ntier/catalog-wcf-service	sql select src, rel, dst, disc, attrs, evidence_file, evidence_line from edges where evidence_file like '%Web.config%' or evidence_file like '%.svc' or evidence_file like '%docker%' or evidence_file like '%Dockerfile%' or src like '%launch%' 
+313	2259	ntier/catalog-wcf-service	sql select * from entities where kind in ('project','solution','compose_service','http_route','view','wcf_service') 
+313	459	ntier/catalog-wcf-service	sql select substr(attrs, 300, 600) from entities where kind='project' 
+313	14	ntier/catalog-wcf-service	sql select attrs from entities where id like 'wcf:%' or kind='wcf_operation' limit 3 
+314	176	ntier/catalog-wcf-service	link --no-ask 
+314	438	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.FindCatalogItem 
+314	448	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.FindCatalogItemAsync 
+314	551	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogBrands 
+314	450	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogBrandsAsync 
+314	615	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogItems 
+314	448	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogItemsAsync 
+314	548	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogTypes 
+314	448	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetCatalogTypesAsync 
+314	556	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetAvailableStock 
+314	452	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetAvailableStockAsync 
+314	557	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.CreateAvailableStock 
+314	458	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.CreateAvailableStockAsync 
+314	442	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.CreateCatalogItem 
+314	452	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.CreateCatalogItemAsync 
+314	442	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.UpdateCatalogItem 
+314	452	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.UpdateCatalogItemAsync 
+314	442	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.RemoveCatalogItem 
+314	452	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.RemoveCatalogItemAsync 
+314	609	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetDiscount 
+314	440	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetDiscountAsync 
+314	751	ntier/catalog-winforms	sql select id, kind, name, file, substr(attrs,1,250) from entities where kind in ('project','solution') 
+314	448	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.CatalogServiceClient.FindCatalogItem 
+314	452	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.CatalogServiceClient.CreateCatalogItem 
+314	452	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.CatalogServiceClient.UpdateCatalogItem 
+314	452	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.CatalogServiceClient.RemoveCatalogItem 
+314	656	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.CatalogServiceClient.GetDiscount 
+314	7019	ntier/catalog-winforms	code eShopWinForms.Controllers.CatalogController --limit 200 
+314	1206	ntier/catalog-wcf-service	code eShopWCFService.ICatalogService 
+315	7330	ntier/catalog-winforms	code eShopWinForms.eShopServiceReference.ICatalogService 
+315	105	ntier/catalog-wcf-service	callers eShopWCFService.ICatalogService.GetDiscount 
+315	163	ntier/catalog-wcf-service	callers eShopWCFService.CatalogService.GetDiscount 
+315	1200	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.GetDiscount --up 
+315	9552	ntier/catalog-winforms	sql select src, rel, dst, evidence_file, evidence_line from edges where src like 'dotnet:project:%' 
+315	593	ntier/catalog-winforms	sql select json_extract(attrs,'$.assembly_references'), json_extract(attrs,'$.target_frameworks'), json_extract(attrs,'$.load') from entities where kind='project' 
+313	1516	ntier/catalog-winforms	code eShopWinForms.Modules.ApplicationModule 
+313	344	ntier/catalog-winforms	callers eShopWinForms.Modules.ApplicationModule 
+316	420	ntier/catalog-wcf-service	flow eShopWCFService.CatalogService.CreateAvailableStock --steps 
+316	1199	ntier/catalog-wcf-service	code eShopWCFService.CatalogService.CreateAvailableStock 
+316	2653	ntier/catalog-wcf-service	find CatalogItemsStock 
+316	253	ntier/catalog-wcf-service	find EntityModel --kind class 
+316	1481	ntier/catalog-wcf-service	code eShopWCFService.EntityModel 
+316	698	ntier/catalog-wcf-service	code eShopWCFService.CatalogItemsStock 
+316	793	ntier/catalog-wcf-service	show CatalogItemsStock --kind db_table 
+316	780	ntier/catalog-wcf-service	find CatalogConfiguration 
+316	625	ntier/catalog-wcf-service	code CatalogConfiguration 
+316	888	ntier/catalog-winforms	callers eShopWinForms.eShopServiceReference.ICatalogService.CreateAvailableStock --up 
+316	1629	ntier/catalog-winforms	find availabilityButtonClicked 
+316	1053	ntier/catalog-winforms	code eShopWinForms.CatalogView.addAvailabilityButton_Click 
+316	1211	ntier/catalog-wcf-service	show eShopWCFService.Models.Infrastructure.CatalogDBInitializer --only inherits, members 
+313	207	ntier/catalog-wcf-service	sql select * from search where rowid in (select rowid from search limit 1) 
+313	416	ntier/catalog-wcf-service	sql select id, kind, name, attrs from entities where file like '%Web.config' or file like '%Dockerfile' or file like '%.svc' 
+0	1065	ntier/catalog-wcf-service	sql select * from gaps limit 20 
+0	669	ntier/catalog-winforms	sql select * from gaps limit 20 
+315	1806	ntier/catalog-wcf-service	find GetDiscount DiscountItem --limit 10 
+315	1055	ntier/catalog-winforms	code eShopWinForms.Program --lines 1-30 
+315	261	ntier/catalog-wcf-service	code eShopWCFService.CatalogServiceMock.GetDiscount 
+315	281	ntier/catalog-wcf-service	code eShopWCFService.CatalogServiceMock --lines 11-14 

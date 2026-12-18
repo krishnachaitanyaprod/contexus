@@ -1,0 +1,45 @@
+id	kind	tool	source
+301	flow	full	full
+302	lookup	part	full
+303	callers	part	part
+304	impact	full	full
+305	callers	full	full
+306	impact	full	full
+307	flow	full	full
+308	callers	full	wrong
+309	flow	full	full
+310	outside	full	full
+311	outside	full	full
+312	lookup	full	full
+313	lookup	part	full
+314	callers	full	full
+315	impact	full	full
+316	flow	full	full
+
+tool {'full': 13, 'part': 3}
+source {'full': 14, 'part': 1, 'wrong': 1}
+
+callers tool {'part': 1, 'full': 3} source {'part': 1, 'full': 2, 'wrong': 1}
+flow tool {'full': 4} source {'full': 4}
+impact tool {'full': 3} source {'full': 3}
+lookup tool {'part': 2, 'full': 1} source {'full': 3}
+outside tool {'full': 2} source {'full': 2}
+
+id	calls	reply_tokens(chars/4)
+301	36	14705
+302	23	5101
+303	11	4340
+304	15	5310
+305	10	1396
+306	14	4548
+307	28	10026
+308	29	5457
+309	27	6385
+310	13	4096
+311	19	6165
+312	11	3018
+313	40	11028
+314	29	5328
+315	10	5586
+316	13	3420
+general(0) 36 26705

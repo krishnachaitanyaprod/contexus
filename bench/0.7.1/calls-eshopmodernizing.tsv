@@ -1,0 +1,93 @@
+0	4127	--help 
+1	2053	find items/{catalogItemId:int}/pic --kind route --project eShopLegacyMVC 
+1	378	show GET /items/{}/pic --project eShopLegacyMVC 
+1	1875	show eShopLegacyMVC.Controllers.PicController.Index 
+2	120	show POST /catalog/delete[/{}] 
+3	431	find api/brands --kind route 
+2	931	show POST /catalog/delete/{} 
+3	500	show DELETE /api/brands/{} 
+2	710	show eShopLegacyMVC.Controllers.CatalogController.DeleteConfirmed --only attributes, signature 
+3	1762	show eShopLegacyMVC.Controllers.WebApi.BrandsController.Delete 
+2	2126	show eShopLegacyMVC.Controllers.CatalogController.DeleteConfirmed 
+4	443	callers CatalogItemHiLoGenerator.GetNextSequenceValue --project eShopLegacyMVC 
+5	474	callers CatalogController.AddUriPlaceHolder --project eShopLegacyMVC 
+6	3354	show ICatalogService --project eShopLegacyMVC 
+7	886	show ISqlConnectionFactory --project eShopModernizedMVC --only is handed out as, implemented by 
+8	746	show EntityModel --project eShopWCFService 
+8	2687	show EntityModel --project eShopLegacyNTier/src/eShopWCFService 
+9	3838	show CatalogDBContext --project eShopLegacyMVCSolution/src/eShopLegacyMVC 
+9	8198	show eShopLegacyMVC.Models.CatalogItem 
+9	262	show eShopLegacyMVC.Models.CatalogBrand --only is stored in the table 
+9	258	show eShopLegacyMVC.Models.CatalogType --only is stored in the table 
+9	1313	code eShopLegacyMVC.Models.CatalogDBContext.ConfigureCatalogItem 
+10	666	find Initial migration --project eShopPorted 
+10	3217	show eShopPorted.Migrations.Initial.Up 
+11	887	find UseMockData --project eShopLegacyWebForms 
+11	1091	show appSettings:UseMockData 
+12	1007	show appSettings:UseCustomizationData 
+12	457	code eShopLegacyMVC.Models.Infrastructure.CatalogDBInitializer.CatalogDBInitializer 
+13	1525	show ICatalogService --project eShopLegacyNTier/src/eShopWCFService 
+13	1918	show ICatalogService --project eShopLegacyNTier/src/eShopWCFService --kind interface 
+14	3033	find CatalogService.svc --project eShopLegacyNTier/src/eShopWCFService 
+14	392	show eShopLegacyNTier/src/eShopWCFService/CatalogService.svc 
+15	829	show eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Default.aspx 
+15	2241	show eShopLegacyWebForms._Default 
+16	1317	show eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Site.Master 
+17	712	show eShopLegacyMVCSolution/src/eShopLegacyMVC/Views/Catalog/Index.cshtml 
+17	530	show eShopLegacyMVCSolution/src/eShopLegacyMVC/Views/Catalog/CatalogTable.cshtml 
+18	2938	show IImageService --project eShopModernizedMVC 
+19	570	show eShopLegacyMVC.Models.Infrastructure.CatalogDBInitializer --only inherits, implements 
+20	3842	find docker-compose --limit 30 
+20	418	show eShopModernizedNTier/docker-compose.yml 
+20	352	show infra:compose:eShopModernizedNTier/docker-compose.yml#eshopwcfservice 
+20	199	show infra:compose:eShopModernizedNTier/docker-compose.yml#sql.data 
+20	268	show eShopModernizedNTier/src/eShopWCFService/Dockerfile 
+101	5298	flow POST /catalog/create --project eShopLegacyMVC --steps 
+101	1074	code dotnet:method:eShopLegacyMVC/eShopLegacyMVC.Controllers.CatalogController.Create(eShopLegacyMVC.Models.CatalogItem) 
+101	408	code dotnet:method:eShopLegacyMVC/eShopLegacyMVC.Services.CatalogService.CreateCatalogItem(eShopLegacyMVC.Models.CatalogItem) 
+101	896	code dotnet:method:eShopLegacyMVC/eShopLegacyMVC.Models.CatalogItemHiLoGenerator.GetNextSequenceValue(eShopLegacyMVC.Models.CatalogDBContext) 
+101	404	code dotnet:method:eShopLegacyMVC/eShopLegacyMVC.Services.CatalogServiceMock.CreateCatalogItem(eShopLegacyMVC.Models.CatalogItem) 
+102	2861	find add shipment --project eShopLegacyNTier/src/eShopWinForms 
+102	3441	flow eShopWinForms.CatalogView.addAvailabilityButton_Click --project eShopLegacyNTier/src/eShopWinForms --steps 
+102	822	code dotnet:method:eShopWinForms/eShopWinForms.CatalogView.addAvailabilityButton_Click(System.Object,System.EventArgs) 
+102	613	code dotnet:method:eShopWinForms/eShopWinForms.Controllers.CatalogController.addAvailability(eShopWinForms.Controllers.ICatalogView,eShopWinForms.Controllers.AvailabilityEventArgs) 
+102	1216	code dotnet:method:WcfService1/eShopWCFService.CatalogService.CreateAvailableStock(eShopWCFService.CatalogItemsStock) 
+102	13706	code eShopWinForms.CatalogView --project eShopLegacyNTier/src/eShopWinForms --about addAvailabilityButton 
+102	442	code dotnet:method:eShopWinForms/eShopWinForms.CatalogView.NotifyAvailabilityUpdated 
+103	6468	flow POST /catalog/edit --project eShopModernizedMVC --steps 
+103	1496	code dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Controllers.CatalogController.Edit(eShopModernizedMVC.Models.CatalogItem) 
+103	1139	code dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Services.ImageAzureStorage.UpdateImage(eShopModernizedMVC.Models.CatalogItem) 
+103	357	code dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Services.CatalogService.UpdateCatalogItem(eShopModernizedMVC.Models.CatalogItem) 
+103	242	code dotnet:method:eShopModernizedMVC/eShopModernizedMVC.Services.ImageMockStorage.UpdateImage(eShopModernizedMVC.Models.CatalogItem) 
+103	386	callers IImageService.UploadTempImage --project eShopModernizedMVC --up 
+104	57	find catalog_hilo --project eShopLegacyMVC 
+104	857	show catalog_hilo 
+104	1125	show eShopLegacyMVC.Models.CatalogItemHiLoGenerator --only has the members, is registered for dependency injection as 
+104	409	code eShopLegacyMVC.Models.CatalogItemHiLoGenerator --lines 9-15 
+105	2286	find discount --project eShopLegacyNTier/src/eShopWCFService 
+105	374	code eShopWCFService.CatalogService.GetDiscount --project eShopLegacyNTier/src/eShopWCFService 
+105	1000	callers eShopWinForms.eShopServiceReference.CatalogServiceClient.GetDiscount --project eShopLegacyNTier/src/eShopWinForms --up 
+105	683	code eShopWinForms.Controllers.CatalogController.LoadCatalogItems --project eShopLegacyNTier/src/eShopWinForms 
+105	721	code eShopWinForms.Controllers.CatalogController.CheckForDiscounts --project eShopLegacyNTier/src/eShopWinForms 
+105	278	code eShopWCFService.CatalogServiceMock.GetDiscount --project eShopLegacyNTier/src/eShopWCFService 
+105	1257	code eShopWinForms.CatalogView.SetCatalogItems --project eShopLegacyNTier/src/eShopWinForms 
+106	1530	find upload image --project eShopModernizedWebForms 
+106	2707	code eShopModernizedWebForms.Catalog.PicUploader --project eShopModernizedWebForms 
+106	1740	show eShopModernizedWebForms.Catalog.PicUploader.UploadImage --project eShopModernizedWebForms 
+107	735	callers ICatalogService.GetCatalogBrands --project eShopLegacyMVC 
+107	775	callers CatalogService.GetCatalogBrands --project eShopLegacyMVC 
+107	924	show eShopLegacyMVC.Controllers.WebApi.BrandsController --only has the members 
+107	2116	show eShopLegacyMVC.Controllers.CatalogController --only has the members 
+107	713	show BrandsController.Get --project eShopLegacyMVC 
+108	675	callers ICatalogService.FindCatalogItem --project eShopModernizedMVC 
+108	809	callers CatalogServiceMock.FindCatalogItem --project eShopModernizedMVC 
+108	523	callers CatalogService.FindCatalogItem --project eShopModernizedMVC 
+109	554	callers ICatalogService.FindCatalogItem --project eShopLegacyWebForms 
+109	645	callers CatalogServiceMock.FindCatalogItem --project eShopLegacyWebForms 
+109	399	callers CatalogService.FindCatalogItem --project eShopLegacyWebForms 
+110	1361	callers CatalogService.FindCatalogItem --project eShopLegacyMVC --up 
+111	2842	callers eShopWCFService.CatalogService.GetCatalogItems --project eShopLegacyNTier/src/eShopWCFService --up 
+111	1312	show ICatalogService/GetCatalogItems 
+111	1017	callers eShopWinForms.eShopServiceReference.CatalogServiceClient.GetCatalogItems --project eShopLegacyNTier/src/eShopWinForms --up 
+111	1061	show eShopWinForms.Controllers.CatalogController.LoadView --project eShopLegacyNTier/src/eShopWinForms --only calls, called by 
+112	767	callers ImageAzureStorage.UpdateImage --project eShopModernizedWebForms --up 

@@ -1,0 +1,226 @@
+[
+ {
+  "id": 1,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 2,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 3,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 4,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 5,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 6,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 7,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 8,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Table, six columns and key on Id are right, but taken from the entity model; answer says the migration's own column names and the constraint name PK_Subscriptions are not in the context."
+ },
+ {
+  "id": 9,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 10,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 11,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 12,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 13,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Address http://basket-api is missing (answer says it is not in the context)."
+ },
+ {
+  "id": 14,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 15,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "NavigationManager injection missing; answer says only BasketState is recorded."
+ },
+ {
+  "id": 16,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "IOptions<WebhookClientOptions> and NavigationManager injections missing; only WebhooksClient given."
+ },
+ {
+  "id": 17,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 18,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 19,
+  "grade": "missing",
+  "extra": false,
+  "key_error": false,
+  "note": "Answer says the AppHost databases and references are not in the context."
+ },
+ {
+  "id": 20,
+  "grade": "missing",
+  "extra": false,
+  "key_error": false,
+  "note": "Answer says the webapp WithReference list is not in the context."
+ },
+ {
+  "id": 101,
+  "grade": "part",
+  "extra": true,
+  "key_error": false,
+  "note": "orderItems table not named (only Orders and Buyers); all other must_name facts present."
+ },
+ {
+  "id": 102,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 103,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "IntegrationEventLog table not named, and the price-changed condition is not stated."
+ },
+ {
+  "id": 104,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 105,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "ClientRequest / requests table and the x-requestid header are missing."
+ },
+ {
+  "id": 106,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "The CatalogItem.AvailableStock comparison is not named."
+ },
+ {
+  "id": 107,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 108,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 109,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 110,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 111,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "PUT api/catalog/items (UpdateItemV1, v1) not listed as an affected route."
+ },
+ {
+  "id": 112,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Checkout page / BasketState.CheckoutAsync are mentioned but the answer says the link to the gRPC method is not in the context."
+ }
+]

@@ -1,0 +1,76 @@
+{
+  "range1": {"from": "0542c52d79e5ba304a0bf9ea5974ba5bb223a93f", "to": "4da8212117e87d808d4bbc7da6286fd2147ce606"},
+  "range2": {"from": "21178b61753168b68df95125afe86b62fc5704c0", "to": "0542c52d79e5ba304a0bf9ea5974ba5bb223a93f"},
+  "questions": [
+    {
+      "id": 201, "range": 1,
+      "question": "Between these two versions, did the target framework or .NET SDK version change, and which packages were added to or removed from the central package list?",
+      "answer": "Directory.Packages.props: TargetFramework net7.0 -> net8.0; global.json sdk version 7.0.x -> 8.0.x. New version properties AspNetVersion=8.0.2, SystemExtensionVersion=8.0.0, EntityFramworkCoreVersion=8.0.2, VSCodeGeneratorVersion=8.0.0 now drive the Microsoft.AspNetCore.* / EntityFrameworkCore.* package versions (previously literal 7.0.3). Packages added: Azure.Extensions.AspNetCore.Configuration.Secrets 1.3.1, Azure.Identity 1.10.4, NSubstitute 5.1.0, NSubstitute.Analyzers.CSharp 1.0.17. Package removed: Moq 4.18.4. Other bumps include Ardalis.Specification and Ardalis.Specification.EntityFrameworkCore 6.1.0 -> 7.0.0, Ardalis.ApiEndpoints 4.0.1 -> 4.1.0, System.Text.Json 7.0.2 -> 8.0.3, System.IdentityModel.Tokens.Jwt 6.27.0 -> 7.3.1, xunit 2.4.2 -> 2.7.0.",
+      "must_name": ["net7.0", "net8.0", "Azure.Identity", "Azure.Extensions.AspNetCore.Configuration.Secrets", "NSubstitute", "Moq"],
+      "evidence": ["Directory.Packages.props:4", "Directory.Packages.props:17", "Directory.Packages.props:18", "Directory.Packages.props:47", "Directory.Packages.props:48", "global.json:3"]
+    },
+    {
+      "id": 202, "range": 1,
+      "question": "Between these two versions, what changed in how order details and the my-orders list are returned to the page?",
+      "answer": "A new class OrderDetailViewModel : OrderViewModel was added and the OrderItems property (List<OrderItemViewModel>) moved from OrderViewModel to it. The GetOrderDetails request changed from IRequest<OrderViewModel> to IRequest<OrderDetailViewModel>; GetOrderDetailsHandler changed from IRequestHandler<GetOrderDetails, OrderViewModel?> to IRequestHandler<GetOrderDetails, OrderDetailViewModel?> and Handle now returns Task<OrderDetailViewModel?> (creates new OrderDetailViewModel). GetMyOrdersHandler still returns IEnumerable<OrderViewModel> but no longer maps OrderItems, and it now uses the new CustomerOrdersSpecification (added in ApplicationCore/Specifications) instead of CustomerOrdersWithItemsSpecification.",
+      "must_name": ["OrderDetailViewModel", "OrderViewModel", "OrderItems", "GetOrderDetailsHandler", "CustomerOrdersSpecification"],
+      "evidence": ["src/Web/ViewModels/OrderDetailViewModel.cs:3", "src/Web/ViewModels/OrderDetailViewModel.cs:5", "src/Web/Features/OrderDetails/GetOrderDetails.cs:6", "src/Web/Features/OrderDetails/GetOrderDetailsHandler.cs:9", "src/Web/Features/OrderDetails/GetOrderDetailsHandler.cs:18", "src/Web/Features/MyOrders/GetMyOrdersHandler.cs:21", "src/ApplicationCore/Specifications/CustomerOrdersSpecification.cs:6"]
+    },
+    {
+      "id": 203, "range": 1,
+      "question": "Did the way the database contexts are registered in the Web app's startup change between these two versions?",
+      "answer": "Yes, in src/Web/Program.cs. Before: an unconditional call to Microsoft.eShopWeb.Infrastructure.Dependencies.ConfigureServices(builder.Configuration, builder.Services). After: that call runs only when the environment is Development or named \"Docker\"; otherwise Program.cs builds a ChainedTokenCredential(AzureDeveloperCliCredential, DefaultAzureCredential), calls builder.Configuration.AddAzureKeyVault using the AZURE_KEY_VAULT_ENDPOINT setting, and registers AddDbContext<CatalogContext> and AddDbContext<AppIdentityDbContext> directly with UseSqlServer(..., EnableRetryOnFailure()), reading the connection strings via the keys named by AZURE_SQL_CATALOG_CONNECTION_STRING_KEY and AZURE_SQL_IDENTITY_CONNECTION_STRING_KEY. Web.csproj gained package references Azure.Identity and Azure.Extensions.AspNetCore.Configuration.Secrets. Infrastructure/Dependencies.cs itself only changed cosmetically (var -> bool, null-forgiving !).",
+      "must_name": ["Program.cs", "AddAzureKeyVault", "CatalogContext", "AppIdentityDbContext", "AZURE_SQL_CATALOG_CONNECTION_STRING_KEY", "AZURE_SQL_IDENTITY_CONNECTION_STRING_KEY", "EnableRetryOnFailure"],
+      "evidence": ["src/Web/Program.cs:25", "src/Web/Program.cs:27", "src/Web/Program.cs:31", "src/Web/Program.cs:32", "src/Web/Program.cs:33", "src/Web/Program.cs:38", "src/Web/Web.csproj:19", "src/Web/Web.csproj:20"]
+    },
+    {
+      "id": 204, "range": 1,
+      "question": "Between these two versions, what changed inside UpdateCatalogItemEndpoint.HandleAsync (the PUT api/catalog-items handler) when the catalog item id does not exist?",
+      "answer": "Body-only change; the signature HandleAsync(UpdateCatalogItemRequest request, IRepository<CatalogItem> itemRepository) is unchanged. After itemRepository.GetByIdAsync(request.Id), a null check was added: if (existingItem == null) return Results.NotFound();. Before, there was no check and the method went straight on to existingItem.UpdateDetails(...) (which would fail with a null reference for a missing item).",
+      "must_name": ["UpdateCatalogItemEndpoint", "HandleAsync", "Results.NotFound", "existingItem"],
+      "evidence": ["src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:37", "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:42", "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:44"]
+    },
+    {
+      "id": 205, "range": 1,
+      "question": "Between these two versions, what changed on the domain entities (CatalogItem, Basket, Order, Buyer) or on the EF Core CatalogContext, its entity configurations and migrations?",
+      "answer": "Nothing changed. No file under src/ApplicationCore/Entities or src/Infrastructure/Data (CatalogContext, Config, Migrations, EfRepository) differs between the two commits; src/ApplicationCore/Interfaces and src/ApplicationCore/Services are also unchanged. (The only ApplicationCore changes are in Specifications.)",
+      "must_name": ["nothing changed"],
+      "evidence": ["src/ApplicationCore/Entities/CatalogItem.cs:1", "src/Infrastructure/Data/CatalogContext.cs:1"]
+    },
+    {
+      "id": 206, "range": 2,
+      "question": "Between these two versions, what changed on the CatalogItem entity?",
+      "answer": "UpdateDetails changed signature from UpdateDetails(string name, string description, decimal price) to UpdateDetails(CatalogItemDetails details); the guards and assignments now read details.Name, details.Description, details.Price. A new nested type public readonly record struct CatalogItemDetails was added with get-only properties string? Name, string? Description, decimal Price and a constructor (string? name, string? description, decimal price). The navigation properties became nullable: CatalogType -> CatalogType?, CatalogBrand -> CatalogBrand?. Callers were updated to build a CatalogItem.CatalogItemDetails (UpdateCatalogItemEndpoint.HandleAsync, CatalogItemViewModelService.UpdateCatalogItem).",
+      "must_name": ["UpdateDetails", "CatalogItemDetails", "record struct", "CatalogType?", "CatalogBrand?"],
+      "evidence": ["src/ApplicationCore/Entities/CatalogItem.cs:33", "src/ApplicationCore/Entities/CatalogItem.cs:66", "src/ApplicationCore/Entities/CatalogItem.cs:72", "src/ApplicationCore/Entities/CatalogItem.cs:14", "src/ApplicationCore/Entities/CatalogItem.cs:16", "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:43", "src/Web/Services/CatalogItemViewModelService.cs:24"]
+    },
+    {
+      "id": 207, "range": 2,
+      "question": "Between these two versions, what changed in the basket service's SetQuantities method and how a missing basket is handled?",
+      "answer": "IBasketService.SetQuantities and BasketService.SetQuantities changed return type from Task<Basket> to Task<Result<Basket>> (Ardalis.Result; ApplicationCore.csproj gained a PackageReference to Ardalis.Result). In the body, the calls Guard.Against.Null(quantities, ...) and Guard.Against.NullBasket(basketId, basket) were removed; a missing basket now returns Result<Basket>.NotFound() instead of throwing BasketNotFoundException. The repository call changed from GetBySpecAsync to FirstOrDefaultAsync (also in AddItemToBasket, TransferBasketAsync and OrderService.CreateOrderAsync). The guard extension BasketGuards.NullBasket(IGuardClause, int basketId, Basket basket) was deleted from GuardExtensions.cs.",
+      "must_name": ["SetQuantities", "Result<Basket>", "NotFound", "NullBasket", "FirstOrDefaultAsync", "IBasketService"],
+      "evidence": ["src/ApplicationCore/Interfaces/IBasketService.cs:12", "src/ApplicationCore/Services/BasketService.cs:47", "src/ApplicationCore/Services/BasketService.cs:50", "src/ApplicationCore/Services/BasketService.cs:51", "src/ApplicationCore/Extensions/GuardExtensions.cs:10 (older side, removed)"]
+    },
+    {
+      "id": 208, "range": 2,
+      "question": "Were any routes or controller actions added or removed in the Web project between these two versions?",
+      "answer": "One was added: UserController gained a Logout action - [Route(\"Logout\")] [HttpPost] [Authorize] [AllowAnonymous] public async Task<IActionResult> Logout(), i.e. POST User/Logout under the controller's [Route(\"[controller]\")]. It signs out via SignInManager.SignOutAsync and HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme) and records the revoked identity key in IMemoryCache. To support it the UserController constructor went from (ITokenClaimsService) to (ITokenClaimsService, SignInManager<ApplicationUser>, ILogger<UserController>, IMemoryCache). No route was removed; the existing GET (GetCurrentUser) stayed. The PublicApi minimal-API route patterns (api/catalog-items, api/catalog-brands, api/catalog-types) did not change.",
+      "must_name": ["UserController", "Logout", "HttpPost", "SignInManager", "IMemoryCache"],
+      "evidence": ["src/Web/Controllers/UserController.cs:41", "src/Web/Controllers/UserController.cs:42", "src/Web/Controllers/UserController.cs:45", "src/Web/Controllers/UserController.cs:24"]
+    },
+    {
+      "id": 209, "range": 2,
+      "question": "Between these two versions, what changed in how the PublicApi catalog endpoints receive their repository?",
+      "answer": "The repository is now passed as a method parameter instead of being stored in a mutable private field. The five catalog item endpoints (CatalogItemGetByIdEndpoint, CatalogItemListPagedEndpoint, CreateCatalogItemEndpoint, DeleteCatalogItemEndpoint, UpdateCatalogItemEndpoint) changed base interface from IEndpoint<IResult, TRequest> to IEndpoint<IResult, TRequest, IRepository<CatalogItem>>; the field private IRepository<CatalogItem> _itemRepository was removed; HandleAsync(TRequest request) became HandleAsync(TRequest request, IRepository<CatalogItem> itemRepository), and the route lambdas pass itemRepository into HandleAsync instead of assigning the field. Same for CatalogBrandListEndpoint (IEndpoint<IResult> -> IEndpoint<IResult, IRepository<CatalogBrand>>, HandleAsync() -> HandleAsync(IRepository<CatalogBrand> catalogBrandRepository)) and CatalogTypeListEndpoint (IEndpoint<IResult, IRepository<CatalogType>>, HandleAsync(IRepository<CatalogType> catalogTypeRepository)). Route patterns are unchanged. (CatalogItemListPagedEndpoint.HandleAsync also gained an await Task.Delay(1000) call.)",
+      "must_name": ["IEndpoint", "IRepository<CatalogItem>", "HandleAsync", "_itemRepository", "itemRepository"],
+      "evidence": ["src/PublicApi/CatalogItemEndpoints/CatalogItemGetByIdEndpoint.cs:14", "src/PublicApi/CatalogItemEndpoints/CatalogItemGetByIdEndpoint.cs:34", "src/PublicApi/CatalogItemEndpoints/CatalogItemListPagedEndpoint.cs:18", "src/PublicApi/CatalogItemEndpoints/CatalogItemListPagedEndpoint.cs:40", "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:18", "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs:16", "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:16", "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:37"]
+    },
+    {
+      "id": 210, "range": 2,
+      "question": "Did the way the database contexts (CatalogContext, AppIdentityDbContext) are registered in the container change between these two versions?",
+      "answer": "Nothing changed. src/Infrastructure/Dependencies.cs is identical in both commits: Dependencies.ConfigureServices still registers AddDbContext<CatalogContext> and AddDbContext<AppIdentityDbContext> with UseInMemoryDatabase(\"Catalog\"/\"Identity\") when UseOnlyInMemoryDatabase is set, otherwise UseSqlServer with the CatalogConnection and IdentityConnection connection strings. Both Web/Program.cs and PublicApi/Program.cs still call Dependencies.ConfigureServices(builder.Configuration, builder.Services) unconditionally in both commits. (Unrelated nearby changes: both Program.cs files added builder.Configuration.AddEnvironmentVariables(), and the Docker appsettings connection strings gained TrustServerCertificate=true.)",
+      "must_name": ["nothing changed", "Dependencies.ConfigureServices"],
+      "evidence": ["src/Infrastructure/Dependencies.cs:21", "src/Infrastructure/Dependencies.cs:32", "src/Infrastructure/Dependencies.cs:36", "src/Web/Program.cs:24", "src/PublicApi/Program.cs:35"]
+    }
+  ]
+}

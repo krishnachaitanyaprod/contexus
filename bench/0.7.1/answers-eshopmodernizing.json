@@ -1,0 +1,162 @@
+[
+ {
+  "id": 1,
+  "answer": "Controller eShopLegacyMVC.Controllers.PicController, action PicController.Index(int catalogItemId) (Controllers/PicController.cs:23), attributes [HttpGet] and [Route(\"items/{catalogItemId:int}/pic\", Name = ...)]. The route's name is \"GetPicRouteTemplate\" (given through the constant PicController.GetPicRouteName). (The same route also exists in eShopPorted.Controllers.PicController.Index.)",
+  "missing": ""
+ },
+ {
+  "id": 2,
+  "answer": "eShopLegacyMVC.Controllers.CatalogController.DeleteConfirmed(int id) (Controllers/CatalogController.cs:132), marked [HttpPost], [ActionName(\"Delete\")], [ValidateAntiForgeryToken]; address from the conventional route \"Default\" {controller}/{action}/{id}.",
+  "missing": ""
+ },
+ {
+  "id": 3,
+  "answer": "Web API controller eShopLegacyMVC.Controllers.WebApi.BrandsController, action BrandsController.Delete(int id) ([HttpDelete], returns IHttpActionResult; Controllers/WebApi/BrandsController.cs:38). It is mapped by the conventional Web API route \"DefaultApi\" with template api/{controller}/{id}.",
+  "missing": ""
+ },
+ {
+  "id": 4,
+  "answer": "Two callers: CatalogDBInitializer.AddCatalogItems (Models/Infrastructure/CatalogDBInitializer.cs:87) and CatalogService.CreateCatalogItem (Services/CatalogService.cs:53).",
+  "missing": ""
+ },
+ {
+  "id": 5,
+  "answer": "Four callers, all in CatalogController: ChangeUriPlaceholder (line 156), Delete (line 126), Details (line 43) and Edit(int? id) (the GET Edit, line 89).",
+  "missing": ""
+ },
+ {
+  "id": 6,
+  "answer": "useMockData false: eShopLegacyMVC.Services.CatalogService registered as ICatalogService with InstancePerLifetimeScope (scoped) (Modules/ApplicationModule.cs:26). useMockData true: eShopLegacyMVC.Services.CatalogServiceMock with SingleInstance (singleton) (ApplicationModule.cs:20).",
+  "missing": ""
+ },
+ {
+  "id": 7,
+  "answer": "useManagedIdentity true: eShopModernizedMVC.ManagedIdentitySqlConnectionFactory (ApplicationModule.cs:60); false: eShopModernizedMVC.AppSettingsSqlConnectionFactory (ApplicationModule.cs:66). Both are registered SingleInstance (singleton).",
+  "missing": ""
+ },
+ {
+  "id": 8,
+  "answer": "EntityModel (eShopLegacyNTier/src/eShopWCFService/EntityModel.cs, inherits System.Data.Entity.DbContext) exposes DbSet<CatalogBrand> CatalogBrands, DbSet<CatalogItem> CatalogItems, DbSet<CatalogItemsStock> CatalogItemsStocks, DbSet<CatalogType> CatalogTypes and DbSet<DiscountItem> DiscountItems. Entity classes: CatalogBrand, CatalogItem, CatalogItemsStock, CatalogType, DiscountItem.",
+  "missing": ""
+ },
+ {
+  "id": 9,
+  "answer": "CatalogItem -> table \"Catalog\" (ConfigureCatalogItem, builder.ToTable(\"Catalog\")); CatalogBrand -> table \"CatalogBrand\"; CatalogType -> table \"CatalogType\" (via ConfigureCatalogBrand / ConfigureCatalogType called from OnModelCreating). Foreign keys: CatalogItem.CatalogBrandId (HasRequired CatalogBrand ... HasForeignKey(ci => ci.CatalogBrandId)) and CatalogItem.CatalogTypeId (HasRequired CatalogType ... HasForeignKey(ci => ci.CatalogTypeId)). Also Id is HasDatabaseGeneratedOption(None).",
+  "missing": ""
+ },
+ {
+  "id": 10,
+  "answer": "Initial.Up creates three tables: CatalogBrand (Id, Brand; PK_CatalogBrand), CatalogType (Id, Type; PK_CatalogType) and Catalog (Id, Name, Description, Price, PictureFileName, CatalogTypeId, CatalogBrandId, AvailableStock, RestockThreshold, MaxStockThreshold, OnReorder; PK_Catalog; FK_Catalog_CatalogBrand_CatalogBrandId and FK_Catalog_CatalogType_CatalogTypeId). Indexes: IX_Catalog_CatalogTypeId on Catalog.CatalogTypeId and IX_Catalog_CatalogBrandId on Catalog.CatalogBrandId. (It also calls InsertData three times.)",
+  "missing": ""
+ },
+ {
+  "id": 11,
+  "answer": "Web.config (eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Web.config:15) sets UseMockData = true. It is read in Global.asax.cs, by eShopLegacyWebForms.Global.ConfigureContainer (line 53) and Global.ConfigDataBase (line 61).",
+  "missing": ""
+ },
+ {
+  "id": 12,
+  "answer": "Read by the constructor of eShopLegacyMVC.Models.Infrastructure.CatalogDBInitializer (CatalogDBInitializer.cs:29: useCustomizationData = bool.Parse(ConfigurationManager.AppSettings[\"UseCustomizationData\"]), i.e. into the field useCustomizationData). Web.config (eShopLegacyMVC/Web.config:20) gives it the value false.",
+  "missing": ""
+ },
+ {
+  "id": 13,
+  "answer": "[ServiceContract] interface eShopWCFService.ICatalogService (eShopLegacyNTier/src/eShopWCFService/ICatalogService.cs:12) declares 10 operations: FindCatalogItem, GetCatalogBrands, GetCatalogItems, GetCatalogTypes, GetAvailableStock, CreateAvailableStock, CreateCatalogItem, UpdateCatalogItem, RemoveCatalogItem, GetDiscount.",
+  "missing": ""
+ },
+ {
+  "id": 14,
+  "answer": "Hosted class: eShopWCFService.CatalogService (CatalogService.svc.cs:14; CatalogService.svc has its code in eShopWCFService.CatalogService; service element in eShopLegacyNTier/src/eShopWCFService/Web.config:39). Consumer: the WinForms project eShopWinForms (eShopLegacyNTier/src/eShopWinForms), through the generated proxy eShopWinForms.eShopServiceReference.CatalogServiceClient (Connected Services/eShopServiceReference/Reference.cs). Client endpoint configured in eShopLegacyNTier/src/eShopWinForms/App.config (line 26), contract ICatalogService, address http://localhost:62314/CatalogService.svc.",
+  "missing": ""
+ },
+ {
+  "id": 15,
+  "answer": "Default.aspx has its code-behind in Default.aspx.cs (plus Default.aspx.designer.cs), class eShopLegacyWebForms._Default (partial). It uses the master page Site.Master (eShopLegacyWebFormsSolution/src/eShopLegacyWebForms/Site.Master).",
+  "missing": ""
+ },
+ {
+  "id": 16,
+  "answer": "Seven pages use Site.Master: About.aspx, Contact.aspx, Default.aspx, Catalog/Create.aspx, Catalog/Delete.aspx, Catalog/Details.aspx, Catalog/Edit.aspx. Its code-behind class is eShopLegacyWebForms.SiteMaster.",
+  "missing": ""
+ },
+ {
+  "id": 17,
+  "answer": "Views/Catalog/Index.cshtml: @model eShopLegacyMVC.ViewModel.PaginatedItemsViewModel<eShopLegacyMVC.Models.CatalogItem>. Views/Catalog/CatalogTable.cshtml: @model IEnumerable<eShopLegacyMVC.Models.CatalogItem> (it is included by Index.cshtml).",
+  "missing": ""
+ },
+ {
+  "id": 18,
+  "answer": "IImageService (eShopModernizedMVC.Services) is implemented by eShopModernizedMVC.Services.ImageAzureStorage and eShopModernizedMVC.Services.ImageMockStorage. IImageService itself extends System.IDisposable.",
+  "missing": ""
+ },
+ {
+  "id": 19,
+  "answer": "CatalogDBInitializer inherits System.Data.Entity.CreateDatabaseIfNotExists<CatalogDBContext>.",
+  "missing": ""
+ },
+ {
+  "id": 20,
+  "answer": "eShopModernizedNTier/docker-compose.yml declares two services: eshopwcfservice (image eshop/wcfservice, build context eShopModernizedNTier/src/eShopWCFService, built from src/eShopWCFService/Dockerfile, depends_on sql.data) and sql.data (image microsoft/mssql-server-windows-developer). src/eShopWCFService/Dockerfile uses base image mcr.microsoft.com/dotnet/framework/wcf:4.7.2 (exposes 80).",
+  "missing": ""
+ },
+ {
+  "id": 101,
+  "answer": "The form posts to POST /Catalog/Create, served by eShopLegacyMVC.Controllers.CatalogController.Create(CatalogItem) ([HttpPost], [ValidateAntiForgeryToken], [Bind(Include = \"Id,Name,Description,Price,PictureFileName,CatalogTypeId,CatalogBrandId,AvailableStock,RestockThreshold,MaxStockThreshold,OnReorder\")]; CatalogController.cs:60). It logs \"Now processing... /Catalog/Create?catalogItemName=...\" (log4net). If ModelState.IsValid it calls ICatalogService.CreateCatalogItem(catalogItem) and RedirectToAction(\"Index\"). With the real service (CatalogService, registered when useMockData is false) CreateCatalogItem sets catalogItem.Id = indexGenerator.GetNextSequenceValue(db) (CatalogItemHiLoGenerator, HiLo over the SQL sequence catalog_hilo: SELECT NEXT VALUE FOR catalog_hilo, blocks of HiLoIncrement = 10), then db.CatalogItems.Add(catalogItem) and db.SaveChanges() -> inserts into table Catalog (CatalogDBContext). With the mock (CatalogServiceMock, useMockData true) the Id is max existing Id + 1 and the item is added to the in-memory list. If the model is invalid, it reloads the dropdowns: ViewBag.CatalogBrandId = SelectList(service.GetCatalogBrands()) (reads table CatalogBrand) and ViewBag.CatalogTypeId = SelectList(service.GetCatalogTypes()) (reads table CatalogType), and returns View(catalogItem) -> Views/Catalog/Create.cshtml.",
+  "missing": "flow reported an unresolved-code gap in CatalogController.cs, so a step may be missing."
+ },
+ {
+  "id": 102,
+  "answer": "The button addAvailabilityButton (Text \"Add Shipment\", in groupBox3 \"Add new shipments here:\", CatalogView.Designer.cs:454-456) raises Click -> eShopWinForms.CatalogView.addAvailabilityButton_Click (Views/CatalogView.cs:157). It returns if productIdInput.SelectedItem is null or quantityInput/arrivalDateInput text is empty; otherwise it builds AvailabilityEventArgs(id, quantity, shipDate) (quantity int.Parse, date Convert.ToDateTime) and invokes the event availabilityButtonClicked. eShopWinForms.Controllers.CatalogController.addAvailability (subscribed at CatalogController.cs:19) creates a CatalogItemsStock {CatalogItemId, AvailableStock, Date}, calls _service.CreateAvailableStock(shipment) on the WCF proxy CatalogServiceClient (operation ICatalogService/CreateAvailableStock), then _view.NotifyAvailabilityUpdated(), which shows MessageBox \"Shipment has been added to the database.\" and clears productIdInput, quantityInput and arrivalDateInput. On the service side, eShopWCFService.CatalogService.CreateAvailableStock (CatalogService.svc.cs:99) looks in ents.CatalogItemsStocks for an entry with the same CatalogItemId and the same Date.Date: if found it overwrites AvailableStock (EntityState.Modified) and SaveChanges; otherwise it sets StockId = max(StockId)+1, adds it to CatalogItemsStocks and SaveChanges (table CatalogItemsStock). (CatalogServiceMock.CreateAvailableStock is the mock alternative and does nothing in the repo.)",
+  "missing": ""
+ },
+ {
+  "id": 103,
+  "answer": "Earlier, the picture upload goes to POST /uploadimage -> eShopModernizedMVC.Controllers.PicController.UploadImage -> IImageService.UploadTempImage (stores a temporary image; the form then carries TempImageName). Saving the edit posts to POST /Catalog/Edit -> eShopModernizedMVC.Controllers.CatalogController.Edit(CatalogItem) ([HttpPost], [Authorize]; Bind includes TempImageName; CatalogController.cs:122). It logs, and if ModelState.IsValid: when catalogItem.TempImageName is not empty it calls _imageService.UpdateImage(catalogItem) and sets catalogItem.PictureFileName = Path.GetFileName(TempImageName); then _service.UpdateCatalogItem(catalogItem) and RedirectToAction(\"Index\"). IImageService is ImageAzureStorage when useAzureStorage (UpdateImage: gets blob container \"pics\", deletes all blobs under the prefix \"<item.Id>/\", copies the temp blob to \"<item.Id>/<fileName>\" with StartCopy, deletes the temp blob) or ImageMockStorage otherwise (UpdateImage does nothing). CatalogService.UpdateCatalogItem sets db.Entry(catalogItem).State = EntityState.Modified and SaveChanges (writes table Catalog); CatalogServiceMock.UpdateCatalogItem (mock) uses FindCatalogItem. If the model is invalid it refills ViewBag.CatalogBrandId/CatalogTypeId from GetCatalogBrands/GetCatalogTypes (tables CatalogBrand, CatalogType), sets ViewBag.UseAzureStorage = CatalogConfiguration.UseAzureStorage and returns View -> Views/Catalog/Edit.cshtml.",
+  "missing": "Did not see the body of PicController.UploadImage / UploadTempImage; flow reported an unresolved-code gap in CatalogController.cs."
+ },
+ {
+  "id": 104,
+  "answer": "In eShopLegacyMVC.Models.CatalogItemHiLoGenerator.GetNextSequenceValue(CatalogDBContext) (Models/CatalogItemHiLoGenerator.cs:16), a HiLo generator: under a lock, when no low ids remain it runs SELECT NEXT VALUE FOR catalog_hilo (the SQL Server sequence catalog_hilo) via db.Database.SqlQuery<Int64>, and then hands out the next HiLoIncrement (10) ids from it. It is called by CatalogService.CreateCatalogItem (CatalogService.cs:53: catalogItem.Id = indexGenerator.GetNextSequenceValue(db)) before db.CatalogItems.Add/SaveChanges (and by CatalogDBInitializer.AddCatalogItems when seeding). CatalogItemHiLoGenerator is registered as a singleton (SingleInstance) in ApplicationModule.cs:37. The database does not assign it because CatalogDBContext.ConfigureCatalogItem sets Id HasDatabaseGeneratedOption(DatabaseGeneratedOption.None). (In mock mode, CatalogServiceMock.CreateCatalogItem uses max Id + 1.)",
+  "missing": ""
+ },
+ {
+  "id": 105,
+  "answer": "The decision is in the WCF service: eShopWCFService.CatalogService.GetDiscount(DateTime _day) (eShopLegacyNTier/src/eShopWCFService/CatalogService.svc.cs:28), operation ICatalogService/GetDiscount. It reads table DiscountItems (ents.DiscountItems, entity DiscountItem with Start, End, Size) and returns the first DiscountItem whose Start.Date <= day <= End.Date, or null. (CatalogServiceMock.GetDiscount throws NotImplementedException.) In the WinForms client, eShopWinForms.Controllers.CatalogController.LoadCatalogItems (Controllers/CatalogController.cs:75) calls _service.GetDiscount(DateTime.Now) through CatalogServiceClient.GetDiscount, sets discountVal = discount.Size if not null, and passes it to eShopWinForms.CatalogView.SetCatalogItems(items, discountVal) (Views/CatalogView.cs:48), which applies it: discountPrice = price * (1 - discountVal), shown as \"$\" + discountPrice.ToString(\"F\") in catalogItemDataGridView. Also CatalogController.CheckForDiscounts (CatalogController.cs:60, called from LoadView) calls GetDiscount(DateTime.Now) to show a banner via _view.SetDiscountBanner(\"{0}% sale endson {1}!\"). LoadCatalogItems is reached from Program.Main -> LoadView and from catalogBrandComboBox/catalogTypeComboBox SelectedIndexChanged -> filterChanged.",
+  "missing": ""
+ },
+ {
+  "id": 106,
+  "answer": "In the ASMX web service eShopModernizedWebForms.Catalog.PicUploader (Catalog/PicUploader.asmx.cs), [WebMethod] UploadImage() (line 30) takes Request.Files[\"HelpSectionImages\"] and calls the private method PicUploader.IsValidImage(HttpPostedFile) (line 64) before storing: IsValidImage loads Image.FromStream(file.InputStream) and checks img.RawFormat is in ValidFormats = { ImageFormat.Jpeg, ImageFormat.Png, ImageFormat.Gif }; any exception means invalid. If invalid, it responds 400 \"image is not valid\"; otherwise it calls IImageService.UploadTempImage(image, catalogItemId) (ImageAzureStorage or ImageMockStorage) and returns JSON {name, url}.",
+  "missing": "The tool gives no route/entry point for the ASMX web method (UploadImage has no 'serves')."
+ },
+ {
+  "id": 107,
+  "answer": "Eight call sites, all through ICatalogService.GetCatalogBrands (reaching CatalogService.GetCatalogBrands): CatalogController.Create() (GET, line 52), CatalogController.Create(CatalogItem) (POST, line 71), CatalogController.Edit(int? id) (line 90), CatalogController.Edit(CatalogItem) (line 108); Web API BrandsController.Get() (line 24), BrandsController.Get(int id) (line 31), BrandsController.Delete(int id) (line 42); FilesController.Get (line 23).",
+  "missing": "callers printed both Create overloads as plain 'CatalogController.Create' and both Get overloads as 'BrandsController.Get'; overloads were told apart only by line numbers matched against member lists."
+ },
+ {
+  "id": 108,
+  "answer": "Through ICatalogService.FindCatalogItem (reaching CatalogService.FindCatalogItem and CatalogServiceMock.FindCatalogItem): CatalogController.Details (line 41), CatalogController.Edit(int? id) (line 106), CatalogController.Delete (line 154), CatalogController.DeleteConfirmed (line 170) in eShopModernizedMVC/Controllers/CatalogController.cs. Plus CatalogServiceMock.UpdateCatalogItem (CatalogServiceMock.cs:56), which calls CatalogServiceMock.FindCatalogItem directly.",
+  "missing": ""
+ },
+ {
+  "id": 109,
+  "answer": "Through ICatalogService.FindCatalogItem (reaching CatalogService.FindCatalogItem and CatalogServiceMock.FindCatalogItem): Catalog/Delete.aspx.cs Delete.Page_Load (line 22), Catalog/Details.aspx.cs Details.Page_Load (line 21), Catalog/Edit.aspx.cs Edit.Page_Load (line 25). Plus CatalogServiceMock.UpdateCatalogItem (CatalogServiceMock.cs:57), which calls CatalogServiceMock.FindCatalogItem directly.",
+  "missing": ""
+ },
+ {
+  "id": 110,
+  "answer": "CatalogService.FindCatalogItem is called (through ICatalogService) by CatalogController.Details, CatalogController.Edit(int?), CatalogController.Delete, CatalogController.DeleteConfirmed and PicController.Index. Affected routes: GET /items/{catalogItemId:int}/pic (PicController.Index, route name GetPicRouteTemplate); /Catalog/Details/{id} (any verb; CatalogController.Details); /Catalog/Edit/{id} (any verb, the GET edit form; CatalogController.Edit(int?)); /Catalog/Delete/{id} (any verb, the GET confirmation; CatalogController.Delete); POST /Catalog/Delete/{id} (CatalogController.DeleteConfirmed). The {id} part is optional in each conventional route (Default: {controller}/{action}/{id}).",
+  "missing": ""
+ },
+ {
+  "id": 111,
+  "answer": "Service operation: ICatalogService/GetCatalogItems (WCF contract eShopWCFService.ICatalogService), answered by eShopWCFService.CatalogService.GetCatalogItems (reads table CatalogItems). WinForms client (eShopLegacyNTier/src/eShopWinForms) calls it through eShopWinForms.eShopServiceReference.CatalogServiceClient.GetCatalogItems from CatalogController.LoadCatalogItems and CatalogController.SetShipmentView. Entry points: start-up Program.Main -> CatalogController.LoadView -> LoadCatalogItems and SetShipmentView; event catalogBrandComboBox.SelectedIndexChanged -> CatalogView.catalogBrandComboBox_SelectedIndexChanged -> CatalogController.filterChanged -> LoadCatalogItems; event catalogTypeComboBox.SelectedIndexChanged -> CatalogView.catalogTypeComboBox_SelectedIndexChanged -> filterChanged -> LoadCatalogItems. (CatalogServiceClient.GetCatalogItemsAsync exists but nothing calls it.)",
+  "missing": ""
+ },
+ {
+  "id": 112,
+  "answer": "ImageAzureStorage.UpdateImage is called through IImageService.UpdateImage by Create.Create_Click (Catalog/Create.aspx.cs:77) and Edit.Save_Click (Catalog/Edit.aspx.cs:83). Affected pages: Catalog/Create.aspx (/catalog/create, /catalog/create.aspx) and Catalog/Edit.aspx (/catalog/edit.aspx, /catalog/edit/{id}).",
+  "missing": ""
+ }
+]

@@ -1,0 +1,324 @@
+[
+ {
+  "id": 101,
+  "kind": "flow",
+  "question": "What happens when a shopper clicks \"Add to basket\" on a product on the home page?",
+  "answer": "The product form (_product.cshtml) posts to the /Basket Razor page, handled by IndexModel.OnPost in Web/Pages/Basket/Index.cshtml.cs. It loads the product with IRepository<CatalogItem>.GetByIdAsync (Catalog table; redirects to /Index if missing), works out the buyer id with GetOrSetBasketCookieAndUserName (signed-in user name, otherwise a GUID kept in the 'eShop' cookie), and calls IBasketService.AddItemToBasket. BasketService.AddItemToBasket reads the buyer's basket with BasketWithItemsSpecification, creates a new Basket (AddAsync) if none exists, calls Basket.AddItem (adds a BasketItem or increases quantity) and saves with UpdateAsync, so Baskets and BasketItems are written. The page then maps the basket with IBasketViewModelService.Map and redirects back to the basket page. Nothing is sent or published.",
+  "must_name": [
+   "POST /Basket (Pages/Basket/Index)",
+   "IndexModel.OnPost",
+   "BasketService.AddItemToBasket",
+   "Basket.AddItem",
+   "BasketWithItemsSpecification",
+   "Baskets / BasketItems tables",
+   "Catalog table (CatalogItem) read",
+   "eShop cookie (BASKET_COOKIENAME)"
+  ],
+  "evidence": [
+   "src/Web/Pages/Shared/_product.cshtml:3",
+   "src/Web/Pages/Basket/Index.cshtml.cs:33",
+   "src/Web/Pages/Basket/Index.cshtml.cs:40",
+   "src/Web/Pages/Basket/Index.cshtml.cs:47",
+   "src/Web/Pages/Basket/Index.cshtml.cs:68",
+   "src/Web/Constants.cs:5",
+   "src/ApplicationCore/Services/BasketService.cs:23",
+   "src/ApplicationCore/Services/BasketService.cs:31",
+   "src/ApplicationCore/Services/BasketService.cs:36",
+   "src/ApplicationCore/Entities/BasketAggregate/Basket.cs:22",
+   "src/Infrastructure/Data/CatalogContext.cs:14",
+   "src/Infrastructure/Data/Config/CatalogItemConfiguration.cs:11"
+  ]
+ },
+ {
+  "id": 102,
+  "kind": "flow",
+  "question": "What happens when a signed-in user presses \"Pay Now\" on the checkout page?",
+  "answer": "The form posts to the /Basket/Checkout Razor page (authorization required), handled by CheckoutModel.OnPost. It loads the user's basket via IBasketViewModelService.GetOrCreateBasketForUser, then calls IBasketService.SetQuantities (updates BasketItems, removes zero-quantity items), IOrderService.CreateOrderAsync and IBasketService.DeleteBasketAsync. OrderService.CreateOrderAsync reads the basket with its items (BasketWithItemsSpecification), throws EmptyBasketOnCheckoutException through Guard.Against.EmptyBasketOnCheckout if it is empty, reads the catalog items (CatalogItemsSpecification, Catalog table), builds OrderItems with a CatalogItemOrdered snapshot (picture URL via IUriComposer.ComposePicUri) and inserts a new Order with _orderRepository.AddAsync (Orders and OrderItems tables); the shipping address is hard-coded. The basket row is then deleted and the user is redirected to the Success page; on the empty-basket exception the user is redirected to /Basket/Index. No email or message is sent.",
+  "must_name": [
+   "POST /Basket/Checkout",
+   "CheckoutModel.OnPost",
+   "BasketService.SetQuantities",
+   "OrderService.CreateOrderAsync",
+   "BasketService.DeleteBasketAsync",
+   "Orders / OrderItems tables written",
+   "Baskets / BasketItems updated then deleted",
+   "EmptyBasketOnCheckoutException",
+   "redirect to Success"
+  ],
+  "evidence": [
+   "src/Web/Pages/Basket/Checkout.cshtml:16",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:14",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:44",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:56",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:57",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:58",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:60",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:67",
+   "src/Web/Program.cs:83",
+   "src/ApplicationCore/Services/OrderService.cs:30",
+   "src/ApplicationCore/Services/OrderService.cs:36",
+   "src/ApplicationCore/Services/OrderService.cs:39",
+   "src/ApplicationCore/Services/OrderService.cs:51",
+   "src/ApplicationCore/Services/BasketService.cs:40",
+   "src/ApplicationCore/Services/BasketService.cs:47",
+   "src/ApplicationCore/Extensions/GuardExtensions.cs:10",
+   "src/Infrastructure/Data/CatalogContext.cs:18"
+  ]
+ },
+ {
+  "id": 103,
+  "kind": "flow",
+  "question": "What happens when an administrator creates a new product in the admin screen?",
+  "answer": "In the BlazorAdmin project the Create dialog (Create.razor, shown on the /admin List page) calls ICatalogItemService.Create from CreateClick. That resolves to CachedCatalogItemServiceDecorator.Create, which calls CatalogItemService.Create, which sends HttpService.HttpPost to 'catalog-items' on the API base URL. In the PublicApi project this is POST api/catalog-items (Administrators role, JWT bearer), handled by CreateCatalogItemEndpoint.HandleAsync: it counts items with the same name (CatalogItemNameSpecification) and throws DuplicateException if one exists (ExceptionMiddleware turns it into HTTP 409 Conflict, shown as an error toast by HttpService), otherwise inserts a CatalogItem with IRepository<CatalogItem>.AddAsync, sets the default picture with UpdatePictureUri and saves with UpdateAsync (Catalog table), returning 201 Created with a CatalogItemDto. Back in the browser the decorator refreshes the 'items' entry in local storage (RefreshLocalStorageList) and the List page reloads through ReloadCatalogItems.",
+  "must_name": [
+   "Create.razor CreateClick",
+   "CachedCatalogItemServiceDecorator.Create",
+   "CatalogItemService.Create",
+   "HttpService.HttpPost",
+   "POST api/catalog-items",
+   "CreateCatalogItemEndpoint.HandleAsync",
+   "CatalogItemNameSpecification / DuplicateException",
+   "Catalog table (CatalogItem) insert + update",
+   "RefreshLocalStorageList"
+  ],
+  "evidence": [
+   "src/BlazorAdmin/Pages/CatalogItemPage/Create.razor:127",
+   "src/BlazorAdmin/Pages/CatalogItemPage/List.razor:65",
+   "src/BlazorAdmin/ServicesConfiguration.cs:16",
+   "src/BlazorAdmin/Services/CachedCatalogItemServiceDecorator.cs:80",
+   "src/BlazorAdmin/Services/CachedCatalogItemServiceDecorator.cs:104",
+   "src/BlazorAdmin/Services/CatalogItemService.cs:31",
+   "src/BlazorAdmin/Services/HttpService.cs:49",
+   "src/BlazorAdmin/Services/HttpService.cs:61",
+   "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:29",
+   "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:39",
+   "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:44",
+   "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:47",
+   "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:51",
+   "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:59",
+   "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:60",
+   "src/PublicApi/Middleware/ExceptionMiddleware.cs:35",
+   "src/Infrastructure/Data/Config/CatalogItemConfiguration.cs:11"
+  ]
+ },
+ {
+  "id": 104,
+  "kind": "intent",
+  "question": "Where is an anonymous visitor's basket merged into their own basket when they sign in?",
+  "answer": "BasketService.TransferBasketAsync (src/ApplicationCore/Services/BasketService.cs:66): it loads the anonymous basket and the user's basket (creating one if missing), copies every item with Basket.AddItem, saves the user's basket and deletes the anonymous one. It is triggered from LoginModel.TransferAnonymousBasketToUserAsync (src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:106), which LoginModel.OnPostAsync calls after a successful PasswordSignInAsync; it reads the anonymous id from the 'eShop' cookie and deletes that cookie afterwards.",
+  "must_name": [
+   "BasketService.TransferBasketAsync",
+   "LoginModel.TransferAnonymousBasketToUserAsync",
+   "LoginModel.OnPostAsync"
+  ],
+  "evidence": [
+   "src/ApplicationCore/Services/BasketService.cs:66",
+   "src/ApplicationCore/Services/BasketService.cs:80",
+   "src/ApplicationCore/Services/BasketService.cs:83",
+   "src/ApplicationCore/Interfaces/IBasketService.cs:10",
+   "src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:83",
+   "src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:106",
+   "src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:114",
+   "src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs:116"
+  ]
+ },
+ {
+  "id": 105,
+  "kind": "intent",
+  "question": "Which code decides that a login cookie is no longer accepted after the user has logged out?",
+  "answer": "RevokeAuthenticationEvents.ValidatePrincipal (src/Web/Configuration/RevokeAuthenticationEvents.cs:23): on each request it looks up the key '<user name>:<EshopIdentifier cookie value>' in IMemoryCache and, if present, calls RejectPrincipal and signs the request out. The key is written at logout by LogoutModel.OnPost (src/Web/Areas/Identity/Pages/Account/Logout.cshtml.cs:31) and by UserController.Logout (src/Web/Controllers/UserController.cs:45), with a 60 minute expiry (ConfigureCookieSettings.ValidityMinutesPeriod). The events class is wired in ConfigureCookieSettings.AddCookieSettings via options.EventsType.",
+  "must_name": [
+   "RevokeAuthenticationEvents.ValidatePrincipal",
+   "LogoutModel.OnPost",
+   "UserController.Logout",
+   "ConfigureCookieSettings.AddCookieSettings"
+  ],
+  "evidence": [
+   "src/Web/Configuration/RevokeAuthenticationEvents.cs:23",
+   "src/Web/Configuration/RevokeAuthenticationEvents.cs:28",
+   "src/Web/Configuration/RevokeAuthenticationEvents.cs:31",
+   "src/Web/Areas/Identity/Pages/Account/Logout.cshtml.cs:31",
+   "src/Web/Areas/Identity/Pages/Account/Logout.cshtml.cs:37",
+   "src/Web/Controllers/UserController.cs:45",
+   "src/Web/Controllers/UserController.cs:51",
+   "src/Web/Configuration/ConfigureCookieSettings.cs:10",
+   "src/Web/Configuration/ConfigureCookieSettings.cs:24",
+   "src/Web/Program.cs:45"
+  ]
+ },
+ {
+  "id": 106,
+  "kind": "intent",
+  "question": "Which code decides that an order cannot be placed when the basket has nothing in it?",
+  "answer": "The guard extension BasketGuards.EmptyBasketOnCheckout (src/ApplicationCore/Extensions/GuardExtensions.cs:10) throws EmptyBasketOnCheckoutException when the basket has no items. It is invoked by OrderService.CreateOrderAsync (src/ApplicationCore/Services/OrderService.cs:36) before any order is built. CheckoutModel.OnPost (src/Web/Pages/Basket/Checkout.cshtml.cs:60) catches the exception, logs a warning and redirects to /Basket/Index.",
+  "must_name": [
+   "BasketGuards.EmptyBasketOnCheckout",
+   "EmptyBasketOnCheckoutException",
+   "OrderService.CreateOrderAsync",
+   "CheckoutModel.OnPost"
+  ],
+  "evidence": [
+   "src/ApplicationCore/Extensions/GuardExtensions.cs:10",
+   "src/ApplicationCore/Extensions/GuardExtensions.cs:13",
+   "src/ApplicationCore/Exceptions/EmptyBasketOnCheckoutException.cs:5",
+   "src/ApplicationCore/Services/OrderService.cs:36",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:60",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:64"
+  ]
+ },
+ {
+  "id": 107,
+  "kind": "callers",
+  "question": "Which methods call IUriComposer.ComposePicUri (implemented by UriComposer.ComposePicUri)?",
+  "answer": "Seven callers, all in production code, across three projects. ApplicationCore: OrderService.CreateOrderAsync. Web: BasketViewModelService.GetBasketItems, CatalogViewModelService.GetCatalogItems. PublicApi: CatalogItemGetByIdEndpoint.HandleAsync, CatalogItemListPagedEndpoint.HandleAsync, CreateCatalogItemEndpoint.HandleAsync, UpdateCatalogItemEndpoint.HandleAsync. Test projects: none.",
+  "must_name": [
+   "OrderService.CreateOrderAsync",
+   "BasketViewModelService.GetBasketItems",
+   "CatalogViewModelService.GetCatalogItems",
+   "CatalogItemGetByIdEndpoint.HandleAsync",
+   "CatalogItemListPagedEndpoint.HandleAsync",
+   "CreateCatalogItemEndpoint.HandleAsync",
+   "UpdateCatalogItemEndpoint.HandleAsync"
+  ],
+  "evidence": [
+   "src/ApplicationCore/Interfaces/IUriComposer.cs:5",
+   "src/ApplicationCore/Services/UriComposer.cs:11",
+   "src/ApplicationCore/Services/OrderService.cs:44",
+   "src/Web/Services/BasketViewModelService.cs:68",
+   "src/Web/Services/CatalogViewModelService.cs:58",
+   "src/PublicApi/CatalogItemEndpoints/CatalogItemGetByIdEndpoint.cs:49",
+   "src/PublicApi/CatalogItemEndpoints/CatalogItemListPagedEndpoint.cs:59",
+   "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs:70",
+   "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:61"
+  ]
+ },
+ {
+  "id": 108,
+  "kind": "callers",
+  "question": "Which methods call Order.Total()?",
+  "answer": "Five callers. Production (Web project): GetMyOrdersHandler.Handle and GetOrderDetailsHandler.Handle. Test projects (UnitTests): OrderTotal.IsZeroForNewOrder, OrderTotal.IsCorrectGiven1Item, OrderTotal.IsCorrectGiven3Items. Not callers: the Total() calls in Pages/Basket/Index.cshtml and Pages/Basket/Checkout.cshtml are BasketViewModel.Total(), a different method.",
+  "must_name": [
+   "GetMyOrdersHandler.Handle",
+   "GetOrderDetailsHandler.Handle",
+   "OrderTotal.IsZeroForNewOrder",
+   "OrderTotal.IsCorrectGiven1Item",
+   "OrderTotal.IsCorrectGiven3Items"
+  ],
+  "evidence": [
+   "src/ApplicationCore/Entities/OrderAggregate/Order.cs:38",
+   "src/Web/Features/MyOrders/GetMyOrdersHandler.cs:29",
+   "src/Web/Features/OrderDetails/GetOrderDetailsHandler.cs:42",
+   "tests/UnitTests/ApplicationCore/Entities/OrderTests/OrderTotal.cs:17",
+   "tests/UnitTests/ApplicationCore/Entities/OrderTests/OrderTotal.cs:29",
+   "tests/UnitTests/ApplicationCore/Entities/OrderTests/OrderTotal.cs:38",
+   "src/Web/Pages/Basket/BasketViewModel.cs:9",
+   "src/Web/Pages/Basket/Index.cshtml:57",
+   "src/Web/Pages/Basket/Checkout.cshtml:58"
+  ]
+ },
+ {
+  "id": 109,
+  "kind": "callers",
+  "question": "Which methods call BasketService.SetQuantities (including calls through IBasketService)?",
+  "answer": "Three callers. Production (Web project, through IBasketService): CheckoutModel.OnPost (Pages/Basket/Checkout.cshtml.cs) and the basket page's IndexModel.OnPostUpdate (Pages/Basket/Index.cshtml.cs). Test projects (IntegrationTests, on the concrete BasketService): SetQuantities.RemoveEmptyQuantities.",
+  "must_name": [
+   "CheckoutModel.OnPost",
+   "IndexModel.OnPostUpdate (Pages/Basket)",
+   "SetQuantities.RemoveEmptyQuantities (IntegrationTests)"
+  ],
+  "evidence": [
+   "src/ApplicationCore/Interfaces/IBasketService.cs:12",
+   "src/ApplicationCore/Services/BasketService.cs:47",
+   "src/Web/Pages/Basket/Checkout.cshtml.cs:56",
+   "src/Web/Pages/Basket/Index.cshtml.cs:64",
+   "tests/IntegrationTests/Repositories/BasketRepositoryTests/SetQuantities.cs:36"
+  ]
+ },
+ {
+  "id": 110,
+  "kind": "impact",
+  "question": "If I change IdentityTokenClaimService.GetTokenAsync, which routes / entry points are affected?",
+  "answer": "Two HTTP entry points in two projects reach it through ITokenClaimsService. (1) Web: GET /User -> UserController.GetCurrentUser -> UserController.CreateUserInfo -> GetTokenAsync (the token is returned in UserInfo.Token). (2) PublicApi: POST api/authenticate -> AuthenticateEndpoint.HandleAsync -> GetTokenAsync after a successful PasswordSignInAsync. Downstream consumer: BlazorAdmin CustomAuthStateProvider.FetchUser calls GET 'User' and puts the returned token in the Bearer Authorization header, so the /admin Blazor screens and their calls to the Administrators-only catalog-items API endpoints depend on it. Both hosts register ITokenClaimsService -> IdentityTokenClaimService.",
+  "must_name": [
+   "GET /User",
+   "UserController.GetCurrentUser",
+   "UserController.CreateUserInfo",
+   "POST api/authenticate",
+   "AuthenticateEndpoint.HandleAsync",
+   "CustomAuthStateProvider.FetchUser"
+  ],
+  "evidence": [
+   "src/Infrastructure/Identity/IdentityTokenClaimService.cs:23",
+   "src/ApplicationCore/Interfaces/ITokenClaimsService.cs:7",
+   "src/Web/Controllers/UserController.cs:15",
+   "src/Web/Controllers/UserController.cs:38",
+   "src/Web/Controllers/UserController.cs:100",
+   "src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:29",
+   "src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs:54",
+   "src/BlazorAdmin/CustomAuthStateProvider.cs:57",
+   "src/BlazorAdmin/CustomAuthStateProvider.cs:82",
+   "src/Web/Program.cs:60",
+   "src/PublicApi/Program.cs:46"
+  ]
+ },
+ {
+  "id": 111,
+  "kind": "impact",
+  "question": "If I change CatalogItem.UpdateDetails, which pages / routes are affected?",
+  "answer": "Two entry points. (1) Web: POST of the Razor page /Admin/EditCatalogItem -> EditCatalogItemModel.OnPostAsync -> ICatalogItemViewModelService.UpdateCatalogItem (CatalogItemViewModelService.UpdateCatalogItem) -> CatalogItem.UpdateDetails. (2) PublicApi: PUT api/catalog-items -> UpdateCatalogItemEndpoint.HandleAsync -> CatalogItem.UpdateDetails. The PUT is what the BlazorAdmin edit dialog uses: Edit.razor SaveClick (on the /admin List page) -> ICatalogItemService.Edit -> CachedCatalogItemServiceDecorator.Edit -> CatalogItemService.Edit -> HttpService.HttpPut('catalog-items'). There are no callers in test projects.",
+  "must_name": [
+   "POST /Admin/EditCatalogItem",
+   "EditCatalogItemModel.OnPostAsync",
+   "CatalogItemViewModelService.UpdateCatalogItem",
+   "PUT api/catalog-items",
+   "UpdateCatalogItemEndpoint.HandleAsync",
+   "Edit.razor SaveClick / CatalogItemService.Edit (BlazorAdmin /admin)"
+  ],
+  "evidence": [
+   "src/ApplicationCore/Entities/CatalogItem.cs:33",
+   "src/Web/Services/CatalogItemViewModelService.cs:18",
+   "src/Web/Services/CatalogItemViewModelService.cs:25",
+   "src/Web/Pages/Admin/EditCatalogItem.cshtml.cs:29",
+   "src/Web/Pages/Admin/EditCatalogItem.cshtml.cs:33",
+   "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:27",
+   "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs:48",
+   "src/BlazorAdmin/Pages/CatalogItemPage/Edit.razor:129",
+   "src/BlazorAdmin/Pages/CatalogItemPage/List.razor:64",
+   "src/BlazorAdmin/Services/CachedCatalogItemServiceDecorator.cs:90",
+   "src/BlazorAdmin/Services/CatalogItemService.cs:37",
+   "src/BlazorAdmin/Services/HttpService.cs:69"
+  ]
+ },
+ {
+  "id": 112,
+  "kind": "impact",
+  "question": "If I change BasketQueryService.CountTotalBasketItems, which pages are affected?",
+  "answer": "Every Web page rendered with the shared layout. Path: BasketQueryService.CountTotalBasketItems (sums BasketItems quantity in the database) <- BasketViewModelService.CountTotalBasketItems <- the Basket view component (Pages/Shared/Components/BasketComponent/Basket.cs: InvokeAsync -> private CountTotalBasketItems) <- _LoginPartial.cshtml (Component.InvokeAsync(\"Basket\") in both the signed-in and anonymous branch) <- Views/Shared/_Layout.cshtml. So it runs on the Razor pages / (catalog Index), /Basket, /Basket/Checkout, /Basket/Success, /Privacy, /Error, /Admin/EditCatalogItem, the Identity area pages (Login, Register, Logout, ConfirmEmail), and the MVC views of OrderController (MyOrders, Detail) and ManageController. Not affected: /Admin/Index (Layout = null, hosts the Blazor admin) and the PublicApi project.",
+  "must_name": [
+   "BasketViewModelService.CountTotalBasketItems",
+   "Basket view component (InvokeAsync)",
+   "_LoginPartial.cshtml",
+   "_Layout.cshtml",
+   "all pages using the shared layout (/, /Basket, /Basket/Checkout, Order/MyOrders, Order/Detail, Identity pages)",
+   "not /Admin/Index"
+  ],
+  "evidence": [
+   "src/Infrastructure/Data/Queries/BasketQueryService.cs:22",
+   "src/ApplicationCore/Interfaces/IBasketQueryService.cs:10",
+   "src/Web/Services/BasketViewModelService.cs:87",
+   "src/Web/Services/BasketViewModelService.cs:89",
+   "src/Web/Pages/Shared/Components/BasketComponent/Basket.cs:24",
+   "src/Web/Pages/Shared/Components/BasketComponent/Basket.cs:38",
+   "src/Web/Pages/Shared/Components/BasketComponent/Basket.cs:45",
+   "src/Web/Views/Shared/_LoginPartial.cshtml:38",
+   "src/Web/Views/Shared/_LoginPartial.cshtml:58",
+   "src/Web/Views/Shared/_Layout.cshtml:36",
+   "src/Web/Pages/_ViewStart.cshtml:2",
+   "src/Web/Views/_ViewStart.cshtml:2",
+   "src/Web/Areas/Identity/Pages/_ViewStart.cshtml:2",
+   "src/Web/Views/Manage/_Layout.cshtml:2",
+   "src/Web/Pages/Admin/Index.cshtml:7",
+   "src/Web/Configuration/ConfigureCoreServices.cs:20"
+  ]
+ }
+]

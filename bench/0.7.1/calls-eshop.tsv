@@ -1,0 +1,91 @@
+0	4127	--help 
+1	206	find ship order --kind route 
+2	2659	find CatalogApi 
+2	5200	show eshop.Catalog.API.CatalogApi 
+1	3932	show OrdersApi.ShipOrderAsync 
+3	1097	callers IBasketRepository.DeleteBasketAsync 
+4	581	callers IWebhooksSender.SendAll 
+5	379	show IBasketRepository --only registration, implemented by 
+6	388	show IOrderQueries --only registration, implemented by 
+7	4717	show OrderingContext 
+8	582	find 20230925222606_Initial 
+8	1587	show Webhooks.API.Migrations.Initial.Up 
+8	1251	code Webhooks.API.Migrations.Initial.Up 
+9	2837	find PaymentOptions 
+10	1760	find BackgroundTaskOptions 
+9	788	show PaymentOptions:PaymentSucceeded 
+9	124	show PaymentOptions --kind config_key 
+10	768	show BackgroundTaskOptions:GracePeriodTime 
+10	750	show BackgroundTaskOptions:CheckUpdateTime 
+10	149	show BackgroundTaskOptions --kind config_key 
+11	184	find OrderStatusChangedToPaidIntegrationEvent --kind message 
+11	150	show OrderStatusChangedToPaidIntegrationEvent --kind message 
+11	5325	find OrderStatusChangedToPaidIntegrationEvent --limit 20 
+11	2751	flow OrderStatusChangedToPaidIntegrationEvent 
+12	12594	flow GracePeriodConfirmedIntegrationEvent 
+13	368	find basket --kind grpc_client 
+13	2263	find WebApp basket client 
+13	1299	show eShop.WebApp.Services.BasketService 
+13	720	show eShop.WebApp.Services.BasketService.GetBasketAsync 
+13	199	find basket --kind grpc_service 
+13	452	show BasketApi.Basket 
+13	635	code Extensions.AddApplicationServices --project WebApp --about basket 
+14	2379	find WebhookClient http client 
+14	1451	show WebhooksClient 
+14	747	code eShop.WebhookClient.Extensions.Extensions.AddApplicationServices 
+15	3092	show src/WebApp/Components/Pages/Checkout/Checkout.razor 
+16	2222	show src/WebhookClient/Components/Pages/AddWebhook.razor 
+15	412	code src/WebApp/Components/Pages/Checkout/Checkout.razor --lines 1-8 
+16	397	code src/WebhookClient/Components/Pages/AddWebhook.razor --lines 1-8 
+17	526	show IDbSeeder --only implemented by 
+18	379	show IAggregateRoot --only implemented by 
+17	220	show IDbSeeder --only implemented by --project Identity.API 
+17	265	show IDbSeeder --only implemented by --project Ordering.API 
+17	251	show IDbSeeder --only implemented by --project Webhooks.API 
+18	378	show eShop.Ordering.Domain.AggregatesModel.BuyerAggregate.Buyer --only inherits, implements 
+18	378	show eShop.Ordering.Domain.AggregatesModel.OrderAggregate.Order --only inherits, implements 
+19	110	find postgres --kind app_part 
+19	271	show postgres --kind app_part 
+19	202	show catalogdb --kind app_part 
+19	204	show identitydb --kind app_part 
+19	327	show orderingdb --kind app_part 
+19	204	show webhooksdb --kind app_part 
+20	509	show webapp --kind app_part 
+20	1887	code src/eShop.AppHost/AppHost.cs --lines 10-82 
+20	75	code infra:app:webapp 
+20	1884	find AppHost --kind method 
+19	3642	code Program.<Main>$ --project eShop.AppHost --lines 8-80 
+101	1650	find checkout place order 
+101	126	flow eShop.WebApp.Components.Pages.Checkout.Checkout.HandleSubmitAsync 
+101	5912	flow BasketState.CheckoutAsync 
+101	1105	code src/WebApp/Components/Pages/Checkout/Checkout.razor --lines 96-126 
+101	1510	code BasketState.CheckoutAsync 
+101	2492	code OrdersApi.CreateOrderAsync 
+101	1578	code CreateOrderCommandHandler.Handle 
+102	4399	flow OrderPaymentSucceededIntegrationEvent 
+102	12139	flow OrderPaymentSucceededIntegrationEvent --steps 
+103	2625	find price changed 
+103	1439	flow PUT /api/catalog/items/{} 
+103	397	flow ProductPriceChangedIntegrationEvent 
+103	2306	code CatalogApi.UpdateItem 
+103	743	code CatalogApi.UpdateItemV1 
+103	306	code ProductPriceChangedIntegrationEventHandler.Handle 
+104	4254	find payment succeeds or fails 
+104	1577	code OrderStatusChangedToStockConfirmedIntegrationEventHandler.Handle --project PaymentProcessor 
+105	2690	find same request processed twice idempotent 
+105	5442	show eShop.Ordering.API.Application.Commands.IdentifiedCommandHandler<T, R> 
+105	3041	code IdentifiedCommandHandler.Handle 
+105	1500	show RequestManager 
+105	1250	code RequestManager 
+105	438	show ClientRequest --only table, tables, stored in 
+106	2757	find enough stock order items 
+106	1694	code OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle --project Catalog.API 
+106	719	code CatalogItem.RemoveStock 
+107	1797	callers IOrderRepository.GetAsync 
+108	1030	callers IOrderingIntegrationEventService.AddAndSaveEventAsync 
+109	1198	callers IEventBus.PublishAsync 
+110	545	callers Order.SetCancelledStatus --up 
+110	1457	flow Order.SetCancelledStatus 
+111	1046	callers CatalogIntegrationEventService.SaveEventAndCatalogContextChangesAsync --up 
+112	1781	callers RedisBasketRepository.DeleteBasketAsync --up 
+112	201	find DeleteBasket --kind grpc_method 

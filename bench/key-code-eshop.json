@@ -1,0 +1,367 @@
+[
+  {
+    "id": 101,
+    "kind": "flow",
+    "question": "What happens when a shopper submits the checkout form in the web shop to place an order?",
+    "answer": "The Blazor WebApp page Checkout.razor calls BasketState.CheckoutAsync, which builds a CreateOrderRequest from the basket and calls OrderingService.CreateOrder: an HTTP POST to /api/Orders/ on Ordering.API with an x-requestid header; afterwards WebApp also deletes the basket over gRPC (BasketService.DeleteBasketAsync -> Basket.API DeleteBasket). In Ordering.API, OrdersApi.CreateOrderAsync wraps a CreateOrderCommand in an IdentifiedCommand (the request id is recorded in the ordering.requests table for idempotency) and CreateOrderCommandHandler.Handle saves an OrderStartedIntegrationEvent to the IntegrationEventLog table, creates the Order with its items (tables ordering.orders and ordering.orderItems, status Submitted) and calls SaveEntitiesAsync. That dispatches OrderStartedDomainEvent, handled by ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler, which creates/verifies the Buyer and payment method (tables ordering.buyers, ordering.paymentmethods) and saves an OrderStatusChangedToSubmittedIntegrationEvent. After the transaction commits, TransactionBehavior publishes the logged events on the event bus: Basket.API's OrderStartedIntegrationEventHandler deletes the user's basket from Redis, and WebApp's OrderStatusChangedToSubmittedIntegrationEventHandler notifies the buyer's open pages via OrderStatusNotificationService.",
+    "must_name": [
+      "BasketState.CheckoutAsync",
+      "POST /api/orders (OrdersApi.CreateOrderAsync)",
+      "CreateOrderCommandHandler.Handle",
+      "OrderStartedIntegrationEvent",
+      "OrderStartedIntegrationEventHandler (Basket.API, deletes basket)",
+      "ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler",
+      "OrderStatusChangedToSubmittedIntegrationEvent",
+      "orders / orderItems tables (ordering schema)",
+      "buyers table"
+    ],
+    "evidence": [
+      "src/WebApp/Components/Pages/Checkout/Checkout.razor:113",
+      "src/WebApp/Services/BasketState.cs:78",
+      "src/WebApp/Services/BasketState.cs:103",
+      "src/WebApp/Services/BasketState.cs:104",
+      "src/WebApp/Services/OrderingService.cs:12",
+      "src/Ordering.API/Apis/OrdersApi.cs:15",
+      "src/Ordering.API/Apis/OrdersApi.cs:110",
+      "src/Ordering.API/Apis/OrdersApi.cs:136",
+      "src/Ordering.API/Application/Commands/IdentifiedCommandHandler.cs:48",
+      "src/Ordering.Infrastructure/EntityConfigurations/ClientRequestEntityTypeConfiguration.cs:8",
+      "src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs:32",
+      "src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs:49",
+      "src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs:51",
+      "src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs:62",
+      "src/Ordering.Infrastructure/OrderingContext.cs:53",
+      "src/Ordering.API/Application/DomainEventHandlers/ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.cs:20",
+      "src/Ordering.API/Application/DomainEventHandlers/ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.cs:45",
+      "src/Ordering.API/Application/Behaviors/TransactionBehavior.cs:52",
+      "src/Ordering.API/Application/IntegrationEvents/OrderingIntegrationEventService.cs:24",
+      "src/Ordering.Infrastructure/EntityConfigurations/OrderEntityTypeConfiguration.cs:7",
+      "src/Ordering.Infrastructure/EntityConfigurations/OrderItemEntityTypeConfiguration.cs:8",
+      "src/Ordering.Infrastructure/EntityConfigurations/BuyerEntityTypeConfiguration.cs:8",
+      "src/IntegrationEventLogEF/IntegrationLogExtensions.cs:9",
+      "src/Basket.API/Extensions/Extensions.cs:19",
+      "src/Basket.API/IntegrationEvents/EventHandling/OrderStartedIntegrationEventHandler.cs:14",
+      "src/Basket.API/Repositories/RedisBasketRepository.cs:18",
+      "src/WebApp/Extensions/Extensions.cs:50",
+      "src/WebApp/Services/OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToSubmittedIntegrationEventHandler.cs:13"
+    ]
+  },
+  {
+    "id": 102,
+    "kind": "flow",
+    "question": "What happens when the payment for an order succeeds?",
+    "answer": "PaymentProcessor publishes OrderPaymentSucceededIntegrationEvent (from its handler of OrderStatusChangedToStockConfirmedIntegrationEvent, when PaymentOptions.PaymentSucceeded is true). Ordering.API's OrderPaymentSucceededIntegrationEventHandler sends a SetPaidOrderStatusCommand; SetPaidOrderStatusCommandHandler.Handle loads the order, calls Order.SetPaidStatus (StockConfirmed -> Paid, row in ordering.orders updated) and SaveEntitiesAsync. The resulting OrderStatusChangedToPaidDomainEvent is handled by OrderStatusChangedToPaidDomainEventHandler, which reads the order and buyer and saves an OrderStatusChangedToPaidIntegrationEvent to IntegrationEventLog; it is published after commit. Three services subscribe: Catalog.API (OrderStatusChangedToPaidIntegrationEventHandler calls CatalogItem.RemoveStock for each item and saves the Catalog table), Webhooks.API (reads Subscriptions of type OrderPaid and POSTs the webhook to each via WebhooksSender.SendAll), and WebApp (NotifyOrderStatusChangedAsync refreshes the buyer's order pages).",
+    "must_name": [
+      "OrderPaymentSucceededIntegrationEvent",
+      "OrderPaymentSucceededIntegrationEventHandler (Ordering.API)",
+      "SetPaidOrderStatusCommand / SetPaidOrderStatusCommandHandler",
+      "Order.SetPaidStatus",
+      "OrderStatusChangedToPaidDomainEvent",
+      "OrderStatusChangedToPaidIntegrationEvent",
+      "Catalog.API OrderStatusChangedToPaidIntegrationEventHandler -> CatalogItem.RemoveStock (Catalog table)",
+      "Webhooks.API OrderStatusChangedToPaidIntegrationEventHandler -> WebhooksSender.SendAll",
+      "WebApp OrderStatusChangedToPaidIntegrationEventHandler"
+    ],
+    "evidence": [
+      "src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:23",
+      "src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:32",
+      "src/Ordering.API/Extensions/Extensions.cs:61",
+      "src/Ordering.API/Application/IntegrationEvents/EventHandling/OrderPaymentSucceededIntegrationEventHandler.cs:12",
+      "src/Ordering.API/Application/Commands/SetPaidOrderStatusCommandHandler.cs:30",
+      "src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs:117",
+      "src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs:121",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs:32",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs:39",
+      "src/Ordering.API/Application/Behaviors/TransactionBehavior.cs:52",
+      "src/Catalog.API/Extensions/Extensions.cs:33",
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs:17",
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs:20",
+      "src/Catalog.API/Model/CatalogItem.cs:62",
+      "src/Catalog.API/Infrastructure/EntityConfigurations/CatalogItemEntityTypeConfiguration.cs:8",
+      "src/Webhooks.API/Extensions/Extensions.cs:23",
+      "src/Webhooks.API/IntegrationEvents/OrderStatusChangedToPaidIntegrationEventHandler.cs:10",
+      "src/Webhooks.API/IntegrationEvents/OrderStatusChangedToPaidIntegrationEventHandler.cs:16",
+      "src/Webhooks.API/Services/WebhooksRetriever.cs:7",
+      "src/Webhooks.API/Services/WebhooksSender.cs:5",
+      "src/WebApp/Extensions/Extensions.cs:46",
+      "src/WebApp/Services/OrderStatus/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs:13"
+    ]
+  },
+  {
+    "id": 103,
+    "kind": "flow",
+    "question": "What happens when a product's price is changed?",
+    "answer": "Catalog.API receives PUT api/catalog/items/{id:int} (API v2, CatalogApi.UpdateItem) or PUT api/catalog/items (v1, UpdateItemV1, which delegates to UpdateItem). UpdateItem loads the CatalogItem (table Catalog), copies the new values, recomputes the embedding via CatalogAI.GetEmbeddingAsync, and if the Price property is modified creates a ProductPriceChangedIntegrationEvent (product id, new price, old price). CatalogIntegrationEventService.SaveEventAndCatalogContextChangesAsync saves the catalog change and the event row (table IntegrationEventLog) in one transaction, then PublishThroughEventBusAsync publishes it on the event bus and marks it published. The only subscriber is Webhooks.API's ProductPriceChangedIntegrationEventHandler, which does nothing (returns Task.CompletedTask). If the price did not change, only SaveChangesAsync runs and no event is published.",
+    "must_name": [
+      "PUT api/catalog/items/{id:int} (v2) / PUT api/catalog/items (v1)",
+      "CatalogApi.UpdateItem",
+      "ProductPriceChangedIntegrationEvent",
+      "CatalogIntegrationEventService.SaveEventAndCatalogContextChangesAsync",
+      "CatalogIntegrationEventService.PublishThroughEventBusAsync",
+      "Catalog table",
+      "IntegrationEventLog table",
+      "Webhooks.API ProductPriceChangedIntegrationEventHandler (no-op)"
+    ],
+    "evidence": [
+      "src/Catalog.API/Apis/CatalogApi.cs:100",
+      "src/Catalog.API/Apis/CatalogApi.cs:105",
+      "src/Catalog.API/Apis/CatalogApi.cs:370",
+      "src/Catalog.API/Apis/CatalogApi.cs:373",
+      "src/Catalog.API/Apis/CatalogApi.cs:392",
+      "src/Catalog.API/Apis/CatalogApi.cs:396",
+      "src/Catalog.API/Apis/CatalogApi.cs:399",
+      "src/Catalog.API/Apis/CatalogApi.cs:402",
+      "src/Catalog.API/Apis/CatalogApi.cs:405",
+      "src/Catalog.API/Apis/CatalogApi.cs:409",
+      "src/Catalog.API/IntegrationEvents/CatalogIntegrationEventService.cs:18",
+      "src/Catalog.API/IntegrationEvents/CatalogIntegrationEventService.cs:37",
+      "src/Catalog.API/IntegrationEvents/CatalogIntegrationEventService.cs:38",
+      "src/Catalog.API/IntegrationEvents/Events/ProductPriceChangedIntegrationEvent.cs:6",
+      "src/Catalog.API/Infrastructure/EntityConfigurations/CatalogItemEntityTypeConfiguration.cs:8",
+      "src/IntegrationEventLogEF/IntegrationLogExtensions.cs:9",
+      "src/Webhooks.API/Extensions/Extensions.cs:21",
+      "src/Webhooks.API/IntegrationEvents/ProductPriceChangedIntegrationEventHandler.cs:5"
+    ]
+  },
+  {
+    "id": 104,
+    "kind": "intent",
+    "question": "Which code decides whether a payment for an order succeeds or fails?",
+    "answer": "OrderStatusChangedToStockConfirmedIntegrationEventHandler.Handle in the PaymentProcessor service (src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:9, decision at line 21). There is no real payment gateway: it reads the configuration flag PaymentOptions.PaymentSucceeded (src/PaymentProcessor/PaymentOptions.cs:5) and publishes OrderPaymentSucceededIntegrationEvent if true, otherwise OrderPaymentFailedIntegrationEvent.",
+    "must_name": [
+      "OrderStatusChangedToStockConfirmedIntegrationEventHandler.Handle (PaymentProcessor)",
+      "PaymentOptions.PaymentSucceeded",
+      "OrderPaymentSucceededIntegrationEvent",
+      "OrderPaymentFailedIntegrationEvent"
+    ],
+    "evidence": [
+      "src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:9",
+      "src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:21",
+      "src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:23",
+      "src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:27",
+      "src/PaymentProcessor/PaymentOptions.cs:5",
+      "src/PaymentProcessor/Program.cs:6"
+    ]
+  },
+  {
+    "id": 105,
+    "kind": "intent",
+    "question": "Where is it made sure that the same order request (same request id sent twice) is not processed twice?",
+    "answer": "In Ordering.API, IdentifiedCommandHandler<T, R>.Handle (src/Ordering.API/Application/Commands/IdentifiedCommandHandler.cs:39): it calls IRequestManager.ExistAsync with the request id; if it already exists it returns CreateResultForDuplicateRequest() without running the command, otherwise it records the id with CreateRequestForCommandAsync and sends the inner command to the mediator. The storage is RequestManager (src/Ordering.Infrastructure/Idempotency/RequestManager.cs:13 ExistAsync, :21 CreateRequestForCommandAsync), which reads/writes ClientRequest rows in the ordering.requests table. The API endpoints (OrdersApi.CreateOrderAsync, CancelOrderAsync, ShipOrderAsync) wrap their commands in IdentifiedCommand with the x-requestid header value; the concrete handlers (e.g. CreateOrderIdentifiedCommandHandler) return true for duplicates.",
+    "must_name": [
+      "IdentifiedCommandHandler.Handle",
+      "RequestManager.ExistAsync",
+      "RequestManager.CreateRequestForCommandAsync",
+      "ClientRequest / requests table",
+      "x-requestid header (IdentifiedCommand)"
+    ],
+    "evidence": [
+      "src/Ordering.API/Application/Commands/IdentifiedCommandHandler.cs:39",
+      "src/Ordering.API/Application/Commands/IdentifiedCommandHandler.cs:41",
+      "src/Ordering.API/Application/Commands/IdentifiedCommandHandler.cs:44",
+      "src/Ordering.API/Application/Commands/IdentifiedCommandHandler.cs:48",
+      "src/Ordering.Infrastructure/Idempotency/RequestManager.cs:13",
+      "src/Ordering.Infrastructure/Idempotency/RequestManager.cs:21",
+      "src/Ordering.Infrastructure/EntityConfigurations/ClientRequestEntityTypeConfiguration.cs:8",
+      "src/Ordering.API/Apis/OrdersApi.cs:111",
+      "src/Ordering.API/Apis/OrdersApi.cs:136",
+      "src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs:67",
+      "src/Ordering.API/Extensions/Extensions.cs:52"
+    ]
+  },
+  {
+    "id": 106,
+    "kind": "intent",
+    "question": "Where is it checked that there is enough stock for the items of an order?",
+    "answer": "In Catalog.API, OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle (src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs:9). For every order item it loads the CatalogItem and compares catalogItem.AvailableStock >= orderStockItem.Units (line 20); if any item lacks stock it publishes OrderStockRejectedIntegrationEvent, otherwise OrderStockConfirmedIntegrationEvent (lines 27-29), through CatalogIntegrationEventService. It runs when Ordering.API publishes OrderStatusChangedToAwaitingValidationIntegrationEvent (after the grace period). It only checks; stock is actually decremented later by CatalogItem.RemoveStock when the order is paid.",
+    "must_name": [
+      "OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle (Catalog.API)",
+      "CatalogItem.AvailableStock",
+      "OrderStockConfirmedIntegrationEvent",
+      "OrderStockRejectedIntegrationEvent"
+    ],
+    "evidence": [
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs:9",
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs:17",
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs:20",
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs:27",
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs:31",
+      "src/Catalog.API/Extensions/Extensions.cs:32",
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs:17"
+    ]
+  },
+  {
+    "id": 107,
+    "kind": "callers",
+    "question": "Which methods call IOrderRepository.GetAsync (implemented by OrderRepository.GetAsync)?",
+    "answer": "12 calling methods, all in src/Ordering.API (production code). Command handlers: CancelOrderCommandHandler.Handle, ShipOrderCommandHandler.Handle, SetPaidOrderStatusCommandHandler.Handle, SetAwaitingValidationOrderStatusCommandHandler.Handle, SetStockConfirmedOrderStatusCommandHandler.Handle, SetStockRejectedOrderStatusCommandHandler.Handle. Domain event handlers: OrderCancelledDomainEventHandler.Handle, OrderShippedDomainEventHandler.Handle, OrderStatusChangedToAwaitingValidationDomainEventHandler.Handle, OrderStatusChangedToStockConfirmedDomainEventHandler.Handle, OrderStatusChangedToPaidDomainEventHandler.Handle, UpdateOrderWhenBuyerAndPaymentMethodVerifiedDomainEventHandler.Handle. Test projects: no real caller; the only occurrence is an NSubstitute mock setup (_orderRepositoryMock.GetAsync(Arg.Any<int>()).Returns(...)) in tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs:30.",
+    "must_name": [
+      "CancelOrderCommandHandler.Handle",
+      "ShipOrderCommandHandler.Handle",
+      "SetPaidOrderStatusCommandHandler.Handle",
+      "SetAwaitingValidationOrderStatusCommandHandler.Handle",
+      "SetStockConfirmedOrderStatusCommandHandler.Handle",
+      "SetStockRejectedOrderStatusCommandHandler.Handle",
+      "OrderCancelledDomainEventHandler.Handle",
+      "OrderShippedDomainEventHandler.Handle",
+      "OrderStatusChangedToAwaitingValidationDomainEventHandler.Handle",
+      "OrderStatusChangedToStockConfirmedDomainEventHandler.Handle",
+      "OrderStatusChangedToPaidDomainEventHandler.Handle",
+      "UpdateOrderWhenBuyerAndPaymentMethodVerifiedDomainEventHandler.Handle"
+    ],
+    "evidence": [
+      "src/Ordering.Infrastructure/Repositories/OrderRepository.cs:21",
+      "src/Ordering.API/Application/Commands/CancelOrderCommandHandler.cs:21",
+      "src/Ordering.API/Application/Commands/ShipOrderCommandHandler.cs:21",
+      "src/Ordering.API/Application/Commands/SetPaidOrderStatusCommandHandler.cs:24",
+      "src/Ordering.API/Application/Commands/SetAwaitingValidationOrderStatusCommandHandler.cs:21",
+      "src/Ordering.API/Application/Commands/SetStockConfirmedOrderStatusCommandHandler.cs:24",
+      "src/Ordering.API/Application/Commands/SetStockRejectedOrderStatusCommandHandler.cs:24",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderCancelledDomainEventHandler.cs:27",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderShippedDomainEventHandler.cs:27",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToAwaitingValidationDomainEventHandler.cs:27",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToStockConfirmedDomainEventHandler.cs:27",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs:26",
+      "src/Ordering.API/Application/DomainEventHandlers/UpdateOrderWhenBuyerAndPaymentMethodVerifiedDomainEventHandler.cs:21",
+      "tests/Ordering.UnitTests/Application/NewOrderCommandHandlerTest.cs:30"
+    ]
+  },
+  {
+    "id": 108,
+    "kind": "callers",
+    "question": "Which methods call IOrderingIntegrationEventService.AddAndSaveEventAsync (implemented by OrderingIntegrationEventService.AddAndSaveEventAsync)?",
+    "answer": "7 calling methods, all in src/Ordering.API (production code), none in test projects: CreateOrderCommandHandler.Handle (OrderStartedIntegrationEvent), ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.Handle (OrderStatusChangedToSubmittedIntegrationEvent), OrderStatusChangedToAwaitingValidationDomainEventHandler.Handle, OrderStatusChangedToStockConfirmedDomainEventHandler.Handle, OrderStatusChangedToPaidDomainEventHandler.Handle, OrderShippedDomainEventHandler.Handle, OrderCancelledDomainEventHandler.Handle.",
+    "must_name": [
+      "CreateOrderCommandHandler.Handle",
+      "ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.Handle",
+      "OrderStatusChangedToAwaitingValidationDomainEventHandler.Handle",
+      "OrderStatusChangedToStockConfirmedDomainEventHandler.Handle",
+      "OrderStatusChangedToPaidDomainEventHandler.Handle",
+      "OrderShippedDomainEventHandler.Handle",
+      "OrderCancelledDomainEventHandler.Handle"
+    ],
+    "evidence": [
+      "src/Ordering.API/Application/IntegrationEvents/IOrderingIntegrationEventService.cs:6",
+      "src/Ordering.API/Application/IntegrationEvents/OrderingIntegrationEventService.cs:36",
+      "src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs:33",
+      "src/Ordering.API/Application/DomainEventHandlers/ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.cs:46",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToAwaitingValidationDomainEventHandler.cs:34",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToStockConfirmedDomainEventHandler.cs:31",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderStatusChangedToPaidDomainEventHandler.cs:39",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderShippedDomainEventHandler.cs:31",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderCancelledDomainEventHandler.cs:31"
+    ]
+  },
+  {
+    "id": 109,
+    "kind": "callers",
+    "question": "Which methods call IEventBus.PublishAsync (implemented by RabbitMQEventBus.PublishAsync)?",
+    "answer": "4 production callers, in four different services: OrderingIntegrationEventService.PublishEventsThroughEventBusAsync (Ordering.API), CatalogIntegrationEventService.PublishThroughEventBusAsync (Catalog.API), OrderStatusChangedToStockConfirmedIntegrationEventHandler.Handle (PaymentProcessor), GracePeriodManagerService.CheckConfirmedGracePeriodOrders (OrderProcessor). Test projects (separately): no real publishing; two test methods reference PublishAsync on an NSubstitute IEventBus substitute only to verify calls (Received/DidNotReceive): OrderProcessorTests.PublishesGracePeriodConfirmationForEveryEligibleOrder and PaymentProcessorTests.PublishesConfiguredPaymentOutcome (both in tests/Application.UnitTests). (eventing.PublishAsync in tests/eShop.AppHost.UnitTests/AppHostConfigurationTests.cs:36 is an unrelated Aspire API, not IEventBus.)",
+    "must_name": [
+      "OrderingIntegrationEventService.PublishEventsThroughEventBusAsync",
+      "CatalogIntegrationEventService.PublishThroughEventBusAsync",
+      "OrderStatusChangedToStockConfirmedIntegrationEventHandler.Handle (PaymentProcessor)",
+      "GracePeriodManagerService.CheckConfirmedGracePeriodOrders",
+      "tests: OrderProcessorTests.PublishesGracePeriodConfirmationForEveryEligibleOrder",
+      "tests: PaymentProcessorTests.PublishesConfiguredPaymentOutcome"
+    ],
+    "evidence": [
+      "src/EventBus/Abstractions/IEventBus.cs:5",
+      "src/EventBusRabbitMQ/RabbitMQEventBus.cs:31",
+      "src/Ordering.API/Application/IntegrationEvents/OrderingIntegrationEventService.cs:24",
+      "src/Catalog.API/IntegrationEvents/CatalogIntegrationEventService.cs:18",
+      "src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:32",
+      "src/OrderProcessor/Services/GracePeriodManagerService.cs:60",
+      "tests/Application.UnitTests/OrderProcessorTests.cs:36",
+      "tests/Application.UnitTests/OrderProcessorTests.cs:38",
+      "tests/Application.UnitTests/PaymentProcessorTests.cs:30",
+      "tests/Application.UnitTests/PaymentProcessorTests.cs:32",
+      "tests/Application.UnitTests/PaymentProcessorTests.cs:36",
+      "tests/Application.UnitTests/PaymentProcessorTests.cs:38"
+    ]
+  },
+  {
+    "id": 110,
+    "kind": "impact",
+    "question": "If I change Order.SetCancelledStatus (the domain method that cancels an order), which routes and event handlers are affected?",
+    "answer": "Its only direct caller is CancelOrderCommandHandler.Handle (Ordering.API), which handles CancelOrderCommand. Two entry points reach it: (1) the HTTP route PUT api/orders/cancel -> OrdersApi.CancelOrderAsync -> IdentifiedCommand<CancelOrderCommand, bool> -> CancelOrderIdentifiedCommandHandler (IdentifiedCommandHandler.Handle) -> mediator -> CancelOrderCommandHandler.Handle -> Order.SetCancelledStatus; (2) the integration event handler OrderPaymentFailedIntegrationEventHandler.Handle (Ordering.API, subscribed to OrderPaymentFailedIntegrationEvent published by PaymentProcessor) -> new CancelOrderCommand -> mediator -> CancelOrderCommandHandler.Handle -> Order.SetCancelledStatus. Downstream, SetCancelledStatus raises OrderCancelledDomainEvent, so OrderCancelledDomainEventHandler and the published OrderStatusChangedToCancelledIntegrationEvent (handled by WebApp) are also affected. Note: the stock-rejected path uses a different method (SetCancelledStatusWhenStockIsRejected) and is not affected. The MAUI ClientApp calls the cancel route (OrderService, 'api/orders/cancel').",
+    "must_name": [
+      "PUT api/orders/cancel (OrdersApi.CancelOrderAsync)",
+      "OrderPaymentFailedIntegrationEventHandler.Handle",
+      "CancelOrderCommand",
+      "CancelOrderCommandHandler.Handle",
+      "IdentifiedCommandHandler / CancelOrderIdentifiedCommandHandler"
+    ],
+    "evidence": [
+      "src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs:140",
+      "src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs:150",
+      "src/Ordering.API/Application/Commands/CancelOrderCommandHandler.cs:19",
+      "src/Ordering.API/Application/Commands/CancelOrderCommandHandler.cs:27",
+      "src/Ordering.API/Application/Commands/CancelOrderCommandHandler.cs:34",
+      "src/Ordering.API/Application/Commands/IdentifiedCommandHandler.cs:87",
+      "src/Ordering.API/Apis/OrdersApi.cs:10",
+      "src/Ordering.API/Apis/OrdersApi.cs:30",
+      "src/Ordering.API/Apis/OrdersApi.cs:39",
+      "src/Ordering.API/Application/IntegrationEvents/EventHandling/OrderPaymentFailedIntegrationEventHandler.cs:12",
+      "src/Ordering.API/Application/IntegrationEvents/EventHandling/OrderPaymentFailedIntegrationEventHandler.cs:21",
+      "src/Ordering.API/Extensions/Extensions.cs:60",
+      "src/PaymentProcessor/IntegrationEvents/EventHandling/OrderStatusChangedToStockConfirmedIntegrationEventHandler.cs:27",
+      "src/Ordering.API/Application/DomainEventHandlers/OrderCancelledDomainEventHandler.cs:30",
+      "src/ClientApp/Services/Order/OrderService.cs:92"
+    ]
+  },
+  {
+    "id": 111,
+    "kind": "impact",
+    "question": "If I change CatalogIntegrationEventService.SaveEventAndCatalogContextChangesAsync, which routes and event handlers are affected?",
+    "answer": "It is called (through ICatalogIntegrationEventService) from two places in Catalog.API. (1) CatalogApi.UpdateItem, only when the price changed: reached by the routes PUT api/catalog/items/{id:int} (API v2, mapped directly to UpdateItem) and PUT api/catalog/items (API v1, UpdateItemV1 -> UpdateItem). (2) The integration event handler OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle (subscribed to OrderStatusChangedToAwaitingValidationIntegrationEvent from Ordering.API), which uses it to save the OrderStockConfirmedIntegrationEvent / OrderStockRejectedIntegrationEvent before publishing. No other routes, handlers or tests call it. Inside, it saves CatalogContext changes and the IntegrationEventLog row in one ResilientTransaction.",
+    "must_name": [
+      "PUT api/catalog/items/{id:int} (CatalogApi.UpdateItem, v2)",
+      "PUT api/catalog/items (CatalogApi.UpdateItemV1, v1)",
+      "OrderStatusChangedToAwaitingValidationIntegrationEventHandler.Handle (Catalog.API)"
+    ],
+    "evidence": [
+      "src/Catalog.API/IntegrationEvents/ICatalogIntegrationEventService.cs:5",
+      "src/Catalog.API/IntegrationEvents/CatalogIntegrationEventService.cs:28",
+      "src/Catalog.API/Apis/CatalogApi.cs:402",
+      "src/Catalog.API/Apis/CatalogApi.cs:373",
+      "src/Catalog.API/Apis/CatalogApi.cs:370",
+      "src/Catalog.API/Apis/CatalogApi.cs:100",
+      "src/Catalog.API/Apis/CatalogApi.cs:105",
+      "src/Catalog.API/IntegrationEvents/EventHandling/OrderStatusChangedToAwaitingValidationIntegrationEventHandler.cs:31",
+      "src/Catalog.API/Extensions/Extensions.cs:29",
+      "src/Catalog.API/Extensions/Extensions.cs:32"
+    ]
+  },
+  {
+    "id": 112,
+    "kind": "impact",
+    "question": "If I change RedisBasketRepository.DeleteBasketAsync, which entry points (gRPC methods, event handlers, pages) are affected?",
+    "answer": "It is called through IBasketRepository from two entry points in Basket.API: (1) the gRPC method Basket/DeleteBasket -> BasketService.DeleteBasket (Basket.API/Grpc) -> repository.DeleteBasketAsync(userId); (2) the integration event handler OrderStartedIntegrationEventHandler.Handle (subscribed to OrderStartedIntegrationEvent published by Ordering.API when an order is created) -> repository.DeleteBasketAsync(@event.UserId). Upstream of the gRPC method: WebApp's BasketService.DeleteBasketAsync -> BasketState.DeleteBasketAsync -> BasketState.CheckoutAsync, which is invoked from the Checkout page (Checkout.razor HandleValidSubmitAsync); the MAUI ClientApp also calls it (BasketService.ClearBasketAsync). Tests: RedisBasketRepositoryTests (tests/Basket.FunctionalTests) calls it directly; BasketServiceTests (tests/Basket.UnitTests) verifies it on a substitute.",
+    "must_name": [
+      "gRPC DeleteBasket (BasketService.DeleteBasket, Basket.API)",
+      "OrderStartedIntegrationEventHandler.Handle (Basket.API)",
+      "BasketState.CheckoutAsync / Checkout page (WebApp)"
+    ],
+    "evidence": [
+      "src/Basket.API/Repositories/RedisBasketRepository.cs:18",
+      "src/Basket.API/Repositories/IBasketRepository.cs:9",
+      "src/Basket.API/Extensions/Extensions.cs:16",
+      "src/Basket.API/Grpc/BasketService.cs:59",
+      "src/Basket.API/Grpc/BasketService.cs:67",
+      "src/Basket.API/Proto/basket.proto:10",
+      "src/Basket.API/Program.cs:12",
+      "src/Basket.API/IntegrationEvents/EventHandling/OrderStartedIntegrationEventHandler.cs:14",
+      "src/Basket.API/Extensions/Extensions.cs:19",
+      "src/WebApp/Services/BasketService.cs:17",
+      "src/WebApp/Services/BasketState.cs:19",
+      "src/WebApp/Services/BasketState.cs:104",
+      "src/WebApp/Components/Pages/Checkout/Checkout.razor:113",
+      "src/ClientApp/Services/Basket/BasketService.cs:108",
+      "tests/Basket.FunctionalTests/RedisBasketRepositoryTests.cs:29",
+      "tests/Basket.FunctionalTests/RedisBasketRepositoryTests.cs:49",
+      "tests/Basket.UnitTests/BasketServiceTests.cs:126",
+      "tests/Basket.UnitTests/BasketServiceTests.cs:139"
+    ]
+  }
+]

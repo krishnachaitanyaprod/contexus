@@ -1,0 +1,226 @@
+[
+ {
+  "id": 1,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 2,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 3,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Route template api/{controller}/{id} and route name DefaultApi (WebApiConfig.Register) not given; answer says not in context."
+ },
+ {
+  "id": 4,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 5,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 6,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 7,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 8,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 9,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 10,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Index names (IX_Catalog_CatalogBrandId, IX_Catalog_CatalogTypeId) not given; only that two indexes are created on Catalog."
+ },
+ {
+  "id": 11,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 12,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 13,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 14,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Client endpoint address given only as host localhost:62314 plus /CatalogService.svc; answer says the full address string (http://localhost:62314/CatalogService.svc) is not in context."
+ },
+ {
+  "id": 15,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 16,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 17,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 18,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 19,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Base class named but type argument missing: gives CreateDatabaseIfNotExists<TContext>, not <CatalogDBContext>."
+ },
+ {
+  "id": 20,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Build context (./src/eShopWCFService) not given; answer says it is not in context."
+ },
+ {
+  "id": 101,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Missing the catalog_hilo sequence and the redirect to Index (and the ModelState condition)."
+ },
+ {
+  "id": 102,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 103,
+  "grade": "part",
+  "extra": true,
+  "key_error": false,
+  "note": "Missing the pics blob container, the Catalog table write, and the redirect to Index."
+ },
+ {
+  "id": 104,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Missing the catalog_hilo sequence (SQL text) the generator queries."
+ },
+ {
+  "id": 105,
+  "grade": "part",
+  "extra": true,
+  "key_error": false,
+  "note": "Does not say the price is reduced in CatalogView.SetCatalogItems (price * (1 - discount)); stops at the controller passing to ICatalogView.SetCatalogItems."
+ },
+ {
+  "id": 106,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "ValidFormats contents (Jpeg, Png, Gif) and how the file is tested (Image.FromStream) not given."
+ },
+ {
+  "id": 107,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 108,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 109,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 110,
+  "grade": "full",
+  "extra": false,
+  "key_error": false,
+  "note": ""
+ },
+ {
+  "id": 111,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Missing the form handlers catalogBrandComboBox_SelectedIndexChanged and catalogTypeComboBox_SelectedIndexChanged as entry points."
+ },
+ {
+  "id": 112,
+  "grade": "part",
+  "extra": false,
+  "key_error": false,
+  "note": "Missing the TempImageName condition and the UseAzureStorage condition; routes given as .aspx paths, not Catalog/Create and Catalog/Edit/{id}."
+ }
+]

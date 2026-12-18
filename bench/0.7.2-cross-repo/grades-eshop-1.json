@@ -1,0 +1,97 @@
+[
+  {
+    "id": 301,
+    "A": {
+      "grade": "full",
+      "note": "All seven must_name items are written out and correct: CreateOrderAsync with the empty x-requestid 400 (ordering/src/Ordering.API/Apis/OrdersApi.cs:15,122-128); IdentifiedCommand (OrdersApi.cs:136) and CreateOrderCommandHandler (CreateOrderCommandHandler.cs:29-52); Order built as Submitted (Order.cs:56) plus buyer and payment method (ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.cs:22-43, Buyer.cs:29-48); OrderStartedIntegrationEvent to basket's handler (basket Extensions.cs:19, OrderStartedIntegrationEventHandler.cs:14); Submitted event to the webapp refresh (webapp Extensions.cs:50, OrdersRefreshOnStatusChange.razor:27); outbox plus publish after commit (TransactionBehavior.cs:47-52); the webapp's own DeleteBasket (BasketState.cs:104). Extra claims checked and true: ReadCommitted (OrderingContext.cs:66); queues 'Basket' and 'Ordering.webapp' (basket appsettings.json:21, webapp appsettings.json:10); publish order by CreationTime and the PublishedFailed state (IntegrationEventLogService.cs:27, EventStateEnum.cs:8); 'no picture' holds because the webapp's BasketItem has no PictureUrl (webapp/src/WebApp/Services/BasketItem.cs:3-11); failure nuance (IdentifiedCommandHandler.cs:99-102, CreateOrderCommandHandler.cs:32-33); grace period of 30 s / 1 min (GracePeriodManagerService.cs:17,51; order-processor appsettings.json:14-17)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All seven must_name items are written out and correct: CreateOrderAsync and the x-requestid check (OrdersApi.cs:122-128); IdentifiedCommand and CreateOrderCommandHandler (CreateOrderCommandHandler.cs:29-52); Order Submitted (Order.cs:56) with buyer and paymentmethods; OrderStartedIntegrationEvent deleting the basket twice (OrderStartedIntegrationEventHandler.cs:14, BasketState.cs:104); Submitted event to the webapp orders-page refresh (OrderStatusChangedToSubmittedIntegrationEventHandler.cs:13); IntegrationEventLog and publish after commit (TransactionBehavior.cs:47-52, OrderingIntegrationEventService.cs:13-34). Extra claims checked and true: ValidatorBehavior throws OrderingDomainException (ValidatorBehavior.cs:28-33); OrderItem's units/discount checks (OrderItem.cs:25-33); direct exchange with the type name as routing key (ordering RabbitMQEventBus.cs:33,47-49)."
+    },
+    "key_error": false,
+    "key_note": "",
+    "judgment_calls": [
+      "B, step 3: B lists CreateOrderCommandValidator under the pipeline before the step-4 idempotency check. In the source the outer IdentifiedCommand is validated only by IdentifiedCommandValidator (IdentifiedCommandValidator.cs:7). CreateOrderCommandValidator runs only when IdentifiedCommandHandler sends the inner command (IdentifiedCommandHandler.cs:87), so its failures are swallowed there (:99-102). B never states the order relative to idempotency, and the behavior order it gives is right (ordering Extensions.cs:41-43). I counted it as imprecise, not false, and kept full."
+    ]
+  },
+  {
+    "id": 302,
+    "A": {
+      "grade": "full",
+      "note": "All six must_name items are written out and correct: AddDotnetProject(\"basket-api\") (platform AppHost.cs:31) with WithReference (AppHost.cs:73); MapGrpcService<BasketService> (basket Program.cs:12); GetBasket, UpdateBasket and DeleteBasket (BasketService.cs:12-69); basket's own Proto/basket.proto with GrpcServices=Server (Basket.API.csproj:13), a separate copy identical to webapp/src/WebApp/Protos/basket.proto (checked: the files are identical); the 'sub' claim (ServerCallContextIdentityExtensions.cs:7); Redis key /basket/{sub} (RedisBasketRepository.cs:13-16). Extra claims checked and true: Http2 only (basket appsettings.json:8-12); ValidateAudience=false and sub not remapped (basket eShop.ServiceDefaults/AuthenticationExtensions.cs:31,49); SaveTokens and the basket scope (webapp Extensions.cs:80,86); the remark that BasketState fetches only when authenticated holds, because ItemPage.AddToCartAsync redirects anonymous users (ItemPage.razor:147-151)."
+    },
+    "B": {
+      "grade": "part",
+      "note": "Missing the must_name item 'basket repo's own copy of basket.proto (GrpcServices=Server); contract copied'. B says BasketService derives from Basket.BasketBase, but never says that BasketBase is generated from basket/src/Basket.API/Proto/basket.proto compiled with GrpcServices=\"Server\" (Basket.API.csproj:13). Nor does it say that the webapp's Protos/basket.proto is a separate, hand-kept copy of the same contract. It writes 'Not established: the exact paths and contents (field numbers) of the two basket.proto files', which counts as missing. Everything else checked and true: AppHost.cs:31-34,70-73,98; Program.cs:6,12; appsettings.json:10,18; AuthenticationExtensions.cs:31,49; the empty requests (webapp BasketService.cs:11,17,22-34); NotFound when the store fails (basket BasketService.cs:51-54); Unauthenticated (:39-42,62-65,72)."
+    },
+    "key_error": false,
+    "key_note": "",
+    "judgment_calls": []
+  },
+  {
+    "id": 303,
+    "A": {
+      "grade": "part",
+      "note": "The must_name item 'webapp BasketService (Basket.BasketClient built from webapp's own basket.proto copy)' is only implied. A names eShop.WebApp.Services.BasketService and Basket.BasketClient (webapp Extensions.cs:31-32) and says no other repository 'contains a basket client or a basket proto'. It never says that the client is generated from the webapp's own copy, webapp/src/WebApp/Protos/basket.proto (WebApp.csproj:31). The other five items are present and correct: GetBasket from FetchBasketItemsAsync (BasketState.cs:122); UpdateBasket from AddAsync and SetQuantityAsync (:54,:73); DeleteBasket from CheckoutAsync (:104); CreateOrderCommandHandler's OrderStartedIntegrationEvent (CreateOrderCommandHandler.cs:32-33); basket's handler deleting the basket, so it is deleted twice (OrderStartedIntegrationEventHandler.cs:14). Extra claims checked and true: the caller line numbers (CartMenu.razor:58, CartPage.razor:120,137,138, ItemPage.razor:155,162, Checkout.razor:121, ChatState.cs:142,160); no TTL (RedisBasketRepository.cs:37); the test callers (BasketServiceTests.cs:124,139; RedisBasketRepositoryTests.cs:29)."
+    },
+    "B": {
+      "grade": "part",
+      "note": "Missing the must_name item 'webapp BasketService (Basket.BasketClient built from webapp's own basket.proto copy)'. B names the webapp BasketService and Basket.BasketClient (webapp Extensions.cs:31-32) but says nothing about the webapp compiling its own copy of basket.proto (webapp/src/WebApp/Protos/basket.proto, WebApp.csproj:31). The other five items are present and correct (BasketState.cs:54,73,104,122; CreateOrderCommandHandler.cs:32-33; OrderStartedIntegrationEventHandler.cs:14; deleted twice). Extra claims checked and true: the mobile-bff has no basket route (platform Extensions.cs:97-162); DeleteBasketAsync has only these two non-test callers (basket BasketService.cs:67, OrderStartedIntegrationEventHandler.cs:14); no TTL (RedisBasketRepository.cs:37); the event is still published when the order fails (IdentifiedCommandHandler.cs:99-102, TransactionBehavior.cs:47-52)."
+    },
+    "key_error": false,
+    "key_note": "",
+    "judgment_calls": [
+      "A and B: I graded the parenthetical in must_name item 1 ('built from webapp's own basket.proto copy') as a required fact, as I did for the other parentheticals in this set. Neither answer states it: A implies it, B omits it. Without that item, both answers would be full."
+    ]
+  },
+  {
+    "id": 304,
+    "A": {
+      "grade": "full",
+      "note": "All four must_name items are written out and correct: the webapp's own copy with GrpcServices='Client' (WebApp.csproj:31), so nothing breaks at compile time in other repositories; the rename gives RpcException Unimplemented at webapp BasketService.cs:34; AddAsync and SetQuantityAsync break (BasketState.cs:54,73) while GetBasket and DeleteBasket keep working; the renumbered quantity is stored and read as 0 (basket BasketService.cs:105, webapp BasketService.cs:42; quantity = 6 at basket.proto:22). Extra claims checked and true: basket's own compile error at BasketService.cs:36 and in the tests (BasketServiceTests.cs:79,98,113); the chatbot catches the error (ChatState.cs:149-152); the knock-on in ordering (BasketItemExtensions.cs:21, CreateOrderCommandValidator.cs:12, OrderItem.cs:25-28, IdentifiedCommandHandler.cs:99-102, OrdersApi.cs:156); OrderStartedIntegrationEvent is still published (CreateOrderCommandHandler.cs:32-33)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All four must_name items are present and correct. B says the webapp 'generates Basket.BasketClient from its own copy of basket.proto' and that, in the webapp, there is 'no compile error, because its own proto still generates UpdateBasketAsync'. The rename gives Unimplemented at webapp BasketService.cs:34; AddAsync and SetQuantityAsync break (BasketState.cs:54,73) while GetBasket and DeleteBasket keep working; the renumbered quantity is read and stored as 0 (basket BasketService.cs:100-106, webapp BasketService.cs:37-46). Extra claims checked and true: basket's own compile error at BasketService.cs:36; the 'Add to shopping bag' button (ItemPage.razor:51); the chatbot message (ChatState.cs:149-151); the knock-on in ordering (OrderItem.cs:25-28, IdentifiedCommandHandler.cs:99-102, OrdersApi.cs:147-156). 'Not established: the current field numbers and the proto file paths' covers nothing that must_name requires."
+    },
+    "key_error": false,
+    "key_note": "The key's 'nothing fails to compile' refers to the other repositories. In basket itself, renaming the rpc breaks the 'public override UpdateBasket' at basket/src/Basket.API/Grpc/BasketService.cs:36, as both answers say. I did not count this as a key error.",
+    "judgment_calls": [
+      "B, item 1: B does not write the literal 'GrpcServices=Client'. It does say that the webapp generates the client from its own copy and so gets no compile error, which I counted as the item written out.",
+      "A: 'Checkout then fails validation with \"Your cart is empty\"' (Checkout.razor:121-124) holds for baskets that are empty. A basket filled before the change could still be checked out. Read in A's context ('nobody can put items in a basket'), I did not count it as false.",
+      "B: 'nothing throws' in the renumbering section refers to protobuf decoding. B itself later says the OrderItem constructor throws in ordering. I did not count it as false."
+    ]
+  },
+  {
+    "id": 305,
+    "A": {
+      "grade": "full",
+      "note": "All five must_name items are written out and correct: the webapp OrderingService with https+http://ordering-api and AddApiVersion(1.0) (webapp Extensions.cs:38-40); GET to GetOrdersByUserAsync from Orders.razor:66 (OrderingService.cs:9); POST to CreateOrderAsync from BasketState.CheckoutAsync (BasketState.cs:103, OrderingService.cs:12-18); the mobile-bff /api/orders/{*any} route, proxy only (platform Extensions.cs:155-156); cancel, ship, get-by-id and draft have no caller (OrdersApi.cs:10-14). Extra claims checked and true: the functional-test lines (OrderingApiTests.cs:46,61,76,91,101,168,183); the MAUI client (identity Config.cs:44-75); Shipped is reachable only via ShipOrderCommandHandler.cs:27, which only OrdersApi.cs:59 sends; the non-HTTP cancellations (OrderPaymentFailedIntegrationEventHandler.cs:12; SetStockRejectedOrderStatusCommandHandler.cs:30 -> Order.cs:153-157)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All five must_name items are written out and correct: OrderingService with https+http://ordering-api and api-version 1.0 (webapp Extensions.cs:38-40, OrderingService.cs:5); GET from Orders.razor:66; POST from BasketState.cs:103; the mobile-bff route (platform Extensions.cs:154-156), whose client is outside these repositories; the four uncalled endpoints listed. Extra claims checked and true: OrdersWebApiTest.cs calls Cancel, Ship and GetOrder; no other repository makes HTTP calls to ordering (the grep for api/orders and ordering-api finds only the webapp, the AppHost and identity's swagger redirect at Config.cs:166-167); order-processor reads ordering.orders directly (GracePeriodOrdersRepository.cs:24-28)."
+    },
+    "key_error": false,
+    "key_note": "",
+    "judgment_calls": []
+  },
+  {
+    "id": 306,
+    "A": {
+      "grade": "full",
+      "note": "All six must_name items are written out and correct: the class name is the routing key (ordering RabbitMQEventBus.cs:33) and each consumer binds by typeof(T).Name (catalog EventBusBuilderExtensions.cs:35, RabbitMQEventBus.cs:279-285), with a separate copy of the class in each repository; catalog's RemoveStock (catalog OrderStatusChangedToPaidIntegrationEventHandler.cs:13-17); the webapp refresh, with BuyerIdentityGuid named in its record (webapp ...EventHandling/OrderStatusChangedToPaidIntegrationEventHandler.cs:13); the webhooks OrderPaid handler (webhooks OrderStatusChangedToPaidIntegrationEventHandler.cs:10-16); on rename, no compile error and all three go silent; on drop, catalog's NullReferenceException is logged and acked (catalog RabbitMQEventBus.cs:170-180). Extra claims checked and true: a name not ending in 'IntegrationEvent' breaks ordering's outbox, because the lazy Select at IntegrationEventLogService.cs:28 calls Deserialize with a null type (IntegrationEventLogEntry.cs:37), enumerated outside the try at OrderingIntegrationEventService.cs:17; the webhooks payload carries OrderStockItems null (WebhookData.cs:15); the oversell risk follows from the stock check reading AvailableStock (OrderStatusChangedToAwaitingValidationIntegrationEventHandler)."
+    },
+    "B": {
+      "grade": "full",
+      "note": "All six must_name items are written out and correct: the routing key is the class name (RabbitMQEventBus.cs:33; binding at :279-284) and each repository has its own copy; catalog's RemoveStock (handler.cs:13-17); the webapp handler refreshes the buyer's orders page (webapp handler.cs:13); webhooks OrderPaid (webhooks handler.cs:10-16); on rename, no compile error outside ordering and silent loss; on drop, catalog's NRE is logged ('Error Processing message') and acked (catalog RabbitMQEventBus.cs:170-180), so stock is not reduced. Extra claims checked and true: the outbox row is still marked Published (OrderingIntegrationEventService.cs:24-25); webhook-client stores the Payload as-is (WebhookEndpoints.cs:40-46)."
+    },
+    "key_error": false,
+    "key_note": "",
+    "judgment_calls": [
+      "A and B both say the broker or exchange 'drops' the renamed event. Ordering publishes with mandatory: true (ordering RabbitMQEventBus.cs:100), so strictly the broker returns the unroutable message to a publisher that has no return handler. The outcome (lost, no error) is the same. I did not count it as false for either answer.",
+      "B, item 3: B writes 'refreshes the buyer's orders page' without naming BuyerIdentityGuid. I counted the item as written out, since the refresh is stated as targeted at the buyer. A names BuyerIdentityGuid in the record."
+    ]
+  }
+]
