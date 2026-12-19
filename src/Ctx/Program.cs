@@ -6,7 +6,15 @@ using Ctx;
 var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 if (Help.Run(args, Console.Out, Console.Error) is { } helped) return helped;
 if (args[0] is "-v" or "--version") { Console.WriteLine($"contexus {version}"); return 0; }
-if (args[0] is "find" or "show" or "callers" or "flow" or "code" or "sql") return Query.Run(args[0], args.Skip(1).ToList(), Console.Out, Console.Error);
+if (args[0] is "find" or "show" or "callers" or "flow" or "code" or "sql")
+{
+    // Every answer first checks the code against the last read; a failed check never stops an answer.
+    var asked = args.Skip(1).ToList();
+    var inAt = asked.IndexOf("--in");
+    Fresh.Stale? stale = null;
+    try { stale = Fresh.Check(Path.GetFullPath(inAt >= 0 && inAt + 1 < asked.Count ? asked[inAt + 1] : "."), version); } catch (Exception) { }
+    return Query.Run(args[0], asked, Console.Out, Console.Error, stale);
+}
 if (args[0] == "diff") return await Diff.RunAsync(args.Skip(1).ToList(), version, Console.Out, Console.Error, Console.Error.WriteLine);
 if (args[0] is not ("index" or "link")) { Console.Error.WriteLine($"contexus: unknown command {args[0]}\n\n{Help.Main}"); return 1; }
 

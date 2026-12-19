@@ -49,7 +49,8 @@ public static class Store
     /// <summary>Writes a complete new store next to the old one, then swaps it in, so a reader never sees half a build.</summary>
     public static void Write(string path, Facts facts, IReadOnlyDictionary<string, string> meta, string commit)
     {
-        var tmp = path + ".tmp";
+        // Each reading its own file, renamed into place when complete: a question asked meanwhile reads the last whole store.
+        var tmp = $"{path}.tmp{Environment.ProcessId}";
         foreach (var f in new[] { tmp, tmp + "-journal" }) File.Delete(f);
         using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = tmp, Pooling = false }.ToString()))
         {

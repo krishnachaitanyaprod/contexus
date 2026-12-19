@@ -1,0 +1,133 @@
+{
+  "project": "outline",
+  "commit": "5d92dc3",
+  "questions": [
+    {
+      "id": "outline-1",
+      "question": "What happens when someone deletes a document?",
+      "ask": "POST /api/documents.delete",
+      "must": [
+        { "about": "route", "fact": "POST /api/documents.delete is a Koa route in the documents router; the API app is mounted at /api", "names": ["POST /api/documents.delete", "documents.delete"], "file": "server/routes/api/documents/documents.ts", "line": 1602 },
+        { "about": "check", "fact": "auth() requires a signed-in user or API token", "names": ["auth()", "authentication.ts", "authMiddleware"], "file": "server/routes/api/documents/documents.ts", "line": 1603 },
+        { "about": "check", "fact": "rateLimiter allows 100 requests per minute", "names": ["rateLimiter", "OneHundredPerMinute"], "file": "server/routes/api/documents/documents.ts", "line": 1604 },
+        { "about": "check", "fact": "normal delete: authorize(user, \"delete\", document) from the document policy", "names": ["authorize", "policies/document.ts"], "file": "server/routes/api/documents/documents.ts", "line": 1629 },
+        { "about": "check", "fact": "with permanent: true, authorize(user, \"permanentDelete\", document) needs a team admin and a document already in the trash", "names": ["permanentDelete"], "file": "server/policies/document.ts", "line": 249 },
+        { "about": "work", "fact": "normal delete calls document.destroyWithCtx, which goes through Collection.deleteDocument when the document is in a collection", "names": ["destroyWithCtx", "deleteDocument"], "file": "server/models/Document.ts", "line": 1666 },
+        { "about": "work", "fact": "permanent delete calls documentPermanentDeleter", "names": ["documentPermanentDeleter"], "file": "server/routes/api/documents/documents.ts", "line": 1617 },
+        { "about": "table", "op": "reads", "fact": "reads the Document (documents table); paranoid: false for permanent delete", "names": ["Document", "documents"], "file": "server/routes/api/documents/documents.ts", "line": 1627 },
+        { "about": "table", "op": "deletes", "fact": "normal delete soft-deletes the Document and its child documents (deletedAt is set, rows stay)", "names": ["Document", "documents"], "file": "server/models/Collection.ts", "line": 1375 },
+        { "about": "table", "op": "changes", "fact": "removes the document from Collection.documentStructure (collections table)", "names": ["documentStructure", "removeDocumentInStructure"], "file": "server/models/Collection.ts", "line": 1436 },
+        { "about": "table", "op": "deletes", "fact": "the Document BeforeDestroy hook deletePins removes its Pin rows (pins table)", "names": ["Pin", "pins", "deletePins"], "file": "server/models/Document.ts", "line": 729 },
+        { "about": "table", "op": "adds", "fact": "records a documents.delete row in Event (events table)", "names": ["Event", "events"], "file": "server/models/Document.ts", "line": 1696 },
+        { "about": "table", "op": "deletes", "fact": "BacklinksProcessor, on the documents.delete event, removes backlink Relationship rows (relationships table)", "names": ["Relationship", "relationships", "BacklinksProcessor"], "file": "server/queues/processors/BacklinksProcessor.ts", "line": 56 },
+        { "about": "table", "op": "deletes", "fact": "permanent delete removes the documents rows for good (destroy with force: true)", "names": ["force: true", "documentPermanentDeleter"], "file": "server/commands/documentPermanentDeleter.ts", "line": 126 },
+        { "about": "table", "op": "adds", "fact": "permanent delete adds a documents.permanent_delete Event", "names": ["documents.permanent_delete"], "file": "server/routes/api/documents/documents.ts", "line": 1618 },
+        { "about": "sender", "fact": "the DocumentDelete scene calls document.delete(), which posts /documents.delete through the base Store", "names": ["DocumentDelete", "app/scenes/DocumentDelete.tsx"], "file": "app/scenes/DocumentDelete.tsx", "line": 39 },
+        { "about": "sender", "fact": "the DocumentPermanentDelete scene calls documents.delete(document, { permanent: true })", "names": ["DocumentPermanentDelete", "app/scenes/DocumentPermanentDelete.tsx"], "file": "app/scenes/DocumentPermanentDelete.tsx", "line": 21 }
+      ],
+      "mustNot": [
+        { "fact": "teamPermanentDeleter is not involved", "names": ["teamPermanentDeleter"] },
+        { "fact": "EmptyTrashTask is not run by this route (documents.empty_trash schedules it)", "names": ["EmptyTrashTask"] }
+      ]
+    },
+    {
+      "id": "outline-2",
+      "question": "What happens when someone deletes a collection?",
+      "ask": "POST /api/collections.delete",
+      "must": [
+        { "about": "route", "fact": "POST /api/collections.delete is a Koa route in the collections router", "names": ["POST /api/collections.delete", "collections.delete"], "file": "server/routes/api/collections/collections.ts", "line": 883 },
+        { "about": "check", "fact": "auth() requires a signed-in user or API token", "names": ["auth()", "authentication.ts", "authMiddleware"], "file": "server/routes/api/collections/collections.ts", "line": 884 },
+        { "about": "check", "fact": "authorize(user, \"delete\", collection): team admin or collection Admin membership; not a personal collection", "names": ["authorize", "policies/collection.ts"], "file": "server/policies/collection.ts", "line": 325 },
+        { "about": "check", "fact": "the checkLastCollection hook refuses to delete the team's last collection", "names": ["checkLastCollection", "Cannot delete last collection"], "file": "server/models/Collection.ts", "line": 426 },
+        { "about": "work", "fact": "collection.destroyWithCtx runs the destroy with event publishing", "names": ["destroyWithCtx"], "file": "server/routes/api/collections/collections.ts", "line": 899 },
+        { "about": "table", "op": "reads", "fact": "reads the Collection (collections table)", "names": ["Collection", "collections"], "file": "server/routes/api/collections/collections.ts", "line": 891 },
+        { "about": "table", "op": "deletes", "fact": "soft-deletes the Collection (paranoid: deletedAt is set, row stays)", "names": ["Collection", "collections"], "file": "server/models/Collection.ts", "line": 222 },
+        { "about": "table", "op": "changes", "fact": "the deleteDocuments hook soft-deletes every Document in it with a bulk update of deletedAt and deletedById", "names": ["deleteDocuments", "Document", "documents"], "file": "server/models/Collection.ts", "line": 470 },
+        { "about": "table", "op": "deletes", "fact": "the deleteDocuments hook removes Pin rows of those documents", "names": ["Pin", "pins"], "file": "server/models/Collection.ts", "line": 466 },
+        { "about": "table", "op": "adds", "fact": "the AfterDestroy hook records a collections.delete Event", "names": ["Event", "events", "afterDestroyEvent"], "file": "server/models/base/Model.ts", "line": 346 },
+        { "about": "sender", "fact": "CollectionDeleteDialog calls collection.delete(), which posts /collections.delete through the base Store", "names": ["CollectionDeleteDialog", "app/components/CollectionDeleteDialog.tsx"], "file": "app/components/CollectionDeleteDialog.tsx", "line": 30 }
+      ],
+      "mustNot": [
+        { "fact": "documentPermanentDeleter is not called; documents are only soft-deleted", "names": ["documentPermanentDeleter"] },
+        { "fact": "EmptyTrashTask is not run", "names": ["EmptyTrashTask"] }
+      ]
+    },
+    {
+      "id": "outline-3",
+      "question": "What happens when a user signs out?",
+      "ask": "POST /api/auth.delete",
+      "must": [
+        { "about": "route", "fact": "POST /api/auth.delete is a Koa route in the API auth router (not the /auth SSO app)", "names": ["POST /api/auth.delete", "auth.delete"], "file": "server/routes/api/auth/auth.ts", "line": 193 },
+        { "about": "check", "fact": "auth({ type: AuthenticationType.APP }) accepts only a signed-in session token; API keys and OAuth tokens get 'Invalid authentication type'", "names": ["AuthenticationType.APP", "Invalid authentication type"], "file": "server/routes/api/auth/auth.ts", "line": 194 },
+        { "about": "work", "fact": "user.rotateJwtSecret gives the user a new jwtSecret, so all their earlier session tokens stop verifying", "names": ["rotateJwtSecret", "jwtSecret"], "file": "server/models/User.ts", "line": 543 },
+        { "about": "table", "op": "changes", "fact": "saves the new jwtSecret on the User (users table)", "names": ["User", "users"], "file": "server/routes/api/auth/auth.ts", "line": 200 },
+        { "about": "table", "op": "adds", "fact": "adds a users.signout Event (events table)", "names": ["Event", "events", "users.signout"], "file": "server/routes/api/auth/auth.ts", "line": 201 },
+        { "about": "outside", "fact": "RateLimiter.clearCachedToken deletes the token's cache entry in Redis", "names": ["clearCachedToken", "Redis"], "file": "server/utils/RateLimiter.ts", "line": 166 },
+        { "about": "work", "fact": "clears the accessToken cookie, the CSRF cookie and the sessions cookie entry", "names": ["accessToken", "clearCSRFCookie", "SessionsCookieHelper"], "file": "server/routes/api/auth/auth.ts", "line": 212 },
+        { "about": "sender", "fact": "AuthStore.logout posts /auth.delete when revokeToken is true", "names": ["AuthStore", "app/stores/AuthStore.ts"], "file": "app/stores/AuthStore.ts", "line": 395 }
+      ],
+      "mustNot": [
+        { "fact": "UserAuthentication rows are not deleted", "names": ["UserAuthentication"] },
+        { "fact": "nothing is destroyed; the user row stays", "names": ["destroyWithCtx"] }
+      ]
+    },
+    {
+      "id": "outline-4",
+      "question": "What happens when a user account is deleted?",
+      "ask": "POST /api/users.delete",
+      "must": [
+        { "about": "route", "fact": "POST /api/users.delete is a Koa route in the users router", "names": ["POST /api/users.delete", "users.delete"], "file": "server/routes/api/users/users.ts", "line": 633 },
+        { "about": "check", "fact": "rateLimiter allows 10 requests per hour", "names": ["rateLimiter", "TenPerHour"], "file": "server/routes/api/users/users.ts", "line": 634 },
+        { "about": "check", "fact": "auth() requires a signed-in user or API token", "names": ["auth()", "authentication.ts", "authMiddleware"], "file": "server/routes/api/users/users.ts", "line": 635 },
+        { "about": "check", "fact": "authorize(actor, \"delete\", user): a team admin, or the user themself if the team allows MembersCanDeleteAccount", "names": ["MembersCanDeleteAccount", "policies/user.ts"], "file": "server/policies/user.ts", "line": 72 },
+        { "about": "check", "fact": "deleting your own account needs the emailed confirmation code (safeEqual) when email is enabled", "names": ["deleteConfirmationCode", "safeEqual"], "file": "server/routes/api/users/users.ts", "line": 657 },
+        { "about": "setting", "fact": "EMAIL_ENABLED is true when SMTP_HOST or SMTP_SERVICE is set (or in development)", "names": ["EMAIL_ENABLED", "SMTP_HOST", "SMTP_SERVICE"], "file": "server/env.ts", "line": 448 },
+        { "about": "check", "fact": "the checkLastUser hook refuses to delete the last user on the team", "names": ["checkLastUser"], "file": "server/models/User.ts", "line": 676 },
+        { "about": "check", "fact": "the checkLastAdmin hook refuses to delete the only active admin", "names": ["checkLastAdmin"], "file": "server/models/User.ts", "line": 703 },
+        { "about": "table", "op": "reads", "fact": "reads the target User with a row lock when id is given (users table)", "names": ["User", "users"], "file": "server/routes/api/users/users.ts", "line": 645 },
+        { "about": "table", "op": "deletes", "fact": "soft-deletes the User via destroyWithCtx (deletedAt is set, row stays)", "names": ["destroyWithCtx", "users"], "file": "server/routes/api/users/users.ts", "line": 665 },
+        { "about": "table", "op": "changes", "fact": "the removeIdentifyingInfo hook blanks email, name, avatarUrl and IPs on the user", "names": ["removeIdentifyingInfo"], "file": "server/models/User.ts", "line": 739 },
+        { "about": "table", "op": "adds", "fact": "the AfterDestroy hook records a users.delete Event", "names": ["Event", "events", "afterDestroyEvent"], "file": "server/models/base/Model.ts", "line": 346 },
+        { "about": "table", "op": "deletes", "fact": "UserDeletedProcessor (on users.delete) removes GroupUser rows (group_users)", "names": ["GroupUser", "group_users", "UserDeletedProcessor"], "file": "server/queues/processors/UserDeletedProcessor.ts", "line": 23 },
+        { "about": "table", "op": "deletes", "fact": "UserDeletedProcessor removes UserAuthentication rows (user_authentications)", "names": ["UserAuthentication", "user_authentications"], "file": "server/queues/processors/UserDeletedProcessor.ts", "line": 30 },
+        { "about": "table", "op": "deletes", "fact": "UserDeletedProcessor removes UserMembership rows (user_permissions)", "names": ["UserMembership", "user_permissions"], "file": "server/queues/processors/UserDeletedProcessor.ts", "line": 36 },
+        { "about": "table", "op": "deletes", "fact": "UserDeletedProcessor deletes Subscription rows (subscriptions)", "names": ["Subscription", "subscriptions"], "file": "server/queues/processors/UserDeletedProcessor.ts", "line": 42 },
+        { "about": "table", "op": "deletes", "fact": "UserDeletedProcessor deletes the user's ApiKey rows (apiKeys)", "names": ["ApiKey", "apiKeys"], "file": "server/queues/processors/UserDeletedProcessor.ts", "line": 48 },
+        { "about": "table", "op": "deletes", "fact": "UserDeletedProcessor deletes OAuthAuthentication rows (oauth_authentications)", "names": ["OAuthAuthentication", "oauth_authentications"], "file": "server/queues/processors/UserDeletedProcessor.ts", "line": 54 },
+        { "about": "table", "op": "deletes", "fact": "UserDeletedProcessor removes Star rows (stars)", "names": ["Star", "stars"], "file": "server/queues/processors/UserDeletedProcessor.ts", "line": 60 },
+        { "about": "table", "op": "changes", "fact": "UserDeletedProcessor turns the user's personal Collection into an ordinary one (ownerId set to null)", "names": ["ownerId", "Collection"], "file": "server/queues/processors/UserDeletedProcessor.ts", "line": 68 },
+        { "about": "table", "op": "changes", "fact": "UserDeletedProcessor disables WebhookSubscription rows the user created (webhook_subscriptions)", "names": ["WebhookSubscription", "webhook_subscriptions"], "file": "server/queues/processors/UserDeletedProcessor.ts", "line": 114 },
+        { "about": "sender", "fact": "the UserDelete scene calls AuthStore.deleteUser, which posts /users.delete", "names": ["UserDelete", "app/scenes/UserDelete.tsx", "deleteUser"], "file": "app/scenes/UserDelete.tsx", "line": 50 },
+        { "about": "sender", "fact": "UserDeleteDialog (admin) calls user.delete(), which posts /users.delete through the base Store", "names": ["UserDeleteDialog", "app/components/UserDialogs.tsx"], "file": "app/components/UserDialogs.tsx", "line": 85 }
+      ],
+      "mustNot": [
+        { "fact": "teamPermanentDeleter is not called", "names": ["teamPermanentDeleter"] },
+        { "fact": "rotateJwtSecret is not called", "names": ["rotateJwtSecret"] }
+      ]
+    },
+    {
+      "id": "outline-5",
+      "question": "What does documentPermanentDeleter do, and what calls it?",
+      "ask": "documentPermanentDeleter",
+      "must": [
+        { "about": "work", "fact": "the command that permanently deletes documents already in the trash", "names": ["documentPermanentDeleter"], "file": "server/commands/documentPermanentDeleter.ts", "line": 11 },
+        { "about": "check", "fact": "throws unless every document is already soft-deleted (deletedAt set)", "names": ["Cannot permanently delete", "deletedAt"], "file": "server/commands/documentPermanentDeleter.ts", "line": 14 },
+        { "about": "table", "op": "reads", "fact": "finds the team's Attachment rows uploaded to or referenced in each document (attachments table)", "names": ["Attachment", "attachments"], "file": "server/commands/documentPermanentDeleter.ts", "line": 39 },
+        { "about": "table", "op": "reads", "fact": "counts other documents whose searchVector still mentions the attachment (read-only connection)", "names": ["searchVector", "sequelizeReadOnly"], "file": "server/commands/documentPermanentDeleter.ts", "line": 59 },
+        { "about": "table", "op": "deletes", "fact": "schedules DeleteAttachmentTask for attachments used nowhere else; the task destroys the Attachment", "names": ["DeleteAttachmentTask"], "file": "server/commands/documentPermanentDeleter.ts", "line": 78 },
+        { "about": "table", "op": "changes", "fact": "detaches child documents first (parentDocumentId set to null)", "names": ["parentDocumentId"], "file": "server/commands/documentPermanentDeleter.ts", "line": 104 },
+        { "about": "table", "op": "deletes", "fact": "hard-deletes the Document rows (documents table) with force: true, in batches of 10", "names": ["Document", "documents", "force: true"], "file": "server/commands/documentPermanentDeleter.ts", "line": 126 },
+        { "about": "table", "op": "deletes", "fact": "revisions rows (Revision) go by ON DELETE CASCADE", "names": ["Revision", "revisions"], "file": "server/migrations/baseline/schema.sql", "line": 2295 },
+        { "about": "table", "op": "deletes", "fact": "comments rows (Comment) go by ON DELETE CASCADE", "names": ["Comment", "comments"], "file": "server/migrations/baseline/schema.sql", "line": 1882 },
+        { "about": "table", "op": "deletes", "fact": "notifications rows (Notification) go by ON DELETE CASCADE", "names": ["Notification", "notifications"], "file": "server/migrations/baseline/schema.sql", "line": 2176 },
+        { "about": "table", "op": "deletes", "fact": "shares rows (Share) go by ON DELETE CASCADE", "names": ["Share", "shares"], "file": "server/migrations/baseline/schema.sql", "line": 2337 },
+        { "about": "caller", "fact": "POST /api/documents.delete with permanent: true calls it", "names": ["documents.delete"], "file": "server/routes/api/documents/documents.ts", "line": 1617 },
+        { "about": "caller", "fact": "EmptyTrashTask (scheduled by documents.empty_trash) calls it", "names": ["EmptyTrashTask"], "file": "server/queues/tasks/EmptyTrashTask.ts", "line": 31 },
+        { "about": "caller", "fact": "CleanupDeletedDocumentsTask calls it for documents deleted more than 30 days ago", "names": ["CleanupDeletedDocumentsTask"], "file": "server/queues/tasks/CleanupDeletedDocumentsTask.ts", "line": 33 }
+      ],
+      "mustNot": [
+        { "fact": "teamPermanentDeleter does not call it (it destroys documents itself)", "names": ["teamPermanentDeleter"] }
+      ]
+    }
+  ]
+}

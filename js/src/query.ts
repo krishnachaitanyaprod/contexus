@@ -7,6 +7,7 @@ import * as routes from './routes.js';
 import * as search from './search.js';
 import * as redact from './redact.js';
 import { brief } from './brief.js';
+import * as fresh from './fresh.js';
 
 // find, show, callers, flow, brief, code and sql, answered from .ctx/store.db opened read-only.
 export interface Row { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; attrs: string | null; provenance: string }
@@ -54,7 +55,27 @@ const where = (r: Row) => (r.file === null ? '' : ` (${r.file}${r.line_start !==
 const short = (name: string) => { const bare = name.replace(/\(.*$/, ''); return bare.slice(bare.lastIndexOf('.') + 1); };
 export const isTest = (r: Row) => !!r.file && (/\.(test|spec|e2e-spec|cy)\.[cm]?[jt]sx?$/i.test(r.file) || /(^|\/)(__tests__|__mocks__|test|tests|e2e|cypress)\//i.test(r.file));
 
-export function run(command: string, args: string[], out: Out, err: Out): number {
+export function run(command: string, args: string[], out: Out, err: Out, stale: fresh.Stale | null = null): number {
+  if (stale === null) return answer(command, args, out, err);
+  // Held back until the answer is complete, to say which of the changed files it shows.
+  const lines: string[] = [];
+  const wantsJson = args.includes('--json');
+  const code = answer(command, args, s => lines.push(s), err);
+  const text = lines.join('\n');
+  const inAnswer = stale.changed.filter(p => text.includes(p));
+  if (wantsJson) {
+    try {
+      const value = JSON.parse(text) as Record<string, unknown>;
+      out(JSON.stringify({ ...value, changed_since_read: fresh.toJson(stale, inAnswer) }, null, 2));
+      return code;
+    } catch { /* not one JSON value: printed as it is, with the note */ }
+  }
+  err(fresh.note(stale, inAnswer));
+  if (lines.length > 0) out(text);
+  return code;
+}
+
+function answer(command: string, args: string[], out: Out, err: Out): number {
   const option = (name: string): string | null => {
     const at = args.indexOf(name);
     if (at < 0 || at + 1 >= args.length) return null;
@@ -112,6 +133,11 @@ export function run(command: string, args: string[], out: Out, err: Out): number
   } finally {
     db.close();
   }
+}
+
+/** The first ones of a list, then how many were left out: never a list cut without saying so. */
+function more(xs: string[], first: number, sep = ', '): string {
+  return xs.length <= first ? xs.join(sep) : `${xs.slice(0, first).join(sep)}${sep}and ${xs.length - first} more`;
 }
 
 function remove(args: string[], flag: string): boolean {
@@ -295,10 +321,10 @@ function show(c: Ctx, target: Row, limit: number, only: string[] | null): number
       const fs = byOther.get(o)!;
       const sites = new Map<string, number[]>();
       for (const f of fs) if (f.e.evidence_file) (sites.get(f.e.evidence_file) ?? sites.set(f.e.evidence_file, []).get(f.e.evidence_file)!).push(f.e.evidence_line ?? 0);
-      const s = [...sites.entries()].sort((a, b) => ordinal(a[0], b[0])).map(([file, ls]) => `${file}:${[...new Set(ls)].sort((x, y) => x - y).slice(0, 12).join(',')}`);
+      const s = [...sites.entries()].sort((a, b) => ordinal(a[0], b[0])).map(([file, ls]) => `${file}:${more([...new Set(ls)].sort((x, y) => x - y).map(String), 12, ',')}`);
       const notes = [...new Set(fs.flatMap(f => Object.values(said(f.e)).filter((x): x is string => typeof x === 'string')))];
       const worked = fs.some(f => f.e.provenance === 'inferred') ? ' [worked out]' : '';
-      c.out(`  ${nameOf(o)}${s.length > 0 ? `  (${s.slice(0, 6).join('; ')}${s.length > 6 ? '; …' : ''})` : ''}${notes.length > 0 ? `  [${notes.join('; ')}]` : ''}${worked}`);
+      c.out(`  ${nameOf(o)}${s.length > 0 ? `  (${more(s, 6, '; ')})` : ''}${notes.length > 0 ? `  [${notes.join('; ')}]` : ''}${worked}`);
     }
     if (others.length > limit) c.out(`  … ${others.length - limit} more (raise --limit)`);
   }
@@ -382,7 +408,7 @@ function callers(c: Ctx, target: Row, up: boolean): number {
       c.out(`Reached from ${plural(ways.paths.length, 'way in', 'ways in')}:`);
       for (const w of ways.paths) c.out('  ' + w.join(' → '));
     }
-    if (ways.loose.length > 0) c.out(`Also reached from code that nothing in the repository calls (code a framework or a test runner calls, or top-level code): ${ways.loose.slice(0, 12).join(', ')}${ways.loose.length > 12 ? ', …' : ''}`);
+    if (ways.loose.length > 0) c.out(`Also reached from code that nothing in the repository calls (code a framework or a test runner calls, or top-level code): ${more(ways.loose, 12)}`);
   }
   return 0;
 }
@@ -427,7 +453,7 @@ function flow(c: Ctx, start: Row, steps: boolean): number {
     const served = c.edges("dst = ? AND rel = 'serves_http'", start.id);
     if (served.length === 0) {
       const callers = c.edges("dst = ? AND rel = 'calls_http'", start.id);
-      c.out(`Nothing in this repository serves ${start.name}.${callers.length > 0 ? ` It is called by ${[...new Set(callers.map(e => c.name(e.src)))].slice(0, 6).join(', ')}: the service that answers it is elsewhere (contexus link).` : ''}`);
+      c.out(`Nothing in this repository serves ${start.name}.${callers.length > 0 ? ` It is called by ${more([...new Set(callers.map(e => c.name(e.src)))], 6)}: the service that answers it is elsewhere (contexus link).` : ''}`);
       return 0;
     }
     starts = served.map(e => ({ id: e.src, title: `${(attrs(e).text as string) ?? start.name} → handled by ${c.name(e.src)} (${e.evidence_file}:${e.evidence_line})${attrs(e).via ? ` [${attrs(e).via}]` : ''}${Array.isArray(attrs(e).middleware) ? ` after ${(attrs(e).middleware as string[]).join(', ')}` : ''}` }));
@@ -473,8 +499,8 @@ function flow(c: Ctx, start: Row, steps: boolean): number {
       for (const t of then)
         c.out(`${indent}  calls over HTTP: ${attrs(t.call).text} (${attrs(t.call).via}, from ${c.name(t.call.src)} at ${t.call.evidence_file}:${t.call.evidence_line})${t.handlers.length > 0 ? ` → answered here by ${[...new Set(t.handlers.map(h => c.name(h.src)))].join(', ')}` : ' → nothing in this repository answers it (.ctx/neighbours.md, from contexus link, names the service that does)'}`);
       if (settings.length > 0) c.out(`${indent}  reads the settings ${settings.join(', ')}`);
-      if (shows.length > 0) c.out(`${indent}  shows ${shows.slice(0, 12).join(', ')}${shows.length > 12 ? ', …' : ''}`);
-      if (external.size > 0) c.out(`${indent}  uses packages: ${[...external.entries()].sort((a, b) => ordinal(a[0], b[0])).map(([k, v]) => `${k} (${[...v].sort(ordinal).slice(0, 4).join(', ')}${v.size > 4 ? ', …' : ''})`).join('; ')}`);
+      if (shows.length > 0) c.out(`${indent}  shows ${more(shows, 12)}`);
+      if (external.size > 0) c.out(`${indent}  uses packages: ${[...external.entries()].sort((a, b) => ordinal(a[0], b[0])).map(([k, v]) => `${k} (${more([...v].sort(ordinal), 4)})`).join('; ')}`);
     }
     if (depthLeft <= 0) return;
     for (const t of then)

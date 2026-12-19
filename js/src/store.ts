@@ -33,7 +33,8 @@ CREATE INDEX edges_dst ON edges(dst, rel);
 CREATE INDEX entities_kind ON entities(kind, name);`;
 
 export function write(path: string, facts: Facts, meta: Record<string, string>, commit: string): void {
-  const tmp = path + '.tmp';
+  // Each reading its own file, renamed into place when complete: a question asked meanwhile reads the last whole store.
+  const tmp = `${path}.tmp${process.pid}`;
   for (const f of [tmp, tmp + '-journal']) if (existsSync(f)) rmSync(f);
   const db = new DatabaseSync(tmp);
   try {

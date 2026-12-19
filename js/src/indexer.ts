@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { Facts } from './facts.js';
 import * as boundary from './boundary.js';
 import * as connections from './connections.js';
+import * as fresh from './fresh.js';
 import { Pages } from './pages.js';
 import { Reader } from './reader.js';
 import * as redact from './redact.js';
@@ -61,6 +62,7 @@ export function writtenBy(root: string): string | null {
 
 export function run(root: string, version: string, log: (s: string) => void): IndexResult | null {
   root = resolve(root);
+  const started = Date.now();
   const got = read(root, log);
   if (!got) return null;
   const { facts, ws, reader } = got;
@@ -71,6 +73,9 @@ export function run(root: string, version: string, log: (s: string) => void): In
   store.write(join(outDir, 'store.db'), facts, {
     schema_version: store.SchemaVersion, engine: 'js', pipeline_version: version, snapshot: commit,
     branch: git(root, 'rev-parse', '--abbrev-ref', 'HEAD') ?? '',
+    // For the check before each answer: how long a read takes, and the files that shape the facts besides the code.
+    read_seconds: ((Date.now() - started) / 1000).toFixed(1), watched: JSON.stringify(fresh.watched(root, ws, facts.files)),
+    uncommitted: JSON.stringify(fresh.uncommitted(root, commit)),
   }, commit);
   boundary.write(outDir, boundary.doorsOf(facts));
   const conn = connections.write(outDir, facts);

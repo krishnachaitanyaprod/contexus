@@ -1,0 +1,104 @@
+{
+  "project": "formbricks",
+  "commit": "3006cd0",
+  "questions": [
+    {
+      "id": "formbricks-1",
+      "question": "What happens when someone revokes an API key on the organization's API keys page?",
+      "ask": "DELETE /api/internal/api-keys/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/internal/api-keys/{apiKeyId} is answered by the route's DELETE handler, which calls deleteApiKeyOperation", "names": ["DELETE /api/internal/api-keys/{}", "deleteApiKeyOperation"], "file": "apps/web/app/api/internal/api-keys/[apiKeyId]/route.ts", "line": 23 },
+        { "about": "check", "fact": "the route is session-only (auth: \"session\"): a request without a signed-in user gets 401", "names": ["authenticateV3RequestOrRespond", "withV3ApiWrapper"], "file": "apps/web/app/api/v3/lib/api-wrapper-access.ts", "line": 131 },
+        { "about": "check", "fact": "authorizeApiKeyChange needs a user with apiKey.manage on the key; anyone else, or a missing key, gets 403", "names": ["authorizeApiKeyChange", "apiKey.manage"], "file": "apps/web/app/api/internal/api-keys/lib/operations.ts", "line": 128 },
+        { "about": "work", "fact": "deleteApiKey removes the key", "names": ["deleteApiKey"], "file": "apps/web/modules/organization/settings/api-keys/lib/api-key.ts", "line": 142 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from ApiKey", "names": ["ApiKey"], "file": "apps/web/modules/organization/settings/api-keys/lib/api-key.ts", "line": 146 },
+        { "about": "table", "op": "deletes", "fact": "ApiKeyWorkspace rows of the key are removed by the database with its parent (onDelete: Cascade)", "names": ["ApiKeyWorkspace"], "file": "packages/database/schema/api-keys.prisma", "line": 48 },
+        { "about": "outside", "fact": "after the delete, reconcileApiKeyRelationships updates the key's relationships in AuthZed (SpiceDB)", "names": ["reconcileApiKeyRelationships", "AuthZed", "SpiceDB"], "file": "apps/web/modules/organization/settings/api-keys/lib/api-key.ts", "line": 154 },
+        { "about": "sender", "fact": "the delete button in EditAPIKeys runs useDeleteApiKey, which sends the DELETE through deleteApiKey in the page's api-client", "names": ["EditAPIKeys", "useDeleteApiKey"], "file": "apps/web/modules/organization/settings/api-keys/lib/api-client.ts", "line": 20 }
+      ],
+      "mustNot": [
+        { "fact": "there is no deleteApiKeyAction server action; the page sends this request instead", "names": ["deleteApiKeyAction"] }
+      ]
+    },
+    {
+      "id": "formbricks-2",
+      "question": "What happens when an API client deletes a webhook through the v1 API?",
+      "ask": "DELETE /api/v1/webhooks/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/v1/webhooks/{webhookId} is answered by the route's DELETE handler (withV1ApiWrapper)", "names": ["DELETE /api/v1/webhooks/{}"], "file": "apps/web/app/api/v1/webhooks/[webhookId]/route.ts", "line": 43 },
+        { "about": "check", "fact": "only an API key is accepted for /api/v1/webhooks; a request without a valid key gets 401", "names": ["authenticateApiKeyFromHeaders", "authenticateRequest"], "file": "apps/web/modules/api/lib/api-key-auth.ts", "line": 54 },
+        { "about": "check", "fact": "the key needs workspace.manage on the webhook's workspace (getWorkspaceAuthorizationActionForMethod(\"DELETE\")); otherwise 401", "names": ["getWorkspaceAuthorizationActionForMethod", "workspace.manage"], "file": "apps/web/app/api/v1/webhooks/[webhookId]/route.ts", "line": 67 },
+        { "about": "work", "fact": "deleteWebhook in the v1 webhook lib removes the webhook", "names": ["deleteWebhook"], "file": "apps/web/app/api/v1/webhooks/[webhookId]/lib/webhook.ts", "line": 9 },
+        { "about": "table", "op": "reads", "fact": "getWebhook reads the Webhook first (404 when missing)", "names": ["Webhook"], "file": "apps/web/app/api/v1/webhooks/[webhookId]/lib/webhook.ts", "line": 35 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from Webhook", "names": ["Webhook"], "file": "apps/web/app/api/v1/webhooks/[webhookId]/lib/webhook.ts", "line": 13 }
+      ],
+      "mustNot": [
+        { "fact": "the Webhooks settings page (WebhookSettingsTab) does not send this request; it uses DELETE /api/internal/webhooks/{}", "names": ["WebhookSettingsTab", "webhook-settings-tab"] }
+      ]
+    },
+    {
+      "id": "formbricks-3",
+      "question": "What happens when someone deletes a team in the organization's team settings?",
+      "ask": "DELETE /api/internal/teams/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/internal/teams/{teamId} is answered by the route's DELETE handler, which calls deleteTeamOperation", "names": ["DELETE /api/internal/teams/{}", "deleteTeamOperation"], "file": "apps/web/app/api/internal/teams/[teamId]/route.ts", "line": 31 },
+        { "about": "check", "fact": "the route is session-only: a request without a signed-in user gets 401", "names": ["authenticateV3RequestOrRespond", "withV3ApiWrapper"], "file": "apps/web/app/api/v3/lib/api-wrapper-access.ts", "line": 131 },
+        { "about": "check", "fact": "requireTeamAccess needs team.delete on the team; a missing team or a caller without it gets 403", "names": ["requireTeamAccess", "team.delete"], "file": "apps/web/app/api/internal/teams/lib/operations.ts", "line": 56 },
+        { "about": "check", "fact": "requireRoleManagementEntitlement refuses (403) when the organization's licence does not allow role management", "names": ["requireRoleManagementEntitlement"], "file": "apps/web/modules/ee/role-management/lib/api-access.ts", "line": 19 },
+        { "about": "work", "fact": "deleteTeam in the team-list lib removes the team", "names": ["deleteTeam"], "file": "apps/web/modules/ee/teams/team-list/lib/team.ts", "line": 296 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from Team", "names": ["Team"], "file": "apps/web/modules/ee/teams/team-list/lib/team.ts", "line": 299 },
+        { "about": "table", "op": "deletes", "fact": "TeamUser rows are removed by the database with their parent Team", "names": ["TeamUser"], "file": "packages/database/schema/workspaces.prisma", "line": 147 },
+        { "about": "table", "op": "deletes", "fact": "WorkspaceTeam rows are removed by the database with their parent Team", "names": ["WorkspaceTeam"], "file": "packages/database/schema/workspaces.prisma", "line": 174 },
+        { "about": "table", "op": "deletes", "fact": "TeamDashboard rows are removed by the database with their parent Team", "names": ["TeamDashboard"], "file": "packages/database/schema/workspaces.prisma", "line": 123 },
+        { "about": "table", "op": "deletes", "fact": "DashboardPageTeam rows are removed by the database with their parent Team", "names": ["DashboardPageTeam"], "file": "packages/database/schema/dashboards.prisma", "line": 84 },
+        { "about": "outside", "fact": "after the delete, reconcileTeamWorkspaceRelationships updates the team's relationships in AuthZed (SpiceDB)", "names": ["reconcileTeamWorkspaceRelationships", "AuthZed", "SpiceDB"], "file": "apps/web/modules/ee/teams/team-list/lib/team.ts", "line": 314 },
+        { "about": "sender", "fact": "the DeleteTeam component's confirm dialog calls deleteTeam in the team-list api-client, which sends the DELETE", "names": ["DeleteTeam", "delete-team.tsx"], "file": "apps/web/modules/ee/teams/team-list/components/team-settings/delete-team.tsx", "line": 31 }
+      ],
+      "mustNot": [
+        { "fact": "it does not remove the members from the organization: Membership rows are not touched", "names": ["Membership"] }
+      ]
+    },
+    {
+      "id": "formbricks-4",
+      "question": "What happens when someone deletes a single response from the response card?",
+      "ask": "DELETE /api/internal/responses/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/internal/responses/{responseId} (optional ?decrementQuotas=true) is answered by the route's DELETE handler, which calls deleteResponseOperation", "names": ["DELETE /api/internal/responses/{}", "deleteResponseOperation"], "file": "apps/web/app/api/internal/responses/[responseId]/route.ts", "line": 22 },
+        { "about": "check", "fact": "the route is session-only: a request without a signed-in user gets 401", "names": ["authenticateV3RequestOrRespond", "withV3ApiWrapper"], "file": "apps/web/app/api/v3/lib/api-wrapper-access.ts", "line": 131 },
+        { "about": "check", "fact": "requireResponseActionAccess needs response.write on the response; otherwise 403", "names": ["requireResponseActionAccess", "response.write"], "file": "apps/web/app/api/internal/responses/lib/operations.ts", "line": 56 },
+        { "about": "check", "fact": "the workspace's state-mutation rate limit is charged and can refuse the request", "names": ["applyRateLimitOrRespond", "stateMutation"], "file": "apps/web/app/api/internal/responses/lib/operations.ts", "line": 59 },
+        { "about": "work", "fact": "deleteResponse in the response service deletes the response in a transaction", "names": ["deleteResponse"], "file": "apps/web/lib/response/response-mutations.ts", "line": 209 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from Response", "names": ["Response"], "file": "apps/web/lib/response/response-mutations.ts", "line": 216 },
+        { "about": "table", "op": "deletes", "fact": "deleteDisplay deletes the response's Display when it has one", "names": ["Display"], "file": "apps/web/lib/display/service.ts", "line": 367 },
+        { "about": "table", "op": "changes", "fact": "with decrementQuotas, reduceQuotaLimits lowers the limit of the SurveyQuota rows the response was screened into", "names": ["SurveyQuota"], "file": "apps/web/modules/ee/quotas/lib/quotas.ts", "line": 194 },
+        { "about": "table", "op": "deletes", "fact": "TagsOnResponses rows are removed by the database with their parent Response", "names": ["TagsOnResponses"], "file": "packages/database/schema/responses.prisma", "line": 122 },
+        { "about": "table", "op": "deletes", "fact": "ResponseQuotaLink rows are removed by the database with their parent Response", "names": ["ResponseQuotaLink"], "file": "packages/database/schema/surveys.prisma", "line": 245 },
+        { "about": "table", "op": "deletes", "fact": "WorkflowRun rows of the response are removed by the database with their parent Response", "names": ["WorkflowRun"], "file": "packages/database/schema/workflows.prisma", "line": 87 },
+        { "about": "outside", "fact": "after the transaction, the response's uploaded files are deleted from storage", "names": ["findAndDeleteUploadedFilesInResponse", "deleteResponseFileUrls"], "file": "apps/web/lib/response/response-mutations.ts", "line": 262 },
+        { "about": "sender", "fact": "SingleResponseCard's delete dialog calls deleteResponse in the card's api-client, which sends the DELETE", "names": ["SingleResponseCard"], "file": "apps/web/modules/analysis/components/SingleResponseCard/index.tsx", "line": 91 }
+      ],
+      "mustNot": [
+        { "fact": "batchDeleteResponses does not send this request; it posts to /api/v3/responses/batch-delete", "names": ["batchDeleteResponses"] }
+      ]
+    },
+    {
+      "id": "formbricks-5",
+      "question": "What does deleteSurveyRowsInBatches delete, and what runs it?",
+      "ask": "deleteSurveyRowsInBatches",
+      "must": [
+        { "about": "work", "fact": "deleteSurveyRowsInBatches deletes a survey's responses, then its displays, in bounded batches, each its own transaction", "names": ["deleteSurveyRowsInBatches"], "file": "apps/web/modules/survey/archive/lib/purge-survey-data.ts", "line": 121 },
+        { "about": "table", "op": "deletes", "fact": "deletes the survey's rows from Response (raw SQL DELETE in batches)", "names": ["Response"], "file": "apps/web/modules/survey/archive/lib/purge-survey-data.ts", "line": 133 },
+        { "about": "table", "op": "deletes", "fact": "deletes the survey's rows from Display (raw SQL DELETE in batches)", "names": ["Display"], "file": "apps/web/modules/survey/archive/lib/purge-survey-data.ts", "line": 150 },
+        { "about": "table", "op": "reads", "fact": "getFlatKeyCapture reads the Survey's workspace and organization when its responses can hold uploaded files", "names": ["Survey"], "file": "apps/web/modules/survey/archive/lib/purge-survey-data.ts", "line": 84 },
+        { "about": "table", "op": "adds", "fact": "when storage is configured and the deleted responses hold uploaded-file keys, the batch queues those keys as DeletionCleanup rows", "names": ["DeletionCleanup"], "file": "apps/web/modules/deletion-cleanup/lib/enqueue.ts", "line": 251 },
+        { "about": "table", "op": "deletes", "fact": "TagsOnResponses rows are removed by the database with their parent Response", "names": ["TagsOnResponses"], "file": "packages/database/schema/responses.prisma", "line": 122 },
+        { "about": "table", "op": "deletes", "fact": "ResponseQuotaLink rows are removed by the database with their parent Response", "names": ["ResponseQuotaLink"], "file": "packages/database/schema/surveys.prisma", "line": 245 },
+        { "about": "table", "op": "deletes", "fact": "WorkflowRun rows are removed by the database with their parent Response", "names": ["WorkflowRun"], "file": "packages/database/schema/workflows.prisma", "line": 87 },
+        { "about": "caller", "fact": "the shared deleteSurvey runs it after marking the survey (markSurveyDeleting or markSurveyPurging)", "names": ["deleteSurvey"], "file": "apps/web/modules/survey/lib/surveys.ts", "line": 128 }
+      ],
+      "mustNot": [
+        { "fact": "it does not delete survey invites; deleteSurveyInvitesInBatches does", "names": ["SurveyInvite"] }
+      ]
+    }
+  ]
+}

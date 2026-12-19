@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { plural } from './facts.js';
 import * as boundary from './boundary.js';
+import * as fresh from './fresh.js';
 import * as help from './help.js';
 import * as indexer from './indexer.js';
 import * as linker from './linker.js';
@@ -29,10 +30,34 @@ export async function main(argv: string[]): Promise<number> {
   if (argv[0] === '-v' || argv[0] === '--version') { say(`contexus ${version()} (JavaScript and TypeScript)`); return 0; }
   const command = argv[0];
   const rest = argv.slice(1);
-  if (['find', 'show', 'callers', 'flow', 'brief', 'code', 'sql'].includes(command)) return query.run(command, rest, say, tell);
+  if (['find', 'show', 'callers', 'flow', 'brief', 'code', 'sql'].includes(command)) return ask(command, rest);
   if (command === 'link') return link(rest);
   if (command !== 'index') { tell(`contexus: unknown command ${command}\n\n${help.Main}`); return 1; }
   return index(rest);
+}
+
+/**
+ * A question, answered from the code as it is now: when files changed since the last read and that read was quick,
+ * the code is read again first; otherwise the answer says what changed and which of it is in the answer.
+ */
+function ask(command: string, args: string[]): number {
+  const at = args.indexOf('--in');
+  const folder = resolve(at >= 0 && at + 1 < args.length ? args[at + 1] : '.');
+  let stale: fresh.Stale | null = null;
+  try { stale = fresh.check(folder, version()); } catch { /* a failed check never stops an answer */ }
+  if (stale !== null && stale.readSeconds <= fresh.AutoSeconds) {
+    const release = fresh.lock(folder);
+    if (release !== null) {
+      try {
+        const what = stale.version !== null ? `the last read was made by Contexus ${stale.version}` : `${plural(stale.changed.length, 'file')} changed since the last read`;
+        tell(`contexus: ${what}; reading the code again first.`);
+        if (indexer.run(folder, version(), () => {}) !== null) stale = null;
+      } catch { /* answered from the last read, with the note */ } finally {
+        release();
+      }
+    }
+  }
+  return query.run(command, args, say, tell, stale);
 }
 
 function take(args: string[], flag: string): boolean {

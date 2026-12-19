@@ -77,7 +77,33 @@ public static partial class Query
 
     sealed record Row(string Id, string Kind, string Name, string? File, long? Line, string? Attrs, string Provenance);
 
-    public static int Run(string command, List<string> args, TextWriter output, TextWriter error)
+    /// <summary>A question. When the code changed since the last read, the answer is held back until complete, to say
+    /// which of the changed files it shows.</summary>
+    public static int Run(string command, List<string> args, TextWriter output, TextWriter error, Fresh.Stale? stale = null)
+    {
+        if (stale == null) return Answer(command, args, output, error);
+        var wantsJson = args.Contains("--json");
+        var held = new StringWriter();
+        var code = Answer(command, args, held, error);
+        var text = held.ToString();
+        var inAnswer = stale.Changed.Where(p => text.Contains(p, StringComparison.Ordinal)).ToList();
+        if (wantsJson)
+            try
+            {
+                if (System.Text.Json.Nodes.JsonNode.Parse(text) is System.Text.Json.Nodes.JsonObject o)
+                {
+                    o["changed_since_read"] = Fresh.ToJson(stale, inAnswer);
+                    output.WriteLine(o.ToJsonString(Pretty));
+                    return code;
+                }
+            }
+            catch (JsonException) { /* not one JSON object: printed as it is, with the note */ }
+        error.WriteLine(Fresh.Note(stale, inAnswer));
+        output.Write(text);
+        return code;
+    }
+
+    static int Answer(string command, List<string> args, TextWriter output, TextWriter error)
     {
         string? Option(string name)
         {

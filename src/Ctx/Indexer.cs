@@ -11,6 +11,7 @@ public static class Indexer
     public static async Task<IndexResult?> RunAsync(string root, bool restore, string version, Action<string> log, bool typePages = false)
     {
         root = Path.GetFullPath(root);
+        var started = Stopwatch.StartNew();
         using var load = await Loader.LoadAsync(root, restore, log);
         if (load.Projects.Count == 0 && load.Skipped.Count == 0) return null;
 
@@ -29,6 +30,10 @@ public static class Indexer
             ["pipeline_version"] = version,
             ["snapshot"] = commit,
             ["branch"] = Git(root, "rev-parse", "--abbrev-ref", "HEAD") ?? "",
+            // For the check before each answer: how long a read takes, and the files that shape the facts besides the code.
+            ["read_seconds"] = started.Elapsed.TotalSeconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture),
+            ["watched"] = System.Text.Json.JsonSerializer.Serialize(Fresh.Watched(root, facts.Files)),
+            ["uncommitted"] = System.Text.Json.JsonSerializer.Serialize(Fresh.Uncommitted(root, commit, facts.Files)),
         }, commit);
         Timing.Mark("store");
         BoundaryFile.Write(outDir, BoundaryFile.From(facts));

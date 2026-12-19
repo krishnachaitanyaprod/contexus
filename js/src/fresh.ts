@@ -1,0 +1,143 @@
+// Is .ctx/ still what the code says? The code is compared with what the last read saw, without reading it again:
+// git names the files that may have changed since the commit that was read, and only those are fingerprinted.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileHash, plural } from './facts.js';
+import { openReadOnly } from './sqlite.js';
+import { SkipDirs, SourceExt, walk, Workspace } from './workspace.js';
+
+/** A last read that took less than this is done again before answering; a longer one is only reported. */
+export const AutoSeconds = 5;
+
+export interface Stale {
+  /** Files that differ from the last read: changed, new or gone. */
+  changed: string[];
+  /** The version of Contexus that made the last read, when it is not this one. */
+  version: string | null;
+  readSeconds: number;
+}
+
+// Files that shape the facts without being read as code: packages, compiler settings, schemas, settings files.
+const Watched = /(^|\/)(package\.json|project\.json|tsconfig[^/]*\.json|jsconfig\.json|pnpm-workspace\.yaml|lerna\.json|nx\.json|turbo\.json|rush\.json|next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json|nswag\.json|openapitools\.json|orval\.config\.(js|mjs|cjs|ts)|[^/]+\.prisma|\.env(\.[^/]+)?)$/;
+const EnvFile = /(^|\/)\.env(\.[^/]+)?$/;
+
+function kind(path: string): 'source' | 'watched' | null {
+  const parts = path.split('/');
+  if (parts.some(p => p === 'node_modules' || p === '.ctx' || p === '.git')) return null;
+  if (SourceExt.test(path) && !/\.d\.(m|c)?ts$/i.test(path) && !/\.min\.js$/i.test(path) && !parts.slice(0, -1).some(p => SkipDirs.has(p))) return 'source';
+  return Watched.test(path) ? 'watched' : null;
+}
+
+/** A file's fingerprint, null when it is not there. For a settings file only the names in it count, never the values. */
+function fingerprint(root: string, path: string): string | null {
+  const abs = join(root, path);
+  try { if (!statSync(abs).isFile()) return null; } catch { return null; }
+  if (!EnvFile.test(path)) return fileHash(abs);
+  const names = readFileSync(abs, 'utf8').split('\n').map(l => /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=/.exec(l)?.[1] ?? '').filter(n => n.length > 0);
+  return 'names:' + createHash('sha1').update(names.join('\n')).digest('hex');
+}
+
+/** At index time: the fingerprints of the watched files, and of code files left out (too large, minified). */
+export function watched(root: string, ws: Workspace, read: Map<string, string>): Record<string, string> {
+  const paths = new Set([...ws.all.filter(p => kind(p) === 'watched'), ...ws.envFiles.map(e => e.file), ...ws.sources.filter(s => !read.has(s))]);
+  const out: Record<string, string> = {};
+  for (const p of [...paths].sort()) {
+    const f = fingerprint(root, p);
+    if (f !== null) out[p] = f;
+  }
+  return out;
+}
+
+/**
+ * At index time: the files that differed from the commit when they were read (edited, not in git). git stops naming
+ * one once the edit is undone, so these are looked at again every time.
+ */
+export function uncommitted(root: string, commit: string): string[] {
+  return commit.length === 0 ? [] : candidates(root, commit).filter(p => kind(p) !== null).sort();
+}
+
+/** What changed since the last read of this folder by this tool, or null when nothing did. */
+export function check(root: string, version: string): Stale | null {
+  const path = join(root, '.ctx', 'store.db');
+  if (!existsSync(path)) return null;
+  let meta: Record<string, string>;
+  let stored: Map<string, string>;
+  const db = openReadOnly(path);
+  try {
+    meta = Object.fromEntries((db.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
+    if (meta.engine !== 'js') return null;
+    stored = new Map((db.prepare('SELECT path, hash FROM files').all() as { path: string; hash: string }[]).map(r => [r.path, r.hash]));
+  } finally {
+    db.close();
+  }
+  let watch: Record<string, string> = {};
+  try { watch = JSON.parse(meta.watched ?? '{}') as Record<string, string>; } catch { /* an older store: code files only */ }
+  const changed = new Set<string>();
+  const differs = (p: string) => (stored.get(p) ?? watch[p] ?? null) !== fingerprint(root, p);
+  for (const p of Object.keys(watch)) if (differs(p)) changed.add(p);
+  for (const p of stored.keys()) if (!existsSync(join(root, p))) changed.add(p);
+  let edited: string[] = [];
+  try { edited = JSON.parse(meta.uncommitted ?? '[]') as string[]; } catch { /* none recorded */ }
+  for (const p of [...candidates(root, meta.snapshot ?? ''), ...edited]) if (!changed.has(p) && kind(p) !== null && differs(p)) changed.add(p);
+  const other = meta.pipeline_version !== version ? meta.pipeline_version ?? 'an older version' : null;
+  if (changed.size === 0 && other === null) return null;
+  return { changed: [...changed].sort(), version: other, readSeconds: Number(meta.read_seconds ?? 'NaN') };
+}
+
+/** The files that may differ from the commit read last: changed since it, or not in git. Every file when git cannot say. */
+function candidates(root: string, commit: string): string[] {
+  const split = (s: string) => s.split('\0').filter(x => x.length > 0);
+  if (commit.length > 0) {
+    const diff = git(root, 'diff', '--name-only', '-z', '--no-renames', '--relative', commit);
+    const untracked = diff === null ? null : git(root, 'ls-files', '-z', '--others', '--exclude-standard');
+    if (diff !== null && untracked !== null) return [...split(diff), ...split(untracked)];
+  }
+  const listed = git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard');
+  return listed !== null ? split(listed) : walk(root);
+}
+
+function git(root: string, ...args: string[]): string | null {
+  try {
+    return execFileSync('git', ['-C', root, '-c', 'core.quotepath=off', ...args], { maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** One line for a person: what changed, which of it is in this answer, and how to read it again. */
+export function note(s: Stale, inAnswer: string[]): string {
+  const again = 'Run `contexus index` to read the code again.';
+  const version = s.version !== null ? `The last read was made by Contexus ${s.version}. ` : '';
+  if (s.changed.length === 0) return `Note: ${version}${again}`;
+  const shown = inAnswer.slice(0, 3).join(', ') + (inAnswer.length > 3 ? ` and ${inAnswer.length - 3} more` : '');
+  const what = s.changed.length === 1 && inAnswer.length === 1 ? `${inAnswer[0]}, which this answer uses, changed since the last read.`
+    : inAnswer.length > 0 ? `${plural(s.changed.length, 'file')} changed since the last read, ${inAnswer.length} of them in this answer (${shown}).`
+    : `${plural(s.changed.length, 'file')} changed since the last read. None of them is in this answer, but anything new in them is missing from it too.`;
+  return `Note: ${version}${what} ${again}`;
+}
+
+export function toJson(s: Stale, inAnswer: string[]): Record<string, unknown> {
+  return { files: s.changed.length, in_this_answer: inAnswer, read_by_version: s.version ?? undefined, read_again_with: 'contexus index' };
+}
+
+/**
+ * Only one reading at a time in a folder: another question asked meanwhile answers from the last read.
+ * A lock older than ten minutes is left over from a reading that was stopped, and is taken over.
+ */
+export function lock(root: string): (() => void) | null {
+  const file = join(root, '.ctx', 'reading.lock');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(file, 'wx');
+      writeSync(fd, String(process.pid));
+      closeSync(fd);
+      return () => { try { rmSync(file); } catch { /* already gone */ } };
+    } catch {
+      try { if (Date.now() - statSync(file).mtimeMs > 600_000) { rmSync(file); continue; } } catch { continue; }
+      return null;
+    }
+  }
+  return null;
+}

@@ -1,0 +1,64 @@
+{
+  "project": "sveltekit-realworld",
+  "commit": "df79670",
+  "questions": [
+    {
+      "id": "sveltekit-realworld-1",
+      "question": "How does sign-in work?",
+      "ask": "POST /login",
+      "must": [
+        { "about": "route", "fact": "the default form action of the login page answers POST /login", "names": ["POST /login"], "file": "src/routes/login/+page.server.js", "line": 11 },
+        { "about": "sender", "fact": "the sign-in form on the login page sends it", "names": ["src/routes/login/+page.svelte", "login/+page.svelte"], "file": "src/routes/login/+page.svelte", "line": 23 },
+        { "about": "outside", "fact": "posts the email and password to the outside API at users/login; the base https://api.realworld.show/api is a constant in src/lib/api.js", "names": ["https://api.realworld.show/api/users/login", "POST /api/users/login", "POST users/login"], "file": "src/routes/login/+page.server.js", "line": 14 }
+      ],
+      "mustNot": [
+        { "about": "sender", "fact": "the register page does not send it", "names": ["src/routes/register/+page.svelte", "register/+page.svelte"] },
+        { "about": "check", "fact": "no sign-in check runs for this action", "names": ["error(401)"] }
+      ]
+    },
+    {
+      "id": "sveltekit-realworld-2",
+      "question": "What happens when someone clicks Follow on a profile page?",
+      "ask": "POST /profile/@{}",
+      "must": [
+        { "about": "route", "fact": "the toggleFollow form action answers POST /profile/@{user}", "names": ["POST /profile/@{}", "toggleFollow"], "file": "src/routes/profile/@[user]/+page.server.js", "line": 13 },
+        { "about": "sender", "fact": "the Follow/Unfollow form in the profile layout sends it", "names": ["src/routes/profile/@[user]/+layout.svelte", "profile/@[user]/+layout.svelte"], "file": "src/routes/profile/@[user]/+layout.svelte", "line": 33 },
+        { "about": "check", "fact": "without a signed-in user (locals.user) it stops with 401", "names": ["locals.user", "error(401)"], "file": "src/routes/profile/@[user]/+page.server.js", "line": 14 },
+        { "about": "outside", "fact": "to follow, posts to the outside API at profiles/{user}/follow", "names": ["https://api.realworld.show/api/profiles/{}/follow", "POST /api/profiles/{}/follow", "POST profiles/{}/follow"], "file": "src/routes/profile/@[user]/+page.server.js", "line": 20 },
+        { "about": "outside", "fact": "to unfollow, sends DELETE to the same outside address", "names": ["DELETE https://api.realworld.show/api/profiles/{}/follow", "DELETE /api/profiles/{}/follow", "DELETE profiles/{}/follow"], "file": "src/routes/profile/@[user]/+page.server.js", "line": 21 }
+      ],
+      "mustNot": [
+        { "about": "sender", "fact": "ArticlePreview does not send it (it sends toggleFavorite)", "names": ["ArticlePreview.svelte"] }
+      ]
+    },
+    {
+      "id": "sveltekit-realworld-3",
+      "question": "What does the deleteArticle action do, and what sends it?",
+      "ask": "deleteArticle",
+      "must": [
+        { "about": "route", "fact": "deleteArticle is a form action of the article page, reached by POST /article/{slug}?/deleteArticle", "names": ["POST /article/{}"], "file": "src/routes/article/[slug]/+page.server.js", "line": 46 },
+        { "about": "sender", "fact": "the Delete Article form in ArticleMeta sends it; the page shows it only to the article's author", "names": ["src/routes/article/[slug]/ArticleMeta.svelte", "ArticleMeta.svelte", "ArticleMeta"], "file": "src/routes/article/[slug]/ArticleMeta.svelte", "line": 25 },
+        { "about": "check", "fact": "without a signed-in user (locals.user) it stops with 401", "names": ["locals.user", "error(401)"], "file": "src/routes/article/[slug]/+page.server.js", "line": 47 },
+        { "about": "outside", "fact": "sends DELETE to the outside API at articles/{slug} with the user's token", "names": ["DELETE https://api.realworld.show/api/articles/{}", "DELETE /api/articles/{}", "DELETE articles/{}"], "file": "src/routes/article/[slug]/+page.server.js", "line": 49 }
+      ],
+      "mustNot": [
+        { "about": "sender", "fact": "Comment.svelte does not send it (it sends deleteComment)", "names": ["Comment.svelte"] },
+        { "about": "outside", "fact": "it does not call the comments address", "names": ["articles/{}/comments"] }
+      ]
+    },
+    {
+      "id": "sveltekit-realworld-4",
+      "question": "What does a user's profile page load?",
+      "ask": "GET /profile/@{}",
+      "must": [
+        { "about": "route", "fact": "the load in profile/@[user]/+page.server.js answers GET /profile/@{user}", "names": ["GET /profile/@{}"], "file": "src/routes/profile/@[user]/+page.server.js", "line": 6 },
+        { "about": "work", "fact": "get_articles builds the article query with author set to the user", "names": ["get_articles"], "file": "src/routes/profile/@[user]/get_articles.js", "line": 4 },
+        { "about": "outside", "fact": "the profile layout load gets the profile from the outside API at profiles/{user}", "names": ["https://api.realworld.show/api/profiles/{}", "GET /api/profiles/{}", "GET profiles/{}"], "file": "src/routes/profile/@[user]/+layout.server.js", "line": 4 },
+        { "about": "outside", "fact": "gets the user's articles from the outside API at articles", "names": ["https://api.realworld.show/api/articles", "GET /api/articles", "GET articles"], "file": "src/routes/profile/@[user]/get_articles.js", "line": 12 }
+      ],
+      "mustNot": [
+        { "about": "check", "fact": "no sign-in is needed; the page does not stop or redirect a signed-out visitor", "names": ["error(401)", "redirect(302, '/login')"] }
+      ]
+    }
+  ]
+}

@@ -4,6 +4,7 @@
 //   node sandbox/run.mjs clone  [--tier S,M] [--only a,b]
 //   node sandbox/run.mjs run    [--tools published|local] [--tier S,M] [--only a,b] [--engine js|dotnet] [--label x] [--jobs n] [--twice]
 //   node sandbox/run.mjs report [--label x] [--compare y]
+//   node sandbox/run.mjs keys   [--tools published|local] [--label x]   answer keys in sandbox/keys, asked with brief
 // Repositories, tools and results live in $CONTEXUS_SANDBOX (default ~/Downloads/contexus-sandbox), never in this repository.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -192,6 +193,7 @@ async function runProject(p, eng) {
       result.privacy = privacyScan(join(dir, '.ctx'), repo, inDir);
       result.queries = await queries(dir, e, join(dir, '.ctx', 'store.db'));
       if (flag('twice') || p.tier === 'S') result.deterministic = await deterministic(dir, e);
+      result.fresh = await freshness(dir, e, join(dir, '.ctx', 'store.db'), t.engine);
       // In a mixed repository the routes are expected from the .NET side and the calls from the JavaScript side.
       const expected = (p.expect ?? []).filter(x => p.lang !== 'mixed' || (x === 'routes') === (t.engine === 'dotnet'));
       result.expectMissed = expected.filter(x => x === 'routes' ? result.routes.served === 0 : result.httpCalls.total === 0);
@@ -388,6 +390,45 @@ async function queries(dir, e, storePath) {
   return out;
 }
 
+/**
+ * Change, then ask: a function added to a real file must be in the next answer (the code read again), or the answer
+ * must say the file changed; once the edit is undone, the answers must be as before. The file is always put back.
+ */
+async function freshness(dir, e, storePath, engine) {
+  const { DatabaseSync } = requireSqlite();
+  const db = new DatabaseSync(storePath, { readOnly: true });
+  const kinds = engine === 'js' ? "(file LIKE '%.ts' OR file LIKE '%.js')" : "file LIKE '%.cs'";
+  const row = db.prepare(`SELECT file FROM entities WHERE kind IN ('function', 'method') AND file IS NOT NULL AND ${kinds}
+    AND file NOT LIKE '%test%' AND file NOT LIKE '%spec%' AND file NOT LIKE '%.d.ts' ORDER BY file LIMIT 1`).get();
+  const readSeconds = Number(db.prepare("SELECT value FROM meta WHERE key = 'read_seconds'").get()?.value);
+  db.close();
+  if (!row || !existsSync(join(dir, row.file))) return null;
+  const file = join(dir, row.file), original = readFileSync(file);
+  const name = `ContexusProbe${process.pid}`;
+  const probe = engine === 'js' ? `\nexport function ${name}() { return 1; }\n` : `\npublic static class ${name} { public static int Run() => 1; }\n`;
+  const ask = async () => { const t = Date.now(); const r = await runProcess(e.cmd, [...e.args, 'find', name], { cwd: dir, timeout: 900, env: e.env }); return { ...r, ms: Date.now() - t }; };
+  const found = r => r.out.split('\n').some(l => l.includes(name) && l.includes(row.file));
+  const result = { file: row.file, readSeconds };
+  try {
+    const quiet = await ask();
+    result.checkMs = quiet.ms;
+    result.quietNote = /^Note:|reading the code again/m.test(quiet.err);
+    writeFileSync(file, Buffer.concat([original, Buffer.from(probe)]));
+    const changed = await ask();
+    result.reread = /reading the code again first/.test(changed.err);
+    result.found = found(changed);
+    result.noted = /^Note: .*changed since the last read/m.test(changed.err);
+    writeFileSync(file, original);
+    const undone = await ask();
+    result.undoneFound = found(undone);
+    result.undoneNote = /^Note:/m.test(undone.err);
+    result.ok = !result.quietNote && (result.reread ? result.found && !result.undoneFound : result.noted && !result.undoneNote);
+  } finally {
+    writeFileSync(file, original);
+  }
+  return result;
+}
+
 async function deterministic(dir, e) {
   const before = hashCtx(join(dir, '.ctx'));
   const r = await runProcess(e.cmd, [...e.args, 'index', '.', '--json'], { cwd: dir, timeout: 1200, env: e.env });
@@ -404,6 +445,65 @@ function hashCtx(ctx) {
 }
 
 // ------------------------------------------------------------------ report
+
+function median(xs) {
+  const v = xs.filter(x => typeof x === 'number').sort((a, b) => a - b);
+  return v.length === 0 ? '?' : v[Math.floor(v.length / 2)];
+}
+
+// ------------------------------------------------------------------ answer keys
+
+/**
+ * Each question of sandbox/keys/*.json asked with `contexus brief --json`, graded without a model: a fact counts as
+ * found when one of its names is in the answer, as cited when an item points at its file within a few lines, and a
+ * wrong claim when a name the key rules out is in the answer.
+ */
+async function keys() {
+  const e = engines().js;
+  const dir = join(repoRoot, 'sandbox', 'keys');
+  mkdirSync(resultsDir, { recursive: true });
+  const norm = t => String(t).replace(/:[A-Za-z_]\w*|\[\[?\.{0,3}[^\]/]*\]?\]|\{[^}/]*\}/g, '{}').replace(/@\{\}/g, '{}');
+  const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const out = [];
+  for (const f of readdirSync(dir).filter(f => f.endsWith('.json')).sort()) {
+    const key = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+    const repo = join(reposDir, key.project);
+    if (!existsSync(repo)) { console.log(`not cloned: ${key.project}`); continue; }
+    if (!existsSync(join(repo, '.ctx', 'store.db'))) await runProcess(e.cmd, [...e.args, 'index', '.', '--json'], { cwd: repo, timeout: 3600, env: e.env });
+    for (const q of key.questions) {
+      const r = await runProcess(e.cmd, [...e.args, 'brief', q.ask, '--json'], { cwd: repo, timeout: 600, env: e.env });
+      let b = null;
+      try { b = JSON.parse(r.out); } catch { /* not answered */ }
+      const said = b ? norm([b.title, b.text, ...b.items.map(i => i.name)].join('\n')) : '';
+      const has = n => new RegExp(`(^|[^A-Za-z0-9_$])${esc(norm(n))}($|[^A-Za-z0-9_$])`, 'i').test(said);
+      const at = m => !!b && !!m.file && b.items.some(i => i.file && (i.file === m.file || i.file.endsWith('/' + m.file) || m.file.endsWith('/' + i.file))
+        && (m.line == null || i.line == null || Math.abs(i.line - m.line) <= 5));
+      const must = q.must.map(m => ({ about: m.about, fact: m.fact, found: m.names.some(has), cited: at(m) }));
+      const wrong = (q.mustNot ?? []).filter(m => m.names.some(has)).map(m => m.fact);
+      out.push({ project: key.project, id: q.id, ask: q.ask, answered: !!b, error: b ? undefined : tail(r.err, 3), must, wrong });
+      console.log(`${(b ? 'ok' : 'NO ANSWER').padEnd(10)} ${q.id.padEnd(28)} ${must.filter(m => m.found).length}/${must.length} found, ${wrong.length} wrong`);
+    }
+  }
+  writeFileSync(join(resultsDir, 'keys.json'), JSON.stringify(out, null, 2));
+  const facts = out.flatMap(q => q.must);
+  const pct = (a, b) => (b === 0 ? '-' : `${Math.round((100 * a) / b)}%`);
+  const L = [`# Answer keys: ${label}`, '',
+    `Questions: ${out.length}, answered: ${out.filter(q => q.answered).length}. Facts found: ${facts.filter(m => m.found).length}/${facts.length} (${pct(facts.filter(m => m.found).length, facts.length)}), ` +
+    `cited at the right place: ${facts.filter(m => m.cited).length}. Wrong claims: ${out.reduce((n, q) => n + q.wrong.length, 0)}.`, '',
+    '| part of the answer | found |', '|---|--:|'];
+  for (const about of [...new Set(facts.map(m => m.about))].sort()) {
+    const of = facts.filter(m => m.about === about);
+    L.push(`| ${about} | ${of.filter(m => m.found).length}/${of.length} (${pct(of.filter(m => m.found).length, of.length)}) |`);
+  }
+  for (const q of out) {
+    L.push('', `## ${q.id}: \`brief ${q.ask}\``, '');
+    if (!q.answered) L.push(`Not answered: ${(q.error ?? '').split('\n')[0]}`, '');
+    for (const m of q.must) L.push(`- ${m.found ? (m.cited ? 'found, cited' : 'found') : '**missing**'} (${m.about}): ${m.fact}`);
+    for (const w of q.wrong) L.push(`- **wrong claim**: ${w}`);
+  }
+  writeFileSync(join(resultsDir, 'keys.md'), L.join('\n') + '\n');
+  console.log(`\nReport: ${join(resultsDir, 'keys.md')}`);
+}
 
 function report() {
   const dir = resultsDir;
@@ -423,16 +523,17 @@ function report() {
   const missed = runs.filter(r => r.expectMissed?.length);
   L.push(`Runs: ${runs.length} (${runs.filter(r => r.engine === 'js').length} js, ${runs.filter(r => r.engine === 'dotnet').length} dotnet). ` +
     `Failed: ${bad.length}. With privacy hits: ${leaks.length}. Not deterministic: ${nondet.length}. Query failures: ${qfail.length}. ` +
-    `Expected routes or calls missing: ${missed.length}. Guards: ${guards.filter(g => g.guardOk).length}/${guards.length} ok.`, '');
-  L.push('| project | engine | dir | result | s | MB | files read / source | entities | routes served | http calls (inside) | gaps | config | privacy | same twice |');
-  L.push('|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|');
+    `Expected routes or calls missing: ${missed.length}. Guards: ${guards.filter(g => g.guardOk).length}/${guards.length} ok. ` +
+    `Change, then ask: ${runs.filter(r => r.fresh?.ok).length}/${runs.filter(r => r.fresh).length} ok (check alone: median ${median(runs.filter(r => r.fresh).map(r => r.fresh.checkMs))} ms).`, '');
+  L.push('| project | engine | dir | result | s | MB | files read / source | entities | routes served | http calls (inside) | gaps | config | privacy | same twice | change, then ask |');
+  L.push('|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|---|');
   for (const r of runs.sort((a, b) => a.project.localeCompare(b.project) || a.engine.localeCompare(b.engine))) {
     const b = before[`${r.project}|${r.engine}|${r.dir}|${r.guard}`];
     const d = (now, then) => then === undefined || now === then ? `${now ?? ''}` : `${now} (${now > then ? '+' : ''}${now - then})`;
     const ents = r.entities ? Object.values(r.entities).reduce((a, n) => a + n, 0) : '';
     const bEnts = b?.entities ? Object.values(b.entities).reduce((a, n) => a + n, 0) : undefined;
     const result = r.timedOut ? '**timeout**' : r.crash ? '**crash**' : r.exit === 0 ? 'ok' : `**exit ${r.exit}**`;
-    L.push(`| ${r.project} | ${r.engine} | ${r.dir} | ${result} | ${r.seconds} | ${r.rssMB ?? ''} | ${r.filesRead ?? ''} / ${r.sourceFiles ?? ''} | ${d(ents, bEnts)} | ${d(r.routes?.served, b?.routes?.served)} | ${r.httpCalls ? `${d(r.httpCalls.total, b?.httpCalls?.total)} (${r.httpCalls.answeredInside})` : ''} | ${d(r.gapsTotal, b?.gapsTotal)} | ${r.configKeys ?? ''} | ${r.privacy?.count ?? ''} | ${r.deterministic ? (r.deterministic.same ? 'yes' : '**no**') : ''} |`);
+    L.push(`| ${r.project} | ${r.engine} | ${r.dir} | ${result} | ${r.seconds} | ${r.rssMB ?? ''} | ${r.filesRead ?? ''} / ${r.sourceFiles ?? ''} | ${d(ents, bEnts)} | ${d(r.routes?.served, b?.routes?.served)} | ${r.httpCalls ? `${d(r.httpCalls.total, b?.httpCalls?.total)} (${r.httpCalls.answeredInside})` : ''} | ${d(r.gapsTotal, b?.gapsTotal)} | ${r.configKeys ?? ''} | ${r.privacy?.count ?? ''} | ${r.deterministic ? (r.deterministic.same ? 'yes' : '**no**') : ''} | ${r.fresh ? (r.fresh.ok ? (r.fresh.reread ? 'read again' : 'noted') : '**no**') : ''} |`);
   }
   if (bad.length) {
     L.push('', '## Failed runs', '');
@@ -502,4 +603,5 @@ if (command === 'setup') setup();
 else if (command === 'clone') await clone();
 else if (command === 'run') await run();
 else if (command === 'report') report();
+else if (command === 'keys') await keys();
 else { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 6).map(l => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(1); }

@@ -201,19 +201,23 @@ test('brief: plain sentences from the facts, and where each part is', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^Deleting a review\n/);
   const said = r.stdout.split('\n\nWhere it happens')[0].replace(/\s+/g, ' ');
-  assert.match(said, /ReviewDeleteButton, on the page \/reviews\/\[reviewId\], sends this request\./);
+  // Matched only by the end of its address, so it is said as likely, not as certain.
+  assert.match(said, /ReviewDeleteButton, on the page \/reviews\/\[reviewId\], likely sends this request: matched by the end of the address/);
   assert.match(said, /It runs the check canDeleteReview\./);
   assert.match(said, /It deletes rows from ReviewVote and review, and changes rows in the table review\./);
   assert.match(said, /deleteReview also reads the setting KEEP_DELETED\./);
   assert.match(said, /deleteReview is also called by closeShop\./);
-  assert.match(r.stdout, /\n  tables +ReviewVote, review +apps\/reviews\/prisma\/schema\.prisma\n/);
+  // Each table on its own line, at the line the schema declares it.
+  assert.match(r.stdout, /\n  table +ReviewVote: deletes +apps\/reviews\/prisma\/schema\.prisma:\d+\n/);
+  assert.match(r.stdout, /\n  table +review: changes, deletes +apps\/reviews\/prisma\/schema\.prisma:\d+\n/);
+  assert.match(r.stdout, /\n  page +ReviewDeleteButton \(likely\) /);
   const j = JSON.parse(run(shop, 'brief', 'deleteReview', '--json').stdout);
   assert.ok(j.items.some(i => i.what === 'from' && i.name === 'DELETE /api/reviews/[reviewId]'));
   assert.equal(run(shop, 'brief', 'KEEP_DELETED').status, 1);
   // A page: what people can send from it.
   r = run(shop, 'brief', 'GET /reviews/{}');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout.replace(/\s+/g, ' '), /A page people open in the browser\. From it people can send DELETE \/api\/reviews\/\{\}\./);
+  assert.match(r.stdout.replace(/\s+/g, ' '), /A page people open in the browser\. From it people can send DELETE \/api\/reviews\/\{\} \(all likely: matched by the end of the address/);
 });
 
 test('never copies a secret or a .env value', () => {
@@ -346,4 +350,138 @@ test('indexing twice gives the same boundary', () => {
   const r = run(shop, 'index', '.');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readFileSync(ctx('boundary.json'), 'utf8'), first);
+});
+
+// A project to change after it was read: the reviews app on its own, in git.
+function project(name, withGit = true) {
+  const dir = join(work, name);
+  cpSync(join(here, 'fixtures', 'shop', 'apps', 'reviews'), dir, { recursive: true });
+  if (withGit) {
+    const git = (...a) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' });
+    git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'start');
+  }
+  const r = run(dir, 'index', '.');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  return dir;
+}
+
+function setMeta(dir, key, value) {
+  const r = spawnSync(process.execPath, ['-e', `
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(process.argv[1]);
+    db.prepare('UPDATE meta SET value = ? WHERE key = ?').run(process.argv[3], process.argv[2]);
+    db.close();`, join(dir, '.ctx', 'store.db'), key, value], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+const added = '\nexport function archiveReview(id: string) {\n  return prisma.review.update({ where: { id }, data: { deleted: true } });\n}\n';
+
+for (const withGit of [true, false]) {
+  test(`answers follow the code after it changes (${withGit ? 'in git' : 'without git'})`, () => {
+    const dir = project(withGit ? 'fresh-git' : 'fresh-plain', withGit);
+    const file = join(dir, 'lib', 'reviews.ts');
+    const original = readFileSync(file, 'utf8');
+    let r = run(dir, 'find', 'deleteReview');
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '', 'nothing changed: no note');
+    // A quick read is done again before answering.
+    appendFileSync(file, added);
+    r = run(dir, 'find', 'archiveReview');
+    assert.match(r.stderr, /1 file changed since the last read; reading the code again first/);
+    assert.match(r.stdout, /archiveReview \(lib\/reviews\.ts:\d+\)/);
+    r = run(dir, 'find', 'archiveReview');
+    assert.equal(r.stderr, '', 'read again once, not on every question');
+    // Undoing the edit is a change too.
+    writeFileSync(file, original);
+    r = run(dir, 'find', 'archiveReview');
+    assert.match(r.stderr, /reading the code again first/);
+    assert.doesNotMatch(r.stdout, /archiveReview \(/);
+    // A new file, then gone again.
+    writeFileSync(join(dir, 'lib', 'sweep.ts'), 'export function sweepReviews() { return 1; }\n');
+    assert.match(run(dir, 'find', 'sweepReviews').stdout, /sweepReviews \(lib\/sweep\.ts:1\)/);
+    rmSync(join(dir, 'lib', 'sweep.ts'));
+    assert.doesNotMatch(run(dir, 'find', 'sweepReviews').stdout, /sweepReviews \(/);
+    // Only the names in a settings file count, never its values.
+    writeFileSync(join(dir, '.env'), 'REVIEWS_URL=one\n');
+    run(dir, 'find', 'deleteReview');
+    writeFileSync(join(dir, '.env'), 'REVIEWS_URL=two\n');
+    assert.equal(run(dir, 'find', 'deleteReview').stderr, '', 'a changed value is not a change');
+  });
+}
+
+test('a long read is not done again: the answer says what changed and which of it it uses', () => {
+  const dir = project('fresh-long');
+  setMeta(dir, 'read_seconds', '60.0');
+  appendFileSync(join(dir, 'lib', 'reviews.ts'), '\n// edited\n');
+  let r = run(dir, 'brief', 'deleteReview');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^Note: lib\/reviews\.ts, which this answer uses, changed since the last read\. Run `contexus index` to read the code again\./);
+  assert.match(r.stdout, /^deleteReview \(function\)/);
+  const j = JSON.parse(run(dir, 'brief', 'deleteReview', '--json').stdout);
+  assert.deepEqual(j.changed_since_read, { files: 1, in_this_answer: ['lib/reviews.ts'], read_again_with: 'contexus index' });
+  // A change elsewhere: not in this answer, but new code there is missing from it.
+  appendFileSync(join(dir, 'lib', 'url.ts'), '\n// edited\n');
+  r = run(dir, 'find', 'getApiUrl');
+  assert.match(r.stderr, /2 files changed since the last read, 1 of them in this answer \(lib\/url\.ts\)/);
+  r = run(dir, 'find', 'request');
+  assert.match(r.stderr, /None of them is in this answer, but anything new in them is missing from it too/);
+  // Read by another version of the tool.
+  setMeta(dir, 'pipeline_version', '0.0.1');
+  assert.match(run(dir, 'find', 'request').stderr, /The last read was made by Contexus 0\.0\.1\./);
+});
+
+test('a pull, a branch switch, and a read whose commit is gone', () => {
+  const dir = project('fresh-pull');
+  const git = (...a) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' });
+  git('branch', 'start');
+  // New commits arrive, as with a pull.
+  git('checkout', '-q', '-b', 'other');
+  appendFileSync(join(dir, 'lib', 'reviews.ts'), added);
+  git('commit', '-q', '-am', 'archive');
+  let r = run(dir, 'find', 'archiveReview');
+  assert.match(r.stderr, /1 file changed since the last read; reading the code again first/);
+  assert.match(r.stdout, /archiveReview \(lib\/reviews\.ts:\d+\)/);
+  // Back to the first branch.
+  git('checkout', '-q', 'start');
+  r = run(dir, 'find', 'archiveReview');
+  assert.match(r.stderr, /reading the code again first/);
+  assert.doesNotMatch(r.stdout, /archiveReview \(/);
+  // The commit read last was rebased away: every file is compared instead.
+  setMeta(dir, 'snapshot', '0'.repeat(40));
+  setMeta(dir, 'read_seconds', '60.0');
+  assert.equal(run(dir, 'find', 'deleteReview').stderr, '');
+  appendFileSync(join(dir, 'lib', 'reviews.ts'), '\n// edited\n');
+  assert.match(run(dir, 'find', 'deleteReview').stderr, /^Note: lib\/reviews\.ts, which this answer uses/);
+});
+
+test('one reading at a time: a question asked meanwhile answers from the last read', async () => {
+  const dir = project('fresh-lock');
+  writeFileSync(join(dir, '.ctx', 'reading.lock'), '1');
+  appendFileSync(join(dir, 'lib', 'reviews.ts'), added);
+  let r = run(dir, 'find', 'archiveReview');
+  assert.match(r.stderr, /^Note: lib\/reviews\.ts/);
+  rmSync(join(dir, '.ctx', 'reading.lock'));
+  // Questions asked while the store is being written always get a whole store, old or new.
+  const { spawn } = await import('node:child_process');
+  const indexing = spawn(process.execPath, [bin, 'index', '.'], { cwd: dir, stdio: 'ignore' });
+  const done = new Promise(res => indexing.on('exit', res));
+  let asked = 0, finished = false;
+  done.then(() => { finished = true; });
+  while (!finished || asked < 3) {
+    r = run(dir, 'sql', 'select count(*) from entities');
+    assert.equal(r.status, 0, r.stderr);
+    asked++;
+    await new Promise(res => setTimeout(res, 20));
+  }
+  assert.equal(await done, 0);
+  assert.ok(!readdirSync(join(dir, '.ctx')).some(f => f.startsWith('store.db.tmp')), 'no half-written store left behind');
+});
+
+test('a file left half way through a merge is read, and listed in the gaps', () => {
+  const dir = project('conflict');
+  appendFileSync(join(dir, 'lib', 'url.ts'), '\n<<<<<<< HEAD\nexport const mine = 1;\n=======\nexport const theirs = 2;\n>>>>>>> other\n');
+  const r = run(dir, 'index', '.');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(readFileSync(join(dir, '.ctx', 'gaps.md'), 'utf8'), /merge conflict markers/);
+  assert.match(run(dir, 'find', 'getApiUrl').stdout, /getApiUrl \(lib\/url\.ts:\d+\)/);
 });

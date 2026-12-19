@@ -33,7 +33,7 @@ export class Pages {
     if (this.uiPage()) this.extra.push(['ui.md', 'Pages and the routes they answer, and the components each shows']);
     this.save('README.md', this.readme(projects));
     writeFileSync(join(this.outDir, '.gitignore'),
-      '# The database is rebuilt from the code by `contexus index`. The Markdown next to it is yours to commit or ignore.\nstore.db\nstore.db-*\nstore.db.tmp*\n# Kept on this machine: other services read by `contexus link`.\ncache/\n' + IgnoreNeighbours);
+      '# The database is rebuilt from the code by `contexus index`. The Markdown next to it is yours to commit or ignore.\nstore.db\nstore.db-*\nstore.db.tmp*\nreading.lock\n# Kept on this machine: other services read by `contexus link`.\ncache/\n' + IgnoreNeighbours);
     return projects.length + 2 + this.extra.length;
   }
 

@@ -112,6 +112,7 @@ public sealed class Facts
         return Convert.ToHexString(bytes).ToLowerInvariant()[..16];
     }
 
-    public static string FileHash(string path) =>
-        Convert.ToHexString(SHA1.HashData(System.IO.File.ReadAllBytes(path))).ToLowerInvariant();
+    public static string FileHash(string path) => HashOf(System.IO.File.ReadAllBytes(path));
+
+    public static string HashOf(byte[] bytes) => Convert.ToHexString(SHA1.HashData(bytes)).ToLowerInvariant();
 }

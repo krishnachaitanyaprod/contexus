@@ -1505,6 +1505,95 @@ public sealed class LinkTests : IDisposable
 
     static readonly string WebProject = $"""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>{SampleRepo.Tfm}</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>""";
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Answers_say_when_the_code_changed_since_the_last_read(bool inGit)
+    {
+        var dir = Path.Combine(_root, inGit ? "fresh-git" : "fresh-plain");
+        var api = Path.Combine(dir, "Api");
+        const string orders = "public static class Orders\n{\n    public static string List() => \"[]\";\n}\n";
+        Write(api, "Api.csproj", WebProject);
+        Write(api, "Program.cs", "var app = WebApplication.CreateBuilder(args).Build();\napp.MapGet(\"/orders\", Orders.List);\napp.Run();\n");
+        Write(api, "Orders.cs", orders);
+        Write(dir, ".env", "REGION=eu-west\n");
+        static bool Git(string dir, params string[] a)
+        {
+            try
+            {
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", .. a])
+                    { RedirectStandardOutput = true, RedirectStandardError = true })!;
+                p.WaitForExit();
+                return p.ExitCode == 0;
+            }
+            catch (System.ComponentModel.Win32Exception) { return false; }
+        }
+        if (inGit && !(Git(dir, "init", "-q") && Git(dir, "add", "-A") && Git(dir, "commit", "-q", "-m", "x"))) return; // no git on this machine
+        Assert.NotNull(await Indexer.RunAsync(dir, restore: false, "test", _ => { }));
+        string Ask(out string note, params string[] a)
+        {
+            var (output, error) = (new StringWriter(), new StringWriter());
+            Query.Run(a[0], [.. a.Skip(1), "--in", dir], output, error, Fresh.Check(dir, "test"));
+            note = error.ToString().Trim();
+            return output.ToString();
+        }
+
+        Assert.Contains("Api/Orders.cs", Ask(out var note, "find", "Orders.List"));
+        Assert.Equal("", note);
+        // An edit in a file the answer uses, and the same in JSON.
+        File.AppendAllText(Path.Combine(api, "Orders.cs"), "// edited\n");
+        Ask(out note, "find", "Orders.List");
+        Assert.Equal("Note: Api/Orders.cs, which this answer uses, changed since the last read. Run `contexus index` to read the code again.", note);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(Ask(out _, "find", "Orders.List", "--json"))!;
+        Assert.Equal("Api/Orders.cs", json["changed_since_read"]!["in_this_answer"]![0]!.GetValue<string>());
+        // Undone: nothing changed any more. Read while edited, then undone: changed again.
+        File.WriteAllText(Path.Combine(api, "Orders.cs"), orders);
+        Ask(out note, "find", "Orders.List");
+        Assert.Equal("", note);
+        File.AppendAllText(Path.Combine(api, "Orders.cs"), "// edited\n");
+        Assert.NotNull(await Indexer.RunAsync(dir, restore: false, "test", _ => { }));
+        File.WriteAllText(Path.Combine(api, "Orders.cs"), orders);
+        Ask(out note, "find", "Orders.List");
+        Assert.StartsWith("Note: Api/Orders.cs, which this answer uses", note);
+        Assert.NotNull(await Indexer.RunAsync(dir, restore: false, "test", _ => { }));
+        // A new file elsewhere; a new value in a settings file is not a change, a new name is.
+        Write(dir, ".env", "REGION=us-east\n");
+        Ask(out note, "find", "Orders.List");
+        Assert.Equal("", note);
+        Write(dir, ".env", "REGION=us-east\nZONE=a\n");
+        Write(api, "Invoices.cs", "public static class Invoices { }\n");
+        Ask(out note, "find", "Orders.List");
+        Assert.Contains("2 files changed since the last read. None of them is in this answer", note);
+        // Read by another version of the tool.
+        Assert.StartsWith("Note: The last read was made by Contexus test.", Fresh.Note(Fresh.Check(dir, "1.2.3")!, []));
+        if (!inGit) return;
+
+        // New commits arrive, as with a pull, then the first branch is checked out again.
+        Assert.True(Git(dir, "add", "Api", ".env") && Git(dir, "commit", "-q", "-m", "y") && Git(dir, "branch", "start"));
+        Assert.NotNull(await Indexer.RunAsync(dir, restore: false, "test", _ => { }));
+        Assert.True(Git(dir, "checkout", "-q", "-b", "other"));
+        File.AppendAllText(Path.Combine(api, "Orders.cs"), "// pulled\n");
+        Assert.True(Git(dir, "commit", "-q", "-am", "z"));
+        Ask(out note, "find", "Orders.List");
+        Assert.StartsWith("Note: Api/Orders.cs, which this answer uses", note);
+        Assert.True(Git(dir, "checkout", "-q", "start"));
+        Ask(out note, "find", "Orders.List");
+        Assert.Equal("", note);
+        // The commit read last was rebased away: every file is compared instead.
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(dir, ".ctx", "store.db")};Pooling=False"))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "UPDATE meta SET value = '0000000000000000000000000000000000000000' WHERE key = 'snapshot'";
+            cmd.ExecuteNonQuery();
+        }
+        Ask(out note, "find", "Orders.List");
+        Assert.Equal("", note);
+        File.AppendAllText(Path.Combine(api, "Orders.cs"), "// edited\n");
+        Ask(out note, "find", "Orders.List");
+        Assert.StartsWith("Note: Api/Orders.cs, which this answer uses", note);
+    }
+
     [Fact]
     public async Task Asks_where_each_service_is_and_reads_a_folder_with_no_context_here()
     {

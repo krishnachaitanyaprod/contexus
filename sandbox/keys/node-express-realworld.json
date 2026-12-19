@@ -1,0 +1,67 @@
+{
+  "project": "node-express-realworld",
+  "commit": "30b68e1",
+  "questions": [
+    {
+      "id": "node-express-realworld-1",
+      "question": "What happens when someone deletes an article?",
+      "ask": "DELETE /api/articles/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/articles/:slug is answered by the article router (mounted under /api)", "names": ["DELETE /api/articles/{}"], "file": "src/app/routes/article/article.controller.ts", "line": 129 },
+        { "about": "check", "fact": "auth.required rejects a request without a valid token", "names": ["auth.required"], "file": "src/app/routes/article/article.controller.ts", "line": 131 },
+        { "about": "work", "fact": "deleteArticle does the work", "names": ["deleteArticle"], "file": "src/app/routes/article/article.service.ts", "line": 385 },
+        { "about": "check", "fact": "only the article's author may delete it; anyone else gets 403", "names": ["existingArticle.author.id !== id", "author.id !== id", "You are not authorized to delete this article"], "file": "src/app/routes/article/article.service.ts", "line": 404 },
+        { "about": "table", "op": "reads", "fact": "reads the article and its author from Article", "names": ["Article"], "file": "src/app/routes/article/article.service.ts", "line": 386 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from Article", "names": ["Article"], "file": "src/app/routes/article/article.service.ts", "line": 409 }
+      ],
+      "mustNot": [
+        { "about": "table", "fact": "it does not touch the Tag table", "names": ["Tag"] },
+        { "about": "check", "fact": "auth.optional does not run for it", "names": ["auth.optional"] }
+      ]
+    },
+    {
+      "id": "node-express-realworld-2",
+      "question": "What happens when someone follows another user?",
+      "ask": "POST /api/profiles/{}/follow",
+      "must": [
+        { "about": "route", "fact": "POST /api/profiles/:username/follow is answered by the profile router", "names": ["POST /api/profiles/{}/follow"], "file": "src/app/routes/profile/profile.controller.ts", "line": 34 },
+        { "about": "check", "fact": "auth.required rejects a request without a valid token", "names": ["auth.required"], "file": "src/app/routes/profile/profile.controller.ts", "line": 36 },
+        { "about": "work", "fact": "followUser does the work", "names": ["followUser"], "file": "src/app/routes/profile/profile.service.ts", "line": 22 },
+        { "about": "table", "op": "changes", "fact": "updates the followed User, connecting the signed-in user in followedBy (join table _UserFollows)", "names": ["User", "_UserFollows"], "file": "src/app/routes/profile/profile.service.ts", "line": 23 }
+      ],
+      "mustNot": [
+        { "about": "table", "fact": "it does not touch the Article table", "names": ["Article"] },
+        { "about": "check", "fact": "auth.optional does not run for it", "names": ["auth.optional"] }
+      ]
+    },
+    {
+      "id": "node-express-realworld-3",
+      "question": "How does sign-in work?",
+      "ask": "POST /api/users/login",
+      "must": [
+        { "about": "route", "fact": "POST /api/users/login is answered by the auth router", "names": ["POST /api/users/login"], "file": "src/app/routes/auth/auth.controller.ts", "line": 30 },
+        { "about": "work", "fact": "login finds the user by email and compares the password with bcrypt", "names": ["login"], "file": "src/app/routes/auth/auth.service.ts", "line": 84 },
+        { "about": "table", "op": "reads", "fact": "reads the user from User by email", "names": ["User"], "file": "src/app/routes/auth/auth.service.ts", "line": 96 },
+        { "about": "setting", "fact": "generateToken signs the token with JWT_SECRET (falls back to a built-in secret)", "names": ["JWT_SECRET"], "file": "src/app/routes/auth/token.utils.ts", "line": 4 }
+      ],
+      "mustNot": [
+        { "about": "check", "fact": "no sign-in check runs for it; auth.required is not on this route", "names": ["auth.required"] }
+      ]
+    },
+    {
+      "id": "node-express-realworld-4",
+      "question": "What does favoriteArticle do, and what calls it?",
+      "ask": "favoriteArticle",
+      "must": [
+        { "about": "work", "fact": "favoriteArticle is declared in the article service", "names": ["favoriteArticle"], "file": "src/app/routes/article/article.service.ts", "line": 562 },
+        { "about": "route", "fact": "POST /api/articles/:slug/favorite runs it", "names": ["POST /api/articles/{}/favorite"], "file": "src/app/routes/article/article.controller.ts", "line": 210 },
+        { "about": "check", "fact": "auth.required runs on that route before it", "names": ["auth.required"], "file": "src/app/routes/article/article.controller.ts", "line": 212 },
+        { "about": "table", "op": "changes", "fact": "updates the Article, connecting the user in favoritedBy (join table _UserFavorites)", "names": ["Article", "_UserFavorites"], "file": "src/app/routes/article/article.service.ts", "line": 563 }
+      ],
+      "mustNot": [
+        { "about": "route", "fact": "DELETE /api/articles/:slug/favorite does not run it (that is unfavoriteArticle)", "names": ["DELETE /api/articles/{}/favorite"] },
+        { "about": "table", "fact": "it does not touch the Comment table", "names": ["Comment"] }
+      ]
+    }
+  ]
+}

@@ -11,6 +11,8 @@ const CheckName = /^(can|check|verify|authori[sz]e|ensure|require|assert|guard)[
 const Runs = new Set(['function', 'method', 'constructor']);
 // Called from this many places or more: shared code, named but not followed.
 const SharedCallers = 15;
+// Longer lists in "Where it happens" end with how many more there are, never cut without saying so.
+const MaxItems = 12;
 
 export function brief(c: Ctx, target: Row): number {
   // The function behind one route: the route is what a person asks about.
@@ -29,6 +31,10 @@ export function brief(c: Ctx, target: Row): number {
   let starts: string[];
   let changeWord = true;
   let page = false;
+  const upTo = <T>(xs: T[], label: string, item: (x: T) => Item) => {
+    for (const x of xs.slice(0, MaxItems)) items.push(item(x));
+    if (xs.length > MaxItems) items.push({ label, name: `+ ${xs.length - MaxItems} more`, file: null, line: null });
+  };
 
   if (route) {
     title = titleOf(route.name);
@@ -41,10 +47,15 @@ export function brief(c: Ctx, target: Row): number {
     const pageOf = pages(c);
     const sent = [...new Map(senders.map(e => [e.src, e])).values()].sort((x, y) => ordinal(c.name(x.src), c.name(y.src)));
     const named = sent.map(e => ({ e, page: e.evidence_file ? pageOf(e.evidence_file) : null }));
-    if (named.length === 1) text.push(named[0].page ? `${show(c, named[0].e.src)}, on the page ${named[0].page}, sends this request.` : `${show(c, named[0].e.src)} sends this request.`);
-    else if (named.length > 1) text.push(`${named.length} places send this request, among them ${list(named.slice(0, 2).map(n => show(c, n.e.src) + (n.page ? ` (page ${n.page})` : '')))}.`);
-    for (const n of named.slice(0, 4)) items.push({ label: n.page ? 'page' : 'from', name: show(c, n.e.src), file: n.e.evidence_file, line: n.e.evidence_line });
-    if (named.length > 4) items.push({ label: 'from', name: `+ ${named.length - 4} more`, file: null, line: null });
+    const guessed = named.filter(n => guess(n.e)).length;
+    if (named.length === 1) {
+      const who = named[0].page ? `${show(c, named[0].e.src)}, on the page ${named[0].page},` : show(c, named[0].e.src);
+      text.push(guessed ? `${who} likely sends this request: ${Matched}.` : `${who} sends this request.`);
+    } else if (named.length > 1) {
+      text.push(`${named.length} places send this request, among them ${list(named.slice(0, 2).map(n => show(c, n.e.src) + (n.page ? ` (page ${n.page})` : '')))}.`);
+      if (guessed > 0) text.push(`${guessed === named.length ? 'All' : `${guessed}`} of them ${guessed === 1 ? 'is a likely sender' : 'are likely senders'}: ${Matched}.`);
+    }
+    upTo(named, 'from', n => ({ label: n.page ? 'page' : 'from', name: likely(n.e, show(c, n.e.src)), file: n.e.evidence_file, line: n.e.evidence_line }));
     if (handlers.length === 0) {
       text.push('Nothing in this repository answers it: the service that does is elsewhere (contexus link finds it).');
       return print(c, target, title, text, items);
@@ -62,12 +73,12 @@ export function brief(c: Ctx, target: Row): number {
     title = `${target.name} (${target.kind})`;
     starts = [target.id];
     const ways = waysIn(c, target).paths.map(p => p[0]);
-    const doors = [...new Set(ways)].slice(0, 3);
-    if (doors.length > 0) text.push(`It runs when ${list(doors)} ${doors.length === 1 ? 'is' : 'are'} called${ways.length > doors.length ? ', among others' : ''}.`);
+    const all = [...new Set(ways)], doors = all.slice(0, 3);
+    if (doors.length > 0) text.push(`It runs when ${list([...doors, ...(all.length > 3 ? [`${all.length - 3} more`] : [])])} ${all.length === 1 ? 'is' : 'are'} called.`);
     const direct = [...new Map(c.edges("dst = ? AND rel IN ('calls', 'references', 'creates')", target.id).filter(e => !isTestRow(c, e.src)).map(e => [e.src, e])).values()];
     const callers = direct.map(e => show(c, e.src));
     for (const d of doors.filter(d => !callers.includes(d))) items.push({ label: 'route', name: d, file: null, line: null });
-    for (const e of direct.slice(0, 4)) items.push({ label: 'from', name: show(c, e.src), file: e.evidence_file, line: e.evidence_line });
+    upTo(direct, 'from', e => ({ label: 'from', name: show(c, e.src), file: e.evidence_file, line: e.evidence_line }));
   }
 
   const depth = reach(c, starts, page);
@@ -75,9 +86,9 @@ export function brief(c: Ctx, target: Row): number {
 
   // Checks: those the handler calls itself, else one call further in.
   const checksAt = (d: number) => ids.filter(id => depth.get(id) === d && CheckName.test(short(c.name(id))));
-  const checks = (checksAt(1).length > 0 ? checksAt(1) : checksAt(2)).slice(0, 3);
-  if (checks.length > 0) text.push(`It runs the check${checks.length === 1 ? '' : 's'} ${list(checks.map(id => short(c.name(id))))}.`);
-  for (const id of checks) items.push({ label: 'check', name: short(c.name(id)), file: c.row(id)?.file ?? null, line: c.row(id)?.line_start ?? null });
+  const checks = checksAt(1).length > 0 ? checksAt(1) : checksAt(2);
+  if (checks.length > 0) text.push(`It runs the check${checks.length === 1 ? '' : 's'} ${some(checks.map(id => short(c.name(id))), 4)}.`);
+  upTo(checks, 'check', id => ({ label: 'check', name: short(c.name(id)), file: c.row(id)?.file ?? null, line: c.row(id)?.line_start ?? null }));
 
   // What it changes in the database, and what it only reads.
   const writes = ids.flatMap(id => c.edges("src = ? AND rel = 'writes_table'", id));
@@ -93,19 +104,21 @@ export function brief(c: Ctx, target: Row): number {
     : 'Tables are read only from Prisma schemas, and this repository has none, so what it stores is not known here.') : null;
   // Where no table is known, the functions the handler hands the work to.
   if (writes.length === 0 && !page) {
-    const work = ids.filter(id => depth.get(id) === 1 && !checks.includes(id)).slice(0, 3);
-    if (work.length > 0) text.push(`It hands the work to ${list(work.map(id => short(c.name(id))))}.`);
-    for (const id of work) items.push({ label: 'does', name: short(c.name(id)), file: c.row(id)?.file ?? null, line: c.row(id)?.line_start ?? null });
+    const work = ids.filter(id => depth.get(id) === 1 && !checks.includes(id));
+    if (work.length > 0) text.push(`It hands the work to ${some(work.map(id => short(c.name(id))), 3)}.`);
+    upTo(work, 'does', id => ({ label: 'does', name: short(c.name(id)), file: c.row(id)?.file ?? null, line: c.row(id)?.line_start ?? null }));
   }
   if (noTable) text.push(noTable);
   const writers = [...new Set(writes.map(e => e.src))].sort((a, b) => (depth.get(a)! - depth.get(b)!) || ordinal(c.name(a), c.name(b)));
-  for (const w of writers.filter(w => !starts.includes(w)).slice(0, 3)) {
+  upTo(writers.filter(w => !starts.includes(w)), 'changes', w => {
     const ops = new Set(writes.filter(e => e.src === w).map(e => opWord(attrs(e).op as string | undefined)));
-    items.push({ label: ops.size === 1 ? [...ops][0].split(' ')[0] : 'changes', name: short(c.name(w)), file: c.row(w)?.file ?? null, line: c.row(w)?.line_start ?? null });
-  }
-  const written = [...new Set(writes.map(e => e.dst))], readOnly = [...new Set(reads.map(e => e.dst))].filter(t => !written.includes(t));
-  if (written.length > 0) items.push({ label: 'tables', name: tableList(c, written), file: schemaOf(c, written), line: null });
-  if (readOnly.length > 0) items.push({ label: 'reads', name: tableList(c, readOnly), file: schemaOf(c, readOnly), line: null });
+    return { label: ops.size === 1 ? [...ops][0].split(' ')[0] : 'changes', name: short(c.name(w)), file: c.row(w)?.file ?? null, line: c.row(w)?.line_start ?? null };
+  });
+  // Each table on its own line, at the place the schema declares it.
+  const tableOps = new Map<string, Set<string>>();
+  for (const e of writes) (tableOps.get(e.dst) ?? tableOps.set(e.dst, new Set()).get(e.dst)!).add(opWord(attrs(e).op as string | undefined).split(' ')[0]);
+  for (const e of reads) if (!tableOps.has(e.dst)) tableOps.set(e.dst, new Set(['reads']));
+  upTo([...tableOps.keys()].sort((x, y) => ordinal(c.name(x), c.name(y))), 'table', t => ({ label: 'table', name: `${c.name(t)}: ${[...tableOps.get(t)!].sort(ordinal).join(', ')}`, file: c.row(t)?.file ?? null, line: c.row(t)?.line_start ?? null }));
 
   // Settings read where the work is done: by the functions that change tables, else by the handler.
   const near = writers.length > 0 ? writers : starts;
@@ -113,17 +126,17 @@ export function brief(c: Ctx, target: Row): number {
   const settingNames = [...new Set(settings.map(s => c.name(s.e.dst)))];
   if (settingNames.length > 0) {
     const who = [...new Set(settings.map(s => s.who))];
-    text.push(`${who.length === 1 && !starts.includes(who[0]) ? short(c.name(who[0])) : 'It'} also reads the setting${settingNames.length === 1 ? '' : 's'} ${list(settingNames.slice(0, 4))}.`);
+    text.push(`${who.length === 1 && !starts.includes(who[0]) ? short(c.name(who[0])) : 'It'} also reads the setting${settingNames.length === 1 ? '' : 's'} ${some(settingNames, 4)}.`);
   }
-  for (const s of [...new Map(settings.map(s => [s.e.dst, s])).values()].slice(0, 4)) items.push({ label: 'setting', name: c.name(s.e.dst), file: s.e.evidence_file, line: s.e.evidence_line });
+  upTo([...new Map(settings.map(s => [s.e.dst, s])).values()], 'setting', s => ({ label: 'setting', name: c.name(s.e.dst), file: s.e.evidence_file, line: s.e.evidence_line }));
 
   // A page: the requests its parts send to this repository.
   if (page) {
     const sends = ids.flatMap(id => c.edges("src = ? AND rel = 'calls_http'", id)).filter(e => !attrs(e).test && c.edges("dst = ? AND rel = 'serves_http'", e.dst).length > 0);
     const keys = [...new Map(sends.map(e => [e.dst, e])).values()].sort((x, y) => ordinal(c.name(x.dst), c.name(y.dst)));
-    if (keys.length > 0) text.push(`From it people can send ${list([...keys.slice(0, 3).map(e => c.name(e.dst)), ...(keys.length > 3 ? [`${keys.length - 3} more requests`] : [])])}.`);
-    for (const e of keys.slice(0, 8)) items.push({ label: 'sends', name: c.name(e.dst), file: e.evidence_file, line: e.evidence_line });
-    if (keys.length > 8) items.push({ label: 'sends', name: `+ ${keys.length - 8} more`, file: null, line: null });
+    const guessed = keys.filter(guess).length;
+    if (keys.length > 0) text.push(`From it people can send ${list([...keys.slice(0, 3).map(e => c.name(e.dst)), ...(keys.length > 3 ? [`${keys.length - 3} more requests`] : [])])}${guessed > 0 ? ` (${guessed === keys.length ? 'all' : guessed} likely: ${Matched})` : ''}.`);
+    upTo(keys, 'sends', e => ({ label: 'sends', name: likely(e, c.name(e.dst)), file: e.evidence_file, line: e.evidence_line }));
   }
 
   // Calls to services outside this repository.
@@ -131,14 +144,13 @@ export function brief(c: Ctx, target: Row): number {
   const outNames = [...new Set(out.map(e => (attrs(e).text as string) ?? c.name(e.dst)))];
   // {}/x: what comes in front is only known when the program runs, so it may go anywhere.
   const somewhere = outNames.filter(n => /^\S+ \{\}/.test(n)), elsewhere = outNames.filter(n => !somewhere.includes(n));
-  const some = (xs: string[]) => list([...xs.slice(0, 2), ...(xs.length > 2 ? [`${xs.length - 2} more`] : [])]);
-  if (elsewhere.length > 0) text.push(`It calls ${some(elsewhere)} outside this repository.`);
-  if (somewhere.length > 0) text.push(`It also calls ${some(somewhere)}: the start of ${somewhere.length === 1 ? 'that address' : 'those addresses'} is only known when it runs.`);
-  for (const e of [...new Map(out.map(e => [(attrs(e).text as string) ?? e.dst, e])).values()].slice(0, 3)) items.push({ label: 'calls', name: (attrs(e).text as string) ?? c.name(e.dst), file: e.evidence_file, line: e.evidence_line });
+  if (elsewhere.length > 0) text.push(`It calls ${some(elsewhere, 2)} outside this repository.`);
+  if (somewhere.length > 0) text.push(`It also calls ${some(somewhere, 2)}: the start of ${somewhere.length === 1 ? 'that address' : 'those addresses'} is only known when it runs.`);
+  upTo([...new Map(out.map(e => [(attrs(e).text as string) ?? e.dst, e])).values()], 'calls', e => ({ label: 'calls', name: (attrs(e).text as string) ?? c.name(e.dst), file: e.evidence_file, line: e.evidence_line }));
 
   // Other ways to the same change.
   const also: EdgeRow[] = [];
-  for (const w of writers.filter(w => w !== target.id).slice(0, 3))
+  for (const w of writers.filter(w => w !== target.id))
     for (const e of c.edges("dst = ? AND rel IN ('calls', 'references', 'creates')", w))
       if (!depth.has(e.src) && !isTestRow(c, e.src) && !also.some(a => a.src === e.src)) also.push(e);
   if (also.length > 0) {
@@ -147,7 +159,7 @@ export function brief(c: Ctx, target: Row): number {
     // One function called from elsewhere, or several parts of the work each called from somewhere else.
     text.push(new Set(also.map(e => e.dst)).size === 1 ? `${short(c.name(also[0].dst))} is also called by ${names}.` : `Part of this work also runs from ${names}.`);
   }
-  for (const e of also.slice(0, 3)) items.push({ label: 'also', name: show(c, e.src), file: e.evidence_file, line: e.evidence_line });
+  upTo(also, 'also', e => ({ label: 'also', name: show(c, e.src), file: e.evidence_file, line: e.evidence_line }));
 
   return print(c, target, title, text, items);
 }
@@ -271,15 +283,13 @@ function tables(names: string[]): string {
   return `${sorted.slice(0, 3).join(', ')} and ${sorted.length - 3} more tables`;
 }
 
-function tableList(c: Ctx, ids: string[]): string {
-  const names = ids.map(id => c.name(id)).sort(ordinal);
-  return names.length <= 5 ? names.join(', ') : `${names.slice(0, 5).join(', ')} + ${names.length - 5} more`;
-}
+// A call whose address starts with what is only known when it runs, matched to a route here by the end of the address.
+const Matched = 'matched by the end of the address, as its start is only known when it runs';
+const guess = (e: EdgeRow) => !!attrs(e).joined;
+const likely = (e: EdgeRow, name: string) => (guess(e) ? `${name} (likely)` : name);
 
-function schemaOf(c: Ctx, ids: string[]): string | null {
-  const files = new Set(ids.map(id => c.row(id)?.file ?? null));
-  return files.size === 1 ? [...files][0] : null;
-}
+/** The first few of a list, then how many more: "a, b and 3 more". */
+const some = (xs: string[], first: number) => list([...xs.slice(0, first), ...(xs.length > first ? [`${xs.length - first} more`] : [])]);
 
 function isTestRow(c: Ctx, id: string): boolean {
   const r = c.row(id);

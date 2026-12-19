@@ -122,7 +122,13 @@ public sealed partial class CoreReader(string root, Facts facts)
     void AddFile(string path)
     {
         var rel = Rel(path);
-        if (!facts.Files.ContainsKey(rel) && File.Exists(path)) facts.Files[rel] = Facts.FileHash(path);
+        if (facts.Files.ContainsKey(rel) || !File.Exists(path)) return;
+        var bytes = File.ReadAllBytes(path);
+        facts.Files[rel] = Facts.HashOf(bytes);
+        // After a merge that stopped half way: the compiler reads the first side, so the other side's code is missing.
+        var text = System.Text.Encoding.UTF8.GetString(bytes);
+        if (ConflictStart().IsMatch(text) && ConflictEnd().IsMatch(text))
+            facts.Gap("file with merge conflict markers: only the first side of each conflict is read", null, rel, null);
     }
 
     Location? RepoLocation(ISymbol s) =>
@@ -526,6 +532,11 @@ public sealed partial class CoreReader(string root, Facts facts)
         if (s is INamedTypeSymbol t && t.DeclaringSyntaxReferences.Length > 1) m.Add("partial");
         return m;
     }
+
+    [GeneratedRegex("^<{7}( |$)", RegexOptions.Multiline)]
+    private static partial Regex ConflictStart();
+    [GeneratedRegex("^>{7}( |$)", RegexOptions.Multiline)]
+    private static partial Regex ConflictEnd();
 
     [GeneratedRegex("<summary>(.*?)</summary>", RegexOptions.Singleline)]
     private static partial Regex SummaryTag();

@@ -30,6 +30,8 @@ export interface WorkspaceInfo {
 export interface Workspace {
   root: string;
   sources: string[];
+  /** Every file there, code or not, as git lists them (or as found when there is no git). */
+  all: string[];
   envFiles: { file: string; ignored: boolean }[];
   others: string[];
   projects: Project[];
@@ -39,7 +41,7 @@ export interface Workspace {
 }
 
 export const SourceExt = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte)$/i;
-const SkipDirs = new Set(['node_modules', '.git', '.ctx', 'dist', 'build', 'out', '.next', '.nuxt', '.output', '.svelte-kit', 'coverage',
+export const SkipDirs = new Set(['node_modules', '.git', '.ctx', 'dist', 'build', 'out', '.next', '.nuxt', '.output', '.svelte-kit', 'coverage',
   '.turbo', '.nx', '.cache', '.parcel-cache', 'bower_components', 'vendor', 'storybook-static', '.vercel', '.netlify', '.angular', 'tmp', '.yarn', '.pnpm-store']);
 
 const Frameworks: [string, string][] = [
@@ -78,7 +80,7 @@ function gitFiles(root: string): string[] | null {
   }
 }
 
-function walk(root: string): string[] {
+export function walk(root: string): string[] {
   const out: string[] = [];
   const visit = (dir: string, rel: string) => {
     let entries;
@@ -228,7 +230,7 @@ export function read(root: string): Workspace {
   envFiles.sort((a, b) => (a.file < b.file ? -1 : 1));
 
   const others = exists.filter(f => /(^|\/)(next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json|nswag\.json|openapitools\.json|orval\.config\.(js|mjs|cjs|ts)|[^/]+\.prisma)$/.test(f));
-  return { root, sources: sources.sort(), envFiles, others, projects, workspaces, projectOf, ignoredByGit: listed !== null };
+  return { root, sources: sources.sort(), all: exists, envFiles, others, projects, workspaces, projectOf, ignoredByGit: listed !== null };
 }
 
 export function isTest(file: string): boolean {

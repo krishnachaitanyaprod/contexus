@@ -23,6 +23,9 @@ public static class Help
         Run `contexus help <command>` or `contexus <command> --help` for its options and examples.
         `contexus --version` prints the version.
 
+        Every answer first checks the code against the last read. If files changed, the answer comes with a
+        note naming what changed and which of it the answer uses; `contexus index` reads the code again.
+
         Nothing leaves the machine: the tool sends no data anywhere. It downloads only the packages a normal
         `dotnet restore` would, and `link` fetches from the git addresses you give it. Values that look like
         secrets or personal data are masked before anything is written.

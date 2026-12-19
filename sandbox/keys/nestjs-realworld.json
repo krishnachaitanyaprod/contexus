@@ -1,0 +1,64 @@
+{
+  "project": "nestjs-realworld",
+  "commit": "c1c2cc4",
+  "questions": [
+    {
+      "id": "nestjs-realworld-1",
+      "question": "What happens when someone deletes an article?",
+      "ask": "DELETE /api/articles/{}",
+      "must": [
+        { "about": "route", "fact": "ArticleController.delete answers DELETE /api/articles/:slug (global prefix api)", "names": ["DELETE /api/articles/{}"], "file": "src/article/article.controller.ts", "line": 68 },
+        { "about": "check", "fact": "AuthMiddleware runs for DELETE articles/:slug and rejects a request without a valid token (401)", "names": ["AuthMiddleware"], "file": "src/article/article.module.ts", "line": 26 },
+        { "about": "work", "fact": "ArticleService.delete does the work", "names": ["ArticleService.delete", "articleService.delete"], "file": "src/article/article.service.ts", "line": 197 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from article by slug", "names": ["article", "ArticleEntity"], "file": "src/article/article.service.ts", "line": 198 }
+      ],
+      "mustNot": [
+        { "about": "table", "fact": "it does not delete comments", "names": ["Comment"] },
+        { "about": "table", "fact": "it does not touch the follows table", "names": ["follows", "FollowsEntity"] }
+      ]
+    },
+    {
+      "id": "nestjs-realworld-2",
+      "question": "What happens when someone follows another user?",
+      "ask": "POST /api/profiles/{}/follow",
+      "must": [
+        { "about": "route", "fact": "ProfileController.follow answers POST /api/profiles/:username/follow", "names": ["POST /api/profiles/{}/follow"], "file": "src/profile/profile.controller.ts", "line": 23 },
+        { "about": "check", "fact": "AuthMiddleware runs for every method on profiles/:username/follow", "names": ["AuthMiddleware"], "file": "src/profile/profile.module.ts", "line": 22 },
+        { "about": "work", "fact": "ProfileService.follow does the work", "names": ["ProfileService.follow", "profileService.follow"], "file": "src/profile/profile.service.ts", "line": 50 },
+        { "about": "table", "op": "reads", "fact": "reads both users from user", "names": ["user", "UserEntity"], "file": "src/profile/profile.service.ts", "line": 55 },
+        { "about": "table", "op": "adds", "fact": "adds a row to follows if there is none yet", "names": ["follows", "FollowsEntity"], "file": "src/profile/profile.service.ts", "line": 68 }
+      ],
+      "mustNot": [
+        { "about": "table", "fact": "it does not touch the article table", "names": ["ArticleEntity"] }
+      ]
+    },
+    {
+      "id": "nestjs-realworld-3",
+      "question": "What happens when someone deletes a user?",
+      "ask": "DELETE /api/users/{}",
+      "must": [
+        { "about": "route", "fact": "UserController.delete answers DELETE /api/users/:slug", "names": ["DELETE /api/users/{}"], "file": "src/user/user.controller.ts", "line": 37 },
+        { "about": "work", "fact": "UserService.delete deletes the user whose email equals the path value", "names": ["UserService.delete", "userService.delete"], "file": "src/user/user.service.ts", "line": 83 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from user by email", "names": ["user", "UserEntity"], "file": "src/user/user.service.ts", "line": 84 }
+      ],
+      "mustNot": [
+        { "about": "check", "fact": "no check runs: AuthMiddleware is applied only to GET and PUT /api/user", "names": ["AuthMiddleware"] }
+      ]
+    },
+    {
+      "id": "nestjs-realworld-4",
+      "question": "What does addComment do, and what calls it?",
+      "ask": "addComment",
+      "must": [
+        { "about": "work", "fact": "ArticleService.addComment is declared in the article service", "names": ["addComment"], "file": "src/article/article.service.ts", "line": 101 },
+        { "about": "route", "fact": "ArticleController.createComment calls it for POST /api/articles/:slug/comments", "names": ["POST /api/articles/{}/comments", "createComment"], "file": "src/article/article.controller.ts", "line": 76 },
+        { "about": "check", "fact": "AuthMiddleware runs for POST articles/:slug/comments", "names": ["AuthMiddleware"], "file": "src/article/article.module.ts", "line": 28 },
+        { "about": "table", "op": "reads", "fact": "reads the article by slug", "names": ["article", "ArticleEntity"], "file": "src/article/article.service.ts", "line": 102 },
+        { "about": "table", "op": "adds", "fact": "saves a new Comment", "names": ["Comment"], "file": "src/article/article.service.ts", "line": 109 }
+      ],
+      "mustNot": [
+        { "about": "table", "fact": "it does not read or write the user table; the comment records no author", "names": ["UserEntity"] }
+      ]
+    }
+  ]
+}

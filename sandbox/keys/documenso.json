@@ -1,0 +1,118 @@
+{
+  "project": "documenso",
+  "commit": "9ffe6f6",
+  "questions": [
+    {
+      "id": "documenso-1",
+      "question": "What happens when an API client deletes a document through the v1 API?",
+      "ask": "DELETE /api/v1/documents/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/v1/documents/:id is the ts-rest deleteDocument route, mounted under /api/v1 on the Hono server", "names": ["DELETE /api/v1/documents/{}", "deleteDocument"], "file": "packages/api/v1/implementation.ts", "line": 285 },
+        { "about": "check", "fact": "authenticatedMiddleware needs an API token in the Authorization header (getApiTokenByToken); a missing, unknown or expired token, or a disabled user, gets 401", "names": ["authenticatedMiddleware", "getApiTokenByToken"], "file": "packages/api/v1/middleware/authenticated.ts", "line": 18 },
+        { "about": "check", "fact": "/api/v1/* goes through a database-backed rate limit", "names": ["apiV1RateLimitMiddleware", "apiV1RateLimit"], "file": "apps/remix/server/router.ts", "line": 116 },
+        { "about": "check", "fact": "deleteDocument lets the delete go on only when getEnvelopeWhereInput finds the document for the user and team (owner, or team member whose role may see it); a recipient only hides it for themselves; anyone else gets 'Not allowed'", "names": ["getEnvelopeWhereInput", "hasDeleteAccess"], "file": "packages/lib/server-only/document/delete-document.ts", "line": 61 },
+        { "about": "work", "fact": "deleteDocument in the lib does the delete (handleDocumentOwnerDelete for the owner side)", "names": ["deleteDocument", "handleDocumentOwnerDelete"], "file": "packages/lib/server-only/document/delete-document.ts", "line": 26 },
+        { "about": "table", "op": "reads", "fact": "getApiTokenByToken reads the ApiToken by its hashed token", "names": ["ApiToken"], "file": "packages/lib/server-only/public-api/get-api-token-by-token.ts", "line": 24 },
+        { "about": "table", "op": "deletes", "fact": "a draft or pending document is hard-deleted from Envelope", "names": ["Envelope"], "file": "packages/lib/server-only/document/delete-document.ts", "line": 185 },
+        { "about": "table", "op": "changes", "fact": "a completed document is soft-deleted: Envelope.deletedAt is set", "names": ["Envelope"], "file": "packages/lib/server-only/document/delete-document.ts", "line": 159 },
+        { "about": "table", "op": "adds", "fact": "a DOCUMENT_DELETED row is added to DocumentAuditLog", "names": ["DocumentAuditLog"], "file": "packages/lib/server-only/document/delete-document.ts", "line": 174 },
+        { "about": "table", "op": "changes", "fact": "when the caller is a recipient, their Recipient.documentDeletedAt is set", "names": ["Recipient"], "file": "packages/lib/server-only/document/delete-document.ts", "line": 105 },
+        { "about": "table", "op": "deletes", "fact": "on a hard delete, Recipient rows are removed by the database with their parent Envelope", "names": ["Recipient"], "file": "packages/prisma/schema.prisma", "line": 690 },
+        { "about": "table", "op": "deletes", "fact": "on a hard delete, Field rows are removed by the database with their parent Envelope", "names": ["Field"], "file": "packages/prisma/schema.prisma", "line": 742 },
+        { "about": "table", "op": "deletes", "fact": "on a hard delete, EnvelopeItem rows are removed by the database with their parent Envelope", "names": ["EnvelopeItem"], "file": "packages/prisma/schema.prisma", "line": 542 },
+        { "about": "outside", "fact": "triggerWebhook fires DOCUMENT_CANCELLED to the team's registered webhooks through internal.execute-webhook jobs", "names": ["triggerWebhook", "DOCUMENT_CANCELLED"], "file": "packages/lib/server-only/document/delete-document.ts", "line": 94 }
+      ],
+      "mustNot": [
+        { "fact": "the app's EnvelopeDeleteDialog does not send this request; it uses the tRPC envelope.delete procedure", "names": ["EnvelopeDeleteDialog"] }
+      ]
+    },
+    {
+      "id": "documenso-2",
+      "question": "What happens when a team admin deletes a team?",
+      "ask": "POST /api/trpc/team.delete",
+      "must": [
+        { "about": "route", "fact": "the tRPC mutation team.delete (POST /api/trpc/team.delete) is deleteTeamRoute", "names": ["POST /api/trpc/team.delete", "deleteTeamRoute"], "file": "packages/trpc/server/team-router/delete-team.ts", "line": 11 },
+        { "about": "check", "fact": "authenticatedMiddleware rejects a call without a session (UNAUTHORIZED) or from a disabled user", "names": ["authenticatedMiddleware", "authenticatedProcedure"], "file": "packages/trpc/server/trpc.ts", "line": 80 },
+        { "about": "check", "fact": "the caller's role in the team must be ADMIN, otherwise 'You are not allowed to delete this team'", "names": ["currentTeamRole", "TeamMemberRole.ADMIN"], "file": "packages/trpc/server/team-router/delete-team.ts", "line": 21 },
+        { "about": "check", "fact": "a transfer team must be another team of the same organisation, otherwise 'Invalid transfer team ID'", "names": ["transferTeamId", "Invalid transfer team ID"], "file": "packages/trpc/server/team-router/delete-team.ts", "line": 48 },
+        { "about": "work", "fact": "deleteTeam in the lib finds the team with buildTeamWhereQuery (DELETE_TEAM roles) and deletes it", "names": ["deleteTeam"], "file": "packages/lib/server-only/team/delete-team.ts", "line": 22 },
+        { "about": "table", "op": "changes", "fact": "with a transfer team, transferTeamEnvelopes moves all the team's Envelope rows to it", "names": ["transferTeamEnvelopes", "Envelope"], "file": "packages/lib/server-only/envelope/transfer-team-envelopes.ts", "line": 9 },
+        { "about": "table", "op": "changes", "fact": "without one, orphanEnvelopes moves pending, rejected and completed documents to the deleted-account service account", "names": ["orphanEnvelopes", "Envelope"], "file": "packages/lib/server-only/envelope/orphan-envelopes.ts", "line": 14 },
+        { "about": "table", "op": "deletes", "fact": "orphanEnvelopes then deletes the team's remaining Envelope rows (drafts, cancelled documents and templates)", "names": ["Envelope"], "file": "packages/lib/server-only/envelope/orphan-envelopes.ts", "line": 46 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from Team", "names": ["Team"], "file": "packages/lib/server-only/team/delete-team.ts", "line": 79 },
+        { "about": "table", "op": "deletes", "fact": "deletes INTERNAL_TEAM OrganisationGroup rows left with no team", "names": ["OrganisationGroup"], "file": "packages/lib/server-only/team/delete-team.ts", "line": 86 },
+        { "about": "table", "op": "deletes", "fact": "TeamGroup rows are removed by the database with their parent Team", "names": ["TeamGroup"], "file": "packages/prisma/schema.prisma", "line": 1001 },
+        { "about": "table", "op": "deletes", "fact": "ApiToken rows of the team are removed by the database with their parent Team", "names": ["ApiToken"], "file": "packages/prisma/schema.prisma", "line": 247 },
+        { "about": "table", "op": "deletes", "fact": "Webhook rows of the team are removed by the database with their parent Team", "names": ["Webhook"], "file": "packages/prisma/schema.prisma", "line": 204 },
+        { "about": "table", "op": "deletes", "fact": "Folder rows of the team are removed by the database with their parent Team", "names": ["Folder"], "file": "packages/prisma/schema.prisma", "line": 444 },
+        { "about": "outside", "fact": "a send.team-deleted.email background job emails the team's members", "names": ["send.team-deleted.email"], "file": "packages/lib/server-only/team/delete-team.ts", "line": 97 },
+        { "about": "sender", "fact": "TeamDeleteDialog's form calls trpc.team.delete with teamId and an optional transferTeamId", "names": ["TeamDeleteDialog"], "file": "apps/remix/app/components/dialogs/team-delete-dialog.tsx", "line": 65 }
+      ],
+      "mustNot": [
+        { "fact": "TeamGlobalSettings is not removed with the team: the cascade on that relation runs from the settings to the team, not the other way", "names": ["TeamGlobalSettings"] },
+        { "fact": "there is no DELETE /api/v2/team/{} route: the procedure's OpenAPI meta is commented out", "names": ["DELETE /api/v2/team/{}", "/api/v2/team/{teamId}"] }
+      ]
+    },
+    {
+      "id": "documenso-3",
+      "question": "What happens when someone deletes an API token on the team's API tokens settings page?",
+      "ask": "POST /api/trpc/apiToken.delete",
+      "must": [
+        { "about": "route", "fact": "the tRPC mutation apiToken.delete (POST /api/trpc/apiToken.delete) is deleteApiTokenRoute", "names": ["POST /api/trpc/apiToken.delete", "deleteApiTokenRoute"], "file": "packages/trpc/server/api-token-router/delete-api-token.ts", "line": 6 },
+        { "about": "check", "fact": "authenticatedMiddleware rejects a call without a session; the procedure has no OpenAPI meta, so an API token is not accepted", "names": ["authenticatedMiddleware", "authenticatedProcedure"], "file": "packages/trpc/server/trpc.ts", "line": 80 },
+        { "about": "check", "fact": "deleteTokenById needs the user to be ADMIN or MANAGER of the given team (buildTeamWhereQuery with MANAGE_TEAM), otherwise 'You do not have permission to delete this token'", "names": ["buildTeamWhereQuery", "MANAGE_TEAM"], "file": "packages/lib/server-only/public-api/delete-api-token-by-id.ts", "line": 14 },
+        { "about": "work", "fact": "deleteTokenById deletes the token", "names": ["deleteTokenById"], "file": "packages/lib/server-only/public-api/delete-api-token-by-id.ts", "line": 13 },
+        { "about": "table", "op": "reads", "fact": "reads the Team to check the caller's role", "names": ["Team"], "file": "packages/lib/server-only/public-api/delete-api-token-by-id.ts", "line": 14 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from ApiToken, matched on id and teamId", "names": ["ApiToken"], "file": "packages/lib/server-only/public-api/delete-api-token-by-id.ts", "line": 28 },
+        { "about": "sender", "fact": "TokenDeleteDialog on the tokens settings page calls trpc.apiToken.delete with the token id and team id", "names": ["TokenDeleteDialog"], "file": "apps/remix/app/components/dialogs/token-delete-dialog.tsx", "line": 50 }
+      ],
+      "mustNot": [
+        { "fact": "it is not reachable with an API token: the getApiTokenByToken branch of authenticatedMiddleware runs only for procedures with an OpenAPI path", "names": ["getApiTokenByToken"] }
+      ]
+    },
+    {
+      "id": "documenso-4",
+      "question": "What happens when Stripe calls the billing webhook?",
+      "ask": "POST /api/stripe/webhook",
+      "must": [
+        { "about": "route", "fact": "POST /api/stripe/webhook is the React Router resource route app/routes/api+/stripe.webhook.ts; its action calls stripeWebhookHandler", "names": ["POST /api/stripe/webhook", "stripeWebhookHandler"], "file": "apps/remix/app/routes/api+/stripe.webhook.ts", "line": 5 },
+        { "about": "check", "fact": "with billing disabled the handler answers 500 'Billing is disabled'", "names": ["IS_BILLING_ENABLED"], "file": "packages/ee/server-only/stripe/webhook/handler.ts", "line": 37 },
+        { "about": "check", "fact": "a request without a stripe-signature header gets 400; the payload is verified with stripe.webhooks.constructEvent, and a bad signature ends in a 500", "names": ["constructEvent", "stripe-signature"], "file": "packages/ee/server-only/stripe/webhook/handler.ts", "line": 72 },
+        { "about": "setting", "fact": "NEXT_PRIVATE_STRIPE_WEBHOOK_SECRET is the signing secret; without it the handler fails", "names": ["NEXT_PRIVATE_STRIPE_WEBHOOK_SECRET"], "file": "packages/ee/server-only/stripe/webhook/handler.ts", "line": 31 },
+        { "about": "setting", "fact": "NEXT_PUBLIC_FEATURE_BILLING_ENABLED turns billing on", "names": ["NEXT_PUBLIC_FEATURE_BILLING_ENABLED"], "file": "packages/lib/constants/app.ts", "line": 62 },
+        { "about": "work", "fact": "only subscription, checkout.session.completed and invoice payment events are synced, by syncStripeCustomerSubscription for the event's customer; other events get 200", "names": ["syncStripeCustomerSubscription"], "file": "packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts", "line": 33 },
+        { "about": "outside", "fact": "the sync fetches the customer's subscriptions from the Stripe API instead of trusting the payload", "names": ["stripe.subscriptions.list"], "file": "packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts", "line": 39 },
+        { "about": "table", "op": "reads", "fact": "reads the Organisation by its Stripe customerId", "names": ["Organisation"], "file": "packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts", "line": 55 },
+        { "about": "table", "op": "adds", "fact": "upserts the organisation's Subscription for a live subscription", "names": ["Subscription"], "file": "packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts", "line": 187 },
+        { "about": "table", "op": "deletes", "fact": "with no live subscription on an individual plan, deletes the Subscription", "names": ["Subscription"], "file": "packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts", "line": 102 },
+        { "about": "table", "op": "changes", "fact": "with no live subscription on other plans, sets the Subscription status to INACTIVE", "names": ["Subscription"], "file": "packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts", "line": 125 },
+        { "about": "table", "op": "changes", "fact": "updates the OrganisationClaim to the plan's claim (or to the free claim)", "names": ["OrganisationClaim"], "file": "packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts", "line": 211 },
+        { "about": "table", "op": "reads", "fact": "reads the SubscriptionClaim named by the price or product metadata", "names": ["SubscriptionClaim"], "file": "packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts", "line": 287 },
+        { "about": "table", "op": "changes", "fact": "a PERSONAL Organisation on a paid plan is changed to type ORGANISATION", "names": ["Organisation"], "file": "packages/ee/server-only/stripe/sync-stripe-customer-subscription.ts", "line": 223 }
+      ],
+      "mustNot": [
+        { "fact": "the path is not /api/stripe.webhook: the flat-routes file api+/stripe.webhook.ts serves /api/stripe/webhook", "names": ["/api/stripe.webhook"] },
+        { "fact": "the webhook never creates an organisation", "names": ["organisation.create"] }
+      ]
+    },
+    {
+      "id": "documenso-5",
+      "question": "What does orphanEnvelopes do to a team's documents, and who calls it?",
+      "ask": "orphanEnvelopes",
+      "must": [
+        { "about": "work", "fact": "orphanEnvelopes hands a team's sent and finished documents to the deleted-account service account and deletes the rest", "names": ["orphanEnvelopes"], "file": "packages/lib/server-only/envelope/orphan-envelopes.ts", "line": 10 },
+        { "about": "table", "op": "reads", "fact": "deletedAccountServiceAccount reads the service account User with its organisation's team", "names": ["User", "deletedAccountServiceAccount"], "file": "packages/lib/server-only/user/service-accounts/deleted-account.ts", "line": 22 },
+        { "about": "table", "op": "changes", "fact": "PENDING, REJECTED and COMPLETED documents in Envelope move to the service account's user and team, and the ones not yet deleted get deletedAt", "names": ["Envelope"], "file": "packages/lib/server-only/envelope/orphan-envelopes.ts", "line": 14 },
+        { "about": "table", "op": "deletes", "fact": "every other Envelope row of the team (drafts, cancelled documents and templates) is deleted", "names": ["Envelope"], "file": "packages/lib/server-only/envelope/orphan-envelopes.ts", "line": 46 },
+        { "about": "table", "op": "deletes", "fact": "Recipient rows are removed by the database with their parent Envelope", "names": ["Recipient"], "file": "packages/prisma/schema.prisma", "line": 690 },
+        { "about": "table", "op": "deletes", "fact": "Field rows are removed by the database with their parent Envelope", "names": ["Field"], "file": "packages/prisma/schema.prisma", "line": 742 },
+        { "about": "table", "op": "deletes", "fact": "EnvelopeItem rows are removed by the database with their parent Envelope", "names": ["EnvelopeItem"], "file": "packages/prisma/schema.prisma", "line": 542 },
+        { "about": "caller", "fact": "deleteTeamRoute (tRPC team.delete) calls it when no transfer team is given", "names": ["deleteTeamRoute", "team.delete"], "file": "packages/trpc/server/team-router/delete-team.ts", "line": 61 },
+        { "about": "caller", "fact": "deleteOrganisation calls it for every team of the organisation", "names": ["deleteOrganisation"], "file": "packages/lib/server-only/organisation/delete-organisation.ts", "line": 29 }
+      ],
+      "mustNot": [
+        { "fact": "it sends no email; the team-deleted email job belongs to deleteTeam", "names": ["send.team-deleted.email"] }
+      ]
+    }
+  ]
+}

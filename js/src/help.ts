@@ -16,6 +16,9 @@ Commands:
   code      the lines of one function or class
   sql       a read-only query on .ctx/store.db
 
+Every answer first checks the code against the last read. If files changed and that read was quick, the
+code is read again before answering; otherwise the answer comes with a note naming what changed.
+
 Run \`contexus help <command>\` or \`contexus <command> --help\` for its options and examples.
 \`contexus --version\` prints the version.
 

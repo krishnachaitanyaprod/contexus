@@ -1,0 +1,126 @@
+{
+  "project": "hoppscotch",
+  "commit": "f690151",
+  "questions": [
+    {
+      "id": "hoppscotch-1",
+      "question": "What happens when someone revokes a personal access token?",
+      "ask": "DELETE /v1/access-tokens/revoke",
+      "must": [
+        { "about": "route", "fact": "DELETE /v1/access-tokens/revoke is answered by AccessTokenController.deletePAT (no global prefix; URI version v1)", "names": ["DELETE /v1/access-tokens/revoke", "AccessTokenController.deletePAT", "deletePAT"], "file": "packages/hoppscotch-backend/src/access-token/access-token.controller.ts", "line": 54 },
+        { "about": "check", "fact": "JwtAuthGuard requires a signed-in user (access_token cookie or Bearer header)", "names": ["JwtAuthGuard"], "file": "packages/hoppscotch-backend/src/access-token/access-token.controller.ts", "line": 53 },
+        { "about": "check", "fact": "ThrottlerBehindProxyGuard rate-limits every route of the controller", "names": ["ThrottlerBehindProxyGuard"], "file": "packages/hoppscotch-backend/src/access-token/access-token.controller.ts", "line": 29 },
+        { "about": "check", "fact": "only a token owned by the signed-in user is deleted (where id and userUid); none deleted gives 404 ACCESS_TOKEN_NOT_FOUND", "names": ["userUid", "ACCESS_TOKEN_NOT_FOUND"], "file": "packages/hoppscotch-backend/src/access-token/access-token.service.ts", "line": 110 },
+        { "about": "work", "fact": "AccessTokenService.deletePAT does the deletion", "names": ["AccessTokenService.deletePAT", "AccessTokenService"], "file": "packages/hoppscotch-backend/src/access-token/access-token.service.ts", "line": 109 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from PersonalAccessToken with deleteMany", "names": ["PersonalAccessToken", "personalAccessToken"], "file": "packages/hoppscotch-backend/src/access-token/access-token.service.ts", "line": 110 },
+        { "about": "sender", "fact": "the access tokens settings component sends it from deleteAccessToken with axios.delete", "names": ["components/accessTokens/index.vue", "deleteAccessToken"], "file": "packages/hoppscotch-common/src/components/accessTokens/index.vue", "line": 161 }
+      ],
+      "mustNot": [
+        { "fact": "PATAuthGuard does not run for it (it guards the CLI collection/environment routes)", "names": ["PATAuthGuard"] },
+        { "fact": "AccessTokenInterceptor does not run for it", "names": ["AccessTokenInterceptor"] },
+        { "fact": "it does not touch InfraToken", "names": ["InfraToken"] }
+      ]
+    },
+    {
+      "id": "hoppscotch-2",
+      "question": "How are a signed-in user's tokens refreshed?",
+      "ask": "GET /v1/auth/refresh",
+      "must": [
+        { "about": "route", "fact": "GET /v1/auth/refresh is answered by AuthController.refresh", "names": ["GET /v1/auth/refresh", "AuthController.refresh"], "file": "packages/hoppscotch-backend/src/auth/auth.controller.ts", "line": 89 },
+        { "about": "check", "fact": "RTJwtAuthGuard (jwt-refresh strategy) needs a valid refresh_token cookie whose user exists", "names": ["RTJwtAuthGuard", "RTJwtStrategy", "jwt-refresh"], "file": "packages/hoppscotch-backend/src/auth/auth.controller.ts", "line": 88 },
+        { "about": "check", "fact": "the refresh token must match the hash stored in User.refreshToken (argon2.verify), else INVALID_REFRESH_TOKEN", "names": ["argon2.verify", "INVALID_REFRESH_TOKEN"], "file": "packages/hoppscotch-backend/src/auth/auth.service.ts", "line": 344 },
+        { "about": "check", "fact": "ThrottlerBehindProxyGuard rate-limits the auth controller", "names": ["ThrottlerBehindProxyGuard"], "file": "packages/hoppscotch-backend/src/auth/auth.controller.ts", "line": 34 },
+        { "about": "work", "fact": "AuthService.refreshAuthTokens checks the token, then generateAuthTokens makes a new access/refresh pair", "names": ["refreshAuthTokens", "generateAuthTokens"], "file": "packages/hoppscotch-backend/src/auth/auth.service.ts", "line": 335 },
+        { "about": "work", "fact": "authCookieHandler sets the new access_token and refresh_token cookies", "names": ["authCookieHandler"], "file": "packages/hoppscotch-backend/src/auth/helper.ts", "line": 38 },
+        { "about": "table", "op": "reads", "fact": "reads the User by uid (findUserById)", "names": ["User", "findUserById"], "file": "packages/hoppscotch-backend/src/user/user.service.ts", "line": 87 },
+        { "about": "table", "op": "changes", "fact": "stores the new refresh token hash in User.refreshToken (updateUserRefreshToken)", "names": ["updateUserRefreshToken", "refreshToken"], "file": "packages/hoppscotch-backend/src/user/user.service.ts", "line": 121 },
+        { "about": "sender", "fact": "the self-hosted web app's refreshToken function sends it with axios.get", "names": ["hoppscotch-selfhost-web/src/platform/auth/web/index.ts", "platform/auth/web/index.ts"], "file": "packages/hoppscotch-selfhost-web/src/platform/auth/web/index.ts", "line": 154 },
+        { "about": "sender", "fact": "the admin dashboard sends it through authQuery.refreshToken", "names": ["hoppscotch-sh-admin/src/helpers/backend/rest/authQuery.ts", "authQuery"], "file": "packages/hoppscotch-sh-admin/src/helpers/backend/rest/authQuery.ts", "line": 17 }
+      ],
+      "mustNot": [
+        { "fact": "UserLastLoginInterceptor does not run for it (only SSO callbacks and desktop)", "names": ["UserLastLoginInterceptor"] },
+        { "fact": "it does not touch PersonalAccessToken", "names": ["PersonalAccessToken"] },
+        { "fact": "it does not read or delete VerificationToken", "names": ["VerificationToken"] }
+      ]
+    },
+    {
+      "id": "hoppscotch-3",
+      "question": "What happens when a user signs in with a magic link?",
+      "ask": "POST /v1/auth/verify",
+      "must": [
+        { "about": "route", "fact": "POST /v1/auth/verify is answered by AuthController.verify", "names": ["POST /v1/auth/verify", "AuthController.verify"], "file": "packages/hoppscotch-backend/src/auth/auth.controller.ts", "line": 77 },
+        { "about": "check", "fact": "ThrottlerBehindProxyGuard rate-limits the auth controller; no sign-in guard", "names": ["ThrottlerBehindProxyGuard"], "file": "packages/hoppscotch-backend/src/auth/auth.controller.ts", "line": 34 },
+        { "about": "check", "fact": "deviceIdentifier and token must match a VerificationToken row, else INVALID_MAGIC_LINK_DATA", "names": ["validatePasswordlessTokens", "INVALID_MAGIC_LINK_DATA"], "file": "packages/hoppscotch-backend/src/auth/auth.service.ts", "line": 81 },
+        { "about": "check", "fact": "an expired link (expiresOn in the past) is refused with MAGIC_LINK_EXPIRED", "names": ["MAGIC_LINK_EXPIRED"], "file": "packages/hoppscotch-backend/src/auth/auth.service.ts", "line": 300 },
+        { "about": "work", "fact": "AuthService.verifyMagicLinkTokens does the sign-in and returns new tokens", "names": ["verifyMagicLinkTokens"], "file": "packages/hoppscotch-backend/src/auth/auth.service.ts", "line": 257 },
+        { "about": "work", "fact": "authCookieHandler sets the access_token and refresh_token cookies", "names": ["authCookieHandler"], "file": "packages/hoppscotch-backend/src/auth/helper.ts", "line": 38 },
+        { "about": "table", "op": "reads", "fact": "reads the VerificationToken by deviceIdentifier and token", "names": ["VerificationToken", "verificationToken"], "file": "packages/hoppscotch-backend/src/auth/auth.service.ts", "line": 83 },
+        { "about": "table", "op": "deletes", "fact": "deletes the used VerificationToken", "names": ["VerificationToken", "deleteMagicLinkVerificationTokens"], "file": "packages/hoppscotch-backend/src/auth/auth.service.ts", "line": 164 },
+        { "about": "table", "op": "reads", "fact": "reads the User (findUserById)", "names": ["User", "findUserById"], "file": "packages/hoppscotch-backend/src/user/user.service.ts", "line": 87 },
+        { "about": "table", "op": "adds", "fact": "adds an Account row with provider 'magic' when the user has none (checkIfProviderAccountExists, createProviderAccount)", "names": ["Account", "createProviderAccount"], "file": "packages/hoppscotch-backend/src/user/user.service.ts", "line": 209 },
+        { "about": "table", "op": "changes", "fact": "stores the new refresh token hash in User.refreshToken", "names": ["updateUserRefreshToken", "refreshToken"], "file": "packages/hoppscotch-backend/src/user/user.service.ts", "line": 121 },
+        { "about": "table", "op": "changes", "fact": "sets User.lastLoggedOn (updateUserLastLoggedOn)", "names": ["updateUserLastLoggedOn", "lastLoggedOn"], "file": "packages/hoppscotch-backend/src/user/user.service.ts", "line": 329 },
+        { "about": "sender", "fact": "the self-hosted web app's signInWithEmailLink sends it with axios.post", "names": ["hoppscotch-selfhost-web/src/platform/auth/web/index.ts", "platform/auth/web/index.ts", "signInWithEmailLink"], "file": "packages/hoppscotch-selfhost-web/src/platform/auth/web/index.ts", "line": 308 },
+        { "about": "sender", "fact": "the admin dashboard sends it through authQuery.signInWithEmailLink", "names": ["hoppscotch-sh-admin/src/helpers/backend/rest/authQuery.ts", "authQuery"], "file": "packages/hoppscotch-sh-admin/src/helpers/backend/rest/authQuery.ts", "line": 28 }
+      ],
+      "mustNot": [
+        { "fact": "JwtAuthGuard does not run; no signed-in user is needed", "names": ["JwtAuthGuard"] },
+        { "fact": "it does not create the User; POST /v1/auth/signin does that", "names": ["createUserViaMagicLink"] },
+        { "fact": "it does not touch PersonalAccessToken", "names": ["PersonalAccessToken"] }
+      ]
+    },
+    {
+      "id": "hoppscotch-4",
+      "question": "What happens when a user is deleted through the infra-token API?",
+      "ask": "DELETE /v1/infra/users/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /v1/infra/users/:uid is answered by InfraTokensController.deleteUser", "names": ["DELETE /v1/infra/users/{}", "InfraTokensController.deleteUser", "InfraTokensController"], "file": "packages/hoppscotch-backend/src/infra-token/infra-token.controller.ts", "line": 219 },
+        { "about": "check", "fact": "InfraTokenGuard needs a Bearer infra token that exists in InfraToken and is not expired", "names": ["InfraTokenGuard"], "file": "packages/hoppscotch-backend/src/infra-token/infra-token.controller.ts", "line": 57 },
+        { "about": "check", "fact": "ThrottlerBehindProxyGuard rate-limits the controller", "names": ["ThrottlerBehindProxyGuard"], "file": "packages/hoppscotch-backend/src/infra-token/infra-token.controller.ts", "line": 57 },
+        { "about": "check", "fact": "an admin user cannot be removed (USER_IS_ADMIN)", "names": ["USER_IS_ADMIN"], "file": "packages/hoppscotch-backend/src/admin/admin.service.ts", "line": 453 },
+        { "about": "check", "fact": "refused when the user is the only OWNER of any team (TeamService.canAllowUserDeletion, USER_IS_OWNER)", "names": ["canAllowUserDeletion", "isUserSoleOwnerInAnyTeam", "USER_IS_OWNER"], "file": "packages/hoppscotch-backend/src/team/team.service.ts", "line": 42 },
+        { "about": "work", "fact": "AdminService.removeUserAccount calls UserService.deleteUserByUID", "names": ["removeUserAccount", "deleteUserByUID"], "file": "packages/hoppscotch-backend/src/admin/admin.service.ts", "line": 449 },
+        { "about": "table", "op": "reads", "fact": "InfraTokenGuard reads the InfraToken by token", "names": ["InfraToken", "infraToken"], "file": "packages/hoppscotch-backend/src/guards/infra-token.guard.ts", "line": 32 },
+        { "about": "table", "op": "changes", "fact": "InfraTokenInterceptor updates InfraToken.updatedOn (updateLastUsedOn)", "names": ["InfraTokenInterceptor", "updateLastUsedOn"], "file": "packages/hoppscotch-backend/src/infra-token/infra-token.service.ts", "line": 125 },
+        { "about": "table", "op": "reads", "fact": "reads the User by uid", "names": ["User", "findUserById"], "file": "packages/hoppscotch-backend/src/user/user.service.ts", "line": 87 },
+        { "about": "table", "op": "deletes", "fact": "deletes the User row (deleteUserAccount)", "names": ["User", "deleteUserAccount"], "file": "packages/hoppscotch-backend/src/user/user.service.ts", "line": 488 },
+        { "about": "table", "op": "deletes", "fact": "TeamService.onUserDelete removes the user's TeamMember rows (leaveTeam for each team)", "names": ["TeamMember", "deleteUserFromAllTeams", "leaveTeam"], "file": "packages/hoppscotch-backend/src/team/team.service.ts", "line": 224 },
+        { "about": "table", "op": "deletes", "fact": "ShortcodeService.onUserDelete deletes the user's Shortcode rows", "names": ["Shortcode", "deleteUserShortCodes"], "file": "packages/hoppscotch-backend/src/shortcode/shortcode.service.ts", "line": 217 },
+        { "about": "table", "op": "deletes", "fact": "PersonalAccessToken rows go by onDelete: Cascade", "names": ["PersonalAccessToken"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 349 },
+        { "about": "table", "op": "deletes", "fact": "UserCollection rows go by onDelete: Cascade", "names": ["UserCollection"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 247 },
+        { "about": "table", "op": "deletes", "fact": "UserRequest rows go by onDelete: Cascade", "names": ["UserRequest"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 229 },
+        { "about": "table", "op": "deletes", "fact": "UserEnvironment rows go by onDelete: Cascade", "names": ["UserEnvironment"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 204 },
+        { "about": "table", "op": "deletes", "fact": "UserHistory rows go by onDelete: Cascade", "names": ["UserHistory"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 194 },
+        { "about": "table", "op": "deletes", "fact": "UserSettings row goes by onDelete: Cascade", "names": ["UserSettings"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 182 },
+        { "about": "table", "op": "deletes", "fact": "Account rows go by onDelete: Cascade", "names": ["Account"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 160 },
+        { "about": "table", "op": "deletes", "fact": "VerificationToken rows go by onDelete: Cascade", "names": ["VerificationToken"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 171 },
+        { "about": "table", "op": "deletes", "fact": "InvitedUsers rows the user sent as admin go by onDelete: Cascade", "names": ["InvitedUsers"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 213 },
+        { "about": "table", "op": "changes", "fact": "MockServer.creatorUid is set to null (onDelete: SetNull)", "names": ["MockServer"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 274 }
+      ],
+      "mustNot": [
+        { "fact": "JwtAuthGuard does not run; no signed-in user session is checked", "names": ["JwtAuthGuard"] },
+        { "fact": "teams and their collections are not deleted", "names": ["TeamCollection"] },
+        { "fact": "the admin dashboard's users pages do not send it (they use the removeUsersByAdmin GraphQL mutation)", "names": ["pages/users/_id.vue", "pages/users/index.vue"] }
+      ]
+    },
+    {
+      "id": "hoppscotch-5",
+      "question": "What does deleteCollectionAndUpdateSiblingsOrderIndex do, and what calls it?",
+      "ask": "deleteCollectionAndUpdateSiblingsOrderIndex",
+      "must": [
+        { "about": "work", "fact": "private TeamCollectionService method: deletes a team collection and closes the gap in its siblings' orderIndex, in a transaction", "names": ["deleteCollectionAndUpdateSiblingsOrderIndex", "TeamCollectionService"], "file": "packages/hoppscotch-backend/src/team-collection/team-collection.service.ts", "line": 546 },
+        { "about": "caller", "fact": "TeamCollectionService.deleteCollection calls it", "names": ["deleteCollection"], "file": "packages/hoppscotch-backend/src/team-collection/team-collection.service.ts", "line": 620 },
+        { "about": "caller", "fact": "the deleteCollection GraphQL mutation in TeamCollectionResolver reaches it through deleteCollection", "names": ["TeamCollectionResolver", "team-collection.resolver.ts"], "file": "packages/hoppscotch-backend/src/team-collection/team-collection.resolver.ts", "line": 281 },
+        { "about": "table", "op": "reads", "fact": "locks the sibling TeamCollection rows with SELECT ... FOR UPDATE (lockTeamCollectionByTeamAndParent)", "names": ["lockTeamCollectionByTeamAndParent", "FOR UPDATE"], "file": "packages/hoppscotch-backend/src/prisma/prisma.service.ts", "line": 150 },
+        { "about": "table", "op": "deletes", "fact": "deletes the TeamCollection row", "names": ["TeamCollection", "teamCollection"], "file": "packages/hoppscotch-backend/src/team-collection/team-collection.service.ts", "line": 564 },
+        { "about": "table", "op": "changes", "fact": "decrements orderIndex of later siblings (updateMany)", "names": ["orderIndex", "updateMany"], "file": "packages/hoppscotch-backend/src/team-collection/team-collection.service.ts", "line": 573 },
+        { "about": "table", "op": "deletes", "fact": "child TeamCollection rows go by onDelete: Cascade on the parent relation", "names": ["TeamCollection"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 86 },
+        { "about": "table", "op": "deletes", "fact": "TeamRequest rows in the collection go by onDelete: Cascade", "names": ["TeamRequest"], "file": "packages/hoppscotch-backend/prisma/schema.prisma", "line": 105 },
+        { "about": "work", "fact": "retries up to MAX_RETRIES (5) on unique-constraint, deadlock or timeout errors; otherwise returns TEAM_COL_REORDERING_FAILED", "names": ["MAX_RETRIES", "TEAM_COL_REORDERING_FAILED"], "file": "packages/hoppscotch-backend/src/team-collection/team-collection.service.ts", "line": 552 }
+      ],
+      "mustNot": [
+        { "fact": "it does not touch TeamEnvironment", "names": ["TeamEnvironment"] }
+      ]
+    }
+  ]
+}
