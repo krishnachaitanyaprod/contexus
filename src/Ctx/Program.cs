@@ -6,7 +6,7 @@ using Ctx;
 var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 if (Help.Run(args, Console.Out, Console.Error) is { } helped) return helped;
 if (args[0] is "-v" or "--version") { Console.WriteLine($"contexus {version}"); return 0; }
-if (args[0] is "find" or "show" or "callers" or "flow" or "code" or "sql")
+if (args[0] is "find" or "show" or "callers" or "flow" or "brief" or "code" or "sql")
 {
     // Every answer first checks the code against the last read; a failed check never stops an answer.
     var asked = args.Skip(1).ToList();
@@ -90,6 +90,7 @@ if (args[0] == "link")
 }
 var restore = !rest.Remove("--no-restore");
 var json = rest.Remove("--json");
+var force = rest.Remove("--force");
 // With --json the summary is the only thing on standard output; what happens on the way goes to standard error.
 var say = json ? Console.Error : Console.Out;
 var typePages = false;
@@ -103,6 +104,14 @@ if (rest.FirstOrDefault(a => a.StartsWith('-')) is { } unknown) { Console.Error.
 var root = Path.GetFullPath(rest.FirstOrDefault() ?? ".");
 if (!Directory.Exists(root)) { Console.Error.WriteLine($"contexus: {root} is not a folder"); return 1; }
 
+// Nothing changed since the last read: reading again would give the same context.
+var same = false;
+if (!force && !typePages) try { same = Fresh.UpToDate(root, version); } catch (Exception) { }
+if (same)
+{
+    Console.WriteLine(json ? JsonSerializer.Serialize(new { up_to_date = true, wrote = (string?)null }) : "Nothing changed since the last read: the context is up to date. To read everything again anyway: contexus index --force");
+    return 0;
+}
 var watch = Stopwatch.StartNew();
 say.WriteLine($"Reading {root}");
 Env.Prepare();

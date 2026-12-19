@@ -1,0 +1,1 @@
+{ "name": "tsrest-app", "dependencies": { "@ts-rest/core": "^3.45.0", "@ts-rest/serverless": "^3.45.0" } }

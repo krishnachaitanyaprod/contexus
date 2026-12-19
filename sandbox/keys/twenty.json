@@ -1,0 +1,108 @@
+{
+  "project": "twenty",
+  "commit": "90fa9260",
+  "questions": [
+    {
+      "id": "twenty-1",
+      "question": "What happens when someone creates an API key through the REST API?",
+      "ask": "POST /rest/metadata/apiKeys",
+      "must": [
+        { "about": "route", "fact": "POST /rest/metadata/apiKeys (and the deprecated POST /rest/apiKeys) is answered by ApiKeyController.create; the app sets no global prefix", "names": ["POST /rest/metadata/apiKeys", "POST /rest/apiKeys", "ApiKeyController"], "file": "packages/twenty-server/src/engine/core-modules/api-key/controllers/api-key.controller.ts", "line": 75 },
+        { "about": "check", "fact": "RestCoreMiddleware runs first on every /rest/*path request: hydrateRestRequest validates the access token (validateTokenByRequest) and binds the workspace to the request", "names": ["RestCoreMiddleware", "hydrateRestRequest"], "file": "packages/twenty-server/src/app.module.ts", "line": 137 },
+        { "about": "check", "fact": "the global APP_GUARD WorkspaceNotSuspendedGuard refuses a suspended workspace; this route has no @AllowSuspendedWorkspace", "names": ["WorkspaceNotSuspendedGuard"], "file": "packages/twenty-server/src/app.module.ts", "line": 79 },
+        { "about": "check", "fact": "JwtAuthGuard on the controller refuses a request whose token carries no API key, user workspace or application", "names": ["JwtAuthGuard"], "file": "packages/twenty-server/src/engine/core-modules/api-key/controllers/api-key.controller.ts", "line": 39 },
+        { "about": "check", "fact": "AccessPolicyGuard(API_KEY_ROLE_WRITE_ACCESS_POLICY) lets only a standard (not impersonated, not playground) user session through, and it needs both the API_KEYS_AND_WEBHOOKS and ROLES permission flags; API keys, OAuth clients and applications are refused", "names": ["API_KEY_ROLE_WRITE_ACCESS_POLICY", "API_KEYS_AND_WEBHOOKS"], "file": "packages/twenty-server/src/engine/core-modules/api-key/controllers/api-key.controller.ts", "line": 74 },
+        { "about": "check", "fact": "ValidationPipe validates the CreateApiKeyInput body: name is a non-empty string, expiresAt a date string, revokedAt an optional date string, roleId a UUID", "names": ["ValidationPipe", "CreateApiKeyInput"], "file": "packages/twenty-server/src/engine/core-modules/api-key/controllers/api-key.controller.ts", "line": 76 },
+        { "about": "work", "fact": "ApiKeyService.create does the work, then refreshes the workspace cache entry apiKeyMap", "names": ["apiKeyService.create", "ApiKeyService"], "file": "packages/twenty-server/src/engine/core-modules/api-key/services/api-key.service.ts", "line": 34 },
+        { "about": "table", "op": "adds", "fact": "inserts the key into ApiKeyEntity (core table apiKey) with insertAndReturnOne", "names": ["ApiKeyEntity", "insertAndReturnOne"], "file": "packages/twenty-server/src/engine/core-modules/api-key/services/api-key.service.ts", "line": 41 },
+        { "about": "table", "op": "adds", "fact": "gives the key its role by creating a roleTarget (RoleTargetEntity) through RoleTargetService.create with targetMetadataForeignKey apiKeyId; if that fails, the new apiKey row is deleted again", "names": ["RoleTargetService", "roleTargetService.create", "RoleTargetEntity"], "file": "packages/twenty-server/src/engine/core-modules/api-key/services/api-key.service.ts", "line": 47 },
+        { "about": "caller", "fact": "the GraphQL createApiKey mutation runs the same ApiKeyService.create, under the same access policy", "names": ["createApiKey"], "file": "packages/twenty-server/src/engine/core-modules/api-key/api-key.resolver.ts", "line": 78 }
+      ],
+      "mustNot": [
+        { "about": "work", "fact": "it does not create or return the key's token; generateApiKeyToken is not called", "names": ["generateApiKeyToken"] },
+        { "about": "check", "fact": "the policy without ROLES (API_KEY_WRITE_ACCESS_POLICY) is not the one on this route", "names": ["API_KEY_WRITE_ACCESS_POLICY"] }
+      ]
+    },
+    {
+      "id": "twenty-2",
+      "question": "What happens when an outside system calls a workflow's webhook URL?",
+      "ask": "POST /webhooks/workflows/{}/{}",
+      "must": [
+        { "about": "route", "fact": "POST /webhooks/workflows/:workspaceId/:workflowId is answered by WorkflowTriggerController.runWorkflowByPostRequest; the request body becomes the trigger payload", "names": ["POST /webhooks/workflows/{}/{}", "runWorkflowByPostRequest"], "file": "packages/twenty-server/src/engine/core-modules/workflow/controllers/workflow-trigger.controller.ts", "line": 48 },
+        { "about": "check", "fact": "no sign-in: PublicEndpointGuard and NoPermissionGuard both always return true", "names": ["PublicEndpointGuard", "NoPermissionGuard"], "file": "packages/twenty-server/src/engine/core-modules/workflow/controllers/workflow-trigger.controller.ts", "line": 49 },
+        { "about": "table", "op": "reads", "fact": "checks that the workspace exists with existsBy on WorkspaceEntity (core table workspace); if not, it throws WorkflowTriggerException NOT_FOUND", "names": ["WorkspaceEntity", "existsBy"], "file": "packages/twenty-server/src/engine/core-modules/workflow/controllers/workflow-trigger.controller.ts", "line": 80 },
+        { "about": "check", "fact": "the workflow (looked up in the workspace cache by id or workspaceWorkflowId) must have a published version (lastPublishedCoreWorkflowVersionId) whose first trigger is WEBHOOK and whose status is ACTIVE; otherwise WorkflowTriggerException", "names": ["WorkflowTriggerType.WEBHOOK", "WorkflowVersionStatus.ACTIVE", "lastPublishedCoreWorkflowVersionId", "findCoreWorkflowByIdOrWorkspaceWorkflowId"], "file": "packages/twenty-server/src/engine/core-modules/workflow/controllers/workflow-trigger.controller.ts", "line": 127 },
+        { "about": "table", "op": "reads", "fact": "reads the published version from WorkflowVersionEntity (core table workflowVersion) with CoreWorkflowTriggerService.findCoreVersionById", "names": ["WorkflowVersionEntity", "findCoreVersionById"], "file": "packages/twenty-server/src/engine/core-modules/workflow/services/core-workflow-trigger.service.ts", "line": 53 },
+        { "about": "work", "fact": "CoreWorkflowRunnerService.run creates the run and queues it", "names": ["CoreWorkflowRunnerService", "coreWorkflowRunnerService.run"], "file": "packages/twenty-server/src/modules/workflow/workflow-runner/services/core-workflow-runner.service.ts", "line": 37 },
+        { "about": "table", "op": "adds", "fact": "inserts a workflowRun record (WorkflowRunWorkspaceEntity) with status ENQUEUED through WorkflowRunWorkspaceService.createCoreWorkflowRun", "names": ["WorkflowRunWorkspaceEntity", "createCoreWorkflowRun", "workflowRun"], "file": "packages/twenty-server/src/modules/workflow/workflow-runner/workflow-run/workflow-run.workspace-service.ts", "line": 95 },
+        { "about": "outside", "fact": "adds a RunWorkflowJob to the workflowQueue message queue; if the queue throws a MessageQueueException, the run is ended as FAILED", "names": ["RunWorkflowJob", "workflowQueue"], "file": "packages/twenty-server/src/modules/workflow/workflow-runner/services/core-workflow-runner.service.ts", "line": 82 },
+        { "about": "caller", "fact": "WorkflowTriggerJob (other trigger types) and CoreWorkflowVersionRunService also call CoreWorkflowRunnerService.run", "names": ["WorkflowTriggerJob", "CoreWorkflowVersionRunService"], "file": "packages/twenty-server/src/modules/workflow/workflow-trigger/jobs/workflow-trigger.job.ts", "line": 76 }
+      ],
+      "mustNot": [
+        { "about": "check", "fact": "no sign-in or permission guard runs: JwtAuthGuard and AccessPolicyGuard are not on this route", "names": ["JwtAuthGuard", "AccessPolicyGuard"] }
+      ]
+    },
+    {
+      "id": "twenty-3",
+      "question": "What happens when Stripe sends a billing webhook?",
+      "ask": "POST /webhooks/stripe",
+      "must": [
+        { "about": "route", "fact": "POST /webhooks/stripe is answered by BillingWebhookController.handleWebhooks", "names": ["POST /webhooks/stripe", "handleWebhooks"], "file": "packages/twenty-server/src/engine/core-modules/billing-webhook/billing-webhook.controller.ts", "line": 55 },
+        { "about": "check", "fact": "no sign-in: PublicEndpointGuard and NoPermissionGuard both always return true", "names": ["PublicEndpointGuard", "NoPermissionGuard"], "file": "packages/twenty-server/src/engine/core-modules/billing-webhook/billing-webhook.controller.ts", "line": 56 },
+        { "about": "check", "fact": "the raw body and the stripe-signature header are verified with stripe.webhooks.constructEvent (StripeWebhookService.constructEventFromPayload); a bad signature throws, and a missing raw body throws BILLING_MISSING_REQUEST_BODY", "names": ["constructEventFromPayload", "constructEvent", "stripe-signature"], "file": "packages/twenty-server/src/engine/core-modules/billing/stripe/services/stripe-webhook.service.ts", "line": 31 },
+        { "about": "setting", "fact": "reads BILLING_STRIPE_WEBHOOK_SECRET as the signing secret", "names": ["BILLING_STRIPE_WEBHOOK_SECRET"], "file": "packages/twenty-server/src/engine/core-modules/billing/stripe/services/stripe-webhook.service.ts", "line": 28 },
+        { "about": "work", "fact": "handleStripeEvent switches on event.type and hands each event to its own service (price, product, entitlement, invoice, customer, subscription, subscription schedule, setup intent); other types return {}", "names": ["handleStripeEvent"], "file": "packages/twenty-server/src/engine/core-modules/billing-webhook/billing-webhook.controller.ts", "line": 94 },
+        { "about": "work", "fact": "customer.subscription.created/updated/deleted events need metadata.workspaceId and go to BillingWebhookSubscriptionService.processStripeEvent, which runs under a cache lock keyed by the Stripe customer", "names": ["BillingWebhookSubscriptionService", "billingWebhookSubscriptionService.processStripeEvent"], "file": "packages/twenty-server/src/engine/core-modules/billing-webhook/billing-webhook.controller.ts", "line": 147 },
+        { "about": "table", "op": "changes", "fact": "upserts the subscription into BillingSubscriptionEntity (core table billingSubscription) on stripeSubscriptionId", "names": ["BillingSubscriptionEntity", "billingSubscription"], "file": "packages/twenty-server/src/engine/core-modules/billing-webhook/services/billing-webhook-subscription.service.ts", "line": 197 },
+        { "about": "table", "op": "changes", "fact": "upserts BillingCustomerEntity (core table billingCustomer) on workspaceId", "names": ["BillingCustomerEntity", "billingCustomer"], "file": "packages/twenty-server/src/engine/core-modules/billing-webhook/services/billing-webhook-subscription.service.ts", "line": 131 },
+        { "about": "table", "op": "changes", "fact": "when no live subscription keeps it active, an ACTIVE workspace is suspended (WorkspaceService.suspendWorkspace); otherwise it can be reactivated (reactivateWorkspace); both change activationStatus on the workspace table", "names": ["suspendWorkspace", "reactivateWorkspace"], "file": "packages/twenty-server/src/engine/core-modules/billing-webhook/services/billing-webhook-subscription.service.ts", "line": 265 },
+        { "about": "outside", "fact": "calls the Stripe API: lists the customer's live subscriptions with their schedules, and writes workspaceId into the Stripe customer's metadata", "names": ["listCustomerNotEndedSubscriptionsWithSchedule", "updateCustomerMetadataWorkspaceId", "StripeSubscriptionScheduleService", "StripeCustomerService"], "file": "packages/twenty-server/src/engine/core-modules/billing-webhook/services/billing-webhook-subscription.service.ts", "line": 141 }
+      ],
+      "mustNot": [
+        { "about": "check", "fact": "no sign-in or permission guard runs: JwtAuthGuard and AccessPolicyGuard are not on this route", "names": ["JwtAuthGuard", "AccessPolicyGuard"] },
+        { "about": "outside", "fact": "it does not open a Stripe checkout session", "names": ["StripeCheckoutService", "checkout.sessions.create"] }
+      ]
+    },
+    {
+      "id": "twenty-4",
+      "question": "What does WorkspaceService.deleteWorkspace do, and what runs it?",
+      "ask": "WorkspaceService.deleteWorkspace",
+      "must": [
+        { "about": "work", "fact": "WorkspaceService.deleteWorkspace(id, softDelete = false) loads the workspace including soft-deleted rows; with softDelete false it hard-deletes (hardDeleteWorkspace, under a Postgres advisory lock and a cache lock)", "names": ["deleteWorkspace", "hardDeleteWorkspace"], "file": "packages/twenty-server/src/engine/core-modules/workspace/services/workspace.service.ts", "line": 987 },
+        { "about": "caller", "fact": "the GraphQL deleteCurrentWorkspace mutation (AccessPolicyGuard needing the WORKSPACE permission flag) suspends the workspace, then calls deleteWorkspace(id, true), a soft delete", "names": ["deleteCurrentWorkspace"], "file": "packages/twenty-server/src/engine/core-modules/workspace/workspace.resolver.ts", "line": 356 },
+        { "about": "caller", "fact": "jobs run it too: DestroySoftDeletedWorkspaceJob (workspaceDestroyQueue) hard-deletes with deleteWorkspace(workspaceId); the CleanSuspendedWorkspacesJob cron soft-deletes through CleanerWorkspaceService.informWorkspaceMembersAndSoftDeleteWorkspace", "names": ["DestroySoftDeletedWorkspaceJob", "CleanSuspendedWorkspacesJob", "informWorkspaceMembersAndSoftDeleteWorkspace"], "file": "packages/twenty-server/src/engine/workspace-manager/workspace-cleaner/jobs/destroy-soft-deleted-workspace.job.ts", "line": 47 },
+        { "about": "table", "op": "changes", "fact": "soft path: workspaceRepository.softDelete sets deletedAt on the workspace row (WorkspaceEntity) and emits WORKSPACE_SOFT_DELETED_EVENT", "names": ["workspaceRepository.softDelete", "WORKSPACE_SOFT_DELETED_EVENT"], "file": "packages/twenty-server/src/engine/core-modules/workspace/services/workspace.service.ts", "line": 1017 },
+        { "about": "table", "op": "deletes", "fact": "hard path: drops the workspace's database schema (deleteWorkspaceDBSchema) and deletes the workspace row (workspaceRepository.delete)", "names": ["deleteWorkspaceDBSchema", "workspaceRepository.delete"], "file": "packages/twenty-server/src/engine/core-modules/workspace/services/workspace.service.ts", "line": 1132 },
+        { "about": "table", "op": "deletes", "fact": "removes every member's userWorkspace (UserWorkspaceEntity) through handleRemoveWorkspaceMember: soft-deleted on the soft path, deleted with its roleTarget rows on the hard path; a user left with no workspace is soft-deleted", "names": ["handleRemoveWorkspaceMember", "UserWorkspaceEntity", "deleteUserWorkspace"], "file": "packages/twenty-server/src/engine/core-modules/workspace/services/workspace.service.ts", "line": 1011 },
+        { "about": "setting", "fact": "billingService.isBillingEnabled reads IS_BILLING_ENABLED; the billing steps run only when it is on (decided at run time)", "names": ["IS_BILLING_ENABLED", "isBillingEnabled"], "file": "packages/twenty-server/src/engine/core-modules/billing/services/billing.service.ts", "line": 42 },
+        { "about": "outside", "fact": "soft path with billing on: cancels the Stripe subscription (billingSubscriptionService.cancelSubscription, which calls stripe.subscriptions.cancel)", "names": ["cancelSubscription"], "file": "packages/twenty-server/src/engine/core-modules/workspace/services/workspace.service.ts", "line": 1000 },
+        { "about": "outside", "fact": "queues jobs: the soft path adds WorkspaceDeletionApplicationUninstallJob (applicationLifecycleHookQueue); the hard path adds FileWorkspaceFolderDeletionJob and EmailingDomainWorkspaceCleanupJob (deleteCascadeQueue)", "names": ["WorkspaceDeletionApplicationUninstallJob", "FileWorkspaceFolderDeletionJob", "EmailingDomainWorkspaceCleanupJob"], "file": "packages/twenty-server/src/engine/core-modules/workspace/services/workspace.service.ts", "line": 1147 },
+        { "about": "sender", "fact": "the DeleteWorkspace settings component sends the deleteCurrentWorkspace mutation (DeleteCurrentWorkspaceDocument), then signs out", "names": ["DeleteCurrentWorkspaceDocument", "DELETE_CURRENT_WORKSPACE", "DeleteWorkspace.tsx"], "file": "packages/twenty-front/src/modules/settings/profile/components/DeleteWorkspace.tsx", "line": 28 }
+      ],
+      "mustNot": [
+        { "about": "table", "fact": "it does not delete workspaceMember records one by one; members are removed through their userWorkspace", "names": ["WorkspaceMemberWorkspaceEntity"] },
+        { "about": "check", "fact": "JwtAuthGuard is not on any of its callers; the mutation uses AccessPolicyGuard and the jobs have no guard", "names": ["JwtAuthGuard"] }
+      ]
+    },
+    {
+      "id": "twenty-5",
+      "question": "What does UserService.removeWorkspaceMember do, and what runs it?",
+      "ask": "UserService.removeWorkspaceMember",
+      "must": [
+        { "about": "work", "fact": "UserService.removeWorkspaceMember loads the workspace member (getWorkspaceMember; BadRequestException if missing), checks permission, then calls deleteUserWorkspaceAndPotentiallyDeleteUser", "names": ["removeWorkspaceMember", "deleteUserWorkspaceAndPotentiallyDeleteUser"], "file": "packages/twenty-server/src/engine/core-modules/user/services/user.service.ts", "line": 333 },
+        { "about": "caller", "fact": "the GraphQL deleteUserFromWorkspace mutation runs it, behind AccessPolicyGuard(USER_ACCESS_POLICY) (no API keys) and CustomPermissionGuard; removing yourself is allowed only from a user session", "names": ["deleteUserFromWorkspace"], "file": "packages/twenty-server/src/engine/core-modules/user/user.resolver.ts", "line": 493 },
+        { "about": "caller", "fact": "the AI tool RemoveWorkspaceMemberTool (remove_workspace_member) runs it and never allows removing yourself", "names": ["RemoveWorkspaceMemberTool", "remove_workspace_member"], "file": "packages/twenty-server/src/modules/workspace-member/tools/remove-workspace-member.tool.ts", "line": 48 },
+        { "about": "check", "fact": "unless the acting user removes themself, it needs the WORKSPACE_MEMBERS permission flag (settingPermissionsService.hasPermissionFlag); otherwise PermissionsException PERMISSION_DENIED", "names": ["WORKSPACE_MEMBERS", "hasPermissionFlag"], "file": "packages/twenty-server/src/engine/core-modules/user/services/user.service.ts", "line": 373 },
+        { "about": "check", "fact": "when the workspace has other members, the last admin cannot be removed (assertUserWorkspaceIsNotUniqueAdminOrThrow, CANNOT_DELETE_LAST_ADMIN_USER)", "names": ["assertUserWorkspaceIsNotUniqueAdminOrThrow", "CANNOT_DELETE_LAST_ADMIN_USER"], "file": "packages/twenty-server/src/engine/core-modules/user/services/user.service.ts", "line": 471 },
+        { "about": "table", "op": "deletes", "fact": "deletes the member's workspaceMember record (WorkspaceMemberWorkspaceEntity)", "names": ["WorkspaceMemberWorkspaceEntity", "workspaceMemberRepository.delete"], "file": "packages/twenty-server/src/engine/core-modules/user/services/user.service.ts", "line": 518 },
+        { "about": "table", "op": "deletes", "fact": "deletes the userWorkspace row (UserWorkspaceEntity) and its roleTarget rows through userWorkspaceService.deleteUserWorkspace", "names": ["UserWorkspaceEntity", "userWorkspaceService.deleteUserWorkspace"], "file": "packages/twenty-server/src/engine/core-modules/user/services/user.service.ts", "line": 523 },
+        { "about": "table", "op": "changes", "fact": "if this was the user's last workspace, the user (UserEntity, core table user) is soft-deleted", "names": ["userRepository.softDelete", "UserEntity"], "file": "packages/twenty-server/src/engine/core-modules/user/services/user.service.ts", "line": 436 },
+        { "about": "work", "fact": "if the member is the workspace's only member, it suspends the workspace and soft-deletes it with WorkspaceService.deleteWorkspace(workspaceId, true) instead", "names": ["deleteWorkspace", "suspendWorkspace"], "file": "packages/twenty-server/src/engine/core-modules/user/services/user.service.ts", "line": 464 },
+        { "about": "sender", "fact": "the SettingsWorkspaceMember page (handleDeleteMember) sends the deleteUserFromWorkspace mutation; DeleteAccount's leaveWorkspace sends it for the current member", "names": ["SettingsWorkspaceMember", "handleDeleteMember", "DELETE_USER_FROM_WORKSPACE", "leaveWorkspace"], "file": "packages/twenty-front/src/pages/settings/members/SettingsWorkspaceMember.tsx", "line": 131 }
+      ],
+      "mustNot": [
+        { "about": "table", "fact": "it never drops the workspace schema: even when the last member leaves, the workspace is only soft-deleted", "names": ["deleteWorkspaceDBSchema", "dropSchema"] }
+      ]
+    }
+  ]
+}

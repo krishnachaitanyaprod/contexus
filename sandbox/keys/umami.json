@@ -1,0 +1,117 @@
+{
+  "project": "umami",
+  "commit": "71b7be5",
+  "questions": [
+    {
+      "id": "umami-1",
+      "question": "What happens when someone deletes a website?",
+      "ask": "DELETE /api/websites/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/websites/[websiteId] is answered by the DELETE handler of the Next.js app route", "names": ["DELETE /api/websites/{}"], "file": "src/app/api/websites/[websiteId]/route.ts", "line": 109 },
+        { "about": "check", "fact": "canDeleteWebsite: admins pass; anyone else needs website:delete in their global role and must own the website (userId) or be a member of its team whose team role has website:delete; otherwise 401", "names": ["canDeleteWebsite"], "file": "src/permissions/website.ts", "line": 188 },
+        { "about": "work", "fact": "deleteWebsite does the work in one Prisma transaction (30 s timeout), starting with deleteWebsiteDependentData", "names": ["deleteWebsite", "deleteWebsiteDependentData"], "file": "src/queries/prisma/website.ts", "line": 292 },
+        { "about": "table", "op": "deletes", "fact": "deletes the website's events and visits: WebsiteEvent (website_event), Session, EventData (event_data, also by a raw SQL join through website_event), SessionData and SessionLink", "names": ["WebsiteEvent", "website_event"], "file": "src/queries/prisma/website.ts", "line": 79 },
+        { "about": "table", "op": "deletes", "fact": "deletes replay, heatmap, revenue and error rows: SessionReplaySaved, SessionReplay, HeatmapEvent, Revenue, ErrorEvent, ErrorIssue, ErrorRateLimit", "names": ["SessionReplay", "HeatmapEvent", "ErrorEvent", "Revenue"], "file": "src/queries/prisma/website.ts", "line": 25 },
+        { "about": "table", "op": "deletes", "fact": "deletes the website's Report, Segment and Annotation rows", "names": ["Report", "Segment", "Annotation"], "file": "src/queries/prisma/website.ts", "line": 300 },
+        { "about": "table", "op": "deletes", "fact": "deletes the website's Share rows (entityId = the website id)", "names": ["Share"], "file": "src/queries/prisma/website.ts", "line": 312 },
+        { "about": "table", "op": "deletes", "fact": "deletes the Website row itself (only marks deletedAt when CLOUD_MODE is set)", "names": ["Website"], "file": "src/queries/prisma/website.ts", "line": 323 },
+        { "about": "setting", "fact": "CLOUD_MODE decides between soft delete (deletedAt) and a real delete of the website row", "names": ["CLOUD_MODE"], "file": "src/queries/prisma/website.ts", "line": 294 },
+        { "about": "outside", "fact": "after the transaction, when Redis is enabled (REDIS_URL set) it deletes the cached key website:<id>", "names": ["Redis", "redis", "REDIS_URL"], "file": "src/queries/prisma/website.ts", "line": 334 },
+        { "about": "sender", "fact": "WebsiteDeleteForm sends the request through useDeleteQuery after the user types DELETE", "names": ["WebsiteDeleteForm"], "file": "src/app/(main)/websites/[websiteId]/settings/WebsiteDeleteForm.tsx", "line": 16 },
+        { "about": "caller", "fact": "deleteTeam also runs deleteWebsite for each of a team's websites", "names": ["deleteTeam"], "file": "src/queries/prisma/team.ts", "line": 190 }
+      ],
+      "mustNot": [
+        { "about": "table", "fact": "it does not delete or change Board rows that show the website", "names": ["Board"] },
+        { "about": "check", "fact": "canUpdateWebsite does not run for it; the check is canDeleteWebsite", "names": ["canUpdateWebsite"] }
+      ]
+    },
+    {
+      "id": "umami-2",
+      "question": "What happens when someone adds a website?",
+      "ask": "POST /api/websites",
+      "must": [
+        { "about": "route", "fact": "POST /api/websites is answered by the POST handler of the Next.js app route", "names": ["POST /api/websites"], "file": "src/app/api/websites/route.ts", "line": 31 },
+        { "about": "check", "fact": "createWebsiteRequestSchema validates the body: name 1-100 chars, domain matching DOMAIN_REGEX, optional shareId, teamId and id (UUIDs); a bad body gets 400", "names": ["createWebsiteRequestSchema", "DOMAIN_REGEX"], "file": "src/app/api/websites/request-schema.ts", "line": 28 },
+        { "about": "check", "fact": "parseRequest runs checkAuth; a request without a valid session token or API key gets 401", "names": ["parseRequest", "checkAuth"], "file": "src/app/api/websites/route.ts", "line": 32 },
+        { "about": "check", "fact": "with a teamId, canCreateTeamWebsite requires website:create in the global role and a team membership whose role has website:create; without one, canCreateWebsite requires website:create in the user's role; admins pass; otherwise 401", "names": ["canCreateTeamWebsite", "canCreateWebsite"], "file": "src/app/api/websites/route.ts", "line": 55 },
+        { "about": "check", "fact": "when the body gives an id, isEntityIdInUse rejects it with 400 'ID already in use.' if a website, link, pixel, board or user already has that id", "names": ["isEntityIdInUse", "ID already in use"], "file": "src/app/api/websites/route.ts", "line": 64 },
+        { "about": "setting", "fact": "only when CLOUD_MODE is set, the account's website limit (getCloudWebsiteLimit) is enforced by counting existing websites; at the limit it returns 401 'Website limit reached.'", "names": ["CLOUD_MODE", "getCloudWebsiteLimit", "Website limit reached"], "file": "src/app/api/websites/route.ts", "line": 40 },
+        { "about": "outside", "fact": "in CLOUD_MODE, fetchAccount / fetchTeam read the account:<id> or team:<id> record from Redis", "names": ["fetchAccount", "fetchTeam"], "file": "src/lib/load.ts", "line": 43 },
+        { "about": "work", "fact": "createWebsite does the work", "names": ["createWebsite"], "file": "src/queries/prisma/website.ts", "line": 198 },
+        { "about": "table", "op": "adds", "fact": "adds a Website row with createdBy = the caller; userId is set to the caller only when no teamId is given", "names": ["Website"], "file": "src/queries/prisma/website.ts", "line": 201 },
+        { "about": "table", "op": "adds", "fact": "when shareId is given, createShare adds a Share row with that slug for the website", "names": ["createShare", "Share"], "file": "src/app/api/websites/route.ts", "line": 82 },
+        { "about": "sender", "fact": "WebsiteAddForm sends the request through useUpdateQuery('/websites', { teamId })", "names": ["WebsiteAddForm"], "file": "src/app/(main)/websites/WebsiteAddForm.tsx", "line": 17 }
+      ],
+      "mustNot": [
+        { "about": "check", "fact": "canUpdateWebsite does not run for it", "names": ["canUpdateWebsite"] },
+        { "about": "table", "fact": "it does not write any event rows", "names": ["WebsiteEvent", "website_event"] }
+      ]
+    },
+    {
+      "id": "umami-3",
+      "question": "What happens when an admin deletes a user?",
+      "ask": "DELETE /api/users/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/users/[userId] is answered by the DELETE handler of the Next.js app route", "names": ["DELETE /api/users/{}"], "file": "src/app/api/users/[userId]/route.ts", "line": 84 },
+        { "about": "check", "fact": "canDeleteUser lets only admins through; anyone else gets 401", "names": ["canDeleteUser"], "file": "src/permissions/user.ts", "line": 35 },
+        { "about": "check", "fact": "an admin cannot delete themselves: 400 'You cannot delete yourself.'", "names": ["You cannot delete yourself"], "file": "src/app/api/users/[userId]/route.ts", "line": 100 },
+        { "about": "work", "fact": "deleteUser does the work in one Prisma transaction", "names": ["deleteUser"], "file": "src/queries/prisma/user.ts", "line": 121 },
+        { "about": "table", "op": "deletes", "fact": "finds the teams where the user's role is team-owner, deletes all TeamUser rows (team_user) of those teams plus the user's own memberships, then deletes those teams from Team", "names": ["TeamUser", "team_user", "teamOwner"], "file": "src/queries/prisma/user.ts", "line": 222 },
+        { "about": "table", "op": "deletes", "fact": "deletes analytics rows of the user's websites: EventData, SessionData, WebsiteEvent (website_event) and Session", "names": ["WebsiteEvent", "website_event"], "file": "src/queries/prisma/user.ts", "line": 216 },
+        { "about": "table", "op": "deletes", "fact": "deletes Link, Pixel and Board rows owned by the user or by the teams they own", "names": ["Link", "Pixel", "Board"], "file": "src/queries/prisma/user.ts", "line": 258 },
+        { "about": "table", "op": "deletes", "fact": "deletes Report rows of the user's websites or created by the user, and Share rows of those links, pixels and boards", "names": ["Report", "Share"], "file": "src/queries/prisma/user.ts", "line": 243 },
+        { "about": "table", "op": "deletes", "fact": "deletes the user's Website rows and finally the User row", "names": ["Website", "User"], "file": "src/queries/prisma/user.ts", "line": 261 },
+        { "about": "setting", "fact": "with CLOUD_MODE set it soft-deletes instead: websites, links and pixels get deletedAt, the user gets a random username and deletedAt, shares and boards are deleted", "names": ["CLOUD_MODE"], "file": "src/queries/prisma/user.ts", "line": 123 },
+        { "about": "outside", "fact": "after the transaction, when Redis is enabled (REDIS_URL set) it deletes cached link:<slug> and pixel:<slug> keys of live links and pixels", "names": ["Redis", "redis", "REDIS_URL"], "file": "src/queries/prisma/user.ts", "line": 167 },
+        { "about": "sender", "fact": "UserDeleteForm in the admin users pages sends the request through useDeleteQuery", "names": ["UserDeleteForm"], "file": "src/app/(main)/admin/users/UserDeleteForm.tsx", "line": 16 }
+      ],
+      "mustNot": [
+        { "about": "work", "fact": "it does not call deleteWebsite; it deletes website rows directly", "names": ["deleteWebsite"] },
+        { "about": "table", "fact": "it does not delete session replays", "names": ["SessionReplay", "session_replay"] }
+      ]
+    },
+    {
+      "id": "umami-4",
+      "question": "What happens when a website is transferred to another user or team?",
+      "ask": "POST /api/websites/{}/transfer",
+      "must": [
+        { "about": "route", "fact": "POST /api/websites/[websiteId]/transfer is answered by the POST handler of the Next.js app route", "names": ["POST /api/websites/{}/transfer"], "file": "src/app/api/websites/[websiteId]/transfer/route.ts", "line": 7 },
+        { "about": "check", "fact": "the body is { userId?, teamId? } as UUIDs (zod); with neither it returns badRequest (400)", "names": ["badRequest", "z.uuid"], "file": "src/app/api/websites/[websiteId]/transfer/route.ts", "line": 11 },
+        { "about": "check", "fact": "with userId, canTransferWebsiteToUser: admins pass; otherwise the website must belong to a team, the caller must be moving it to themselves, and their team role must have website:transfer-to-user (team-owner)", "names": ["canTransferWebsiteToUser"], "file": "src/permissions/website.ts", "line": 225 },
+        { "about": "check", "fact": "with teamId, canTransferWebsiteToTeam: admins pass; otherwise the caller must personally own the website and be a member of the target team with website:transfer-to-team (team-owner or team-manager)", "names": ["canTransferWebsiteToTeam"], "file": "src/permissions/website.ts", "line": 258 },
+        { "about": "work", "fact": "transferWebsite does the work in a Prisma transaction", "names": ["transferWebsite"], "file": "src/queries/prisma/website.ts", "line": 227 },
+        { "about": "table", "op": "changes", "fact": "reads the current owner and updates userId / teamId on the Website row (the other one set to null)", "names": ["Website"], "file": "src/queries/prisma/website.ts", "line": 238 },
+        { "about": "table", "op": "changes", "fact": "moves single-website boards (type website, parameters.websiteId = this website) of the previous owner to the new owner in Board", "names": ["Board", "BOARD_TYPES.website"], "file": "src/queries/prisma/website.ts", "line": 241 },
+        { "about": "table", "op": "reads", "fact": "the permission checks read the caller's team membership from TeamUser (getTeamUser)", "names": ["TeamUser", "getTeamUser"], "file": "src/permissions/website.ts", "line": 246 },
+        { "about": "outside", "fact": "after the transaction, when Redis is enabled (REDIS_URL set) it deletes the cached key website:<id>", "names": ["Redis", "redis", "REDIS_URL"], "file": "src/queries/prisma/website.ts", "line": 258 },
+        { "about": "sender", "fact": "WebsiteTransferForm sends the request through useUpdateQuery", "names": ["WebsiteTransferForm"], "file": "src/app/(main)/websites/[websiteId]/settings/WebsiteTransferForm.tsx", "line": 33 }
+      ],
+      "mustNot": [
+        { "about": "work", "fact": "it does not go through updateWebsite; transferWebsite updates the row inside its own transaction", "names": ["updateWebsite"] },
+        { "about": "table", "fact": "it does not change Report rows", "names": ["Report"] }
+      ]
+    },
+    {
+      "id": "umami-5",
+      "question": "What does deleteTeam do, and what calls it?",
+      "ask": "deleteTeam",
+      "must": [
+        { "about": "work", "fact": "deleteTeam is declared in the Prisma team queries", "names": ["deleteTeam"], "file": "src/queries/prisma/team.ts", "line": 180 },
+        { "about": "route", "fact": "DELETE /api/teams/[teamId] runs it", "names": ["DELETE /api/teams/{}"], "file": "src/app/api/teams/[teamId]/route.ts", "line": 60 },
+        { "about": "check", "fact": "canDeleteTeam runs on that route first: admins pass; others need website:delete in their global role and a team role with team:delete (only team-owner); otherwise 401 'You must be the owner/manager of this team.'", "names": ["canDeleteTeam"], "file": "src/permissions/team.ts", "line": 69 },
+        { "about": "work", "fact": "it runs deleteWebsite for each of the team's websites, which deletes their analytics, reports, segments, annotations and shares", "names": ["deleteWebsite"], "file": "src/queries/prisma/team.ts", "line": 190 },
+        { "about": "table", "op": "reads", "fact": "reads the team's websites (deletedAt null) from Website", "names": ["Website"], "file": "src/queries/prisma/team.ts", "line": 184 },
+        { "about": "table", "op": "deletes", "fact": "deletes all TeamUser rows (team_user) of the team", "names": ["TeamUser", "team_user"], "file": "src/queries/prisma/team.ts", "line": 247 },
+        { "about": "table", "op": "deletes", "fact": "deletes the team's Link, Pixel and Board rows and the Share rows that point at them", "names": ["Link", "Pixel", "Board", "Share"], "file": "src/queries/prisma/team.ts", "line": 252 },
+        { "about": "table", "op": "deletes", "fact": "deletes the Team row (only marks deletedAt and clears accessCode when CLOUD_MODE is set)", "names": ["Team"], "file": "src/queries/prisma/team.ts", "line": 256 },
+        { "about": "setting", "fact": "with CLOUD_MODE set it soft-deletes: the team gets deletedAt and accessCode null, links and pixels get deletedAt, boards and shares are deleted, and TeamUser rows are kept", "names": ["CLOUD_MODE"], "file": "src/queries/prisma/team.ts", "line": 182 },
+        { "about": "outside", "fact": "after the transaction, when Redis is enabled (REDIS_URL set) it deletes cached link:<slug> and pixel:<slug> keys of live links and pixels", "names": ["Redis", "redis", "REDIS_URL"], "file": "src/queries/prisma/team.ts", "line": 210 },
+        { "about": "sender", "fact": "TeamDeleteForm sends DELETE /api/teams/{teamId} through useDeleteQuery", "names": ["TeamDeleteForm"], "file": "src/app/(main)/teams/[teamId]/TeamDeleteForm.tsx", "line": 16 }
+      ],
+      "mustNot": [
+        { "about": "route", "fact": "POST /api/teams/[teamId] does not run it (that is updateTeam)", "names": ["POST /api/teams/{}"] },
+        { "about": "check", "fact": "canUpdateTeam does not guard it; the check is canDeleteTeam", "names": ["canUpdateTeam"] }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,7 @@ public static class Help
           link      connect this repository to the services it calls and that call it
           find      find things from what they do: "place order", "invoice email"
           flow      what happens when a route, a method or a message runs
+          brief     a route or a method in a few plain sentences, and where each part is
           callers   who calls a method, and from which routes, messages and pages
           show      everything known about one thing
           code      the lines of one method or class, now or at a commit
@@ -40,11 +41,13 @@ public static class Help
     static readonly Dictionary<string, string> Pages = new()
     {
         ["index"] = """
-            Usage: contexus index [folder] [--no-restore] [--pages full] [--json]
+            Usage: contexus index [folder] [--no-restore] [--pages full] [--force] [--json]
 
             Reads every .NET project under the folder (default: this one) and writes what it finds to
             <folder>/.ctx/: Markdown pages you can commit, and store.db (ignored by git) for the questions.
-            The code is compiled in memory and never run.
+            The code is compiled in memory and never run. Tables come from Entity Framework, SQL written in
+            the code and .sql files (tables, keys, views, stored procedures, triggers). A database is never
+            connected to, and database files (.mdf, .sqlite, .db) are never opened.
 
             Examples:
               # Read the repository you are in
@@ -57,13 +60,14 @@ public static class Help
               --no-restore   do not run `dotnet restore` for projects whose packages are not on disk yet
                              (a restore writes to obj/ only)
               --pages full   also write a page per type; `contexus show` prints the same on request
+              --force        read everything again, even when nothing changed since the last read
               --json         print the summary as JSON
 
             Reading the result:
               The summary says what was read, how many facts were found and where they were written. "Masked"
               counts values left out because they looked like secrets or personal data. "Outside" lists the
               calls nothing in this repository answers: `contexus link` finds the services behind them.
-              Run it again after the code changes.
+              Run it again after the code changes; when nothing changed it says so and reads nothing.
             """,
 
         ["link"] = """
@@ -144,6 +148,50 @@ public static class Help
               line after it is one effect (writes the table Orders, publishes OrderCreated) and the methods
               that cause it. The last line says how many methods were followed, and how many steps were worked
               out (through an interface, a mediator, a registration) rather than read as a direct call.
+            """,
+
+        ["brief"] = $$"""
+            Usage: contexus brief <route, name or id> [--project name] [--in folder] [--json]
+
+            A route or a method in a few plain sentences: who sends the request, who may send it, the checks
+            it runs, what it refuses with, the tables it changes, the messages it publishes and who handles
+            them, the settings it reads and the services it calls. Under the sentences, the list of the things
+            they come from, each with its file and line. The sentences are put together from what the index
+            found; nothing is made up and nothing leaves the machine.
+
+            Examples:
+              # What creating an order does
+              contexus brief "POST /api/orders"
+
+              # The same for a method
+              contexus brief OrderService.CreateOrderAsync
+
+            Options:
+            {{Ask}}
+
+            Reading the result:
+              The first line names the action. "Where it happens" gives one line per part: from (code that
+              sends the request), route, handler, check ([Authorize], filters, RequireAuthorization(), and the
+              FluentValidation rules for its request, and guard clauses such as Guard.Against.NullOrEmpty),
+              throws (an exception, with the status it is made with or that its class gives itself, what it
+              says, and the condition it is thrown under), refuses (an error status it answers with instead of
+              the work, such as return NotFound(), and the condition), stops (where the handler stops before
+              its work, with a redirect or the page shown again, and the condition), entry (a job or hosted
+              service that runs a method no route reaches), sender (for a method, code in this repository that
+              sends a request to a route that reaches it), through (the main line of the work: the call under
+              which most of what it changes happens, one after the other, until the work splits), procedure
+              (stored procedures it runs), deletes / adds / changes (the methods that write), sets (methods of
+              a changed row's class that set its values), table, cascade (rows the database deletes with them,
+              from the EF Core model snapshot or .sql files), trigger, setting, publishes, emits and handled
+              (a message, or an event raised inside the application, and what handles it), then (the tables a
+              handler changes in turn, through what it calls), mail, queue and service (libraries that send
+              email, queue background work or call another service), sign-in, token, password, audit, push,
+              cache (a cache it clears) and transaction (steps up to a few calls in, in this repository or a
+              library), calls, cache (also a cache key it reads or keeps), view and also (other code that does
+              the same work). Checks and exceptions are looked for up to two calls into the work; a method
+              that only hands the work on, and a private helper of the same class, do not count as a call.
+              With no [Authorize] or [AllowAnonymous] on a route, the fallback policy of its application, or
+              an [Authorize] filter on every controller, is the check, said with the line that sets it.
             """,
 
         ["callers"] = $$"""

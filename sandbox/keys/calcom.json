@@ -1,0 +1,78 @@
+{
+  "project": "calcom",
+  "commit": "ae027bb7",
+  "set": "held-out",
+  "questions": [
+    {
+      "id": "calcom-1",
+      "question": "What happens when someone cancels a booking from the booking page?",
+      "ask": "POST /api/cancel",
+      "must": [
+        { "about": "route", "fact": "POST /api/cancel is answered by the POST export of the app route app/api/cancel/route.ts (DELETE runs the same handler); it parses bookingCancelWithCsrfSchema, refuses a body without uid (400), strips the integer id and calls handleCancelBooking with userId = session user id or -1", "names": ["POST /api/cancel", "handleCancelBooking"], "file": "apps/web/app/api/cancel/route.ts", "line": 71 },
+        { "about": "check", "fact": "validateCsrfToken compares the body's csrfToken with the calcom.csrf_token cookie and answers 403 'Invalid CSRF token' when they differ; the cookie is deleted after use", "names": ["validateCsrfToken", "calcom.csrf_token"], "file": "apps/web/lib/validateCsrfToken.ts", "line": 8 },
+        { "about": "check", "fact": "checkRateLimitAndThrowError applies the Unkey 'core' limit (10 per 60s) keyed by the signed-in user id or the hashed IP, and answers 429; without UNKEY_ROOT_KEY the limiter lets everything through", "names": ["checkRateLimitAndThrowError", "rateLimiter", "UNKEY_ROOT_KEY"], "file": "apps/web/app/api/cancel/route.ts", "line": 44 },
+        { "about": "check", "fact": "handleCancelBooking reads the booking with getBookingToDelete (404 if missing) and refuses with 400 a booking already cancelled, an event type with disableCancelling, a missing required cancellation reason (isCancellationReasonRequired) or a booking that has already ended; for a seated event without seatReferenceUid the caller must be a host or the event type owner (401 'User not a host of this event')", "names": ["This booking has already been cancelled", "disableCancelling", "isCancellationReasonRequired", "User not a host of this event", "getBookingToDelete"], "file": "packages/features/bookings/lib/handleCancelBooking.ts", "line": 135 },
+        { "about": "table", "op": "changes", "fact": "the Booking row is set to status CANCELLED with cancellationReason and cancelledBy (bookingRepository.updateIncludeReferences; updateMany for the remaining bookings of a recurring series); seated bookings first lose their Attendee rows, and the BookingReference rows are marked deleted: true", "names": ["Booking", "updateIncludeReferences", "BookingStatus.CANCELLED"], "file": "packages/features/bookings/lib/handleCancelBooking.ts", "line": 394 },
+        { "about": "outside", "fact": "it sends BOOKING_CANCELLED webhooks (sendPayload), refunds ON_BOOKING payments (processPaymentRefund), deletes the calendar events and meetings through EventManager.cancelEvent, and sends cancellation emails and SMS with sendCancelledEmailsAndSMS", "names": ["sendCancelledEmailsAndSMS", "BOOKING_CANCELLED", "cancelEvent", "processPaymentRefund"], "file": "packages/features/bookings/lib/handleCancelBooking.ts", "line": 509 },
+        { "about": "sender", "fact": "the CancelBooking component first fetches /api/csrf, then posts uid, cancellationReason, allRemainingBookings, seatReferenceUid, cancelledBy and csrfToken to /api/cancel", "names": ["CancelBooking"], "file": "apps/web/components/booking/CancelBooking.tsx", "line": 286 }
+      ],
+      "mustNot": [
+        { "fact": "the Booking row is not deleted; it stays with status CANCELLED", "names": ["prisma.booking.delete", "booking.delete("] },
+        { "fact": "the internalNote the page sends is not saved on this path (handleInternalNote is never called)", "names": ["handleInternalNote"] }
+      ]
+    },
+    {
+      "id": "calcom-2",
+      "question": "What happens when someone signs up for an account with email and password?",
+      "ask": "POST /api/auth/signup",
+      "must": [
+        { "about": "route", "fact": "POST /api/auth/signup is answered by the POST export of app/api/auth/signup/route.ts; after its checks it runs calcomSignupHandler when IS_PREMIUM_USERNAME_ENABLED (a cal.com host with NEXT_PUBLIC_STRIPE_PREMIUM_PLAN_PRICE_MONTHLY) and selfHostedSignupHandler otherwise", "names": ["POST /api/auth/signup", "selfHostedSignupHandler", "calcomSignupHandler", "IS_PREMIUM_USERNAME_ENABLED"], "file": "apps/web/app/api/auth/signup/route.ts", "line": 79 },
+        { "about": "check", "fact": "checkRateLimitAndThrowError limits signups per hashed IP (Unkey 'core', 429), and checkCfTurnstileToken verifies the cf-access-token header with Cloudflare Turnstile when CLOUDFLARE_TURNSTILE_SECRET is set (401 otherwise)", "names": ["checkRateLimitAndThrowError", "checkCfTurnstileToken"], "file": "apps/web/app/api/auth/signup/route.ts", "line": 44 },
+        { "about": "setting", "fact": "ensureSignupIsEnabled answers 403 'Signup is disabled' when NEXT_PUBLIC_DISABLE_SIGNUP is 'true' or the global disable-signup feature flag is on, unless the body carries an invite token", "names": ["NEXT_PUBLIC_DISABLE_SIGNUP", "ensureSignupIsEnabled", "disable-signup"], "file": "apps/web/app/api/auth/signup/route.ts", "line": 31 },
+        { "about": "check", "fact": "without a token, validateAndGetCorrectedUsernameAndEmail refuses a taken username or email (409 'Username or email is already taken'); with a token, findTokenByToken and throwIfTokenExpired check the VerificationToken, which is deleted after use", "names": ["validateAndGetCorrectedUsernameAndEmail", "findTokenByToken", "throwIfTokenExpired"], "file": "apps/web/app/api/auth/signup/handlers/selfHostedHandler.ts", "line": 60 },
+        { "about": "table", "op": "adds", "fact": "userRepository.create adds the User (users table) with the bcrypt hash from hashPassword in UserPassword and a default Schedule; with a team invite token it uses upsertForSignup and createOrUpdateMemberships (Membership) instead", "names": ["userRepository.create", "upsertForSignup", "UserPassword", "hashPassword"], "file": "apps/web/app/api/auth/signup/handlers/selfHostedHandler.ts", "line": 163 },
+        { "about": "outside", "fact": "sendEmailVerification sends the verification email when the email-verification feature flag is on: it adds a VerificationToken that expires in a day and mails the link", "names": ["sendEmailVerification"], "file": "apps/web/app/api/auth/signup/handlers/selfHostedHandler.ts", "line": 187 },
+        { "about": "sender", "fact": "the signup page (signup-view.tsx) calls fetchSignup, which posts the form with the Turnstile token in the cf-access-token header to /api/auth/signup", "names": ["fetchSignup", "signup-view"], "file": "apps/web/modules/signup-view.tsx", "line": 252 }
+      ],
+      "mustNot": [
+        { "fact": "no Stripe customer is created through the Stripe API: billingService in calcomSignupHandler is a local stub that returns an empty stripeCustomerId", "names": ["stripe.customers.create", "retrieveOrCreateStripeCustomerByEmail"] }
+      ]
+    },
+    {
+      "id": "calcom-3",
+      "question": "What happens when someone books a meeting on a public booking page?",
+      "ask": "POST /api/book/event",
+      "must": [
+        { "about": "route", "fact": "POST /api/book/event is answered by the default export of pages/api/book/event.ts (defaultResponder), which calls getRegularBookingService().createBooking with userId = session user id or -1, so no sign-in is needed", "names": ["POST /api/book/event", "getRegularBookingService", "RegularBookingService"], "file": "apps/web/pages/api/book/event.ts", "line": 50 },
+        { "about": "check", "fact": "before booking, checkCfTurnstileToken runs when NEXT_PUBLIC_CLOUDFLARE_USE_TURNSTILE_IN_BOOKER is '1', BotDetectionService.checkBotDetection runs Vercel BotID for team event types with the booker-botid flag, and checkRateLimitAndThrowError limits by hashed IP (createBooking:<ip>, 429)", "names": ["checkRateLimitAndThrowError", "checkBotDetection", "BotDetectionService", "NEXT_PUBLIC_CLOUDFLARE_USE_TURNSTILE_IN_BOOKER"], "file": "apps/web/pages/api/book/event.ts", "line": 37 },
+        { "about": "check", "fact": "the booking handler refuses a blocked booker email (checkIfBookerEmailIsBlocked, 403), too many active bookings (checkActiveBookingsLimitForBooker), a missing or wrong email verification code, a time out of bounds (validateBookingTimeIsNotOutOfBounds), booking/duration limits (checkBookingAndDurationLimits) and hosts that are not free (ensureAvailableUsers, NoAvailableUsersFound)", "names": ["checkIfBookerEmailIsBlocked", "ensureAvailableUsers", "checkBookingAndDurationLimits", "validateBookingTimeIsNotOutOfBounds", "checkActiveBookingsLimitForBooker"], "file": "packages/features/bookings/lib/service/RegularBookingService.ts", "line": 582 },
+        { "about": "table", "op": "adds", "fact": "createBooking adds the Booking with its Attendee rows (attendees.createMany) in a prisma transaction (tx.booking.create), first cancelling the original booking on a reschedule; a unique clash (P2002) answers 409 BookingConflict", "names": ["Booking", "tx.booking.create", "Attendee"], "file": "packages/features/bookings/lib/handleNewBooking/createBooking.ts", "line": 144 },
+        { "about": "outside", "fact": "when the booking is confirmed by default, eventManager.create makes the calendar events and video meetings (their references are saved as BookingReference) and BookingEmailSmsHandler sends the confirmation emails and SMS; a booking that needs confirmation gets the 'requested' emails instead", "names": ["eventManager.create", "EventManager", "BookingEmailSmsHandler", "emailsAndSmsHandler"], "file": "packages/features/bookings/lib/service/RegularBookingService.ts", "line": 2051 },
+        { "about": "outside", "fact": "for a paid event handlePayment starts the payment through the event type's payment app and fires BOOKING_PAYMENT_INITIATED; otherwise handleWebhookTrigger sends BOOKING_CREATED (or BOOKING_REQUESTED) webhooks", "names": ["handlePayment", "handleWebhookTrigger", "BOOKING_CREATED", "BOOKING_PAYMENT_INITIATED"], "file": "packages/features/bookings/lib/service/RegularBookingService.ts", "line": 2293 },
+        { "about": "sender", "fact": "the booker's useBookings hook runs the createBooking mutation from create-booking.ts, which posts the booking body to /api/book/event", "names": ["useBookings", "create-booking"], "file": "packages/features/bookings/lib/create-booking.ts", "line": 13 }
+      ],
+      "mustNot": [
+        { "fact": "RecurringBookingService is not used on this route; recurring bookings go to POST /api/book/recurring-event", "names": ["RecurringBookingService", "createRecurringBooking"] },
+        { "fact": "the API v2 bookings controller is not involved", "names": ["BookingsController_2024_08_13"] }
+      ]
+    },
+    {
+      "id": "calcom-4",
+      "question": "What happens when an API client confirms a booking that needs confirmation?",
+      "ask": "POST /v2/bookings/{}/confirm",
+      "must": [
+        { "about": "route", "fact": "POST /v2/bookings/:bookingUid/confirm is answered by BookingsController_2024_08_13.confirmBooking only when the cal-api-version header is 2024-08-13 (the default version, 2024-04-15, has no confirm route); BookingsService_2024_08_13.confirmBooking looks the booking up by uid (404 NotFoundException) and calls confirmBookingHandler (the tRPC confirmHandler) with confirmed: true", "names": ["POST /v2/bookings/{}/confirm", "BookingsController_2024_08_13", "confirmBookingHandler"], "file": "apps/api/v2/src/platform/bookings/2024-08-13/controllers/bookings.controller.ts", "line": 482 },
+        { "about": "check", "fact": "ApiAuthGuard (the api-auth strategy) accepts OAuth client id + secret headers, a Bearer API key (sha256 hash looked up, expired keys refused), a managed-user access token, a third-party token or a next-auth session, and answers 401 UnauthorizedException otherwise", "names": ["ApiAuthGuard", "ApiAuthStrategy", "apiKeyStrategy"], "file": "apps/api/v2/src/modules/auth/strategies/api-auth/api-auth.strategy.ts", "line": 55 },
+        { "about": "check", "fact": "PermissionsGuard requires BOOKING_WRITE from the platform OAuth client behind an access token or x-cal-client-id (403 ForbiddenException); API keys, next-auth sessions and third-party tokens skip it", "names": ["PermissionsGuard", "BOOKING_WRITE"], "file": "apps/api/v2/src/modules/auth/guards/permissions/permissions.guard.ts", "line": 57 },
+        { "about": "check", "fact": "the global CustomThrottlerGuard rate-limits every request in Redis per API key, OAuth client or access token (default 120 per 60s for API keys, RATE_LIMIT_DEFAULT_LIMIT_API_KEY) and throws ThrottlerException", "names": ["CustomThrottlerGuard", "ThrottlerException"], "file": "apps/api/v2/src/lib/throttler-guard.ts", "line": 53 },
+        { "about": "check", "fact": "confirmHandler lets only someone with access go on (BookingAccessService.doesUserIdHaveAccessToBooking: the organizer, a host, a team owner/admin or an org admin), else UNAUTHORIZED 'User is not authorized to confirm this booking'; an already accepted booking gets 'Booking already confirmed'", "names": ["doesUserIdHaveAccessToBooking", "BookingAccessService", "confirmHandler"], "file": "packages/trpc/server/routers/viewer/bookings/confirm.handler.ts", "line": 167 },
+        { "about": "table", "op": "changes", "fact": "handleConfirmation updates the Booking to status ACCEPTED and creates its BookingReference rows from the calendar results; a booking with an unpaid payment is only set to ACCEPTED and nothing else runs", "names": ["handleConfirmation", "Booking", "BookingReference"], "file": "packages/features/bookings/lib/handleConfirmation.ts", "line": 248 },
+        { "about": "outside", "fact": "handleConfirmation creates the calendar events and meetings with eventManager.create, sends the scheduled emails and SMS with sendScheduledEmailsAndSMS when emails are enabled (a platform OAuth client can turn them off), and sends BOOKING_CREATED webhooks", "names": ["eventManager.create", "sendScheduledEmailsAndSMS", "BOOKING_CREATED"], "file": "packages/features/bookings/lib/handleConfirmation.ts", "line": 81 }
+      ],
+      "mustNot": [
+        { "fact": "nothing is declined or refunded on this path: BOOKING_REJECTED webhooks, decline emails and refunds belong to the decline branch", "names": ["BOOKING_REJECTED", "sendDeclinedEmailsAndSMS", "processPaymentRefund"] },
+        { "fact": "no new booking row is created; the existing Booking is updated", "names": ["tx.booking.create"] }
+      ]
+    }
+  ]
+}

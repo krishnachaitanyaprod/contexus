@@ -1,0 +1,92 @@
+{
+  "project": "rallly",
+  "commit": "33774bc",
+  "set": "held-out",
+  "questions": [
+    {
+      "id": "rallly-1",
+      "question": "What happens when a space owner deletes their space?",
+      "ask": "deleteSpaceAction",
+      "must": [
+        { "about": "route", "fact": "deleteSpaceAction is a next-safe-action server action (authActionClient, actionName delete_space); it takes no input and acts on the caller's active space from getActiveSpaceForUser (NOT_FOUND when there is none)", "names": ["deleteSpaceAction", "delete_space"], "file": "apps/web/src/features/space/actions.ts", "line": 235 },
+        { "about": "check", "fact": "authActionClient loads the user with loadOptionalUser: no session or a guest session is refused with UNAUTHORIZED; a deleted or banned user raises InvalidSessionError and the session is signed out", "names": ["authActionClient", "loadOptionalUser"], "file": "apps/web/src/lib/safe-action/server.ts", "line": 174 },
+        { "about": "check", "fact": "defineAbilityForMember grants delete on the Space only when space.ownerId is the caller, so admins and members who are not the owner get FORBIDDEN 'You do not have permission to delete this space'", "names": ["defineAbilityForMember", "ability.cannot(\"delete\""], "file": "apps/web/src/features/space/actions.ts", "line": 249 },
+        { "about": "check", "fact": "the space must have no active Subscription (prisma.subscription.count with active: true); otherwise FORBIDDEN 'Cannot delete space with an active subscription'", "names": ["activeSubscriptionCount", "prisma.subscription.count", "active subscription"], "file": "apps/web/src/features/space/actions.ts", "line": 256 },
+        { "about": "work", "fact": "deleteSpace (Effect space.deleteSpace) in the space mutations deletes the space row and schedules removal of its image", "names": ["deleteSpace", "space.deleteSpace"], "file": "apps/web/src/features/space/mutations.ts", "line": 182 },
+        { "about": "table", "op": "deletes", "fact": "prisma.space.delete removes the Space row", "names": ["Space", "spaces"], "file": "apps/web/src/features/space/mutations.ts", "line": 188 },
+        { "about": "table", "op": "deletes", "fact": "SpaceMember rows are removed by the database cascade with their Space (as are invites, API keys, webhooks, contacts, scheduled events and subscriptions of the space)", "names": ["SpaceMember", "space_members"], "file": "packages/database/prisma/models/space.prisma", "line": 93 },
+        { "about": "table", "op": "changes", "fact": "the space's Poll rows are kept: the Poll.space relation is onDelete SetNull, so their spaceId becomes null", "names": ["Poll", "polls"], "file": "packages/database/prisma/models/poll.prisma", "line": 81 },
+        { "about": "outside", "fact": "when the space has an image, deleteStoredAsset runs after the response and sends an S3 DeleteObjectCommand to S3_BUCKET_NAME; it does nothing when the key is not a storage key or S3 is not configured", "names": ["deleteStoredAsset", "DeleteObjectCommand"], "file": "apps/web/src/features/space/mutations.ts", "line": 196 },
+        { "about": "sender", "fact": "DeleteSpaceDialog in the general settings page calls it through useMutation(mutationOptions(deleteSpaceAction)) after the user types the space name", "names": ["DeleteSpaceDialog"], "file": "apps/web/src/app/(space)/settings/general/components/delete-space-button.tsx", "line": 54 }
+      ],
+      "mustNot": [
+        { "fact": "it does not take a space id from the request; the space is the caller's active one", "names": ["parsedInput.spaceId"] },
+        { "fact": "it does not cancel a Stripe subscription; it refuses while one is active", "names": ["subscriptions.cancel", "cancelPlanAction"] },
+        { "fact": "it does not delete the space's polls", "names": ["poll.deleteMany", "prisma.poll.delete"] }
+      ]
+    },
+    {
+      "id": "rallly-2",
+      "question": "What happens when a user creates a webhook endpoint for their space?",
+      "ask": "createWebhookAction",
+      "must": [
+        { "about": "route", "fact": "createWebhookAction is a next-safe-action server action (authActionClient, actionName create_webhook)", "names": ["createWebhookAction", "create_webhook"], "file": "apps/web/src/features/webhook/actions.ts", "line": 80 },
+        { "about": "check", "fact": "authActionClient refuses a call without a signed-in, non-guest user (UNAUTHORIZED); requireWebhookAccess loads the user again with loadOptionalUser", "names": ["authActionClient", "loadOptionalUser"], "file": "apps/web/src/lib/safe-action/server.ts", "line": 174 },
+        { "about": "check", "fact": "createWebhookInputSchema validates the input: url must be an https URL of at most 2048 characters without credentials and not localhost or a private address (getWebhookUrlRejection), and events must hold at least one known webhook event type", "names": ["createWebhookInputSchema", "webhookUrlSchema", "getWebhookUrlRejection"], "file": "apps/web/src/features/webhook/schema.ts", "line": 379 },
+        { "about": "check", "fact": "requireWebhookAccess takes the caller's active space (getActiveSpaceForUser, NOT_FOUND when none) and needs getWebhookAccess to say 'allowed': the webhooks feature flag must be on (it is off when NEXT_PUBLIC_SELF_HOSTED is 'true'), the caller must be the space owner, and the space tier must be pro; otherwise FORBIDDEN", "names": ["requireWebhookAccess", "getWebhookAccess"], "file": "apps/web/src/features/webhook/data.ts", "line": 26 },
+        { "about": "check", "fact": "createWebhook counts the space's SpaceWebhook rows; at MAX_WEBHOOKS_PER_SPACE (5) it fails with WebhookLimitReachedError, which the action returns as { ok: false, reason: 'max_webhooks_exceeded' } without creating anything", "names": ["MAX_WEBHOOKS_PER_SPACE", "WebhookLimitReachedError", "max_webhooks_exceeded"], "file": "apps/web/src/features/webhook/mutations.ts", "line": 556 },
+        { "about": "work", "fact": "createWebhook (Effect webhook.createWebhook) generates a whsec_ secret and creates the endpoint, returning its id and the plaintext secret once", "names": ["createWebhook", "webhook.createWebhook"], "file": "apps/web/src/features/webhook/mutations.ts", "line": 543 },
+        { "about": "table", "op": "adds", "fact": "prisma.spaceWebhook.create adds a SpaceWebhook row with spaceId, url, events, the encrypted secret and version WEBHOOK_VERSION", "names": ["SpaceWebhook", "space_webhooks"], "file": "apps/web/src/features/webhook/mutations.ts", "line": 563 },
+        { "about": "setting", "fact": "the secret is stored encrypted with SECRET_PASSWORD (encrypt from @rallly/utils/encryption)", "names": ["SECRET_PASSWORD"], "file": "apps/web/src/features/webhook/mutations.ts", "line": 568 },
+        { "about": "outside", "fact": "on success track sends a developer:webhook_create event to PostHog (only when NEXT_PUBLIC_POSTHOG_API_KEY is set)", "names": ["track", "developer:webhook_create"], "file": "apps/web/src/features/webhook/actions.ts", "line": 105 },
+        { "about": "sender", "fact": "CreateWebhookButton sends it through useMutation(mutationOptions(createWebhookAction)) and shows the returned secret", "names": ["CreateWebhookButton"], "file": "apps/web/src/features/webhook/components/create-webhook-button.tsx", "line": 42 }
+      ],
+      "mustNot": [
+        { "fact": "creating an endpoint sends nothing to its URL (no test or ping event)", "names": ["sendWebhookTestEvent", "WebhookSender"] },
+        { "fact": "creation is not gated by the defineAbilityForWebhooks CASL ability (that gates update and delete)", "names": ["defineAbilityForWebhooks"] }
+      ]
+    },
+    {
+      "id": "rallly-3",
+      "question": "What happens when a signed-in user adds a password to their account?",
+      "ask": "setPasswordAction",
+      "must": [
+        { "about": "route", "fact": "setPasswordAction is a next-safe-action server action (authActionClient, actionName set_password) taking { password }", "names": ["setPasswordAction", "set_password"], "file": "apps/web/src/features/auth/actions.ts", "line": 66 },
+        { "about": "check", "fact": "authActionClient refuses a call without a signed-in, non-guest user (UNAUTHORIZED); a deleted or banned user raises InvalidSessionError", "names": ["authActionClient", "loadOptionalUser"], "file": "apps/web/src/lib/safe-action/server.ts", "line": 174 },
+        { "about": "check", "fact": "createRateLimitMiddleware allows 5 calls per hour per user, otherwise TOO_MANY_REQUESTS; the limiter uses Upstash Redis when KV_REST_API_URL and KV_REST_API_TOKEN are set, in-memory otherwise, and is off when RATE_LIMIT_ENABLED is 'false'", "names": ["createRateLimitMiddleware", "createRateLimitGuard"], "file": "apps/web/src/features/auth/actions.ts", "line": 68 },
+        { "about": "check", "fact": "passwordSchema refuses a password longer than 128 characters or one whose calculatePasswordStrength is below the 'good' threshold ('Password is too weak')", "names": ["passwordSchema", "isStrongEnough"], "file": "apps/web/src/features/auth/schema.ts", "line": 11 },
+        { "about": "check", "fact": "setPasswordForUser checks the database with getUserHasPassword (an Account row with provider 'credential'); if one exists it refuses with FORBIDDEN 'This account already has a password'", "names": ["getUserHasPassword", "This account already has a password"], "file": "apps/web/src/features/auth/actions.ts", "line": 37 },
+        { "about": "setting", "fact": "EMAIL_LOGIN_ENABLED (default 'true') sets the emailLogin feature flag; when it is not 'true' the action refuses with FORBIDDEN 'Password login is not enabled'", "names": ["EMAIL_LOGIN_ENABLED", "emailLogin"], "file": "apps/web/src/lib/feature-flags/config.ts", "line": 17 },
+        { "about": "work", "fact": "setPasswordForUser does the work: it calls Better-Auth's authLib.api.setPassword with the new password and the request headers (session)", "names": ["setPasswordForUser", "authLib.api.setPassword", "setPassword"], "file": "apps/web/src/features/auth/actions.ts", "line": 44 },
+        { "about": "table", "op": "adds", "fact": "Better-Auth's setPassword stores the password on a new credential Account row (accounts table, password column)", "names": ["Account", "accounts"], "file": "packages/database/prisma/models/user.prisma", "line": 23 },
+        { "about": "outside", "fact": "after the response, sendPasswordAddedEmail mails the user that a password was added, through the nodemailer transport (SMTP by default, SES when EMAIL_PROVIDER is 'ses')", "names": ["sendPasswordAddedEmail"], "file": "apps/web/src/features/auth/actions.ts", "line": 55 },
+        { "about": "sender", "fact": "SetupPasswordDialog on the security settings page sends it through useMutation(mutationOptions(setPasswordAction))", "names": ["SetupPasswordDialog"], "file": "apps/web/src/app/(space)/settings/security/components/setup-password-dialog.tsx", "line": 45 }
+      ],
+      "mustNot": [
+        { "fact": "it does not revoke the user's other sessions", "names": ["revokeOtherSessions", "revokeSessions"] },
+        { "fact": "it does not change or overwrite an existing password; that is refused", "names": ["changePassword"] }
+      ]
+    },
+    {
+      "id": "rallly-4",
+      "question": "What does removeDeletedUsers do, and what runs it?",
+      "ask": "removeDeletedUsers",
+      "must": [
+        { "about": "caller", "fact": "the Hono handler for GET /api/house-keeping/remove-deleted-users calls removeDeletedUsers, then flushPostHog, and returns the count", "names": ["GET /api/house-keeping/remove-deleted-users", "/remove-deleted-users"], "file": "apps/web/src/app/api/house-keeping/[...method]/route.ts", "line": 179 },
+        { "about": "caller", "fact": "a Vercel cron in apps/web/vercel.json calls /api/house-keeping/remove-deleted-users daily at 07:00 (\"0 7 * * *\"); self-hosted instances have no such scheduler", "names": ["vercel.json", "0 7 * * *"], "file": "apps/web/vercel.json", "line": 23 },
+        { "about": "check", "fact": "every house-keeping route needs a Bearer token equal to CRON_SECRET (hono bearerAuth); when CRON_SECRET is unset it answers 500", "names": ["bearerAuth", "CRON_SECRET"], "file": "apps/web/src/app/api/house-keeping/[...method]/route.ts", "line": 38 },
+        { "about": "table", "op": "reads", "fact": "findUsersScheduledForRemoval reads User rows whose deletedAt is before getAccountDeletionCutoff (7-day grace period), 50 per batch and at most 500 per run; a user whose removal throws is logged and skipped for the rest of the run", "names": ["findUsersScheduledForRemoval", "User", "users"], "file": "apps/web/src/features/user/account-deletion/data.ts", "line": 14 },
+        { "about": "outside", "fact": "Stripe: cancelUserSubscriptions cancels each active subscription (subscriptions.cancel) and deleteStripeCustomer deletes the customer (customers.del) when the user has a customerId; both do nothing when billing is disabled (self-hosted)", "names": ["cancelUserSubscriptions", "deleteStripeCustomer", "StripeClient"], "file": "apps/web/src/features/billing/mutations.ts", "line": 515 },
+        { "about": "setting", "fact": "getStripe reads STRIPE_SECRET_KEY and throws when billing is enabled and it is missing", "names": ["STRIPE_SECRET_KEY"], "file": "apps/web/src/features/billing/service.ts", "line": 17 },
+        { "about": "outside", "fact": "deletePostHogPerson looks the person up in the PostHog API and deletes it with delete_events=true; it is skipped when POSTHOG_PERSONAL_API_KEY or POSTHOG_PROJECT_ID is not set", "names": ["deletePostHogPerson", "POSTHOG_PERSONAL_API_KEY"], "file": "apps/web/src/lib/posthog.ts", "line": 119 },
+        { "about": "work", "fact": "hardDeleteUser deletes the user's sessions through Better-Auth's internal adapter (deleteUserSessions), deletes an avatar the user uploaded from storage, then deletes the user", "names": ["hardDeleteUser", "deleteUserSessions"], "file": "apps/web/src/features/user/mutations.ts", "line": 124 },
+        { "about": "table", "op": "deletes", "fact": "prisma.user.delete removes the User row", "names": ["User", "users"], "file": "apps/web/src/features/user/mutations.ts", "line": 152 },
+        { "about": "table", "op": "deletes", "fact": "the user's own Poll rows are removed by the database cascade on Poll.user (as are spaces they own, accounts and sessions)", "names": ["Poll", "polls"], "file": "packages/database/prisma/models/poll.prisma", "line": 73 }
+      ],
+      "mustNot": [
+        { "fact": "it is not triggered by the Stripe webhook", "names": ["/api/stripe/webhook"] },
+        { "fact": "it does not delete participants or votes on other people's polls (Participant.userId is set to null)", "names": ["participant.deleteMany", "prisma.participant.delete"] }
+      ]
+    }
+  ]
+}

@@ -72,6 +72,8 @@ public partial class IndexTests
     [InlineData("otpauth://totp/{0}?secret={1}&digits=6", "otpauth://totp/{0}?secret={1}&digits=6")]
     [InlineData("System.Web, Version=4.0.0.0, PublicKeyToken=b03f5f7f11d50a3a", "System.Web, Version=4.0.0.0, PublicKeyToken=b03f5f7f11d50a3a")]
     [InlineData("GET /api/orders/{id}", "GET /api/orders/{id}")]
+    [InlineData("if (token == null || apiToken === undefined) return; tokens.Where(token => token.Active)", "if (token == null || apiToken === undefined) return; tokens.Where(token => token.Active)")]
+    [InlineData("if (password === 'hunter2' || apiKey != \"abc123\") deny();", "if (password === '[masked]' || apiKey != \"[masked]\") deny();")]
     public void Text_keeps_names_and_masks_secrets(string input, string expected)
     {
         Assert.Equal(expected, Redact.Text(input));
@@ -184,14 +186,19 @@ public partial class IndexTests
 
     [Theory]
     [InlineData("select o.Id from dbo.Orders o join [OrderItems] i on i.OrderId = o.Id", "reads Orders;reads OrderItems")]
-    [InlineData("INSERT INTO audit.Log (At) VALUES (@at)", "writes audit.Log")]
-    [InlineData("update Customers set Name = @n where Id = @id", "writes Customers")]
-    [InlineData("DELETE FROM Baskets WHERE Id = @id", "writes Baskets")]
+    [InlineData("INSERT INTO audit.Log (At) VALUES (@at)", "writes:insert audit.Log")]
+    [InlineData("update Customers set Name = @n where Id = @id", "writes:update Customers")]
+    [InlineData("DELETE FROM Baskets WHERE Id = @id", "writes:delete Baskets")]
+    [InlineData("DELETE d FROM Devices d WHERE d.UserId = @id", "writes:delete Devices")]
+    [InlineData("UPDATE WC SET Name = @n OUTPUT INSERTED.Id INTO @ids FROM WebAuthnCredential WC WHERE WC.Id = @id", "writes:update WebAuthnCredential")]
+    [InlineData("WITH recent AS (SELECT Id FROM Orders) DELETE FROM OrderLines WHERE OrderId IN (SELECT Id FROM recent)", "reads Orders;writes:delete OrderLines")]
+    [InlineData("SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'Grant'", null)]
+    [InlineData("CREATE TABLE IF NOT EXISTS Grant (Id int)", "writes:create Grant")]
     [InlineData("EXEC dbo.usp_CloseMonth @month", "calls usp_CloseMonth")]
     [InlineData("usp_GetOrders", "calls usp_GetOrders")]
     [InlineData("select 1", null)]
     [InlineData("SELECT NEXT VALUE FOR catalog_hilo", "takes catalog_hilo")]
-    [InlineData("insert into Orders (Id) values (next value for dbo.order_ids)", "takes order_ids;writes Orders")]
+    [InlineData("insert into Orders (Id) values (next value for dbo.order_ids)", "takes order_ids;writes:insert Orders")]
     public void Reads_the_tables_out_of_sql(string sql, string? expected) => Assert.Equal(expected, BodyNotes.Tables(sql));
 
     // ---------------------------------------------------------------- user-interface files
@@ -507,6 +514,78 @@ public partial class IndexTests
         Assert.Equal("Nothing in the context matches \"zebra crossing\".", Ask("find", "zebra", "crossing", "--in", repo.Root).Out.Trim());
     }
 
+    [Theory]
+    [InlineData("PUT /api/orders/cancel", "Cancelling an order")]
+    [InlineData("DELETE /api/websites/{}", "Deleting a website")]
+    [InlineData("POST /api/users.delete", "Deleting a user")]
+    [InlineData("GET /api/orders", "Listing the orders")]
+    [InlineData("GET /notes/new", "The form for a new note")]
+    [InlineData("POST /api/teams/{}/members", "Adding a member to a team")]
+    [InlineData("POST /Admin/Customer/Delete/{}", "Deleting a customer")]
+    [InlineData("GET /Admin/Customer/Edit/{}", "The form to change a customer")]
+    [InlineData("POST /Admin/Customer/List", "Listing the customers")]
+    [InlineData("GET /Basket/Index", "The basket page")]
+    [InlineData("POST /api/v1/identity/token/issue", "Issuing a token")]
+    [InlineData("POST /api/v1/auth/forgot/password", "Asking for a password reset")]
+    [InlineData("PATCH /api/v1/auth/me", "Changing the signed-in user")]
+    [InlineData("POST /api/users/login", "Signing in")]
+    [InlineData("DELETE /api/profiles/{}/follow", "Unfollowing a profile")]
+    [InlineData("DELETE /api/Series/{}", "Deleting a series")]
+    [InlineData("POST /api/v3/Movie", "Creating a movie")]
+    [InlineData("DELETE /api/v3/DownloadClient/{}", "Deleting a download client")]
+    [InlineData("POST /Basket", "Basket")]
+    [InlineData("DELETE /admin/refund-reasons/{}", "Deleting a refund reason")]
+    [InlineData("POST /api/trpc/admin.organisationMember.updateRole", "Changing the role of an organisation member")]
+    [InlineData("POST /Checkout/GetAddressById", "Getting the address by id")]
+    public void Brief_names_the_action_as_the_JavaScript_version_does(string route, string title) => Assert.Equal(title, Query.TitleOf(route));
+
+    [Fact]
+    public void Brief_says_who_may_send_a_route_and_what_it_deletes()
+    {
+        // The summary wraps at 100 columns: compare it as one line.
+        static string Flat(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"(?<=\S)\n(?=\S)", " ");
+        var members = Flat(Ask("brief", "DELETE /api/members/{}", "--in", repo.Root).Out);
+        Assert.StartsWith("Deleting a member", members);
+        // The guard is put on what the mapping helper returns, in another method.
+        Assert.Contains("Only a signed-in user may send it, meeting the Staff policy.", members);
+        Assert.Contains("It deletes rows from the table customers.", members);
+        Assert.Contains("table    customers: deletes", members);
+        var vault = Flat(Ask("brief", "DELETE /api/vault/{}", "--in", repo.Root).Out);
+        Assert.Contains("Only a signed-in user may send it, in the role Admin.", vault);
+        Assert.Contains("[Authorize(Roles = \"Admin\")] on the class", vault);
+        Assert.Contains("Anyone may send it", Flat(Ask("brief", "GET /api/vault/status", "--in", repo.Root).Out));
+        Assert.DoesNotContain("Invoices", members);
+    }
+
+    [Fact]
+    public void A_generic_repository_runs_the_procedure_named_after_its_type()
+    {
+        // ISecretRepository is IRepository<Secret, Guid>: Repository<T, TId>.DeleteAsync runs [dbo].[{typeof(T).Name}_DeleteById].
+        var forget = Assert.Single(From("Api.Vault.SecretService.Forget", "calls_procedure"));
+        Assert.Equal("Secret_DeleteById", Target(forget));
+        Assert.Equal("Secret", forget.Attrs["named_after"]);
+        Assert.Contains(From("Secret_DeleteById", "writes_table"), e => Target(e) == "Secret");
+        // Draft_DeleteById has no .sql file: no procedure is made up for it.
+        Assert.Empty(From("Api.Vault.SecretService.Discard", "calls_procedure"));
+        Assert.DoesNotContain(repo.Facts.Entities.Values, e => e.Name == "Draft_DeleteById");
+    }
+
+    [Fact]
+    public void Brief_names_the_messages_a_route_publishes_and_what_handles_them()
+    {
+        var (code, text, _) = Ask("brief", "POST /api/invoices", "--in", repo.Root);
+        Assert.Equal(0, code);
+        Assert.StartsWith("Creating an invoice", text);
+        Assert.Contains("It publishes the message InvoiceSaved, which InvoiceSavedConsumer.Consume in Api handles.", System.Text.RegularExpressions.Regex.Replace(text, @"(?<=\S)\n(?=\S)", " "));
+        Assert.Contains("handled  InvoiceSavedConsumer.Consume in Api", text);
+        Assert.Contains("table    Invoices: ", text);
+        var json = System.Text.Json.JsonDocument.Parse(Ask("brief", "POST /api/invoices", "--json", "--in", repo.Root).Out).RootElement;
+        Assert.Equal("Creating an invoice", json.GetProperty("title").GetString());
+        Assert.Contains(json.GetProperty("items").EnumerateArray(), i => i.GetProperty("what").GetString() == "publishes");
+        // Not a route or a method: said so, with what to ask instead.
+        Assert.Equal(1, Ask("brief", "customers", "--kind", "db_table", "--in", repo.Root).Code);
+    }
+
     [Fact]
     public void Flow_says_what_happens_behind_a_route()
     {
@@ -656,6 +735,10 @@ public partial class IndexTests
         var link = Assert.Single(From("src/Api/Views/Shared/_Frame.cshtml", "links_to"));
         Assert.Equal("Api.Pages.DetailModel.OnPostPay", Target(link));
         Assert.Equal("posts to the page src/Api/Pages/Invoices/Detail.cshtml, handler Pay", link.Attrs["via"]);
+        // And said as what sends that handler's request.
+        var pay = System.Text.RegularExpressions.Regex.Replace(Ask("brief", "POST /Invoices/Detail/Pay", "--in", repo.Root).Out, @"\s+", " ");
+        Assert.Contains("The form in src/Api/Views/Shared/_Frame.cshtml in Api sends it.", pay);
+        Assert.DoesNotContain("found no code in this repository that sends it", pay);
         // A type from a package that a component asks for is named, though it has no page of its own.
         // With the name the component gives it, as in "@inject NavigationManager Nav".
         Assert.Equal(["Microsoft.AspNetCore.Components.NavigationManager Nav"], Strings(repo.Facts.Entities["view:src/Api/Components/Counter.razor"].Attrs["injects_from_packages"]));
@@ -935,6 +1018,10 @@ public partial class IndexTests
         var app = Ask("flow", "Shop.App.Report.Run", "--in", repo.Root).Out;
         Assert.Contains("throws LimitReachedException", app);
         Assert.DoesNotContain("LimitMiddleware", app);
+        // brief: one caught on the way does not stop the work, and is listed as caught.
+        var pay = Ask("brief", "Api.SevenTwo.Checkout.Pay", "--in", repo.Root).Out;
+        Assert.DoesNotContain("It stops with", pay);
+        Assert.Matches(@"throws\s+DuplicateNoteException: caught in Checkout\.Pay\s+src/Api/SevenOne\.cs:62", pay);
     }
 
     [Fact]

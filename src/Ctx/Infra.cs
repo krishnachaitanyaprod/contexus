@@ -17,6 +17,10 @@ public static partial class Infra
     {
         facts.Tracked ??= ConfigFiles.TrackedFiles(root);
         BuildFiles(root, facts);
+        // Database files hold rows, not code: they are never opened, only named.
+        var data = Loader.FindFiles(root, f => DataFile().IsMatch(f)).Select(f => Rel(root, f)).Order(StringComparer.Ordinal).ToList();
+        if (data.Count > 0) facts.Gap("database files: they hold data, so they are never opened", null, data[0], null,
+            $"{data.Count} file{(data.Count == 1 ? "" : "s")}: {string.Join(", ", data.Take(5))}{(data.Count > 5 ? ", …" : "")}");
         var dockerfiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // repo path -> entity id
         var files = Loader.FindFiles(root, f => Kind(root, f) != null).Order(StringComparer.Ordinal).ToList();
         foreach (var path in files.Where(f => Kind(root, f) == "dockerfile"))
@@ -76,7 +80,7 @@ public static partial class Infra
                         .Select(x => $"{x.Attribute("Include")?.Value ?? x.Attribute("Update")?.Value} {Fill(x.Attribute("Version")?.Value)}".Trim()).Where(x => x.Length > 0).Distinct().Order(StringComparer.Ordinal).ToList();
                     if (packages.Count > 0) e.Attrs["packages"] = packages;
                     var settings = doc.Descendants().Where(x => x.Name.LocalName == "PropertyGroup").SelectMany(g => g.Elements()).Where(x => !x.HasElements && x.Value.Trim().Length > 0)
-                        .Select(x => $"{x.Name.LocalName} = {Redact.Named(x.Name.LocalName, x.Value.Trim())}").Distinct().ToList();
+                        .Select(x => Redact.Setting(x.Name.LocalName, x.Value.Trim()) is { } v ? $"{x.Name.LocalName} = {v}" : x.Name.LocalName).Distinct().ToList();
                     if (settings.Count > 0) e.Attrs["settings"] = settings;
                 }
                 facts.Files[rel] = Facts.FileHash(path);
@@ -85,7 +89,7 @@ public static partial class Infra
         }
     }
 
-    static string Rel(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+    internal static string Rel(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 
     static string? Kind(string root, string path)
     {
@@ -103,6 +107,9 @@ public static partial class Infra
     }
 
     // ---------------------------------------------------------------- Dockerfile
+
+    [GeneratedRegex(@"\.(sqlite3?|db3?|mdb|accdb|mdf|ldf|realm|duckdb)$", RegexOptions.IgnoreCase)]
+    private static partial Regex DataFile();
 
     [GeneratedRegex(@"[\w.\-]+\.dll", RegexOptions.IgnoreCase)]
     private static partial Regex Dll();
@@ -189,8 +196,8 @@ public static partial class Infra
         if (from != null) edge.Attrs["from"] = from;
         else if (value != null && (facts.Tracked == null || facts.Tracked.Contains(rel)))
         {
-            var safe = Redact.Named(key, value);
-            edge.Attrs["value"] = safe.Length > 200 ? safe[..200] + "…" : safe;
+            var safe = Redact.Setting(key, value);
+            if (safe != null) edge.Attrs["value"] = safe.Length > 200 ? safe[..200] + "…" : safe;
         }
     }
 

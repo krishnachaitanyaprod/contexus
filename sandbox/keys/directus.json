@@ -1,0 +1,79 @@
+{
+  "project": "directus",
+  "commit": "0eb92cb1",
+  "set": "tuning",
+  "questions": [
+    {
+      "id": "directus-1",
+      "question": "What happens when someone deletes an item from a collection?",
+      "ask": "DELETE /items/{}/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /items/:collection/:pk is answered by router.delete('/:collection/:pk') in controllers/items.ts (mounted at /items), which builds an ItemsService for the collection with req.accountability and calls deleteOne(pk); the answer is 204 with no body", "names": ["DELETE /items/{}/{}", "ItemsService", "deleteOne"], "file": "api/src/controllers/items.ts", "line": 235 },
+        { "about": "check", "fact": "the route refuses system collections (isSystemCollection, ForbiddenError: directus_* go through their own endpoints); collectionExists answers forbidden for an unknown collection, collectionActive/assertCollectionActive refuses an inactive collection and checkIsLocked('items') refuses while the license is locked", "names": ["isSystemCollection", "collectionExists", "assertCollectionActive", "checkIsLocked"], "file": "api/src/controllers/items.ts", "line": 240 },
+        { "about": "check", "fact": "the authenticate middleware turns the token into req.accountability (getAccountabilityForToken; no token means the public policies); deleteMany then calls validateAccess with action delete and the keys, which skips admins and otherwise reads the items through the delete permission rules (validateItemAccess), throwing ForbiddenError when any is not allowed", "names": ["validateAccess", "validateItemAccess", "getAccountabilityForToken"], "file": "api/src/services/items.ts", "line": 1137 },
+        { "about": "table", "op": "deletes", "fact": "ItemsService.deleteMany hard-deletes the rows from the collection's own table (trx(this.collection).whereIn(primary key).delete()) inside a transaction", "names": ["deleteMany", "trx(this.collection)"], "file": "api/src/services/items.ts", "line": 1158 },
+        { "about": "table", "op": "adds", "fact": "when the request has accountability and the collection tracks it, ActivityService adds one directus_activity row per key with action delete, the user, IP, user agent and origin", "names": ["directus_activity", "ActivityService"], "file": "api/src/services/items.ts", "line": 1180 },
+        { "about": "outside", "fact": "the items.delete and <collection>.items.delete filter hooks run before (and may change the keys), the action hooks run after (Flows and extensions), and the cache is cleared when CACHE_AUTO_PURGE is on", "names": ["items.delete", "emitFilter", "emitAction", "CACHE_AUTO_PURGE"], "file": "api/src/services/items.ts", "line": 1120 },
+        { "about": "sender", "fact": "the item page's deleteAndQuit calls useItem's remove, which sends DELETE to getEndpoint(collection)/pk, i.e. /items/<collection>/<pk>", "names": ["useItem", "deleteAndQuit"], "file": "app/src/composables/use-item/index.ts", "line": 528 }
+      ],
+      "mustNot": [
+        { "fact": "no revision is stored for a delete, only an activity row", "names": ["RevisionsService", "directus_revisions"] },
+        { "fact": "it is a hard delete, not an archive; archive_field is only used by the app's archive action", "names": ["archive_field", "archive_value"] }
+      ]
+    },
+    {
+      "id": "directus-2",
+      "question": "What happens when someone signs in with email and password?",
+      "ask": "POST /auth/login",
+      "must": [
+        { "about": "route", "fact": "POST /auth/login is answered by the local auth router, createLocalAuthRouter(DEFAULT_AUTH_PROVIDER) mounted at /login under /auth; it validates email, password, mode and otp, calls AuthenticationService.login and answers expires plus access_token and refresh_token (mode json, the default), sets the refresh cookie (mode cookie) or the session cookie (mode session); checkLocalAuthDisabled hides it when AUTH_DISABLE_DEFAULT is set with an SSO license", "names": ["POST /auth/login", "createLocalAuthRouter", "AuthenticationService"], "file": "api/src/auth/drivers/local.ts", "line": 93 },
+        { "about": "check", "fact": "with RATE_LIMITER_ENABLED the global IP rate limiter answers HitRateLimitError; loginAttemptsLimiter counts attempts per user against the auth_login_attempts setting and, when they run out, sets the user's status to suspended in directus_users", "names": ["loginAttemptsLimiter", "auth_login_attempts", "RATE_LIMITER_ENABLED"], "file": "api/src/services/authentication.ts", "line": 148 },
+        { "about": "check", "fact": "LocalAuthDriver finds the user in directus_users by lower-cased email and checks the password with argon2.verify; an unknown email, a wrong password, a status other than active or another provider all give InvalidCredentialsError, after stalling for LOGIN_STALL_TIME", "names": ["argon2.verify", "LocalAuthDriver", "InvalidCredentialsError", "LOGIN_STALL_TIME"], "file": "api/src/auth/drivers/local.ts", "line": 39 },
+        { "about": "check", "fact": "a user with tfa_secret must send an otp that TFAService.verifyOTP accepts, otherwise InvalidOtpError; while the license is locked only admins may sign in (ResourceRestrictedError)", "names": ["InvalidOtpError", "verifyOTP", "tfa_secret"], "file": "api/src/services/authentication.ts", "line": 203 },
+        { "about": "work", "fact": "the access token is a JWT signed with getSecret() (SECRET) carrying id, role, app_access, admin_access (and enforce_tfa), after the auth.jwt filter hook, valid for ACCESS_TOKEN_TTL (SESSION_COOKIE_TTL in session mode)", "names": ["jwt.sign", "getSecret", "ACCESS_TOKEN_TTL", "auth.jwt"], "file": "api/src/services/authentication.ts", "line": 277 },
+        { "about": "table", "op": "adds", "fact": "a directus_sessions row stores the random refresh token (nanoid(64), expires after REFRESH_TOKEN_TTL) and expired sessions are deleted; a login row is added to directus_activity and directus_users.last_access is updated; the auth.login action hook fires", "names": ["directus_sessions"], "file": "api/src/services/authentication.ts", "line": 282 },
+        { "about": "sender", "fact": "the app's login form calls login() in app/src/auth.ts, which calls sdk.login({ email, password }) and so posts to /auth/login", "names": ["login-form", "sdk.login"], "file": "app/src/routes/login/components/login-form/login-form.vue", "line": 87 }
+      ],
+      "mustNot": [
+        { "fact": "passwords are checked with argon2, not bcrypt", "names": ["bcrypt"] },
+        { "fact": "no express-session is used; the session is a directus_sessions row plus a JWT", "names": ["express-session", "req.session"] }
+      ]
+    },
+    {
+      "id": "directus-3",
+      "question": "What happens when an admin invites users by email?",
+      "ask": "POST /users/invite",
+      "must": [
+        { "about": "route", "fact": "POST /users/invite is answered by router.post('/invite') in controllers/users.ts (mounted at /users); inviteSchema needs email (one or a list), role (a v4 UUID) and an optional invite_url, then UsersService.inviteUser runs", "names": ["POST /users/invite", "inviteUser", "inviteSchema"], "file": "api/src/controllers/users.ts", "line": 291 },
+        { "about": "check", "fact": "creating the user goes through processPayload, so a non-admin needs a create permission on directus_users covering the sent fields; the route catches ErrorCode.Forbidden and still answers success with no body", "names": ["ErrorCode.Forbidden", "processPayload"], "file": "api/src/controllers/users.ts", "line": 305 },
+        { "about": "setting", "fact": "an invite_url not allowed by USER_INVITE_URL_ALLOW_LIST (isUrlAllowed) makes the request fail with InvalidPayloadError", "names": ["USER_INVITE_URL_ALLOW_LIST", "isUrlAllowed"], "file": "api/src/services/users.ts", "line": 411 },
+        { "about": "table", "op": "adds", "fact": "for an unknown email (getUserByEmail reads directus_users by lower-cased email) createOne adds a directus_users row with the role and status 'invited' (email validated, checkUniqueEmails refuses duplicates); a user who is still invited with another role gets the role changed with updateOne; active users are left alone", "names": ["directus_users", "getUserByEmail", "checkUniqueEmails"], "file": "api/src/services/users.ts", "line": 431 },
+        { "about": "table", "op": "adds", "fact": "ItemsService.createOne records the creation in directus_activity and, because directus_users tracks all changes, a directus_revisions row", "names": ["directus_activity", "directus_revisions", "ActivityService"], "file": "api/src/services/items.ts", "line": 340 },
+        { "about": "outside", "fact": "MailService.send mails the user-invitation template (not awaited; a failure is only logged) with the link from inviteUrl: a JWT { email, scope: 'invite' } signed with getSecret() for USER_INVITE_TOKEN_TTL, on invite_url or PUBLIC_URL/admin/accept-invite", "names": ["MailService", "user-invitation", "inviteUrl", "USER_INVITE_TOKEN_TTL"], "file": "api/src/services/users.ts", "line": 442 },
+        { "about": "sender", "fact": "the app's users-invite drawer splits the typed emails and posts { email, role } to /users/invite", "names": ["users-invite"], "file": "app/src/views/private/components/users-invite.vue", "line": 51 }
+      ],
+      "mustNot": [
+        { "fact": "the invite token is not stored in the database; it is a signed JWT", "names": ["invite_token"] },
+        { "fact": "no password is set and nobody is activated here; that happens when the invite is accepted", "names": ["checkPasswordPolicy"] }
+      ]
+    },
+    {
+      "id": "directus-4",
+      "question": "What happens when an admin deletes a user?",
+      "ask": "DELETE /users/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /users/:pk is answered by router.delete('/:pk') in controllers/users.ts (mounted at /users), which calls UsersService.deleteOne, which runs UsersService.deleteMany for the one key; the answer is 204", "names": ["DELETE /users/{}", "UsersService"], "file": "api/src/controllers/users.ts", "line": 270 },
+        { "about": "check", "fact": "UsersService.deleteMany calls validateAccess for delete on directus_users with the keys (admins skip it; others need a delete permission that covers the user, else ForbiddenError)", "names": ["validateAccess"], "file": "api/src/services/users.ts", "line": 372 },
+        { "about": "check", "fact": "validateRemainingAdminUsers counts the admins left without these users and refuses with UnprocessableContentError 'Cannot remove the last admin user from the system'", "names": ["validateRemainingAdminUsers", "validateRemainingAdminCount", "Cannot remove the last admin user"], "file": "api/src/services/users.ts", "line": 387 },
+        { "about": "table", "op": "changes", "fact": "before deleting it clears the user's references by hand: directus_comments.user_updated, directus_notifications.sender and directus_versions.user_updated are set to null", "names": ["directus_comments", "directus_notifications", "directus_versions"], "file": "api/src/services/users.ts", "line": 394 },
+        { "about": "table", "op": "deletes", "fact": "ItemsService.deleteMany deletes the directus_users row in a transaction, runs the users.delete filter and action hooks and adds a delete row to directus_activity", "names": ["directus_users"], "file": "api/src/services/items.ts", "line": 1158 },
+        { "about": "table", "op": "deletes", "fact": "clearUserSessions deletes the user's directus_sessions rows, so their refresh tokens stop working", "names": ["directus_sessions", "clearUserSessions"], "file": "api/src/services/users.ts", "line": 133 },
+        { "about": "sender", "fact": "the user page's deleteAndQuit calls useItem's remove (DELETE /users/<id>) and logs out when you deleted yourself", "names": ["deleteAndQuit"], "file": "app/src/modules/users/routes/item.vue", "line": 260 }
+      ],
+      "mustNot": [
+        { "fact": "no email is sent", "names": ["MailService"] },
+        { "fact": "the user is not archived or suspended; the row is deleted", "names": ["status: 'archived'", "status: 'suspended'"] }
+      ]
+    }
+  ]
+}

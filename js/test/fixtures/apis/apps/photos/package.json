@@ -1,0 +1,1 @@
+{ "name": "photos-app", "dependencies": { "express": "^4.19.0", "@oazapfts/runtime": "^1.0.2" } }

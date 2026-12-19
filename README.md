@@ -20,6 +20,7 @@ Needs the .NET 8, 9 or 10 SDK.
 contexus index            # read the repository and write .ctx/
 contexus link             # connect it to the other services of the system
 contexus find <words>     # find code by what it does: "place order"
+contexus brief <route>    # a route or method in a few plain sentences, and where each part is
 contexus flow <route>     # what happens when a route, method or message runs
 contexus callers <name>   # who calls a method (--up: back to the routes)
 contexus diff <commit>    # what changed in the code since a commit
@@ -31,6 +32,8 @@ Every command takes `--json`, so AI tools can use it directly. `contexus --help`
 
 - Routes, HTTP calls, messages, queues, gRPC and WCF, matched across services and repositories
 - Dependency injection, MediatR handlers, EF Core, EF6 and Dapper tables, settings, Docker, Kubernetes, Aspire
+- What a route checks before its work: authorization, validators, guard clauses, the error statuses it returns
+  and where it stops early
 - C# and Visual Basic, from .NET Framework apps (Web Forms, WCF) to .NET 10
 
 ## Safe by design

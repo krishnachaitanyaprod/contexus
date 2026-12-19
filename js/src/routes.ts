@@ -18,7 +18,7 @@ export function template(path: string): string {
     else if (seg === '*' || seg === '(.*)' || seg.startsWith('*') || /^:\w+\*$/.test(seg) || seg.includes('(.*)')) seg = '{*}';
     else if (/^:\w+\?$/.test(seg)) seg = `{${seg.slice(1, -1)}?}`;
     else if (seg.includes(':')) seg = `{${seg.replace(/^.*?:(\w+).*$/, '$1')}}`;
-    else if (seg.includes('${') || seg.includes('{}')) seg = '{}';
+    else if (seg.includes('${') || seg.includes('{}') || /\[[^\]]+\]/.test(seg)) seg = '{}';   // also part of a segment: @[user]
     out.push(seg);
   }
   return '/' + out.join('/');
@@ -64,7 +64,7 @@ export function callPath(raw: string): { host: string | null; path: string | nul
     host = host.slice(host.lastIndexOf('@') + 1);
     s = m[2];
   } else if (s.startsWith('{}')) s = s.slice(2);
-  const cut = s.search(/[?#]/);
+  const cut = s.search(/[?#]|&[^/]*$/);   // &: a query part added after a path that already had one (path + '&' + search)
   if (cut >= 0) s = s.slice(0, cut);
   // {} is a part known only when the program runs; {id} is how generated clients (NSwag) write one.
   const segments = s.split('/').filter(x => x.length > 0).map(x => (x.includes('{}') || /\{[\w.-]+\}/.test(x) ? '{}' : x.toLowerCase()));

@@ -100,7 +100,7 @@ test('finds the routes files serve by where they are: SvelteKit, Nuxt, Remix and
   const expect = {
     'GET /api/items/{}': ['sveltekit endpoint', 'GET'],
     'DELETE /api/items/{}': ['sveltekit endpoint', 'DELETE'],
-    'POST /items': ['sveltekit form action', 'actions'],               // (app) adds nothing to the path
+    'POST /items': ['sveltekit form action', 'actions.default'],       // (app) adds nothing to the path
     'GET /items': ['sveltekit page', 'apps/kit/src/routes/(app)/items/+page.svelte'],
     'GET /api/cart/{}': ['nuxt server route', 'apps/nuxt-store/server/api/cart/[id].get.ts'],
     'POST /api/cart': ['nuxt server route', 'apps/nuxt-store/server/api/cart/index.post.ts'],
@@ -217,7 +217,7 @@ test('brief: plain sentences from the facts, and where each part is', () => {
   // A page: what people can send from it.
   r = run(shop, 'brief', 'GET /reviews/{}');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout.replace(/\s+/g, ' '), /A page people open in the browser\. From it people can send DELETE \/api\/reviews\/\{\} \(all likely: matched by the end of the address/);
+  assert.match(r.stdout.replace(/\s+/g, ' '), /A page people open in the browser\. getApiUrl also reads the setting NEXT_PUBLIC_API_URL\. From it people can send DELETE \/api\/reviews\/\{\} \(all likely: matched by the end of the address/);
 });
 
 test('never copies a secret or a .env value', () => {
@@ -265,7 +265,7 @@ test('find, show, callers and flow answer from the index', () => {
   r = run(shop, 'flow', 'GET /api/orders/42');
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /OrderService\.find/);
-  assert.match(r.stdout, /GET \/payments\/\{\}/);
+  assert.match(r.stdout, /GET \{\}\/payments\/\{\}/);
 
   r = run(shop, 'find', 'order', '--json');
   assert.equal(r.status, 0, r.stderr);
@@ -310,7 +310,8 @@ test('link reads a folder without .ctx from its code and leaves it untouched', (
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.ok(!existsSync(join(payments, '.ctx')), 'nothing is written into the other folder');
   const text = readFileSync(ctx('neighbours.md'), 'utf8');
-  assert.match(text, /GET \/payments\/\{\}.*OrderService\.find.*app\.get\('\/payments\/:id'\)/s);
+  // The base address is a setting (PAYMENTS_URL), so the start of the call is only known when it runs.
+  assert.match(text, /GET \{\}\/payments\/\{\}.*OrderService\.find.*app\.get\('\/payments\/:id'\)/s);
   assert.match(text, /run the \.NET version there first/);
 
   const ext = run(shop, 'link', '--external', 'api.stripe.com', '--no-ask');
@@ -347,9 +348,13 @@ test('leaves a .ctx written by the .NET version alone and names the JavaScript f
 
 test('indexing twice gives the same boundary', () => {
   const first = readFileSync(ctx('boundary.json'), 'utf8');
-  const r = run(shop, 'index', '.');
+  const r = run(shop, 'index', '.', '--force');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readFileSync(ctx('boundary.json'), 'utf8'), first);
+  // Nothing changed since: the next index says so and reads nothing.
+  const again = run(shop, 'index', '.');
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /^Nothing changed since the last read/);
 });
 
 // A project to change after it was read: the reviews app on its own, in git.
@@ -484,4 +489,494 @@ test('a file left half way through a merge is read, and listed in the gaps', () 
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.match(readFileSync(join(dir, '.ctx', 'gaps.md'), 'utf8'), /merge conflict markers/);
   assert.match(run(dir, 'find', 'getApiUrl').stdout, /getApiUrl \(lib\/url\.ts:\d+\)/);
+});
+
+// A second workspace: one small app for each kind of API brief has to read.
+let apisDir = null;
+function apis() {
+  if (apisDir) return apisDir;
+  apisDir = join(work, 'apis');
+  cpSync(join(here, 'fixtures', 'apis'), apisDir, { recursive: true });
+  const r = run(apisDir, 'index', '.');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  return apisDir;
+}
+const briefOf = (...q) => {
+  const r = run(apis(), 'brief', ...q, '--json');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const j = JSON.parse(r.stdout);
+  return { ...j, has: (what, name) => j.items.some(i => i.what === what && (name instanceof RegExp ? name.test(i.name) : i.name === name)) };
+};
+
+test('Koa: routes with no leading slash, mounted under a prefix, with their own handler and middleware', () => {
+  const b = briefOf('POST /api/documents.delete');
+  assert.equal(b.title, 'Deleting a document');
+  assert.match(b.text, /Before it runs, auth checks the request\./);
+  assert.ok(b.has('check', 'auth()') && b.has('before', 'transaction()'));
+  assert.ok(b.has('refuses', '"The confirmation code was incorrect" when code !== ctx.state.user.deleteCode'));
+  // The handler is the route's own function, not the whole file: the other route's work is not in it.
+  assert.ok(b.has('does', 'removeDocument') && !b.has('does', 'listDocuments'));
+  // config.get('a:b') from the repository's config module is a setting.
+  assert.ok(b.has('setting', 'documents:keepDeleted'), JSON.stringify(b.items));
+  // A base store's `/${this.apiEndpoint}.delete`, read for each store that extends it: pluralize(lowerFirst(Document.modelName)).
+  assert.match(b.text, /^Store\.delete for DocumentsStore sends this request\. DocumentsStore\.remove calls it\./);
+  // A store whose actions leave delete out sends nothing from there, and a guess nothing here answers is not kept.
+  const store = briefOf('Store.delete');
+  assert.ok(!/revisions/.test(store.text + JSON.stringify(store.items)), store.text);
+});
+
+test('Express: apps made by a wrapper of the repository, mounted lazily under a path kept in another module', () => {
+  const del = briefOf('DELETE /blog/api/admin/posts/{}');
+  assert.equal(del.title, 'Deleting a post');
+  assert.ok(del.has('route', 'DELETE /blog/api/admin/posts/:id') && del.has('check', 'authAdmin'));
+  // The handler is an object a pipeline runs: said as unknown, not filled with what the file that maps routes calls.
+  assert.match(del.text, /Its handler, http\(api\.posts\.destroy\), is not code the reader could follow/);
+  assert.doesNotMatch(del.text, /found no table/);
+  // The client's wrapper sets area: 'admin' over the default its helper reads with const { area = 'content' } = options.
+  assert.ok(del.items.some(i => /deletePost/.test(i.name)), JSON.stringify(del.items));
+  const up = briefOf('POST /blog/api/admin/uploads');
+  assert.equal(up.title, 'Creating an upload');
+  // buffer.toString('utf8') is not a table.
+  assert.ok(!up.items.some(i => /utf8/.test(i.name)));
+});
+
+test('NestJS: guards on the controller and middleware a module applies, with what they refuse', () => {
+  const del = briefOf('DELETE /api/notes/{}');
+  assert.match(del.text, /Before it runs, AuthMiddleware, ApiKeyGuard, TokenGuard and AdminGuard check the request\. It refuses the request with NOTE_LOCKED, "admins only", TOKEN_MISSING and 1 more\./);
+  // An event it emits, and the listener @OnEvent names.
+  assert.match(del.text, /It emits the event note\.removed, which NoteAuditListener\.record handles\./);
+  assert.ok(del.has('handled', 'NoteAuditListener.record: on note.removed'), JSON.stringify(del.items));
+  // A Nest config key, with the environment variable registerAs reads it from.
+  assert.ok(del.has('setting', 'auth.secret (AUTH_JWT_SECRET)'), JSON.stringify(del.items));
+  assert.ok(del.items.some(i => i.what === 'check' && i.name === 'TokenGuard' && i.file === 'apps/nest/src/token.guard.ts'));
+  assert.ok(del.has('refuses', "NOTE_LOCKED when id === 'locked'"));
+  // @RequireAdmin() is the repository's own decorator: applyDecorators(UseGuards(AdminGuard)).
+  assert.ok(del.items.some(i => i.what === 'check' && i.name === 'AdminGuard' && i.file === 'apps/nest/src/admin.guard.ts'));
+  // The module applies its middleware to DELETE notes/:id only, and the method its own guard.
+  const get = briefOf('GET /api/notes/{}');
+  assert.ok(get.has('check', 'TokenGuard') && !get.has('check', 'AuthMiddleware') && !get.has('check', 'AdminGuard'));
+  // The global ValidationPipe checks the body against its class's rules (not @IsOptional).
+  const add = briefOf('POST /api/notes');
+  assert.match(add.text, /The ValidationPipe checks the body against CreateNoteDto \(title: IsNotEmpty\(\), MaxLength\(200\)\) first\./);
+  assert.ok(add.items.some(i => i.what === 'check' && i.name === 'CreateNoteDto: title: IsNotEmpty(), MaxLength(200)' && i.file === 'apps/nest/src/create-note.dto.ts'), JSON.stringify(add.items));
+  // A mail client a constructor makes: said as what it does.
+  assert.match(add.text, /It sends email with nodemailer \(MailService\.noteAdded\)\./);
+  // Sent in a helper other mails use too: named with the function of this work that calls it.
+  assert.ok(add.items.some(i => i.what === 'mail' && i.name === 'transporter.sendMail in MailService.send, from MailService.noteAdded' && i.file === 'apps/nest/src/mail.service.ts'), JSON.stringify(add.items));
+  // A job it queues on a queue @InjectQueue names, and the @Processor method that runs it.
+  assert.match(add.text, /It queues the job mail: welcome to run later, which MailProcessor\.welcome runs\./);
+  assert.ok(add.has('runs', 'MailProcessor.welcome: runs mail: welcome'), JSON.stringify(add.items));
+  // Middleware with a plain name that answers a request it cannot read is a check; one that answers a preflight is not. 'stickers/*path' covers stickers/:id.
+  const tag = briefOf('DELETE /api/stickers/{}');
+  assert.ok(tag.has('check', 'RequestContextMiddleware') && tag.has('before', 'PreflightMiddleware'), JSON.stringify(tag.items));
+  // The application's own settings service: get('STICKER_ARCHIVE_BUCKET') is a setting, not the work.
+  assert.ok(tag.has('setting', 'STICKER_ARCHIVE_BUCKET') && !tag.has('does', 'AppConfigService.get'), JSON.stringify(tag.items));
+});
+
+test('NestJS: a method no route reaches, run by a GraphQL mutation with its guards and by a @Cron job', () => {
+  const b = briefOf('NotesService.purgeOld');
+  assert.match(b.text, /It runs when the GraphQL mutation purgeNotes \(NotesResolver\.purge\) is called\./);
+  assert.match(b.text, /It runs on a schedule: NotesService\.nightly \(@Cron\('0 3 \* \* \*'\)\)\./);
+  // The class's guards run before the method's own.
+  assert.match(b.text, /On the GraphQL mutation purgeNotes, TokenGuard and AdminGuard check the request first\./);
+  assert.ok(b.items.some(i => i.what === 'entry' && i.name === 'the GraphQL mutation purgeNotes (NotesResolver.purge)' && i.file === 'apps/nest/src/notes.resolver.ts'), JSON.stringify(b.items));
+  assert.ok(b.has('entry', /^NotesService\.nightly, on a schedule/), JSON.stringify(b.items));
+  // The front end that sends that mutation: a gql`` document with an alias, and a generated JSON one behind a generated hook.
+  assert.match(b.text, /In this repository, AdminPanel and PurgeButton send the mutation purgeNotes\./);
+  assert.ok(b.items.some(i => i.what === 'sender' && i.name === 'PurgeButton: mutation purgeNotes' && i.file === 'apps/notes-web/src/components/PurgeButton.tsx'), JSON.stringify(b.items));
+});
+
+test("NestJS: AuthGuard('name') runs the Passport strategy of that name, also through a guard that extends it", () => {
+  const refresh = briefOf('POST /api/sessions/refresh');
+  assert.ok(refresh.items.some(i => i.what === 'check' && i.name === "AuthGuard('jwt-refresh'): JwtRefreshStrategy.validate" && i.file === 'apps/nest/src/jwt.strategy.ts'), JSON.stringify(refresh.items));
+  assert.match(refresh.text, /It also reads the settings auth\.refreshSecret \(AUTH_REFRESH_SECRET\) and API_KEY_REQUIRED\./);
+  assert.doesNotMatch(refresh.text, /also runs from/, 'guards that run before every route are not shared work');
+  assert.match(refresh.text, /It refuses the request with UnauthorizedException\./);
+  // A guard and an interceptor set for the whole application (APP_GUARD, APP_INTERCEPTOR), and a decorator a guard reads.
+  assert.ok(refresh.items.some(i => i.what === 'check' && i.name === 'ApiKeyGuard' && i.file === 'apps/nest/src/api-key.guard.ts'), JSON.stringify(refresh.items));
+  assert.ok(refresh.has('before', 'AuditInterceptor') && refresh.has('setting', 'API_KEY_REQUIRED'), JSON.stringify(refresh.items));
+  assert.match(refresh.text, /It is marked with RequirePermissions\('session:refresh'\)\./);
+  assert.ok(refresh.has('marked', "RequirePermissions('session:refresh')"));
+  const out = briefOf('DELETE /api/sessions/current');
+  assert.match(out.text, /auth\.refreshSecret \(AUTH_REFRESH_SECRET\)/);
+  // Steps a reader looks for: a token made, a password checked in a package.
+  assert.match(refresh.text, /Along the way it makes or revokes a token \(generateAuthTokens\)\./);
+  assert.match(out.text, /Along the way it hashes or checks a password \(bcryptjs\.compare\)\./);
+  assert.ok(out.has('password', 'bcryptjs.compare in SessionsController.signOut'), JSON.stringify(out.items));
+});
+
+test('Express: middleware runs its code, passport.authenticate runs the strategy, and Joi or express-validator rules are said', () => {
+  const create = briefOf('POST /v1/users');
+  assert.match(create.text, /Before it runs, auth and validate check the request\./);
+  assert.match(create.text, /validate checks the body against userValidation\.createUser \(email: string, required, email; password: string, required, min\(8\); role: string, required, valid\('user', 'admin'\)\) first\./);
+  assert.ok(create.items.some(i => i.what === 'check' && i.name === "auth('manageUsers')" && i.file === 'apps/expressauth/src/middlewares/auth.js'), JSON.stringify(create.items));
+  // auth() calls passport.authenticate('jwt'): the strategy's verify function refuses, and its options read the secret.
+  assert.ok(create.has('refuses', '"Invalid token type" when payload.type !== \'access\''), JSON.stringify(create.items));
+  assert.ok(create.has('setting', 'JWT_SECRET') && create.has('setting', 'JWT_ROTATION'), JSON.stringify(create.items));
+  const remove = briefOf('DELETE /v1/users/{}');
+  assert.match(remove.text, /validate checks the path against userValidation\.deleteUser \(userId: string, required\) first\./);
+  // deleteUserById only hands the work on, and ensureNotAdmin is the module's own helper: three calls in, still the route's.
+  assert.match(remove.text, /It runs the check ensureNotAdmin\. It refuses the request with "Admins cannot be deleted" \(403\)/);
+  assert.ok(remove.has('refuses', '"Admins cannot be deleted" (403) when userId === \'admin\''), JSON.stringify(remove.items));
+  // Server templates send it: a Pug form through method-override (?_method=DELETE), named with the route that renders it,
+  // and an EJS form with a hidden _method input. A GET form counts when it names where it goes.
+  assert.match(remove.text, /^2 places send this request: apps\/expressauth\/src\/views\/account\.pug \(shown by GET \/v1\/users\/account\) and apps\/expressauth\/src\/views\/partials\/signup\.ejs\./);
+  assert.match(create.text, /^apps\/expressauth\/src\/views\/partials\/signup\.ejs sends it when its form is submitted\./);
+  assert.match(remove.text, /Along the way it pushes a notification to devices \(web-push\.sendNotification\) and clears cached data \(invalidateUserCache\)\./);
+  assert.ok(run(apis(), 'callers', 'GET /v1/users/search').stdout.includes('apps/expressauth/src/views/account.pug'));
+  const login = briefOf('POST /v1/users/login');
+  assert.ok(login.items.some(i => i.what === 'check' && i.name === "passport.authenticate('local', { session: false }): checkPassword" && i.file === 'apps/expressauth/src/app.js'), JSON.stringify(login.items));
+  assert.match(login.text, /express-validator checks the body \(email: isEmail, normalizeEmail; password: isLength\) first\./);
+  assert.ok(!login.items.some(i => i.what === 'before'), 'the express-validator chains are rules, not middleware: ' + JSON.stringify(login.items));
+  // A handler that stops before its work: a redirect returned under an if; one not returned goes on, and is not a stop.
+  const account = briefOf('GET /v1/users/account');
+  assert.match(account.text, /It can stop before its work, with a redirect to \/login\./);
+  assert.ok(account.has('stops', "a redirect to /login: res.redirect('/login') when !req.user"), JSON.stringify(account.items));
+  assert.ok(!account.items.some(i => i.name.includes('/account/edit')), JSON.stringify(account.items));
+});
+
+test('Express app-wide checks, template forms and links, validation calls, named model hooks and Passport sign-in', () => {
+  const join = briefOf('POST /join');
+  // A form with no action posts to the page it is on.
+  assert.match(join.text, /^apps\/join\/src\/views\/account\/join\.pug \(shown by GET \/join\) sends it when its form is submitted\./);
+  // app.use(limiter) and an inline function calling lusca.csrf() run before every route registered after them; xssProtection only sets a header.
+  assert.match(join.text, /Before it runs, limiter and lusca\.csrf check the request\./);
+  assert.ok(join.has('check', 'limiter (rateLimit)') && join.items.some(i => i.name === 'limiter (rateLimit)' && i.line === 10), JSON.stringify(join.items));
+  assert.ok(join.has('check', 'lusca.csrf() (not on every path)'), JSON.stringify(join.items));
+  assert.ok(!briefOf('GET /health').items.some(i => i.what === 'check'), 'a route registered before app.use(limiter) does not go through it');
+  assert.ok(join.has('check', 'validator.isEmail(req.body.email) in POST /join') && join.has('check', 'mailChecker.isValid(req.body.email) in POST /join'), JSON.stringify(join.items));
+  // A stop inside the try around the handler's body.
+  assert.ok(join.has('stops', "a redirect to /join: res.redirect('/join') when !mailChecker.isValid(req.body.email)"), JSON.stringify(join.items));
+  // module.exports = mongoose.model(...): the module is the model; its pre('save') hooks by their function names.
+  assert.match(join.text, /It changes rows in the table joiners\./);
+  assert.match(join.text, /The model also runs the hooks (updateGravatar and hashPassword|hashPassword and updateGravatar) on the table joiners\./);
+  // Every function of this work that sends mail; the mail senders are not said again as other work.
+  assert.match(join.text, /It sends email with nodemailer \(sendLoginLink and sendWelcome\)\./);
+  // settings.mail.from, which the config module sets from process.env.MAIL_FROM.
+  assert.ok(join.has('setting', 'MAIL_FROM'), JSON.stringify(join.items));
+  assert.doesNotMatch(join.text, /hands work to/);
+  assert.ok(join.has('sign-in', 'req.logIn in postJoin'), JSON.stringify(join.items));
+  // A link to /profile/unlink/github goes to GET /profile/unlink/{}; a stylesheet is not a link.
+  const unlink = briefOf('GET /profile/unlink/{}');
+  assert.match(unlink.text, /^apps\/join\/src\/views\/account\/profile\.pug \(shown by GET \/profile\) sends it when its link is followed\./);
+  // invariant(req.user, '…') stops the work when the condition does not hold.
+  assert.ok(unlink.has('check', "invariant(req.user, 'Sign in first.') in GET /profile/unlink/:provider"), JSON.stringify(unlink.items));
+  // this.mailer = getMailer() in the constructor: the client getMailer returns, and the setting it reads when the class is made.
+  const notify = briefOf('POST /notify');
+  assert.match(notify.text, /It sends email with nodemailer \(Notifier\.send\)\./);
+  assert.ok(notify.has('setting', 'NOTIFY_SMTP_PORT'), JSON.stringify(notify.items));
+  const remove = briefOf('POST /profile/delete');
+  assert.match(remove.text, /It deletes rows from the table joiners\. Beside that it hands work to purgeJoinerHistory\./);
+  assert.match(remove.text, /Along the way it signs the user in or out \(req\.logout and req\.session\.destroy\)\./);
+});
+
+test('An oazapfts client sends requests; events and jobs of decorators the project writes itself', () => {
+  const remove = briefOf('DELETE /api/photos');
+  // fetchText('/photos', json({ method: 'DELETE' })) on the base /api, and the code that hands the client function on as a value.
+  assert.match(remove.text, /^deletePhotos sends this request\. deletePhotosMutation calls it, from handleTrash\./);
+  assert.ok(run(apis(), 'callers', 'GET /api/photos/{}').stdout.includes('getPhoto'));
+  // emit(force ? 'PhotoDeleteAll' : 'PhotoTrashAll'): either event; @OnEvent({ name }) listens, @OnJob({ name }) runs what queue({ name }) queues.
+  assert.match(remove.text, /It emits the events PhotoDeleteAll and PhotoTrashAll, which TrashService\.onPhotosDelete handles\. On PhotoDeleteAll, TrashService\.onPhotosDelete queues the job PhotoEmptyTrash, which TrashService\.handleEmptyTrash runs later\./);
+  // A job nothing here runs is not said as one.
+  assert.doesNotMatch(remove.text, /PhotoOrphan/);
+  const deletion = briefOf('PhotoService.handlePhotoDeletion');
+  assert.match(deletion.text, /^It runs the job PhotoDelete, which TrashService\.handleEmptyTrash queues\./);
+  // env.PHOTO_BUCKET of createEnv: the setting, where it is used.
+  assert.ok(deletion.has('setting', 'PHOTO_BUCKET'), JSON.stringify(deletion.items));
+  assert.match(briefOf('TrashService.onPhotosDelete').text, /^It runs on the event PhotoDeleteAll, which PhotoService\.deleteAll emits\./);
+});
+
+test('Express with a base service: the inline handler before a shared responder, overrides of this.x(), and a table named when it runs', () => {
+  // router.delete('/users/:pk', asyncHandler(async (req, res, next) => {...; next(); }), respond): the inline code is the handler.
+  const users = briefOf('DELETE /api/users/{}');
+  assert.match(users.text, /It runs the check validateRemainingAdmins\. It refuses the request with "Cannot remove the last admin user"\. The work runs through UsersService\.deleteMany\./);
+  assert.match(users.text, /It deletes rows from the table app_sessions\. It also deletes rows from a table named only when it runs \(trx\(this\.collection\) in ItemsService\.deleteMany\)\./);
+  assert.ok(!users.items.some(i => /exportToFile|Nothing to export|respond/.test(i.name)), JSON.stringify(users.items));
+  // An override that does not call super replaces the base method: its table is said, the base one is not.
+  const memos = briefOf('DELETE /api/memos/{}');
+  assert.ok(memos.has('table', 'app_notes: changes'), JSON.stringify(memos.items));
+  assert.doesNotMatch(memos.text, /named only when it runs/);
+});
+
+test('tRPC: procedures under their router path, the client call that sends one, and rows deleted with a row', () => {
+  const b = briefOf('POST /api/trpc/team.delete');
+  assert.match(b.text, /^DeleteTeam sends this request\. Before it runs, authedProcedure checks the request\./);
+  assert.ok(b.has('refuses', '"Invalid team ID" (BAD_REQUEST) when !input.teamId'));
+  assert.ok(b.has('table', 'Team: deletes') && b.has('cascade', 'Member: deleted with Team') && b.has('set null', 'Invite.team: emptied when deleting Team'));
+  assert.match(b.text, /the database also deletes the rows that belong to it in the table Member, and empties the link to it in Invite\./);
+  assert.doesNotMatch(b.text, /also called by/, 'the router that lists it does not call it');
+  const list = run(apis(), 'find', 'GET /api/trpc/team.member.list');
+  assert.match(list.stdout, /GET \/api\/trpc\/team\.member\.list/);
+});
+
+test('a request sent through helpers that take their options apart, to a base address only known when it runs', () => {
+  const b = briefOf('DELETE /rest/workflows/{}');
+  // makeRestApiRequest -> request -> requestResponse: const { method, endpoint } = config, then axios.request({ url: endpoint }).
+  assert.match(b.text, /^deleteWorkflow in useWorkflowsStore likely sends this request: matched by the end of the address/);
+  assert.ok(b.items.some(i => i.what === 'from' && i.name === 'deleteWorkflow in useWorkflowsStore (likely)' && i.file === 'apps/editor/src/stores/workflows.ts'), JSON.stringify(b.items));
+});
+
+test("the repository's own API client, and requests written as objects for a helper to send", () => {
+  // client.post('/projects.archive'): ApiClient sends what it is given, through fetch wrapped twice.
+  const archive = briefOf('POST /api/v2/projects.archive');
+  assert.match(archive.text, /^archiveProject likely sends this request: matched by the end of the address/);
+  // createMutation({ method: 'DELETE', path: id => `/tags/${id}/` }), and the page that uses the hook.
+  const del = briefOf('DELETE /api/v2/tags/{}');
+  assert.match(del.text, /^useDeleteTag likely sends this request: matched by the end of the address, as its start is only known when it runs\. TagRow calls it\./);
+  // Two routes end with /tags: the one under the start the client's other calls have.
+  const add = briefOf('POST /api/v2/tags');
+  assert.ok(add.has('from', 'useAddTag (likely)'), JSON.stringify(add.items));
+  assert.ok(!briefOf('POST /members/api/tags').items.some(i => i.what === 'from'));
+  assert.ok(briefOf('GET /api/v2/tags').has('from', 'useBrowseTags (likely)'));
+});
+
+test('ts-rest: the contract gives the address, the implementation the handler and its wrapper', () => {
+  const b = briefOf('DELETE /api/v1/documents/{}');
+  assert.ok(b.has('route', 'DELETE /api/v1/documents/:id') && b.has('check', 'withApiToken'));
+  assert.ok(b.has('refuses', '"Document not found" when !params.id'));
+});
+
+test('SvelteKit: $lib imports, an API helper that takes the address, and a form action', () => {
+  const b = briefOf('POST /login');
+  assert.match(b.text, /^The page \/login sends it when its form is submitted\./);
+  assert.ok(b.has('calls', 'POST https://api.example.com/api/users/login') && b.has('refuses', 'fail(401) when body.errors'));
+  assert.doesNotMatch(b.text, /Tables are read only/, 'its data goes to the outside API');
+});
+
+test('SvelteKit: each named action on its own, the forms that send it, and the loads that get a page its data', () => {
+  const del = briefOf('deleteArticle');
+  assert.equal(del.title, 'Deleting an article');
+  assert.match(del.text, /^ArticleMeta\.svelte, on the page \/article\/\[slug\], sends it when its form is submitted\. It refuses the request with error\(401\)\./);
+  assert.ok(del.has('route', 'POST /article/[slug]?/deleteArticle') && del.has('calls', 'DELETE https://api.example.com/api/articles/{}'));
+  assert.ok(!del.has('calls', 'POST https://api.example.com/api/articles/{}/comments'), 'only the action asked about');
+  const all = briefOf('POST /article/{}');
+  assert.ok(all.has('route', 'POST /article/[slug]?/createComment') && all.has('route', 'POST /article/[slug]?/deleteArticle'));
+  const follow = briefOf('POST /profile/@{}');
+  assert.ok(follow.has('page', '+layout.svelte'), 'a form whose use:enhance={() => ...} holds a >');
+  const page = briefOf('GET /profile/@{}');
+  assert.match(page.text, /^A page people open in the browser\. When it opens, the load functions of 2 layouts and the page get its data\./);
+  assert.ok(page.has('calls', 'GET https://api.example.com/api/profiles/{}') && page.has('calls', 'GET https://api.example.com/api/articles?author={}'));
+});
+
+test('error answers are refusals, but not the one a catch gives; a function tells the checks on the routes that run it', () => {
+  const hook = briefOf('webhook');
+  assert.ok(hook.has('refuses', '"Method not allowed" (405) when req.method !== \'POST\''));
+  assert.ok(hook.has('refuses', '"Billing is disabled" (500) when !IS_BILLING_ENABLED()') && hook.has('refuses', '"No signature found" (400) when !signature'));
+  assert.ok(!hook.has('refuses', '"Webhook failed"'), 'a failure in a catch is not a refusal');
+  assert.ok(hook.has('setting', 'FEATURE_BILLING_ENABLED'));
+  const billing = briefOf('DELETE /api/billing');
+  assert.ok(billing.has('refuses', '"Unauthorized" (401) when !req.headers.get(\'authorization\')'));
+  assert.ok(!billing.items.some(i => i.what === 'refuses' && /204/.test(i.name)));
+  const list = briefOf('POST /api/documents.list');
+  assert.ok(list.has('refuses', '"Only admins can list documents" (403) when !ctx.state.user.isAdmin'));
+  const remove = briefOf('removeDocument');
+  assert.match(remove.text, /Before it runs, auth checks the request\./);
+  assert.ok(remove.has('check', 'auth()'));
+  // A helper that only returns an error answer (badRequest) refuses where it is called, with what that call says.
+  const member = briefOf('DELETE /api/members/{}');
+  assert.ok(member.has('refuses', '"You cannot remove yourself." (400) when params.memberId === auth.userId'), JSON.stringify(member.items));
+  assert.ok(member.has('refuses', '"Unauthorized" (401) when !auth'), JSON.stringify(member.items));
+  assert.ok(!member.items.some(i => i.what === 'refuses' && /Bad request/.test(i.name)), 'the helper itself refuses nothing');
+  // The action a permission check asks, from a helper given a word; a function that only records the asking is no check.
+  assert.ok(member.has('check', "can({ type: 'user', id: auth.userId }, actionForMethod('DELETE'), { type: 'team', id: auth.teamId })"), JSON.stringify(member.items));
+  assert.ok(!member.items.some(i => i.what === 'check' && /recordAuthorizationAsked/.test(i.name)), JSON.stringify(member.items));
+  // A schema handed to the helper that checks it; a check that helper runs, though every handler calls it.
+  const adding = briefOf('POST /api/members');
+  assert.match(adding.text, /parseRequest checks the body against createMemberSchema \(email: string, email; role: enum\) first\./);
+  assert.ok(adding.has('check', 'checkAuth, in parseRequest'), JSON.stringify(adding.items));
+  // A server action runs on the server when the page calls it; ensure… that makes a row is work, not a check.
+  const leave = briefOf('leaveTeam');
+  assert.match(leave.text, /^It is a server action: it runs on the server when LeaveTeam calls it\. It runs the check requireSession\./);
+  assert.match(leave.text, /It deletes rows from the table Member, and adds rows to the table Invite\./);
+  assert.ok(!leave.items.some(i => i.what === 'check' && /ensureInviteLink/.test(i.name)), JSON.stringify(leave.items));
+  assert.match(briefOf('removeMember').text, /^It runs when the server action leaveTeam is called\./);
+});
+
+test('a route handler given to a wrapper: the wrapper runs first, and its options say whether it checks', () => {
+  const post = briefOf('POST /api/billing');
+  assert.match(post.text, /Before it runs, withApiWrapper checks the request\./);
+  assert.ok(post.has('before', 'withMetrics') && post.has('check', "withApiWrapper({ auth: 'session', rateLimit: true })"));
+  assert.ok(!post.has('does', 'withMetrics') && !post.has('does', 'withApiWrapper'), 'a wrapper is not the work');
+  const get = briefOf('GET /api/billing');
+  assert.doesNotMatch(get.text, /checks the request/);
+  assert.ok(get.has('before', "withApiWrapper({ auth: 'none' })"));
+});
+
+test('settings read through a helper and outside services called through their client', () => {
+  const b = briefOf('handleWebhook');
+  assert.match(b.text, /It also reads the setting STRIPE_WEBHOOK_SECRET\. It calls the outside service stripe\./);
+  assert.ok(b.items.some(i => i.what === 'service' && i.name.startsWith('stripe.webhooks.constructEvent in ')) && b.items.some(i => i.what === 'service' && i.name.startsWith('stripe.subscriptions.list in ')), JSON.stringify(b.items));
+});
+
+test('a comparison in code is not taken for a secret, unless it compares with one; a closed pipe ends the command quietly', () => {
+  const b = briefOf('DELETE /api/notes/{}');
+  assert.ok(b.has('refuses', 'TOKEN_MISSING when token === undefined'));
+  assert.ok(b.has('refuses', "TOKEN_REVOKED when token === '[masked]'"));
+  assert.doesNotMatch(run(apis(), 'sql', 'select * from edges').stdout, /revoked-by-admin/);
+  const piped = spawnSync('sh', ['-c', `"${process.execPath}" "${bin}" sql "select * from edges" | head -1`], { cwd: apis(), encoding: 'utf8' });
+  assert.equal(piped.stderr, '');
+});
+
+// A third workspace: one small app for each database library, read without installing any of them.
+let dbDir = null;
+const dbBrief = (...q) => {
+  if (!dbDir) {
+    dbDir = join(work, 'db');
+    cpSync(join(here, 'fixtures', 'db'), dbDir, { recursive: true });
+    const r = run(dbDir, 'index', '.');
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+  }
+  const r = run(dbDir, 'brief', ...q, '--json');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const j = JSON.parse(r.stdout);
+  return { ...j, has: (what, name) => j.items.some(i => i.what === what && (name instanceof RegExp ? name.test(i.name) : i.name === name)) };
+};
+
+test('Knex and Kysely: tables from migrations in order (not the down step), cascades two levels down, and a trigger in SQL', () => {
+  const b = dbBrief('DELETE /projects/{}');
+  assert.match(b.text, /It deletes rows from the table projects\. With each deleted row, the database also deletes the rows that belong to it in labels and tasks\./);
+  assert.match(b.text, /The database also runs the trigger labels_audit on the table labels, which changes the table audit_log\./);
+  assert.ok(b.items.some(i => i.what === 'table' && i.name === 'projects: deletes' && i.file === 'apps/knex/migrations/20240101_init.js'));
+  assert.ok(b.has('cascade', 'labels: deleted with tasks'));
+  assert.ok(dbBrief('DELETE /labels/{}').has('table', 'labels: deletes'));
+  // A base service runs Knex on this.collection; the subclass names the table: super('tasks', options).
+  const add = dbBrief('POST /tasks');
+  assert.ok(add.has('table', 'tasks (through TasksService): adds'), JSON.stringify(add.items));
+  assert.match(dbBrief('DELETE /tasks/{}').text, /It deletes rows from the table tasks\. With each deleted row, the database also deletes the rows that belong to it in the table labels\./);
+});
+
+test('TypeORM: entities, a repository injected or asked for, a relation set to cascade, SQL in a migration and an entity hook', () => {
+  const b = dbBrief('DELETE /users/{}');
+  // The table's own name, then the class the code names it by.
+  assert.ok(b.has('table', 'accounts (User): deletes') && b.has('table', 'blog_post: deletes'), JSON.stringify(b.items));
+  assert.ok(b.has('cascade', 'comment: deleted with blog_post'));
+  assert.ok(b.has('hook', 'User.logRemoval: runs with changes to accounts'));
+  assert.match(b.text, /The model also runs the hook User\.logRemoval on the table accounts\./);
+  // A repository class of the application's own: insertAndReturnOne adds. A delete in a catch, and what a helper the catch calls changes, undo a failed step and are said apart.
+  const add = dbBrief('POST /posts');
+  assert.match(add.text, /It adds rows to the table blog_post\. If a step fails, it deletes rows from the table blog_post and changes rows in the table accounts\./);
+  assert.ok(add.has('table', 'blog_post (through ScopedRepository): adds, deletes if a step fails') && add.has('table', 'accounts (User): changes if a step fails'), JSON.stringify(add.items));
+  // An ORM of the application's own, with plain entity classes: the table is the name the repository is asked for by.
+  const own = dbBrief('DELETE /members/{}');
+  assert.match(own.text, /It deletes rows from the table workspaceMember\./);
+  assert.ok(own.has('table', 'workspaceMember (MemberEntity): deletes'), JSON.stringify(own.items));
+  // The comment written in the migration's INSERT is not kept.
+  assert.ok(!readFileSync(join(dbDir, '.ctx', 'store.db')).toString('latin1').includes('planted@example.org'));
+});
+
+test('Mongoose, Sequelize and Drizzle: models, collections, a row deleted through its model, hooks, and raw SQL in a handler', () => {
+  const m = dbBrief('POST /account/delete');
+  assert.equal(m.title, 'Deleting an account');
+  assert.ok(m.has('table', 'users: deletes') && m.has('hook', "userSchema.pre('deleteOne'): runs with changes to users, deletes sessions"));
+  // The users table of the Sequelize app in the same repository is another database: its relations do not count here.
+  assert.ok(!m.items.some(i => /documents/.test(i.name)));
+  const s = dbBrief('POST /documents.delete');
+  assert.ok(s.has('table', 'documents: deletes') && s.has('table', 'search_index: deletes'));
+  assert.ok(s.has('hook', 'Document.removeRevisions: runs with changes to documents, deletes revisions'));
+  // The model gives the relation, a dump of the schema what a delete does: the rule is said where the SQL writes it.
+  assert.ok(s.items.some(i => i.what === 'cascade' && i.name === 'revisions: deleted with documents' && i.file === 'apps/sequelize/migrations/baseline.sql' && i.line === 8), JSON.stringify(s.items));
+  const d = dbBrief('DELETE /teams/{}');
+  assert.ok(d.has('cascade', 'app_members: deleted with teams'));
+  assert.ok(dbBrief('GET /teams').has('table', 'teams: reads'));
+  // A repository class holds its model, given to super(): its methods read and change that collection.
+  const r = dbBrief('DELETE /categories/{}');
+  assert.ok(r.has('table', 'categories (through CategoryRepository): deletes'), JSON.stringify(r.items));
+  // Buffer's toString('base64') is a method every object has, not a query.
+  assert.ok(!r.items.some(i => /base64/.test(i.name)));
+});
+
+test('route titles say what a person does, in the same words as the .NET version', async () => {
+  const { titleOf } = await import('../dist/brief.js');
+  const cases = {
+    'POST /Admin/Customer/Delete/{}': 'Deleting a customer',
+    'GET /Admin/Customer/Edit/{}': 'The form to change a customer',
+    'POST /Admin/Customer/List': 'Listing the customers',
+    'GET /Basket/Index': 'The basket page',
+    'POST /api/v1/identity/token/issue': 'Issuing a token',
+    'POST /api/v1/auth/forgot/password': 'Asking for a password reset',
+    'PATCH /api/v1/auth/me': 'Changing the signed-in user',
+    'POST /api/users/login': 'Signing in',
+    'POST /devices/register': 'Registering a device',
+    'POST /api/book/event': 'Booking an event',
+    'DELETE /api/profiles/{}/follow': 'Unfollowing a profile',
+    'DELETE /api/Series/{}': 'Deleting a series',
+    'DELETE /admin/refund-reasons/{}': 'Deleting a refund reason',
+    'POST /api/trpc/admin.organisationMember.updateRole': 'Changing the role of an organisation member',
+    'POST /api/trpc/envelope.redistribute': 'Redistributing an envelope',
+    'POST /api/documents.deleted': 'Listing the deleted documents',
+    'POST /Checkout/GetAddressById': 'Getting the address by id',
+    'POST /api/v3/Movie': 'Creating a movie',
+    'DELETE /api/v3/DownloadClient/{}': 'Deleting a download client',
+    'POST /Basket': 'Basket',
+  };
+  for (const [key, title] of Object.entries(cases)) assert.equal(titleOf(key), title, key);
+});
+
+test('Medusa: a workflow runs its steps (not what undoes them), generated service methods name their model, and middleware lists check the request', () => {
+  const b = dbBrief('DELETE /admin/products/prod_1');
+  assert.equal(b.title, 'Deleting a product');
+  assert.ok(b.has('table', 'product: marks deleted'), JSON.stringify(b.items));
+  assert.match(b.text, /a delete only marks them as deleted \(softDeleteProducts\)/);
+  // archive() is called on the interface the container hands out: the class that implements it adds the log row.
+  assert.ok(b.has('table', 'archive_log: adds'), JSON.stringify(b.items));
+  assert.ok(!b.items.some(i => /restore/i.test(i.name)), 'the step that undoes the work runs only when a later step fails');
+  // The main line of the work, which ends where the work splits.
+  assert.match(b.text, /The work runs through deleteProductsWorkflow, then deleteProductsStep\. It marks rows/);
+  assert.ok(b.has('through', 'deleteProductsWorkflow') && b.has('through', 'deleteProductsStep'), JSON.stringify(b.items));
+  assert.ok(b.has('check', "authenticate('user', ['session', 'bearer', 'api-key'])"));
+  assert.ok(b.items.some(i => /requireRole\("admin"\)/.test(i.name)), JSON.stringify(b.items));
+  assert.ok(!b.items.some(i => /clerk/.test(i.name)), 'the orders list does not reach products');
+  // The client method that sends it, and the screen that uses it.
+  assert.ok(b.has('from', 'Products.delete') || b.items.some(i => i.what === 'from' && /Products\.delete/.test(i.name)), JSON.stringify(b.items));
+  assert.ok(b.items.some(i => i.what === 'from' && /ProductPage/.test(i.name)), JSON.stringify(b.items));
+  // The workflow emits product.deleted; the subscriber's config names the event it handles.
+  assert.match(b.text, /It emits the event product\.deleted, which productDeletedHandler handles\./);
+  // A route that exports AUTHENTICATE = false is open.
+  assert.ok(!dbBrief('GET /admin/ping').items.some(i => /authenticate/.test(i.name)));
+});
+
+test('Sequelize hooks of a base model and in static properties, models by name, and a row an awaited call returns', () => {
+  const b = dbBrief('POST /collections.delete');
+  // await Collection.findByPkWithCtx(id) has a type, so collection.destroyWithCtx() is found.
+  assert.ok(b.has('table', 'collections: deletes'), JSON.stringify(b.items));
+  assert.ok(b.has('hook', 'BaseModel.recordDelete: runs with changes to collections, adds events'), JSON.stringify(b.items));
+  assert.ok(b.has('hook', 'Collection.clearName: runs with changes to collections, changes collections'), JSON.stringify(b.items));
+  assert.match(b.text, /The model also runs the hooks .*BaseModel\.recordDelete.* on the table collections, which change the table events\./s);
+});
+
+test('an event a base model hook names after the table, only for a change that asks for it, and the processors that take it', () => {
+  const b = dbBrief('POST /collections.delete');
+  // destroyWithCtx turns event.publish on; insertEvent records `${this.eventNamespace ?? this.tableName}.delete`.
+  assert.match(b.text, /It emits the event collections\.delete, which CollectionProcessor\.perform and WebhookProcessor\.perform handle\./);
+  assert.ok(b.has('emits', 'collections.delete'), JSON.stringify(b.items));
+  // Only the code under the event's case in the processor's switch: stars, not revisions.
+  assert.match(b.text, /On collections\.delete, CollectionProcessor\.perform marks rows as deleted in the table stars\./);
+  assert.ok(b.has('then', 'CollectionProcessor.perform: marks stars'), JSON.stringify(b.items));
+  assert.ok(!b.items.some(i => i.what === 'then' && /revisions/.test(i.name)), JSON.stringify(b.items));
+  // applicableEvents = ['*']: named once, not followed.
+  assert.ok(b.has('handled', 'WebhookProcessor.perform: on every event'), JSON.stringify(b.items));
+  // saveWithCtx(ctx, { name: 'archive' }) names the event; a case with nothing under it falls through to the next.
+  const a = dbBrief('POST /collections.archive');
+  assert.ok(a.has('emits', 'collections.archive') && !a.items.some(i => i.what === 'emits' && /collections\.(update|rename)/.test(i.name)), JSON.stringify(a.items));
+  assert.ok(a.has('then', 'CollectionProcessor.perform: deletes revisions'), JSON.stringify(a.items));
+  // A plain save asks for no event.
+  assert.ok(!dbBrief('POST /collections.touch').items.some(i => i.what === 'emits'));
+});
+
+test('Bookshelf models, a controller object reached through a package wrapper, and model hooks only for changes made through the model', () => {
+  const b = dbBrief('DELETE /api/notes/{}');
+  // http(api.notes.destroy): the getter hands require('./notes') to a package that is not installed; its query runs.
+  assert.match(b.text, /It deletes rows from the table notes, and changes rows in the table comments\./);
+  assert.ok(b.has('table', 'notes: deletes') && b.has('table', 'comments: changes'), JSON.stringify(b.items));
+  assert.ok(b.has('hook', 'Note.onDestroying: runs with changes to notes'), JSON.stringify(b.items));
+  assert.ok(!b.items.some(i => /Comment\.onSaving/.test(i.name)), 'knex(...).update() does not run the model hooks: ' + JSON.stringify(b.items));
+  // this.models.Note, with the models handed to the constructor.
+  const s = dbBrief('NotesService.removeAll');
+  assert.ok(s.has('table', 'notes: deletes'), JSON.stringify(s.items));
+});
+
+test('a paranoid Sequelize model only marks rows as deleted', () => {
+  const s = dbBrief('POST /stars.delete');
+  assert.ok(s.has('table', 'stars: marks deleted'), JSON.stringify(s.items));
+  assert.match(s.text, /a delete only marks them as deleted \(a paranoid Sequelize model\)/);
 });

@@ -12,11 +12,17 @@ static class Dispatch
 {
     public const string Own = "a mediator (recognised by its name)";
 
-    static readonly string[] Senders = ["Mediator", "Dispatcher", "CommandBus", "QueryBus", "CommandSender", "CommandProcessor", "QueryProcessor"];
+    // An event aggregator (Radarr's PublishEvent to IHandle<T>, Caliburn.Micro's) also stays inside the process.
+    // A command queue (Radarr's IManageCommandQueue.Push<T> to IExecute<T>) runs the command later, on its own.
+    static readonly string[] Senders = ["Mediator", "Dispatcher", "CommandBus", "QueryBus", "CommandSender", "CommandProcessor", "QueryProcessor", "EventAggregator", "CommandQueue", "CommandQueueManager"];
     static readonly HashSet<string> Verbs = new(StringComparer.Ordinal)
-        { "Send", "SendAsync", "Publish", "PublishAsync", "Dispatch", "DispatchAsync", "Execute", "ExecuteAsync", "Query", "QueryAsync", "Process", "ProcessAsync", "CreateStream" };
+        { "Send", "SendAsync", "Publish", "PublishAsync", "Dispatch", "DispatchAsync", "Execute", "ExecuteAsync", "Query", "QueryAsync", "Process", "ProcessAsync", "CreateStream",
+          "PublishEvent", "PublishEventAsync", "Push" };
 
-    internal static bool InMediatR(ISymbol s) => (s.ContainingNamespace?.ToDisplayString() ?? "") is var ns && (ns == "MediatR" || ns.StartsWith("MediatR.", StringComparison.Ordinal));
+    // MediatR, and Mediator (the source-generated one) that has the same shape.
+    internal static bool InMediatR(ISymbol s) => (s.ContainingNamespace?.ToDisplayString() ?? "") is var ns && (ns is "MediatR" or "Mediator" || ns.StartsWith("MediatR.", StringComparison.Ordinal));
+    static readonly HashSet<string> HandlerNames = new(StringComparer.Ordinal)
+        { "IRequestHandler", "INotificationHandler", "IStreamRequestHandler", "ICommandHandler", "IQueryHandler", "IStreamCommandHandler", "IStreamQueryHandler", "IHandle", "IHandleAsync", "IExecute" };
 
     /// <summary>The mediator a call hands a request to, or null when the call is something else.</summary>
     public static string? Sender(INamedTypeSymbol container, string method)
@@ -30,11 +36,13 @@ static class Dispatch
     /// IRequestHandler&lt;T, R&gt;, INotificationHandler&lt;T&gt;, a team's own ICommandHandler&lt;T&gt;.</summary>
     public static string? Handler(INamedTypeSymbol iface)
     {
-        if (iface.TypeArguments.Length == 0 || !iface.Name.EndsWith("Handler", StringComparison.Ordinal)) return null;
-        if (InMediatR(iface)) return iface.Name is "IRequestHandler" or "INotificationHandler" or "IStreamRequestHandler" ? "MediatR" : null;
+        if (iface.TypeArguments.Length == 0 || !iface.Name.EndsWith("Handler", StringComparison.Ordinal) && iface.Name is not ("IHandle" or "IHandleAsync" or "IExecute")) return null;
+        if (InMediatR(iface)) return HandlerNames.Contains(iface.Name) ? "MediatR" : null;
         // Handlers of messages from a bus are ways into the service and are recorded as such (consumes).
         if (BodyDoors.HandlerBus(iface) != null || BodyDoors.Bus(iface.ContainingNamespace) != null) return null;
-        return iface.Locations.Any(l => l.IsInSource) ? Own : null;
+        if (iface.Locations.Any(l => l.IsInSource)) return Own;
+        // A mediator package the reader does not know, or one not on this machine: the usual names, for a request written here.
+        return HandlerNames.Contains(iface.Name) && iface.TypeArguments[0].Locations.Any(l => l.IsInSource) ? Own : null;
     }
 }
 
@@ -93,7 +101,7 @@ public sealed partial class CoreReader
         var reached = new HashSet<string>(StringComparer.Ordinal);
 
         // `handedIn`: the methods the request went through on the way, each with the line it sends on from ("id\tline", outer first).
-        void Link(string src, string file, int line, string key, string through, int depth, bool test, List<string>? handedIn = null)
+        void Link(string src, string file, int line, string key, string through, int depth, bool test, List<string>? handedIn = null, bool published = false, bool queued = false)
         {
             foreach (var h in byKey[key])
             {
@@ -105,13 +113,17 @@ public sealed partial class CoreReader
                 var edge = facts.Edge(src, "calls", dst, file, line, "inferred");
                 edge.Attrs["via"] = $"{h.Lib}: {h.Class.Name} handles {h.Request.ToDisplayString(Short)}{through}";
                 if (handedIn is { Count: > 0 }) edge.Attrs["handed_on_in"] = string.Join("\n", handedIn);
+                // An event every handler of it hears, not a request one handler answers.
+                if (published) edge.Attrs["event"] = h.Request.ToDisplayString(Short);
+                // Queued: the handler runs later, on its own, not inside this call.
+                if (queued) edge.Attrs["queued"] = h.Request.ToDisplayString(Short);
                 if (depth >= 4 || h.Handle.ContainingType is not { IsGenericType: true } closed) continue;
                 // Handle is inherited from a generic class, which sends on something of a type it was closed with.
                 var map = closed.OriginalDefinition.TypeParameters.Zip(closed.TypeArguments).ToDictionary(x => x.First.Name, x => TypeKey(x.Second), StringComparer.Ordinal);
                 foreach (var (inner, _) in open[IdOf(h.Handle)])
                     if (TypeKey((ITypeSymbol)inner.A!, map) is var next && !next.Contains('?'))
                         Link(src, file, line, next, $", handed on by {closed.Name}.{h.Handle.Name}", depth + 1, test,
-                             Site(inner.Owner, inner.Location) is var (_, innerLine, innerSrc) ? [.. handedIn ?? [], $"{innerSrc}\t{innerLine}"] : handedIn);
+                             Site(inner.Owner, inner.Location) is var (_, innerLine, innerSrc) ? [.. handedIn ?? [], $"{innerSrc}\t{innerLine}"] : handedIn, published, queued);
             }
         }
 
@@ -121,7 +133,7 @@ public sealed partial class CoreReader
         {
             var key = TypeKey((ITypeSymbol)n.A!);
             if (key.Contains('?') || Site(n.Owner, n.Location) is not var (file, line, src)) continue;
-            Link(src, file, line, key, "", 0, test);
+            Link(src, file, line, key, "", 0, test, published: n.Extra?.StartsWith("Publish", StringComparison.Ordinal) == true, queued: n.Extra == "Push");
             if (!n.Flag || n.Text != "MediatR") continue;
             // The behaviours of the sender's application wrap the request: those of its project and of the projects it references,
             // when the request is of the kind a behaviour is for (where TRequest : ICommand).
@@ -153,8 +165,11 @@ public sealed partial class CoreReader
             {
                 var test = projects.TryGetValue(e.Src, out var project) && _testProjects.GetValueOrDefault(project);
                 if (test != h.Test) continue;
-                facts.Edge(e.Src, "calls", dst, e.File, e.Line, "inferred").Attrs["via"] =
-                    $"{h.Lib}: {h.Class.Name} handles {h.Request.ToDisplayString(Short)}, which is created here; where it is sent was not followed";
+                var made = facts.Edge(e.Src, "calls", dst, e.File, e.Line, "inferred");
+                made.Attrs["via"] = $"{h.Lib}: {h.Class.Name} handles {h.Request.ToDisplayString(Short)}, which is created here; where it is sent was not followed";
+                if (h.Class.AllInterfaces.Any(x => x.TypeArguments.Length == 1 && x.TypeArguments[0].Name == h.Request.Name
+                        && (x.Name is "INotificationHandler" or "IHandle" or "IHandleAsync" || x.Name.Contains("Event", StringComparison.Ordinal))))
+                    made.Attrs["event"] = h.Request.ToDisplayString(Short);
             }
         }
     }

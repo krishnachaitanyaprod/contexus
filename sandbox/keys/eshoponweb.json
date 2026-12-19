@@ -1,0 +1,109 @@
+{
+  "project": "eshoponweb",
+  "engine": "dotnet",
+  "commit": "4da8212",
+  "questions": [
+    {
+      "id": "eshoponweb-1",
+      "question": "What happens when a signed-in shopper checks out the basket?",
+      "ask": "POST /Basket/Checkout",
+      "must": [
+        { "about": "route", "fact": "POST /Basket/Checkout is answered by the Razor Page handler CheckoutModel.OnPost (Pages/Basket/Checkout.cshtml)", "names": ["CheckoutModel", "OnPost", "POST /Basket/Checkout"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 44 },
+        { "about": "check", "fact": "[Authorize] on CheckoutModel (and AuthorizePage(\"/Basket/Checkout\") in Program.cs) requires a signed-in user", "names": ["Authorize", "AuthorizePage"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 14 },
+        { "about": "work", "fact": "BasketService.SetQuantities first saves the posted quantities on the basket items and removes items whose quantity is 0", "names": ["SetQuantities"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 56 },
+        { "about": "work", "fact": "OrderService.CreateOrderAsync creates the order from the basket, with a hard-coded shipping Address(\"123 Main St.\", \"Kent\", \"OH\", \"United States\", \"44240\")", "names": ["CreateOrderAsync"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 57 },
+        { "about": "work", "fact": "BasketService.DeleteBasketAsync then deletes the basket", "names": ["DeleteBasketAsync"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 58 },
+        { "about": "check", "fact": "an empty basket makes CreateOrderAsync throw EmptyBasketOnCheckoutException (Guard.Against.EmptyBasketOnCheckout); OnPost catches it, logs a warning and redirects to /Basket/Index", "names": ["EmptyBasketOnCheckoutException", "EmptyBasketOnCheckout"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 60 },
+        { "about": "table", "op": "reads", "fact": "reads the basket's CatalogItem rows (table Catalog) with CatalogItemsSpecification to get each product's name and picture", "names": ["CatalogItem", "Catalog", "CatalogItemsSpecification"], "file": "src/ApplicationCore/Services/OrderService.cs", "line": 39 },
+        { "about": "table", "op": "adds", "fact": "adds an Order (table Orders) with its OrderItem rows (table OrderItems)", "names": ["Order", "Orders", "OrderItem", "OrderItems"], "file": "src/ApplicationCore/Services/OrderService.cs", "line": 51 },
+        { "about": "table", "op": "deletes", "fact": "deletes the Basket (table Baskets); its BasketItems rows go with it through the cascading foreign key FK_BasketItems_Baskets_BasketId", "names": ["Basket", "Baskets"], "file": "src/ApplicationCore/Services/BasketService.cs", "line": 44 },
+        { "about": "sender", "fact": "the Checkout page's form (asp-page=\"Checkout\" method=\"post\", button \"[ Pay Now ]\") posts it with the items' ids and quantities", "names": ["Pay Now", "Checkout.cshtml"], "file": "src/Web/Pages/Basket/Checkout.cshtml", "line": 16 }
+      ],
+      "mustNot": [
+        { "about": "outside", "fact": "no email is sent and no payment service is called", "names": ["SendEmailAsync", "IEmailSender"] },
+        { "about": "work", "fact": "TransferBasketAsync does not run for it (that runs at sign-in)", "names": ["TransferBasketAsync"] }
+      ]
+    },
+    {
+      "id": "eshoponweb-2",
+      "question": "What happens when someone adds a product to the basket?",
+      "ask": "POST /Basket",
+      "must": [
+        { "about": "route", "fact": "POST /Basket is answered by the Razor Page handler IndexModel.OnPost (Pages/Basket/Index.cshtml, @page \"{handler?}\")", "names": ["IndexModel", "OnPost", "POST /Basket"], "file": "src/Web/Pages/Basket/Index.cshtml.cs", "line": 33 },
+        { "about": "check", "fact": "no sign-in is required: the buyer id is the signed-in user's name, otherwise a GUID kept in the eShop cookie (Constants.BASKET_COOKIENAME), created for 10 years when missing", "names": ["BASKET_COOKIENAME", "GetOrSetBasketCookieAndUserName"], "file": "src/Web/Pages/Basket/Index.cshtml.cs", "line": 79 },
+        { "about": "check", "fact": "when no product is posted or the catalog item is not found, it redirects to /Index without changing anything", "names": ["item == null", "/Index"], "file": "src/Web/Pages/Basket/Index.cshtml.cs", "line": 41 },
+        { "about": "table", "op": "reads", "fact": "reads the CatalogItem (table Catalog) by id with GetByIdAsync and uses its Price", "names": ["CatalogItem", "Catalog"], "file": "src/Web/Pages/Basket/Index.cshtml.cs", "line": 40 },
+        { "about": "work", "fact": "BasketService.AddItemToBasket(username, id, item.Price) does the work", "names": ["AddItemToBasket"], "file": "src/ApplicationCore/Services/BasketService.cs", "line": 23 },
+        { "about": "table", "op": "reads", "fact": "reads the buyer's Basket (table Baskets) with its items through BasketWithItemsSpecification(buyerId)", "names": ["Basket", "Baskets", "BasketWithItemsSpecification"], "file": "src/ApplicationCore/Services/BasketService.cs", "line": 26 },
+        { "about": "table", "op": "adds", "fact": "adds a new Basket (table Baskets) when the buyer has none", "names": ["Basket", "Baskets"], "file": "src/ApplicationCore/Services/BasketService.cs", "line": 31 },
+        { "about": "table", "op": "adds", "fact": "Basket.AddItem adds a BasketItem (table BasketItems) with quantity 1, or raises the quantity of the existing line for that product; UpdateAsync saves it", "names": ["BasketItem", "BasketItems", "AddItem"], "file": "src/ApplicationCore/Entities/BasketAggregate/Basket.cs", "line": 26 },
+        { "about": "sender", "fact": "the product card partial _product.cshtml posts a form to /Basket/Index with the \"[ ADD TO BASKET ]\" button", "names": ["ADD TO BASKET", "_product"], "file": "src/Web/Pages/Shared/_product.cshtml", "line": 3 }
+      ],
+      "mustNot": [
+        { "about": "work", "fact": "SetQuantities does not run for it (that is the Update handler, OnPostUpdate)", "names": ["SetQuantities"] },
+        { "about": "work", "fact": "the price posted by the form is not used; the price comes from the CatalogItem row", "names": ["productDetails.Price"] }
+      ]
+    },
+    {
+      "id": "eshoponweb-3",
+      "question": "What happens when an admin deletes a catalog item through the API?",
+      "ask": "DELETE /api/catalog-items/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/catalog-items/{catalogItemId} is mapped by DeleteCatalogItemEndpoint.AddRoute with MapDelete in the PublicApi", "names": ["DeleteCatalogItemEndpoint", "DELETE /api/catalog-items/{}"], "file": "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs", "line": 20 },
+        { "about": "check", "fact": "[Authorize(Roles = Administrators, AuthenticationSchemes = JwtBearer)] lets only users in the Administrators role with a JWT bearer token through", "names": ["Administrators", "ADMINISTRATORS"], "file": "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs", "line": 21 },
+        { "about": "check", "fact": "the bearer token is checked against a signing key built from the code constant AuthorizationConstants.JWT_SECRET_KEY (issuer and audience are not validated)", "names": ["JWT_SECRET_KEY"], "file": "src/PublicApi/Program.cs", "line": 54 },
+        { "about": "work", "fact": "HandleAsync does the work with a DeleteCatalogItemRequest", "names": ["HandleAsync", "DeleteCatalogItemRequest"], "file": "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs", "line": 30 },
+        { "about": "check", "fact": "an unknown id returns 404 (Results.NotFound)", "names": ["Results.NotFound", "NotFound"], "file": "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs", "line": 36 },
+        { "about": "table", "op": "reads", "fact": "reads the CatalogItem (table Catalog) by id with GetByIdAsync", "names": ["CatalogItem", "Catalog"], "file": "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs", "line": 34 },
+        { "about": "table", "op": "deletes", "fact": "deletes the CatalogItem row (table Catalog) with DeleteAsync", "names": ["CatalogItem", "Catalog"], "file": "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs", "line": 38 },
+        { "about": "sender", "fact": "the Blazor admin's Delete dialog (DeleteClick) calls CatalogItemService.Delete, which sends it with HttpService.HttpDelete(\"catalog-items\", id)", "names": ["HttpDelete", "DeleteClick"], "file": "src/BlazorAdmin/Services/CatalogItemService.cs", "line": 42 },
+        { "about": "setting", "fact": "the admin client puts baseUrls:apiBase (BaseUrlConfiguration.ApiBase) in front of the path, so the API host comes from configuration", "names": ["ApiBase", "apiBase", "baseUrls"], "file": "src/BlazorAdmin/Services/HttpService.cs", "line": 22 }
+      ],
+      "mustNot": [
+        { "about": "table", "fact": "it does not delete BasketItems or OrderItems that refer to the item (they keep CatalogItemId with no foreign key to Catalog)", "names": ["BasketItems", "OrderItems"] },
+        { "about": "table", "fact": "it does not touch the CatalogBrands or CatalogTypes tables", "names": ["CatalogBrands", "CatalogTypes"] }
+      ]
+    },
+    {
+      "id": "eshoponweb-4",
+      "question": "What happens when an admin updates a catalog item through the API?",
+      "ask": "PUT /api/catalog-items",
+      "must": [
+        { "about": "route", "fact": "PUT /api/catalog-items is mapped by UpdateCatalogItemEndpoint.AddRoute with MapPut in the PublicApi", "names": ["UpdateCatalogItemEndpoint", "PUT /api/catalog-items"], "file": "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs", "line": 27 },
+        { "about": "check", "fact": "[Authorize(Roles = Administrators, AuthenticationSchemes = JwtBearer)] lets only users in the Administrators role with a JWT bearer token through", "names": ["Administrators", "ADMINISTRATORS"], "file": "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs", "line": 28 },
+        { "about": "check", "fact": "an unknown id returns 404 (Results.NotFound)", "names": ["Results.NotFound", "NotFound"], "file": "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs", "line": 44 },
+        { "about": "work", "fact": "CatalogItem.UpdateDetails (name, description, price), UpdateBrand and UpdateType change the item", "names": ["UpdateDetails", "UpdateBrand", "UpdateType"], "file": "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs", "line": 48 },
+        { "about": "check", "fact": "guard clauses in CatalogItem throw on an empty name or description, a price of 0 or less, or a brand or type id of 0; ExceptionMiddleware turns the exception into a 500 response", "names": ["NegativeOrZero", "Guard.Against.NullOrEmpty", "Guard.Against.Zero"], "file": "src/ApplicationCore/Entities/CatalogItem.cs", "line": 35 },
+        { "about": "table", "op": "reads", "fact": "reads the CatalogItem (table Catalog) by id with GetByIdAsync", "names": ["CatalogItem", "Catalog"], "file": "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs", "line": 41 },
+        { "about": "table", "op": "changes", "fact": "saves the changed CatalogItem (table Catalog) with UpdateAsync", "names": ["CatalogItem", "Catalog"], "file": "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs", "line": 52 },
+        { "about": "setting", "fact": "the returned PictureUri goes through UriComposer.ComposePicUri, which puts in the CatalogBaseUrl setting", "names": ["CatalogBaseUrl"], "file": "src/ApplicationCore/Services/UriComposer.cs", "line": 13 },
+        { "about": "sender", "fact": "the Blazor admin's Edit dialog (SaveClick) calls CatalogItemService.Edit, which sends it with HttpService.HttpPut(\"catalog-items\", catalogItem)", "names": ["HttpPut", "SaveClick"], "file": "src/BlazorAdmin/Services/CatalogItemService.cs", "line": 37 },
+        { "about": "caller", "fact": "the Web app's Admin/EditCatalogItem page (EditCatalogItemModel.OnPostAsync) runs the same change through CatalogItemViewModelService.UpdateCatalogItem (UpdateDetails, then UpdateAsync)", "names": ["UpdateCatalogItem", "CatalogItemViewModelService", "EditCatalogItemModel"], "file": "src/Web/Services/CatalogItemViewModelService.cs", "line": 18 }
+      ],
+      "mustNot": [
+        { "about": "check", "fact": "there is no ModelState check: the [Range]/[Required] attributes on UpdateCatalogItemRequest are not validated by this minimal API endpoint", "names": ["ModelState", "ModelState.IsValid"] },
+        { "about": "work", "fact": "the picture is not changed: UpdatePictureUri is not called and PictureBase64 is ignored", "names": ["UpdatePictureUri"] }
+      ]
+    },
+    {
+      "id": "eshoponweb-5",
+      "question": "What does OrderService.CreateOrderAsync do, and what runs it?",
+      "ask": "OrderService.CreateOrderAsync",
+      "must": [
+        { "about": "work", "fact": "CreateOrderAsync(basketId, shippingAddress) is declared in OrderService", "names": ["CreateOrderAsync", "OrderService"], "file": "src/ApplicationCore/Services/OrderService.cs", "line": 30 },
+        { "about": "route", "fact": "POST /Basket/Checkout (CheckoutModel.OnPost) runs it, between SetQuantities and DeleteBasketAsync", "names": ["POST /Basket/Checkout", "CheckoutModel"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 57 },
+        { "about": "check", "fact": "[Authorize] on CheckoutModel requires a signed-in user before it runs", "names": ["Authorize"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 14 },
+        { "about": "table", "op": "reads", "fact": "reads the Basket (table Baskets) with its BasketItems through BasketWithItemsSpecification(basketId)", "names": ["BasketWithItemsSpecification", "Baskets", "BasketItems"], "file": "src/ApplicationCore/Services/OrderService.cs", "line": 33 },
+        { "about": "check", "fact": "Guard.Against.Null(basket) and Guard.Against.EmptyBasketOnCheckout throw; an empty basket throws EmptyBasketOnCheckoutException", "names": ["EmptyBasketOnCheckout", "EmptyBasketOnCheckoutException"], "file": "src/ApplicationCore/Services/OrderService.cs", "line": 36 },
+        { "about": "table", "op": "reads", "fact": "reads the basket's CatalogItem rows (table Catalog) with CatalogItemsSpecification", "names": ["CatalogItemsSpecification", "CatalogItem", "Catalog"], "file": "src/ApplicationCore/Services/OrderService.cs", "line": 39 },
+        { "about": "work", "fact": "each OrderItem takes UnitPrice and Quantity from the basket item and a CatalogItemOrdered snapshot (id, name, picture) from the catalog item", "names": ["CatalogItemOrdered"], "file": "src/ApplicationCore/Services/OrderService.cs", "line": 44 },
+        { "about": "setting", "fact": "the picture URI is built by UriComposer.ComposePicUri, which replaces http://catalogbaseurltobereplaced with the CatalogBaseUrl setting", "names": ["CatalogBaseUrl", "catalogbaseurltobereplaced"], "file": "src/ApplicationCore/Services/UriComposer.cs", "line": 13 },
+        { "about": "table", "op": "adds", "fact": "adds the Order (table Orders) with its OrderItem rows (table OrderItems) through the order repository's AddAsync", "names": ["Order", "Orders", "OrderItem", "OrderItems"], "file": "src/ApplicationCore/Services/OrderService.cs", "line": 51 }
+      ],
+      "mustNot": [
+        { "about": "caller", "fact": "OrderController does not call it (it only lists orders and shows one)", "names": ["OrderController"] },
+        { "about": "outside", "fact": "it sends no email", "names": ["SendEmailAsync", "IEmailSender"] }
+      ]
+    }
+  ]
+}

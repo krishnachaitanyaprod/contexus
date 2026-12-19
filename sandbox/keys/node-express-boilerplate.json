@@ -1,0 +1,83 @@
+{
+  "project": "node-express-boilerplate",
+  "commit": "179ae84",
+  "set": "held-out",
+  "questions": [
+    {
+      "id": "node-express-boilerplate-1",
+      "question": "What happens when an admin deletes a user?",
+      "ask": "DELETE /v1/users/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /v1/users/:userId (userRoute mounted at /users, all routes under app.use('/v1', routes)) is answered by userController.deleteUser, which answers 204 No Content", "names": ["DELETE /v1/users/{}", "userController.deleteUser"], "file": "src/routes/v1/user.route.js", "line": 18 },
+        { "about": "check", "fact": "auth('manageUsers') authenticates the Bearer access token with passport's jwt strategy (401 'Please authenticate' without a valid one) and requires the manageUsers right, which only the admin role has (403 'Forbidden' otherwise), except that a caller whose own id equals :userId passes, so any signed-in user may delete their own account", "names": ["auth('manageUsers')", "manageUsers"], "file": "src/middlewares/auth.js", "line": 15 },
+        { "about": "check", "fact": "validate(userValidation.deleteUser) requires :userId to be a 24-character hex Mongo id (custom objectId rule); otherwise 400 Bad Request", "names": ["userValidation.deleteUser", "objectId"], "file": "src/validations/user.validation.js", "line": 44 },
+        { "about": "setting", "fact": "JWT_SECRET (config.jwt.secret) verifies the access token; jwtVerify also rejects tokens whose type is not access", "names": ["JWT_SECRET", "config.jwt.secret"], "file": "src/config/passport.js", "line": 7 },
+        { "about": "work", "fact": "userService.deleteUserById does the work; a user that does not exist gives 404 'User not found'", "names": ["deleteUserById", "userService.deleteUserById"], "file": "src/services/user.service.js", "line": 73 },
+        { "about": "table", "op": "reads", "fact": "reads the user with getUserById (User.findById) from the User model (users collection); jwtVerify also loads the caller with User.findById(payload.sub)", "names": ["User.findById", "getUserById"], "file": "src/services/user.service.js", "line": 37 },
+        { "about": "table", "op": "deletes", "fact": "deletes the user document with user.remove() from the User model (users collection); it is a hard delete", "names": ["user.remove", "User", "users"], "file": "src/services/user.service.js", "line": 78 }
+      ],
+      "mustNot": [
+        { "fact": "it does not delete the user's tokens; refresh, reset-password and verify-email tokens stay in the Token collection", "names": ["Token.deleteMany"] },
+        { "fact": "authLimiter does not apply (it is only mounted on /v1/auth, in production)", "names": ["authLimiter"] },
+        { "fact": "no email is sent", "names": ["sendEmail", "transport.sendMail"] }
+      ]
+    },
+    {
+      "id": "node-express-boilerplate-2",
+      "question": "What happens when someone asks for a password reset email?",
+      "ask": "POST /v1/auth/forgot-password",
+      "must": [
+        { "about": "route", "fact": "POST /v1/auth/forgot-password is answered by authController.forgotPassword, with no auth() middleware; it answers 204 No Content", "names": ["POST /v1/auth/forgot-password", "authController.forgotPassword"], "file": "src/routes/v1/auth.route.js", "line": 13 },
+        { "about": "check", "fact": "validate(authValidation.forgotPassword) requires a body email that is a valid email address; otherwise 400 Bad Request", "names": ["authValidation.forgotPassword", "validate(authValidation.forgotPassword)"], "file": "src/validations/auth.validation.js", "line": 33 },
+        { "about": "check", "fact": "only when NODE_ENV is production, authLimiter on /v1/auth allows 20 failed requests per 15 minutes (skipSuccessfulRequests)", "names": ["authLimiter"], "file": "src/app.js", "line": 50 },
+        { "about": "table", "op": "reads", "fact": "tokenService.generateResetPasswordToken looks the user up with userService.getUserByEmail (User.findOne, users collection); an unknown email gives 404 'No users found with this email'", "names": ["generateResetPasswordToken", "getUserByEmail", "User.findOne"], "file": "src/services/token.service.js", "line": 94 },
+        { "about": "table", "op": "adds", "fact": "saveToken stores the signed JWT with Token.create as a resetPassword token with its expiry in the Token model (tokens collection)", "names": ["saveToken", "Token.create", "Token", "tokens"], "file": "src/services/token.service.js", "line": 100 },
+        { "about": "setting", "fact": "JWT_RESET_PASSWORD_EXPIRATION_MINUTES (default 10) sets how long the reset token lasts; JWT_SECRET signs it", "names": ["JWT_RESET_PASSWORD_EXPIRATION_MINUTES", "resetPasswordExpirationMinutes"], "file": "src/config/config.js", "line": 15 },
+        { "about": "outside", "fact": "emailService.sendResetPasswordEmail mails a 'Reset password' message with http://link-to-app/reset-password?token=... through the nodemailer transport (transport.sendMail; SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, from EMAIL_FROM)", "names": ["sendResetPasswordEmail", "transport.sendMail", "nodemailer"], "file": "src/services/email.service.js", "line": 23 }
+      ],
+      "mustNot": [
+        { "fact": "sign-in is not required: auth() does not run on this route", "names": ["auth()"] },
+        { "fact": "the user record is not changed", "names": ["updateUserById"] },
+        { "fact": "earlier reset tokens are not removed", "names": ["Token.deleteMany"] }
+      ]
+    },
+    {
+      "id": "node-express-boilerplate-3",
+      "question": "What happens when someone sets a new password with a reset token?",
+      "ask": "POST /v1/auth/reset-password",
+      "must": [
+        { "about": "route", "fact": "POST /v1/auth/reset-password is answered by authController.resetPassword, which calls authService.resetPassword(req.query.token, req.body.password) and answers 204 No Content", "names": ["POST /v1/auth/reset-password", "authController.resetPassword", "authService.resetPassword"], "file": "src/routes/v1/auth.route.js", "line": 14 },
+        { "about": "check", "fact": "validate(authValidation.resetPassword) requires a token query parameter and a body password that passes the custom password rule (at least 8 characters, at least one letter and one number); otherwise 400 Bad Request", "names": ["authValidation.resetPassword", "validate(authValidation.resetPassword)"], "file": "src/validations/auth.validation.js", "line": 42 },
+        { "about": "check", "fact": "tokenService.verifyToken checks the JWT with jwt.verify (JWT_SECRET, expiry) and that it is a stored, non-blacklisted resetPassword token for that user; any failure, or a missing user, becomes 401 'Password reset failed'", "names": ["verifyToken", "tokenService.verifyToken", "jwt.verify"], "file": "src/services/auth.service.js", "line": 62 },
+        { "about": "table", "op": "reads", "fact": "Token.findOne({ token, type, user: payload.sub, blacklisted: false }) reads the Token model (tokens collection), then getUserById reads the user", "names": ["Token.findOne", "Token", "tokens"], "file": "src/services/token.service.js", "line": 56 },
+        { "about": "table", "op": "changes", "fact": "userService.updateUserById(user.id, { password }) sets the password and calls user.save() on the User model (users collection)", "names": ["updateUserById", "userService.updateUserById", "user.save"], "file": "src/services/auth.service.js", "line": 67 },
+        { "about": "work", "fact": "the User pre('save') hook hashes the changed password with bcrypt.hash (8 rounds)", "names": ["bcrypt.hash", "bcrypt", "userSchema.pre"], "file": "src/models/user.model.js", "line": 81 },
+        { "about": "table", "op": "deletes", "fact": "Token.deleteMany({ user: user.id, type: tokenTypes.RESET_PASSWORD }) deletes all of the user's reset-password tokens, so the link works once", "names": ["Token.deleteMany", "deleteMany"], "file": "src/services/auth.service.js", "line": 68 }
+      ],
+      "mustNot": [
+        { "fact": "it does not sign the user in or issue new tokens", "names": ["generateAuthTokens"] },
+        { "fact": "the old password is not checked", "names": ["isPasswordMatch"] },
+        { "fact": "no confirmation email is sent", "names": ["sendEmail", "transport.sendMail"] }
+      ]
+    },
+    {
+      "id": "node-express-boilerplate-4",
+      "question": "What does updateUserById do?",
+      "ask": "updateUserById",
+      "must": [
+        { "about": "caller", "fact": "PATCH /v1/users/:userId calls it through userController.updateUser with req.params.userId and req.body, after auth('manageUsers') and validate(userValidation.updateUser)", "names": ["PATCH /v1/users/{}", "userController.updateUser"], "file": "src/controllers/user.controller.js", "line": 28 },
+        { "about": "caller", "fact": "authService.resetPassword (POST /v1/auth/reset-password) calls it to set the new password", "names": ["authService.resetPassword", "resetPassword"], "file": "src/services/auth.service.js", "line": 67 },
+        { "about": "caller", "fact": "authService.verifyEmail (POST /v1/auth/verify-email) calls it to set isEmailVerified: true", "names": ["authService.verifyEmail", "verifyEmail", "isEmailVerified"], "file": "src/services/auth.service.js", "line": 87 },
+        { "about": "table", "op": "reads", "fact": "loads the user with getUserById (User.findById); a missing user gives 404 'User not found'", "names": ["getUserById", "User.findById"], "file": "src/services/user.service.js", "line": 56 },
+        { "about": "check", "fact": "when the update has an email, User.isEmailTaken(email, userId) looks for another user with it; if found, 400 'Email already taken'", "names": ["isEmailTaken", "Email already taken"], "file": "src/services/user.service.js", "line": 60 },
+        { "about": "table", "op": "changes", "fact": "Object.assign(user, updateBody) then user.save() writes the User document (users collection) and returns it", "names": ["user.save", "User", "users"], "file": "src/services/user.service.js", "line": 64 },
+        { "about": "work", "fact": "the User pre('save') hook hashes a changed password with bcrypt.hash (8 rounds)", "names": ["bcrypt.hash", "bcrypt", "userSchema.pre"], "file": "src/models/user.model.js", "line": 81 }
+      ],
+      "mustNot": [
+        { "fact": "it does not use findByIdAndUpdate or updateOne; it saves the loaded document", "names": ["findByIdAndUpdate", "updateOne"] },
+        { "fact": "it does not check roles or rights itself", "names": ["roleRights"] },
+        { "fact": "no email is sent, even when the email changes", "names": ["sendEmail", "transport.sendMail"] }
+      ]
+    }
+  ]
+}

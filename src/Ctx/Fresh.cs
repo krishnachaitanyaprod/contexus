@@ -57,6 +57,21 @@ public static partial class Fresh
         commit.Length == 0 ? [] : Candidates(root, commit).Where(p => read.ContainsKey(p) || Counts(p)).Distinct().Order(StringComparer.Ordinal).ToList();
 
     /// <summary>What changed since the last read of this folder by this tool, or null when nothing did.</summary>
+    /// <summary>True when the last read was made by this version of the .NET tool and no file it depends on changed since.</summary>
+    public static bool UpToDate(string root, string version)
+    {
+        var path = Path.Combine(root, ".ctx", "store.db");
+        if (!File.Exists(path)) return false;
+        using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString()))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "SELECT value FROM meta WHERE key = 'engine'";
+            if (cmd.ExecuteScalar() as string != "dotnet") return false;
+        }
+        return Check(root, version) == null;
+    }
+
     public static Stale? Check(string root, string version)
     {
         var path = Path.Combine(root, ".ctx", "store.db");

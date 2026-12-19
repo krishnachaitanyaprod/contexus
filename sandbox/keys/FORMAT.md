@@ -28,6 +28,7 @@ One file per project: `sandbox/keys/<project>.json`.
 }
 ```
 
+- `engine`: `"dotnet"` for a project the .NET tool reads (C#, F#, VB); left out, the JavaScript and TypeScript tool reads it.
 - `ask`: exactly what is passed to `contexus brief`. A route is `VERB /full/path`, every variable part written `{}`, with any
   prefix the app adds (a global prefix, a router mounted under a path). Or a function or method name, as declared.
 - `about`: `route` (what answers it), `sender` (a page or component in this repository that sends the request), `check` (code that

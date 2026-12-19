@@ -1,0 +1,1042 @@
+{
+  "project": "ghost",
+  "commit": "0ca1339",
+  "set": "tuning",
+  "questions": [
+    {
+      "id": "ghost-1",
+      "question": "What happens when a staff user deletes a post?",
+      "ask": "DELETE /ghost/api/admin/posts/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /ghost/api/admin/posts/:id is answered by the posts controller's destroy through http(api.posts.destroy); the Admin API router sits under BASE_API_PATH /ghost/api (backend app) and /admin/ (API app)",
+          "names": [
+            "DELETE /ghost/api/admin/posts/{}",
+            "api.posts.destroy",
+            "posts.destroy"
+          ],
+          "file": "ghost/core/server/web/api/endpoints/admin/routes.js",
+          "line": 57
+        },
+        {
+          "about": "check",
+          "fact": "mw.authAdminApi runs authenticateAdminApi (staff session cookie, or an Admin API key / staff token) then authorizeAdminApi, which needs a signed-in user or an integration key",
+          "names": [
+            "authAdminApi",
+            "authenticateAdminApi",
+            "authorizeAdminApi"
+          ],
+          "file": "ghost/core/server/web/api/endpoints/admin/middleware.js",
+          "line": 153
+        },
+        {
+          "about": "check",
+          "fact": "tokenPermissionCheck lets integration tokens reach posts with DELETE (allowlist); staff tokens and sessions go on to the permission check",
+          "names": [
+            "tokenPermissionCheck"
+          ],
+          "file": "ghost/core/server/web/api/endpoints/admin/middleware.js",
+          "line": 99
+        },
+        {
+          "about": "check",
+          "fact": "the permissions stage calls canThis(context).destroy.post(id), which runs the Post model's permissible from the authors extension: it loads the post with its authors (404 if missing), and an Author or Contributor may delete only a post they are the primary author of",
+          "names": [
+            "permissible",
+            "canThis",
+            "isPrimaryAuthor"
+          ],
+          "file": "ghost/core/server/models/relations/authors.js",
+          "line": 430
+        },
+        {
+          "about": "check",
+          "fact": "Post.permissible then lets a Contributor delete only a draft (isDraft)",
+          "names": [
+            "isContributor",
+            "isDraft"
+          ],
+          "file": "ghost/core/server/models/post.js",
+          "line": 1584
+        },
+        {
+          "about": "work",
+          "fact": "the controller calls models.Post.destroy with require: true and answers 204",
+          "names": [
+            "models.Post.destroy",
+            "Post.destroy"
+          ],
+          "file": "ghost/core/server/api/endpoints/posts.js",
+          "line": 329
+        },
+        {
+          "about": "work",
+          "fact": "for a draft it sets an empty X-Cache-Invalidate header (nothing purged); otherwise cacheInvalidate: true purges the site cache",
+          "names": [
+            "X-Cache-Invalidate",
+            "cacheInvalidate"
+          ],
+          "file": "ghost/core/server/api/endpoints/posts.js",
+          "line": 325
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the post's status first (Post.findOne with status 'all')",
+          "names": [
+            "Post.findOne",
+            "posts"
+          ],
+          "file": "ghost/core/server/api/endpoints/posts.js",
+          "line": 317
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "Post.destroy, in a transaction, first sets comments.in_reply_to_id to null for the post's comments so MySQL can cascade them",
+          "names": [
+            "in_reply_to_id",
+            "comments"
+          ],
+          "file": "ghost/core/server/models/post.js",
+          "line": 1514
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the posts row (base destroy fetches it FOR UPDATE, then destroys it)",
+          "names": [
+            "posts",
+            "Post"
+          ],
+          "file": "ghost/core/server/models/post.js",
+          "line": 1520
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "the post's comments go by ON DELETE CASCADE on comments.post_id",
+          "names": [
+            "comments",
+            "Comment"
+          ],
+          "file": "ghost/core/server/data/schema/schema.ts",
+          "line": 2150
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "the post's tag and author links (posts_tags, posts_authors) are removed by bookshelf-relations before the row",
+          "names": [
+            "posts_tags",
+            "posts_authors"
+          ],
+          "file": "ghost/core/server/models/base/plugins/crud.js",
+          "line": 334
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "other rows keyed by post_id go by ON DELETE CASCADE: posts_products, posts_segments, members_feedback, collections_posts, gift_links, post_gift_links",
+          "names": [
+            "posts_products",
+            "posts_segments",
+            "members_feedback",
+            "collections_posts",
+            "gift_links",
+            "post_gift_links"
+          ],
+          "file": "ghost/core/server/data/schema/schema.ts",
+          "line": 1150
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "the actions plugin records a 'deleted' row in actions (Action model) for the audit log once the transaction commits",
+          "names": [
+            "actions",
+            "Action",
+            "addAction"
+          ],
+          "file": "ghost/core/server/models/base/plugins/events.js",
+          "line": 252
+        },
+        {
+          "about": "work",
+          "fact": "Post onDestroyed emits post.deleted (and post.unpublished if it was published)",
+          "names": [
+            "post.deleted",
+            "post.unpublished"
+          ],
+          "file": "ghost/core/server/models/post.js",
+          "line": 538
+        },
+        {
+          "about": "outside",
+          "fact": "webhooks registered for post.deleted get an HTTP POST from WebhookTrigger.trigger (signed with X-Ghost-Signature when a secret is set)",
+          "names": [
+            "WebhookTrigger",
+            "processWebhookTrigger",
+            "webhooks"
+          ],
+          "file": "ghost/core/server/services/webhooks/webhook-trigger.js",
+          "line": 166
+        },
+        {
+          "about": "setting",
+          "fact": "config auth:engine (legacy or better-auth) picks how the staff session is authenticated",
+          "names": [
+            "auth:engine",
+            "isBetterAuth"
+          ],
+          "file": "ghost/core/server/auth/index.ts",
+          "line": 9
+        },
+        {
+          "about": "sender",
+          "fact": "admin-x-framework's useDeletePost sends DELETE /posts/{id}/",
+          "names": [
+            "useDeletePost"
+          ],
+          "file": "clients/admin-x-framework/src/api/posts.ts",
+          "line": 168
+        },
+        {
+          "about": "sender",
+          "fact": "the admin editor's DeleteSection (and the post analytics header) call deletePost",
+          "names": [
+            "DeleteSection",
+            "delete-section.tsx",
+            "post-analytics-header.tsx"
+          ],
+          "file": "clients/admin/src/editor/settings/delete-section.tsx",
+          "line": 85
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not go through PostsService.bulkDestroy (that is DELETE /posts with a filter); the controller calls models.Post.destroy directly",
+          "names": [
+            "bulkDestroy",
+            "PostsService.bulkDestroy"
+          ]
+        },
+        {
+          "fact": "role permissions come from permissions-data.ts in code, not the permissions_roles or permissions_users tables",
+          "names": [
+            "permissions_roles",
+            "permissions_users"
+          ]
+        },
+        {
+          "fact": "it is a hard delete; posts has no deleted_at column or soft delete",
+          "names": [
+            "deleted_at",
+            "soft delete",
+            "soft-delete",
+            "soft-deletes"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ghost-2",
+      "question": "What happens when a staff user invites someone to join the site?",
+      "ask": "POST /ghost/api/admin/invites",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /ghost/api/admin/invites is answered by the invites controller's add through http(api.invites.add)",
+          "names": [
+            "POST /ghost/api/admin/invites",
+            "api.invites.add",
+            "invites.add"
+          ],
+          "file": "ghost/core/server/web/api/endpoints/admin/routes.js",
+          "line": 564
+        },
+        {
+          "about": "check",
+          "fact": "mw.authAdminApi (authenticateAdminApi, authorizeAdminApi) needs a signed-in staff user or an integration key",
+          "names": [
+            "authAdminApi",
+            "authenticateAdminApi",
+            "authorizeAdminApi"
+          ],
+          "file": "ghost/core/server/web/api/endpoints/admin/middleware.js",
+          "line": 153
+        },
+        {
+          "about": "check",
+          "fact": "staffInviteLimiter rate-limits invitations site-wide (staffInviteBlock, spam config staff_invite_block, stored in rate_limits) only when the inviteEmails limit is on",
+          "names": [
+            "staffInviteLimiter",
+            "staffInviteBlock"
+          ],
+          "file": "ghost/core/server/web/shared/middleware/rate-limiting.ts",
+          "line": 19
+        },
+        {
+          "about": "check",
+          "fact": "tokenPermissionCheck lets integration tokens POST invites (allowlist)",
+          "names": [
+            "tokenPermissionCheck"
+          ],
+          "file": "ghost/core/server/web/api/endpoints/admin/middleware.js",
+          "line": 108
+        },
+        {
+          "about": "check",
+          "fact": "Invite.permissible (via canThis add.invite with unsafe role_id) refuses inviting an Owner",
+          "names": [
+            "notAllowedToInviteOwner",
+            "Owner"
+          ],
+          "file": "ghost/core/server/models/invite.js",
+          "line": 92
+        },
+        {
+          "about": "check",
+          "fact": "Invite.permissible allows Owner/Administrator to invite Administrator, Editor, Author, Contributor or Super Editor; Editors and Super Editors (isEitherEditor) only Author or Contributor; an API key Editor, Author, Contributor or Super Editor",
+          "names": [
+            "Invite.permissible",
+            "permissible",
+            "notAllowedToInvite"
+          ],
+          "file": "ghost/core/server/models/invite.js",
+          "line": 113
+        },
+        {
+          "about": "check",
+          "fact": "when staff users are limited, inviting anyone but a Contributor checks errorIfWouldGoOverLimit('staff')",
+          "names": [
+            "errorIfWouldGoOverLimit",
+            "getLimitService"
+          ],
+          "file": "ghost/core/server/models/invite.js",
+          "line": 107
+        },
+        {
+          "about": "work",
+          "fact": "the controller calls the Invites service's add (invites.service.add)",
+          "names": [
+            "Invites.add",
+            "invites.service.add",
+            "services/invites/invites.ts"
+          ],
+          "file": "ghost/core/server/services/invites/invites.ts",
+          "line": 115
+        },
+        {
+          "about": "work",
+          "fact": "InvitationLimiter.run wraps it in a transaction when the allStaff or inviteEmails limit is on: locks the counter setting, reserves an email and checks the allStaff limit unless a pending invite is replaced",
+          "names": [
+            "InvitationLimiter",
+            "invitationLimiter.run"
+          ],
+          "file": "ghost/core/server/services/invites/invitation-limiter.ts",
+          "line": 29
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "looks for an existing invite with the same email",
+          "names": [
+            "InviteModel.findOne",
+            "Invite",
+            "invites"
+          ],
+          "file": "ghost/core/server/services/invites/invites.ts",
+          "line": 122
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "destroys the existing invite for that email",
+          "names": [
+            "existingInvite",
+            "invites"
+          ],
+          "file": "ghost/core/server/services/invites/invites.ts",
+          "line": 128
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds the new invites row (status pending)",
+          "names": [
+            "InviteModel.add",
+            "Invite.add",
+            "invites"
+          ],
+          "file": "ghost/core/server/services/invites/invites.ts",
+          "line": 131
+        },
+        {
+          "about": "work",
+          "fact": "Invite.add sets expires to one week and the token from security.tokens.generateFromEmail signed with the db_hash setting",
+          "names": [
+            "generateFromEmail",
+            "db_hash"
+          ],
+          "file": "ghost/core/server/models/invite.js",
+          "line": 47
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "after the mail is sent the invite is edited to status 'sent'",
+          "names": [
+            "InviteModel.edit",
+            "'sent'"
+          ],
+          "file": "ghost/core/server/services/invites/invites.ts",
+          "line": 203
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the role being invited (Role.findOne by role_id; 404 if missing)",
+          "names": [
+            "Role.findOne",
+            "roles",
+            "Role"
+          ],
+          "file": "ghost/core/server/models/invite.js",
+          "line": 82
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "with the inviteEmails limit on, bumps the invite_emails_limit_usage counter in settings",
+          "names": [
+            "invite_emails_limit_usage"
+          ],
+          "file": "ghost/core/server/services/invites/invitation-limiter.ts",
+          "line": 87
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "Invite collects CRUD actions, so the add, delete and edit are recorded in actions",
+          "names": [
+            "actions",
+            "Action"
+          ],
+          "file": "ghost/core/server/models/invite.js",
+          "line": 22
+        },
+        {
+          "about": "work",
+          "fact": "the email body comes from the invite-user template (invite-user-by-api-key for an integration) with a link to <admin>/signup/<base64 token>/",
+          "names": [
+            "invite-user",
+            "invite-user-by-api-key",
+            "generateContent"
+          ],
+          "file": "ghost/core/server/services/invites/invites.ts",
+          "line": 152
+        },
+        {
+          "about": "outside",
+          "fact": "api.mail.send runs the mail controller, which sends through GhostMailer (nodemailer transport: direct, SMTP or Mailgun)",
+          "names": [
+            "GhostMailer",
+            "api.mail.send",
+            "nodemailer"
+          ],
+          "file": "ghost/core/server/api/endpoints/mail.js",
+          "line": 18
+        },
+        {
+          "about": "setting",
+          "fact": "config mail (transport, options) picks the mail transport, 'direct' when unset",
+          "names": [
+            "config.get('mail')",
+            "mail.transport",
+            "transport"
+          ],
+          "file": "ghost/core/server/lib/mail/ghost-mailer.js",
+          "line": 121
+        },
+        {
+          "about": "setting",
+          "fact": "config hostSettings:limits:inviteEmails:maxPeriodic (and hostSettings:subscription:start) set the period of the invite email counter",
+          "names": [
+            "hostSettings:limits:inviteEmails:maxPeriodic",
+            "hostSettings"
+          ],
+          "file": "ghost/core/server/services/invites/index.ts",
+          "line": 29
+        },
+        {
+          "about": "setting",
+          "fact": "config auth:engine picks how the staff session is authenticated",
+          "names": [
+            "auth:engine",
+            "isBetterAuth"
+          ],
+          "file": "ghost/core/server/auth/index.ts",
+          "line": 9
+        },
+        {
+          "about": "sender",
+          "fact": "admin-x-framework's useAddInvite sends POST /invites/ with email and role_id",
+          "names": [
+            "useAddInvite"
+          ],
+          "file": "clients/admin-x-framework/src/api/invites.ts",
+          "line": 47
+        },
+        {
+          "about": "sender",
+          "fact": "the admin settings InviteUserModal calls addInvite (resending from the staff list does too)",
+          "names": [
+            "InviteUserModal",
+            "invite-user-modal.tsx",
+            "resendInvite"
+          ],
+          "file": "clients/admin/src/settings/general/invite-user-modal.tsx",
+          "line": 154
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it creates no user and assigns no role; the role_id waits on the invite until the invitation is accepted",
+          "names": [
+            "roles_users"
+          ]
+        },
+        {
+          "fact": "the invite token lives on the invites row, not in the tokens table (SingleUseToken)",
+          "names": [
+            "SingleUseToken"
+          ]
+        },
+        {
+          "fact": "it does not use the newsletter sending pipeline",
+          "names": [
+            "MailgunClient",
+            "BatchSendingService"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ghost-3",
+      "question": "What happens when a member asks for a sign-in link by email?",
+      "ask": "POST /members/api/send-magic-link",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /members/api/send-magic-link is a route of the members app, mounted at /members on the site (frontend) app, and runs membersService.api.middleware.sendMagicLink, i.e. RouterController.sendMagicLink",
+          "names": [
+            "POST /members/api/send-magic-link",
+            "RouterController.sendMagicLink",
+            "lazySendMagicLinkMw"
+          ],
+          "file": "ghost/core/server/web/members/app.js",
+          "line": 86
+        },
+        {
+          "about": "check",
+          "fact": "verifyIntegrityToken checks body.integrityToken (from GET /members/api/integrity-token); missing or invalid gives 400 when verifyRequestIntegrity is on, else only a warning",
+          "names": [
+            "verifyIntegrityToken",
+            "integrityToken"
+          ],
+          "file": "ghost/core/server/services/members/middleware.js",
+          "line": 352
+        },
+        {
+          "about": "setting",
+          "fact": "config verifyRequestIntegrity (true by default) decides whether a bad integrity token is refused",
+          "names": [
+            "verifyRequestIntegrity"
+          ],
+          "file": "ghost/core/server/services/members/middleware.js",
+          "line": 353
+        },
+        {
+          "about": "check",
+          "fact": "membersAuthEnumeration limits sign-in attempts across email addresses (spam block member_login)",
+          "names": [
+            "membersAuthEnumeration"
+          ],
+          "file": "ghost/core/server/web/shared/middleware/api/spam-prevention.ts",
+          "line": 327
+        },
+        {
+          "about": "check",
+          "fact": "membersAuth limits attempts per email address (spam block user_login)",
+          "names": [
+            "membersAuth"
+          ],
+          "file": "ghost/core/server/web/shared/middleware/api/spam-prevention.ts",
+          "line": 313
+        },
+        {
+          "about": "setting",
+          "fact": "the limiters read their limits from config spam (member_login, user_login)",
+          "names": [
+            "spam",
+            "member_login",
+            "user_login"
+          ],
+          "file": "ghost/core/server/web/shared/middleware/api/spam-prevention.ts",
+          "line": 45
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "the limiter counters are stored in the rate_limits table",
+          "names": [
+            "rate_limits"
+          ],
+          "file": "ghost/core/server/web/shared/middleware/api/spam-prevention.ts",
+          "line": 37
+        },
+        {
+          "about": "check",
+          "fact": "the email must be present and valid (isEmail, normalizeEmail); a filled honeypot answers 201 without sending",
+          "names": [
+            "honeypot",
+            "normalizeEmail"
+          ],
+          "file": "ghost/core/server/services/members/members-api/controllers/router-controller.js",
+          "line": 946
+        },
+        {
+          "about": "work",
+          "fact": "emailType 'signin' goes to _handleSignin; for an unknown email it sends nothing and returns a fake otc_ref when a code was asked for, so the answer looks the same",
+          "names": [
+            "_handleSignin"
+          ],
+          "file": "ghost/core/server/services/members/members-api/controllers/router-controller.js",
+          "line": 1140
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "looks up the member by email (memberRepository.getByEmail, Member.findOne)",
+          "names": [
+            "getByEmail",
+            "Member",
+            "members"
+          ],
+          "file": "ghost/core/server/services/members/members-api/repositories/member-repository.js",
+          "line": 492
+        },
+        {
+          "about": "work",
+          "fact": "emailType signup or subscribe goes to _handleSignup, which checks members_signup_access (allowSelfSignup) and blocked email domains",
+          "names": [
+            "_handleSignup",
+            "allowSelfSignup",
+            "members_signup_access"
+          ],
+          "file": "ghost/core/server/services/members/members-api/controllers/router-controller.js",
+          "line": 1079
+        },
+        {
+          "about": "work",
+          "fact": "sendEmailWithMagicLink picks signin for an existing member and calls the MagicLink service's sendMagicLink",
+          "names": [
+            "sendEmailWithMagicLink",
+            "MagicLink",
+            "magicLinkService.sendMagicLink"
+          ],
+          "file": "ghost/core/server/services/members/members-api/members-api.js",
+          "line": 257
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "SingleUseTokenProvider.create adds a tokens row (SingleUseToken) holding the token data",
+          "names": [
+            "tokens",
+            "SingleUseToken",
+            "SingleUseTokenProvider"
+          ],
+          "file": "ghost/core/server/services/members/single-use-token-provider.js",
+          "line": 49
+        },
+        {
+          "about": "work",
+          "fact": "with includeOTC a one-time code is derived (HOTP with the members_otc_secret setting) and its otc_ref returned",
+          "names": [
+            "includeOTC",
+            "otc_ref",
+            "otcRef",
+            "deriveOTC"
+          ],
+          "file": "ghost/core/server/lib/magic-link/magic-link.js",
+          "line": 88
+        },
+        {
+          "about": "work",
+          "fact": "the link is <site>/members/?token=...&action=signin (getSigninURL)",
+          "names": [
+            "getSigninURL"
+          ],
+          "file": "ghost/core/server/services/members/members-config-provider.js",
+          "line": 57
+        },
+        {
+          "about": "outside",
+          "fact": "the email is sent with ghostMailer.send (GhostMailer, nodemailer transport) from the members support address",
+          "names": [
+            "GhostMailer",
+            "ghostMailer.send",
+            "nodemailer"
+          ],
+          "file": "ghost/core/server/services/members/api.js",
+          "line": 97
+        },
+        {
+          "about": "setting",
+          "fact": "outside production (NODE_ENV) the email text, link included, is logged",
+          "names": [
+            "NODE_ENV"
+          ],
+          "file": "ghost/core/server/services/members/api.js",
+          "line": 85
+        },
+        {
+          "about": "setting",
+          "fact": "config mail (transport) picks the mail transport",
+          "names": [
+            "config.get('mail')",
+            "mail.transport"
+          ],
+          "file": "ghost/core/server/lib/mail/ghost-mailer.js",
+          "line": 121
+        },
+        {
+          "about": "outside",
+          "fact": "getInboxLinks looks up the recipient domain's MX records (dns resolveMx) to return inboxLinks",
+          "names": [
+            "getInboxLinks",
+            "resolveMx",
+            "inboxLinks"
+          ],
+          "file": "ghost/core/server/services/members/members-api/controllers/router-controller.js",
+          "line": 978
+        },
+        {
+          "about": "sender",
+          "fact": "Portal's signin action gets an integrity token and calls api.member.sendMagicLink with emailType 'signin' and includeOTC",
+          "names": [
+            "portal/src/actions.js",
+            "api.member.sendMagicLink"
+          ],
+          "file": "clients/portal/src/actions.js",
+          "line": 158
+        },
+        {
+          "about": "sender",
+          "fact": "Portal's API client sendMagicLink POSTs the JSON body to /members/api/send-magic-link/",
+          "names": [
+            "portal/src/utils/api.js"
+          ],
+          "file": "clients/portal/src/utils/api.js",
+          "line": 493
+        },
+        {
+          "about": "sender",
+          "fact": "theme forms marked data-members-form are sent by Portal's formSubmitHandler",
+          "names": [
+            "formSubmitHandler",
+            "data-attributes.js",
+            "data-members-form"
+          ],
+          "file": "clients/portal/src/data-attributes.js",
+          "line": 116
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not record a login; MemberLoginEvent is added only when the link is opened",
+          "names": [
+            "MemberLoginEvent",
+            "members_login_events"
+          ]
+        },
+        {
+          "fact": "it creates no member; a new member is created only when a signup link is opened",
+          "names": [
+            "MemberCreatedEvent",
+            "members_created_events"
+          ]
+        },
+        {
+          "fact": "it does not use the newsletter sending pipeline",
+          "names": [
+            "MailgunClient",
+            "BatchSendingService"
+          ]
+        },
+        {
+          "fact": "it is not an Admin API route and runs no staff authentication",
+          "names": [
+            "authAdminApi",
+            "authenticateAdminApi"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ghost-4",
+      "question": "What does destroyUser do, and what calls it?",
+      "ask": "destroyUser",
+      "must": [
+        {
+          "about": "work",
+          "fact": "UsersService.destroyUser deletes a staff user after handing their posts to the Owner",
+          "names": [
+            "destroyUser",
+            "UsersService.destroyUser",
+            "UsersService"
+          ],
+          "file": "ghost/core/server/services/users/users-service.ts",
+          "line": 213
+        },
+        {
+          "about": "work",
+          "fact": "it runs in one Post.transactionLockingLinked transaction, started again (up to 3 attempts) when posts get linked meanwhile (LINKED_RECORDS_CHANGED)",
+          "names": [
+            "transactionLockingLinked",
+            "LINKED_RECORDS_CHANGED"
+          ],
+          "file": "ghost/core/server/models/base/plugins/bulk-operations.js",
+          "line": 176
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "locks the user's posts through posts_authors (lockLinkedForUpdate)",
+          "names": [
+            "lockLinkedForUpdate",
+            "posts_authors"
+          ],
+          "file": "ghost/core/server/services/users/users-service.ts",
+          "line": 218
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "removeAuthorFromRevisions sets author_id to null on the user's post_revisions",
+          "names": [
+            "removeAuthorFromRevisions",
+            "post_revisions",
+            "PostRevision"
+          ],
+          "file": "ghost/core/server/lib/post-revisions.ts",
+          "line": 85
+        },
+        {
+          "about": "work",
+          "fact": "assignTagToUserPosts tags the user's posts with an internal #<author-slug> tag",
+          "names": [
+            "assignTagToUserPosts"
+          ],
+          "file": "ghost/core/server/services/users/users-service.ts",
+          "line": 122
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds the internal tag (Tag.add, slug #<slug>) unless hash-<slug> exists",
+          "names": [
+            "Tag.add",
+            "tags",
+            "Tag"
+          ],
+          "file": "ghost/core/server/services/users/users-service.ts",
+          "line": 163
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "bulk-inserts posts_tags rows linking the tag to posts that lack it",
+          "names": [
+            "posts_tags"
+          ],
+          "file": "ghost/core/server/services/users/users-service.ts",
+          "line": 195
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "records 'edited' actions for those posts (Post.addActions)",
+          "names": [
+            "addActions",
+            "actions"
+          ],
+          "file": "ghost/core/server/services/users/users-service.ts",
+          "line": 207
+        },
+        {
+          "about": "work",
+          "fact": "dispatches PostsBulkAddTagsEvent through DomainEvents",
+          "names": [
+            "PostsBulkAddTagsEvent",
+            "DomainEvents"
+          ],
+          "file": "ghost/core/server/services/users/users-service.ts",
+          "line": 210
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "Post.reassignByAuthor gives the posts to the Owner: Owner made primary where already co-author, author_id swapped to the Owner elsewhere, other co-authorships deleted",
+          "names": [
+            "reassignByAuthor",
+            "posts_authors"
+          ],
+          "file": "ghost/core/server/models/relations/authors.js",
+          "line": 245
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "finds the Owner through roles joined with roles_users",
+          "names": [
+            "roles_users",
+            "Owner"
+          ],
+          "file": "ghost/core/server/models/relations/authors.js",
+          "line": 265
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the user's staff token (ApiKey.destroy by user_id); none is fine",
+          "names": [
+            "ApiKey.destroy",
+            "api_keys",
+            "ApiKey"
+          ],
+          "file": "ghost/core/server/services/users/users-service.ts",
+          "line": 246
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the users row (User.destroy with status 'all')",
+          "names": [
+            "User.destroy",
+            "users"
+          ],
+          "file": "ghost/core/server/services/users/users-service.ts",
+          "line": 259
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "the User model's onDestroying deletes the user's roles_users rows",
+          "names": [
+            "roles_users",
+            "onDestroying"
+          ],
+          "file": "ghost/core/server/models/user.js",
+          "line": 170
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "Better Auth and OAuth rows go by ON DELETE CASCADE on users.id: user_accounts, user_sessions, user_two_factors, oauth_*",
+          "names": [
+            "user_sessions",
+            "user_accounts",
+            "user_two_factors"
+          ],
+          "file": "ghost/core/server/data/schema/schema.ts",
+          "line": 576
+        },
+        {
+          "about": "caller",
+          "fact": "the users API controller's destroy calls it for DELETE /ghost/api/admin/users/:id",
+          "names": [
+            "DELETE /ghost/api/admin/users/{}",
+            "api.users.destroy",
+            "users.destroy"
+          ],
+          "file": "ghost/core/server/api/endpoints/users.js",
+          "line": 231
+        },
+        {
+          "about": "check",
+          "fact": "before that, User.permissible refuses deleting the Owner and lets Editors and Super Editors delete only themselves, Authors and Contributors",
+          "names": [
+            "User.permissible",
+            "permissible"
+          ],
+          "file": "ghost/core/server/models/user.js",
+          "line": 995
+        },
+        {
+          "about": "check",
+          "fact": "tokenPermissionCheck lets integration tokens only GET users, so they cannot reach it",
+          "names": [
+            "tokenPermissionCheck"
+          ],
+          "file": "ghost/core/server/web/api/endpoints/admin/middleware.js",
+          "line": 106
+        },
+        {
+          "about": "caller",
+          "fact": "after the commit, under Better Auth, the endpoint revokes the user's sessions (auth.staffSessions.revokeUserSessions)",
+          "names": [
+            "revokeUserSessions",
+            "staffSessions"
+          ],
+          "file": "ghost/core/server/api/endpoints/users.js",
+          "line": 240
+        },
+        {
+          "about": "setting",
+          "fact": "config auth:engine (isBetterAuth) decides whether sessions are revoked",
+          "names": [
+            "isBetterAuth",
+            "auth:engine"
+          ],
+          "file": "ghost/core/server/api/endpoints/users.js",
+          "line": 13
+        },
+        {
+          "about": "sender",
+          "fact": "the admin user detail modal sends the delete through useDeleteUser (DELETE /users/{id}/)",
+          "names": [
+            "useDeleteUser",
+            "user-detail-modal.tsx"
+          ],
+          "file": "clients/admin/src/settings/general/user-detail-modal.tsx",
+          "line": 300
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it deletes none of the user's posts; they are reassigned to the Owner",
+          "names": [
+            "Post.destroy",
+            "bulkDestroy"
+          ]
+        },
+        {
+          "fact": "nothing in this repository subscribes to PostsBulkAddTagsEvent, so no collection is updated",
+          "names": [
+            "collections_posts"
+          ]
+        },
+        {
+          "fact": "there is no permissions_users row to delete; role permissions live in code",
+          "names": [
+            "permissions_users"
+          ]
+        }
+      ]
+    }
+  ]
+}

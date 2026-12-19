@@ -176,17 +176,25 @@ function routeOf(c: Ctx, term: string): Row | null {
   const verb = m[1].toUpperCase() === 'ALL' ? 'ANY' : m[1].toUpperCase();
   let path = m[2];
   try { if (/^[a-z]+:\/\//i.test(path)) path = new URL(path).pathname; } catch { /* as written */ }
+  // A route the code only calls (a test, a client) gives way to the route that is served: GET /users/me is served as /users/{}.
+  const serves = (r: Row) => c.edges("dst = ? AND rel = 'serves_http'", r.id).length > 0;
+  let named: Row | null = null;
   for (const key of routes.serveKeys(verb, routes.template(path))) {
     const r = c.row(`http:route:${key}`);
-    if (r) return r;
+    if (r && serves(r)) return r;
+    named ??= r ?? null;
   }
   // A call written with a value where the route has a variable part: GET /orders/5.
+  const asked = routes.serveKeys(verb, routes.template(path))[0];
   const call = routes.callPath(path).path;
-  if (call) {
-    const served = c.rows("kind = 'http_route'").map(r => ({ r, s: routes.match(`${verb} ${call}`, r.name, false) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s);
-    if (served.length > 0) return served[0].r;
-  }
-  return null;
+  const hits = c.rows("kind = 'http_route'").map(r => ({ r, s: call ? routes.match(`${verb} ${call}`, r.name, false) : -1 })).filter(x => x.s >= 0 && x.r.id !== named?.id);
+  const served = hits.filter(x => serves(x.r)).sort((a, b) => b.s - a.s);
+  if (served.length > 0) return served[0].r;
+  // A route whose prefix is set where the reader could not see it (a setting, a registry): the end of the path asked about.
+  const loose = c.rows("kind = 'http_route' AND id IN (SELECT dst FROM edges WHERE rel = 'serves_http' AND attrs LIKE '%\"partial\":true%')")
+    .map(r => ({ r, s: routes.match(asked, r.name, true) })).filter(x => x.s >= 0).sort((a, b) => b.s - a.s || b.r.name.length - a.r.name.length);
+  if (loose.length > 0) return loose[0].r;
+  return named ?? hits.sort((a, b) => b.s - a.s)[0]?.r ?? null;
 }
 
 function pick(c: Ctx, term: string, kind: string | null, command = 'show'): Row | number {
@@ -422,18 +430,21 @@ function projectsOf(c: Ctx): (id: string) => string {
   };
 }
 
-export function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[] } {
+export function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[]; looseIds: string[]; serves: EdgeRow[] } {
   const paths: string[][] = [];
-  const loose = new Set<string>();
+  const served: EdgeRow[] = [];
+  const loose = new Set<string>(), looseIds = new Set<string>();
   const queue: { id: string; path: string[] }[] = [{ id: target.id, path: [c.name(target.id)] }];
   const seen = new Set<string>([target.id]);
   while (queue.length > 0 && paths.length < 30) {
     const { id, path } = queue.shift()!;
     const serves = c.edges("src = ? AND rel = 'serves_http'", id).filter(e => !attrs(e).test);
-    for (const s of serves) paths.push([(attrs(s).text as string) ?? c.name(s.dst), ...path]);
+    for (const s of serves) { paths.push([(attrs(s).text as string) ?? c.name(s.dst), ...path]); served.push(s); }
     if (serves.length > 0) continue;
+    // A server action is a way in of its own, like a route: the page that calls it is the sender.
+    if (attrs(c.row(id) ?? ({} as Row)).server_action) { if (id !== target.id) { loose.add(c.name(id)); looseIds.add(id); } continue; }
     const ups = c.edges(`dst = ? AND rel IN ${CallRels}`, id).filter(e => { const r = c.row(e.src); return r && !isTest(r); });
-    if (ups.length === 0 && id !== target.id) { loose.add(c.name(id)); continue; }
+    if (ups.length === 0 && id !== target.id) { loose.add(c.name(id)); looseIds.add(id); continue; }
     if (path.length > 10) continue;
     for (const e of ups) {
       if (seen.has(e.src)) continue;
@@ -442,7 +453,7 @@ export function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[
     }
   }
   const unique = new Map(paths.map(p => [p.join(' → '), p]));
-  return { paths: [...unique.values()].sort((a, b) => ordinal(a[0], b[0])), loose: [...loose].sort(ordinal) };
+  return { paths: [...unique.values()].sort((a, b) => ordinal(a[0], b[0])), loose: [...loose].sort(ordinal), looseIds: [...looseIds].sort(ordinal), serves: served };
 }
 
 export interface Step { id: string; depth: number }

@@ -16,7 +16,7 @@ namespace Ctx;
 /// <summary>One way in or out of the repository, seen in a method body.</summary>
 sealed record Seen(ISymbol Owner, string Rel, string Kind, string Key, ITypeSymbol? Type, Location Location,
                    string Text, string Via, string? Host = null, bool Partial = false, ISymbol? Handler = null, string? Body = null, ISymbol? HandsTo = null, string? Version = null,
-                   int HandlerParam = -1);
+                   int HandlerParam = -1, List<string>? Checks = null);
 
 /// <summary>Finds the ways in and out that are written as calls: `http.GetAsync("/orders")`, `app.MapGet(...)`,
 /// `bus.Publish(message)`. Runs inside the same pass over the code as the core reader.</summary>
@@ -69,8 +69,8 @@ static class BodyDoors
     {
         var loc = op.Syntax.GetLocation();
         void Miss(string reason) => missed.Add((loc, reason, owner));
-        void Add(string rel, string kind, string key, string text, string via, ITypeSymbol? type = null, string? host = null, bool partial = false, ISymbol? handler = null, string? body = null, ISymbol? handsTo = null, string? version = null, int handlerParam = -1) =>
-            seen.Add(new Seen(owner, rel, kind, key, type, loc, text, via, host, partial, handler, body, handsTo, version, handlerParam));
+        void Add(string rel, string kind, string key, string text, string via, ITypeSymbol? type = null, string? host = null, bool partial = false, ISymbol? handler = null, string? body = null, ISymbol? handsTo = null, string? version = null, int handlerParam = -1, List<string>? checks = null) =>
+            seen.Add(new Seen(owner, rel, kind, key, type, loc, text, via, host, partial, handler, body, handsTo, version, handlerParam, checks));
         void HttpCall(string verb, IOperation? address, string via)
         {
             // Parts that come from configuration are filled in once every project has been read (CoreReader.Finish).
@@ -118,6 +118,18 @@ static class BodyDoors
         var target = i.TargetMethod.ReducedFrom ?? i.TargetMethod;
         var name = target.Name;
         if (target.ContainingType is not { } container) return;
+        // A guard put on what a mapping helper returns (`orders.MapOrdersApiV1().RequireAuthorization()`), or on the
+        // group handed to it (`app.MapGroup("/api").RequireAuthorization().MapTodos()`): every route it maps has it.
+        if (target.Locations.Any(l => l.IsInSource) && (Builder(target.ReturnType) || target.Parameters.Any(p => Builder(p.Type))))
+        {
+            var applied = Guards(i.Parent, 0, upward: true).Concat(Guards(Receiver(i), 0)).Distinct().ToList();
+            if (applied.Count > 0) Add("guards", "guard", "", string.Join("\n", applied), "route guard", handler: target);
+            // The group it maps on (`group = endpoints.MapGroup("api/v{version:apiVersion}/catalog")...; group.MapDeleteProductEndpoint()`):
+            // its prefix and API version go in front of the routes the helper maps on what it is given.
+            // A group made on a builder the method is given (IModule.MapEndpoints(endpoints)) keeps its own part, marked partial.
+            if (target.Parameters.Any(p => Builder(p.Type)) && Prefix(Receiver(i), 0) is ({ Length: > 0 } groupPrefix, var groupPartial))
+                Add("route-prefix", "prefix", "", groupPrefix, "group prefix", handler: target, version: ApiVersion(Receiver(i), 0), partial: groupPartial);
+        }
         // A call on a generated gRPC client: `client.GetBasketAsync(request)` is the call GetBasket of that service.
         if (target.MethodKind == MethodKind.Ordinary && name != "NewInstance" && GrpcClientOf(container) is { } called)
         {
@@ -178,7 +190,12 @@ static class BodyDoors
                 ? $"{span.StartLinePosition.Line + 1}-{span.EndLinePosition.Line + 1}" : null;
             // The API version the route belongs to: its group's HasApiVersion(1.0), or MapToApiVersion on the route itself.
             var version = ApiVersion(i.Parent, 0, upward: true) ?? ApiVersion(Receiver(i), 0);
-            foreach (var verb in verbs) Add("serves_http", "http", "", $"{verb} {template}", "minimal API", partial: partial, handler: named, body: lines, handsTo: CoreReader.HandsTo(answer), version: version, handlerParam: handlerParam);
+            // What guards it: .RequireAuthorization(), .AllowAnonymous(), rate limits and filters, on the route and on its group.
+            var checks = Guards(i.Parent, 0, upward: true).Concat(Guards(Receiver(i), 0)).Distinct().ToList();
+            // Written on the lambda itself: MapDelete("/{id}", [Authorize(Roles = "Admin")] async (int id) => …).
+            if ((answer is IDelegateCreationOperation { Target: IAnonymousFunctionOperation f } ? f : answer as IAnonymousFunctionOperation) is { Symbol: { } lambda })
+                checks.AddRange(lambda.GetAttributes().Where(a => a.AttributeClass is { } c && GuardAttribute(c)).Select(a => $"[{CoreReader.AttributeText(a)}]"));
+            foreach (var verb in verbs) Add("serves_http", "http", "", $"{verb} {template}", "minimal API", partial: partial, handler: named, body: lines, handsTo: CoreReader.HandsTo(answer), version: version, handlerParam: handlerParam, checks: checks.Count > 0 ? checks : null);
             return;
         }
         // ---- FastEndpoints: Get("/orders/{id}") in an endpoint's Configure(); its HandleAsync answers the route.
@@ -291,14 +308,14 @@ static class BodyDoors
     /// IMessageBus with a Publish method. MediatR is left out because it stays inside one process.</summary>
     static string? OwnBus(INamedTypeSymbol container, string method) =>
         method is "Publish" or "PublishAsync" &&
-        (container.Name.EndsWith("EventBus", StringComparison.Ordinal) || container.Name.EndsWith("MessageBus", StringComparison.Ordinal)) &&
+        (container.Name.EndsWith("EventBus", StringComparison.Ordinal) || container.Name.EndsWith("MessageBus", StringComparison.Ordinal) || container.Name.EndsWith("EventPublisher", StringComparison.Ordinal)) &&
         !(container.ContainingNamespace?.ToDisplayString() ?? "").StartsWith("MediatR", StringComparison.Ordinal)
             ? OwnBusLabel : null;
 
     /// <summary>The same for the receiving side: a class that implements IIntegrationEventHandler&lt;T&gt; and the like.</summary>
     public static string? HandlerBus(INamedTypeSymbol iface) =>
         Bus(iface.ContainingNamespace) is { } bus ? (iface.Name is "IConsumer" or "IHandleMessages" ? bus : null)
-        : iface.Name is "IIntegrationEventHandler" or "IEventHandler" or "IMessageHandler" &&
+        : iface.Name is "IIntegrationEventHandler" or "IEventHandler" or "IMessageHandler" or "IConsumer" or "IDomainEventHandler" &&
           !(iface.ContainingNamespace?.ToDisplayString() ?? "").StartsWith("MediatR", StringComparison.Ordinal) ? OwnBusLabel : null;
 
     /// <summary>What a call is made on: `app` in `app.MapGet(...)`, also when MapGet is an extension method.</summary>
@@ -335,10 +352,78 @@ static class BodyDoors
                     if (VersionText(v) is { } text) found.Add(text);
                     Down(Receiver(v), level + 1);
                     break;
+                // .WithApiVersionSet(versionSet): the versions of that set.
+                case IInvocationOperation { TargetMethod.Name: "WithApiVersionSet" } set:
+                    Down(set.Arguments.LastOrDefault(a => a.ArgumentKind == ArgumentKind.Explicit)?.Value, level + 1);
+                    Down(Receiver(set), level + 1);
+                    break;
                 case IInvocationOperation chained: Down(Receiver(chained), level + 1); break;
                 case ILocalReferenceOperation local: Down(Eval.Initializer(local.Local, at.SemanticModel), level + 1); break;
             }
         }
+    }
+
+    /// <summary>An attribute that guards a route: [Authorize], [AllowAnonymous], rate limits, antiforgery, or a filter of the repository's own.</summary>
+    static bool GuardAttribute(INamedTypeSymbol c)
+    {
+        for (var t = c; t != null; t = t.BaseType)
+            if (t.Name is "AuthorizeAttribute" or "AllowAnonymousAttribute" or "EnableRateLimitingAttribute" or "DisableRateLimitingAttribute" or "ValidateAntiForgeryTokenAttribute"
+                or "RequireAntiforgeryTokenAttribute" or "IgnoreAntiforgeryTokenAttribute" or "RequireHttpsAttribute" or "ServiceFilterAttribute" or "TypeFilterAttribute") return true;
+        return c.AllInterfaces.Any(x => x.Name is "IAuthorizeData" or "IAllowAnonymous" or "IAuthorizationFilter" or "IAsyncAuthorizationFilter" or "IActionFilter" or "IAsyncActionFilter" or "IEndpointFilter");
+    }
+
+    static bool Builder(ITypeSymbol? t) => t != null && (t.Name is "RouteGroupBuilder" or "IEndpointRouteBuilder" or "IEndpointConventionBuilder" or "RouteHandlerBuilder" ||
+                                                         t.AllInterfaces.Any(x => x.Name is "IEndpointConventionBuilder" or "IEndpointRouteBuilder"));
+
+    static readonly HashSet<string> GuardCalls = new(StringComparer.Ordinal)
+        { "RequireAuthorization", "AllowAnonymous", "RequireRateLimiting", "DisableRateLimiting", "AddEndpointFilter", "AddEndpointFilterFactory", "RequireHost", "DisableAntiforgery" };
+
+    /// <summary>The calls on a route or its group that guard it, as written: RequireAuthorization("Admin"), AddEndpointFilter&lt;ValidationFilter&gt;.</summary>
+    static IEnumerable<string> Guards(IOperation? op, int depth, bool upward = false)
+    {
+        var found = new List<string>();
+        if (upward)
+        {
+            for (var up = op; up != null && depth < 8; up = up.Parent, depth++)
+            {
+                if (up is IInvocationOperation g && IsGuard(g)) found.Add(GuardText(g));
+                else if (up is not (IInvocationOperation or IArgumentOperation or IConversionOperation)) break;
+            }
+            return found;
+        }
+        for (var at = Eval.Strip(op); at != null && depth < 8; depth++)
+        {
+            switch (at)
+            {
+                case IInvocationOperation g when IsGuard(g): found.Add(GuardText(g)); at = Eval.Strip(Receiver(g)); break;
+                case IInvocationOperation chained: at = Eval.Strip(Receiver(chained)); break;
+                case ILocalReferenceOperation local: at = Eval.Strip(Eval.Initializer(local.Local, at.SemanticModel)); break;
+                default: at = null; break;
+            }
+        }
+        return found;
+    }
+
+    /// <summary>A guard call, or the repository's own helper that puts one on: .RequirePermission(Permissions.Products.Delete).</summary>
+    static bool IsGuard(IInvocationOperation g)
+    {
+        var m = (g.TargetMethod.ReducedFrom ?? g.TargetMethod).OriginalDefinition;
+        if (GuardCalls.Contains(m.Name)) return true;
+        if (!m.IsExtensionMethod || !m.Name.StartsWith("Require", StringComparison.Ordinal) || m.DeclaringSyntaxReferences.Length == 0 || m.Parameters is not [var on, ..]) return false;
+        return Builder(on.Type) || on.Type is ITypeParameterSymbol p && p.ConstraintTypes.Any(Builder);
+    }
+
+    static string GuardText(IInvocationOperation g)
+    {
+        var name = g.TargetMethod.Name + (g.TargetMethod.TypeArguments is [var t, ..] && g.TargetMethod.Name.StartsWith("AddEndpointFilter", StringComparison.Ordinal) ? $"<{t.Name}>" : "");
+        // RequireAuthorization("Staff") passes its names through params string[].
+        var args = g.Arguments.Where(a => a.ArgumentKind != ArgumentKind.DefaultValue && !(g.TargetMethod.IsExtensionMethod && a.Parameter?.Ordinal == 0))
+            .SelectMany(a => a.ArgumentKind == ArgumentKind.Explicit ? [a.Value]
+                : Eval.Strip(a.Value) is IArrayCreationOperation { Initializer: { } given } ? given.ElementValues : [])
+            .Select(v => Eval.Strip(v) is IDelegateCreationOperation or IAnonymousFunctionOperation ? "…"
+                : Eval.Plain(Eval.Text(v)) is { } s ? $"\"{Redact.Value(s)}\"" : Redact.Value(v.Syntax.ToString())).ToList();
+        var text = args.Count > 0 ? $"{name}({string.Join(", ", args)})" : name;
+        return text.Length > 80 ? text[..80] + "…" : text;
     }
 
     /// <summary>1.0 before 2.0 before 10.0.</summary>
@@ -446,7 +531,7 @@ public sealed partial class CoreReader
         ["EventHub"] = 0, ["RabbitMQOutput"] = 0, ["RabbitMQ"] = 0, ["KafkaOutput"] = 1, ["Kafka"] = 1,
     };
 
-    sealed record ControllerInfo(string Name, string Style, bool Views, List<string> Prefixes);
+    sealed record ControllerInfo(string Name, string Style, bool Views, List<string> Prefixes, string? Area = null);
 
     Dictionary<string, string>? _protoServices;
 
@@ -600,6 +685,8 @@ public sealed partial class CoreReader
 
     // Test projects call the service they test: true of the code, but not a connection between services.
     static readonly string[] TestPackages = ["Microsoft.NET.Test.Sdk", "xunit", "NUnit", "MSTest", "TUnit"];
+    // The same packages as the build hands them over, also when Directory.Build.props adds them (Radarr).
+    static readonly string[] TestAssemblies = ["xunit.core", "xunit.v3.core", "nunit.framework", "Microsoft.VisualStudio.TestPlatform.TestFramework", "MSTest.TestFramework", "TUnit.Core"];
     bool _inTests;
 
     readonly Dictionary<string, bool> _testProjects = new(StringComparer.Ordinal);
@@ -613,7 +700,9 @@ public sealed partial class CoreReader
             _inTests = sdk.StartsWith("MSTest.Sdk", StringComparison.OrdinalIgnoreCase) ||
                        facts.Edges.Values.Any(e => e.Rel == "references_package" && e.Src == id && facts.Entities[e.Dst].Name is { } package &&
                                                    TestPackages.Any(t => package.Equals(t, StringComparison.OrdinalIgnoreCase) ||
-                                                                         package.StartsWith(t + ".", StringComparison.OrdinalIgnoreCase)));
+                                                                         package.StartsWith(t + ".", StringComparison.OrdinalIgnoreCase))) ||
+                       // Only from the build: a project read without it borrows the references of the process that reads it.
+                       p.Mode == "msbuild" && p.Compilation.ReferencedAssemblyNames.Any(a => TestAssemblies.Contains(a.Name, StringComparer.OrdinalIgnoreCase));
             _testProjects[id] = _inTests;
             if (_inTests) facts.Entities[id].Attrs["tests"] = true;
         }
@@ -627,9 +716,12 @@ public sealed partial class CoreReader
 
     string RouteEntity(string key) => facts.Entity($"http:route:{key}", "http_route", key).Id;
 
-    void Serve(string src, string verb, string template, string via, string? file, int? line, bool partial = false, bool inferred = false, string? mappedIn = null, string? body = null, string? handsTo = null, string? version = null)
+    void Serve(string src, string verb, string template, string via, string? file, int? line, bool partial = false, bool inferred = false, string? mappedIn = null, string? body = null, string? handsTo = null, string? version = null, List<string>? checks = null, string? servedBy = null)
     {
         template = Redact.Value(template);
+        // api/v{version:apiVersion}/orders with one version known: the address it is served at (v1 for 1.0).
+        if (version != null && !version.Contains(',') && VersionToken().IsMatch(template))
+            template = VersionToken().Replace(template, version.EndsWith(".0", StringComparison.Ordinal) ? version[..^2] : version);
         foreach (var key in Routes.ServeKeys(verb, template))
         {
             var edge = facts.Edge(src, "serves_http", RouteEntity(key), file, line, partial || inferred ? "inferred" : "parsed");
@@ -640,6 +732,9 @@ public sealed partial class CoreReader
             if (body != null) edge.Attrs["body_lines"] = body;
             if (handsTo != null && handsTo != src) edge.Attrs["handler"] = handsTo;
             if (version != null) edge.Attrs["api_version"] = version;
+            if (checks != null) edge.Attrs["checks"] = checks;
+            // An action inherited from a base controller: the controller that serves it here.
+            if (servedBy != null) edge.Attrs["controller"] = servedBy;
         }
     }
 
@@ -763,7 +858,7 @@ public sealed partial class CoreReader
                 {
                     if (!SymbolEqualityComparer.Default.Equals(t, type) && m is { MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public, IsStatic: false, IsAbstract: false, IsImplicitlyDeclared: false } &&
                         !overridden.Contains(m.OriginalDefinition) && InRepo(m))
-                        MethodDoors(m.OriginalDefinition, controller);
+                        MethodDoors(m.OriginalDefinition, controller, Target(type));
                     for (var o = m.OverriddenMethod; o != null; o = o.OverriddenMethod) overridden.Add(o.OriginalDefinition);
                 }
         }
@@ -854,15 +949,24 @@ public sealed partial class CoreReader
             else if (b.Name == "Controller") { style = "mvc"; views = true; }
             else if (b.Name == "ControllerBase") style = "mvc";
         }
-        if (style == "none" && type.GetAttributes().Any(a => a.AttributeClass != null && AttrName(a) == "ApiController")) style = "mvc";
+        if (style == "none" && type.GetAttributes().Any(a => a.AttributeClass != null && AttrName(a) is "ApiController" or "Controller")) style = "mvc";
+        // A plain class named ...Controller with a route on it is a controller too (ASP.NET Core finds it by its name).
+        if (style == "none" && prefixes.Count > 0 && type.Name.EndsWith("Controller", StringComparison.Ordinal) && !type.IsAbstract && type.DeclaredAccessibility == Accessibility.Public) style = "mvc";
         var name = type.Name.EndsWith("Controller", StringComparison.Ordinal) && type.Name.Length > 10 ? type.Name[..^10] : type.Name;
-        return new ControllerInfo(name, style, views, prefixes);
+        // [Area("Admin")] on it or a base class: conventional routes with {area} lead to it, those without do not.
+        string? area = null;
+        for (var b = type; area == null && b != null; b = b.BaseType)
+            area = b.GetAttributes().Where(a => a.AttributeClass != null && AttrName(a) == "Area").Select(a => AttrArg(a)).FirstOrDefault(x => x != null);
+        return new ControllerInfo(name, style, views, prefixes, area);
     }
 
     [GeneratedRegex(@"\[(controller|action|area)\]", RegexOptions.IgnoreCase)]
     private static partial Regex RouteToken();
 
-    void MethodDoors(IMethodSymbol m, ControllerInfo? controller)
+    [GeneratedRegex(@"\{[A-Za-z]+:apiVersion\}")]
+    private static partial Regex VersionToken();
+
+    void MethodDoors(IMethodSymbol m, ControllerInfo? controller, string? servedBy = null)
     {
         var attrs = m.GetAttributes().Where(a => a.AttributeClass != null).ToList();
         var parameterAttrs = m.Parameters.SelectMany(p => p.GetAttributes()).Where(a => a.AttributeClass != null).ToList();
@@ -942,7 +1046,7 @@ public sealed partial class CoreReader
             if (table.Count > 0 && (controller.Style == "webapi" || controller.Views))
             {
                 var v = verb ?? (controller.Style == "webapi" ? RefitAttributes.FirstOrDefault(p => m.Name.StartsWith(p.Key, StringComparison.OrdinalIgnoreCase)).Value ?? "POST" : "ANY");
-                foreach (var address in table.SelectMany(t => RouteTables.For(t, controller.Name, action).Select(path => (Path: path, Route: $" ({(t.Name != null ? $"route \"{t.Name}\": " : "")}{t.Text})"))).DistinctBy(x => x.Path))
+                foreach (var address in table.SelectMany(t => RouteTables.For(t, controller.Name, action, controller.Area).Select(path => (Path: path, Route: $" ({(t.Name != null ? $"route \"{t.Name}\": " : "")}{t.Text})"))).DistinctBy(x => x.Path))
                     Serve(e.Id, v, address.Path, $"{(controller.Style == "webapi" ? "Web API" : "MVC")} controller, address from the route table{address.Route}", file, line, inferred: true);
                 return;
             }
@@ -988,7 +1092,13 @@ public sealed partial class CoreReader
             if (entry.Template == null && controller.Prefixes.Count == 0) { Convention(entry.Verb, entry.At); continue; }
             var (file, line) = At(entry.At, e);
             foreach (var prefix in controller.Prefixes.DefaultIfEmpty(""))
-                Serve(e.Id, entry.Verb, Fill(Combine(prefix, entry.Template)), controller.Style == "none" ? "endpoint" : "controller", file, line, version: version);
+            {
+                // A convention's prefix goes in front of every attribute route that does not start at the root.
+                var path = Combine(prefix, entry.Template);
+                var absolute = entry.Template is { } w && (w.StartsWith('/') || w.StartsWith("~/", StringComparison.Ordinal)) || prefix.StartsWith('/') || prefix.StartsWith("~/", StringComparison.Ordinal);
+                if (_routePrefix != null && controller.Style != "none" && !absolute) path = Combine(_routePrefix, path);
+                Serve(e.Id, entry.Verb, Fill(path), controller.Style == "none" ? "endpoint" : "controller", file, line, version: version, servedBy: servedBy);
+            }
         }
     }
 }

@@ -185,6 +185,7 @@ public static partial class Query
                 "show" => Pick(db, term, kind, error, out var code, command, output) is { } shown ? Show(db, shown, limit ?? int.MaxValue, only, json, output) : code,
                 "callers" => Pick(db, term, kind, error, out var code, command) is { } called ? Callers(db, called, up, json, output, folder) : code,
                 "flow" => Pick(db, term, kind, error, out var code, command) is { } start ? Flow(db, start, steps, json, output, error) : code,
+                "brief" => Pick(db, term, kind, error, out var code, command) is { } told ? Brief(db, told, json, output, error) : code,
                 "code" when vs != null => Pick(db, term, kind, error, out var code, command) is { } read ? CodeVs(db, read, term, kind, folder, vs, json, output, error, commit!, prefix) : code,
                 "code" => Pick(db, term, kind, error, out var code, command) is { } read ? Code(db, read, folder, limit ?? 150, json, output, error, commit, prefix) : code,
                 _ => Sql(db, term, limit ?? 200, json, output),
@@ -370,6 +371,14 @@ public static partial class Query
     }
 
     static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    static bool Served(SqliteConnection db, string id)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM edges WHERE dst = $id AND rel = 'serves_http' LIMIT 1";
+        cmd.Parameters.AddWithValue("$id", id);
+        return cmd.ExecuteScalar() != null;
+    }
 
     static List<Row> Entities(SqliteConnection db, string where, params (string Name, object Value)[] parameters)
     {
@@ -598,8 +607,27 @@ public static partial class Query
         // With --project, what is in that project comes before what is in no project at all (a route, a table).
         if (_project != null && rows.Where(r => r.File != null || r.Id.StartsWith("dotnet:", StringComparison.Ordinal)).ToList() is { Count: > 0 } inside) rows = inside;
         // "POST /api/orders" is a route whatever way its variable parts were written.
-        if (rows.Count == 0 && term.Contains('/') && term.Contains(' ') && Routes.ServeKeys(term.Split(' ')[0].ToUpperInvariant(), term[(term.IndexOf(' ') + 1)..]) is [var key, ..])
-            rows = Matches(db, key, kind);
+        if ((rows.Count == 0 || rows.All(r => r.Kind == "http_route" && !Served(db, r.Id))) && term.Contains('/') && term.Contains(' ')
+            && Routes.ServeKeys(term.Split(' ')[0].ToUpperInvariant(), term[(term.IndexOf(' ') + 1)..]) is [var key, ..])
+        {
+            var named = rows.Count > 0 ? rows : Matches(db, key, kind);
+            rows = named.Where(r => r.Kind != "http_route" || Served(db, r.Id)).ToList();
+            // A value where the route has a variable part (/api/v1/... for /api/v{version}/...), then a route whose prefix is
+            // set where the reader could not see it (a setting, a registry): the end of the path asked about. A route only
+            // sent to (by tests, say) comes last.
+            if (rows.Count == 0 && kind is null or "http_route")
+            {
+                var all = Entities(db, "kind = 'http_route' AND id IN (SELECT dst FROM edges WHERE rel = 'serves_http')");
+                rows = all.Select(r => (r, s: Routes.Match(key, r.Name, false))).Where(x => x.s >= 0).OrderByDescending(x => x.s).Take(1).Select(x => x.r).ToList();
+                if (rows.Count == 0)
+                {
+                    var loose = Entities(db, "kind = 'http_route' AND id IN (SELECT dst FROM edges WHERE rel = 'serves_http' AND attrs LIKE '%\"partial\":true%')");
+                    rows = loose.Select(r => (r, s: Routes.Match(key, r.Name, true))).Where(x => x.s >= 0)
+                        .OrderByDescending(x => x.s).ThenByDescending(x => x.r.Name.Length).Take(1).Select(x => x.r).ToList();
+                }
+            }
+            if (rows.Count == 0) rows = named;
+        }
         // A file: the thing the file is (a page, a pipeline, a settings file), or the one type or program in it.
         if (rows.Count == 0 && term.Contains('.') && Entities(db, "file = $f" + (kind == null ? "" : " AND kind = $k"), kind == null ? [("$f", term)] : [("$f", term), ("$k", kind)]) is { Count: > 0 } inFile)
         {

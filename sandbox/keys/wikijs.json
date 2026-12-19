@@ -1,0 +1,91 @@
+{
+  "project": "wikijs",
+  "commit": "ff45d87",
+  "set": "held-out",
+  "questions": [
+    {
+      "id": "wikijs-1",
+      "question": "What happens when an administrator deletes a user account?",
+      "ask": "DELETE /_api/users/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /_api/users/:userId is the Fastify route in api/users.ts, registered under the /users prefix of the API plugin, which index.ts mounts under /_api", "names": ["DELETE /_api/users/{}", "/:userId"], "file": "backend/api/users.ts", "line": 2238 },
+        { "about": "check", "fact": "the route declares config.permissions ['manage:users']; the preParsing hook in index.ts answers 401 to a request with no signed-in session or API key and 403 without manage:users (manage:system passes everything); the route declares no config.scope, so a personal access token is refused", "names": ["manage:users", "preParsing"], "file": "backend/api/users.ts", "line": 2242 },
+        { "about": "check", "fact": "systemUserGuard refuses (403) deleting a user who belongs to a group holding manage:system unless the caller holds manage:system; elevatedUserGuard likewise refuses deleting a user in a group with an elevated (administering) permission", "names": ["systemUserGuard", "elevatedUserGuard"], "file": "backend/helpers/userGuards.ts", "line": 35 },
+        { "about": "check", "fact": "a system user (isSystem, the guest account) cannot be deleted (409), and neither can the caller's own account (sessionUserId) (409); an unknown user id gets 404", "names": ["isSystem", "sessionUserId"], "file": "backend/api/users.ts", "line": 2278 },
+        { "about": "setting", "fact": "WIKI.config.auth.rootAdminGroupId (a stored setting) names the root administrators group; deleting its last remaining member is refused with 409 (isUserInGroup / countUsersInGroup)", "names": ["rootAdminGroupId", "countUsersInGroup"], "file": "backend/api/users.ts", "line": 2299 },
+        { "about": "work", "fact": "WIKI.models.users.deleteUser does the delete in one database transaction", "names": ["deleteUser"], "file": "backend/models/users.ts", "line": 1753 },
+        { "about": "table", "op": "deletes", "fact": "the users row is deleted; pages, assets and edit submissions reference users without a cascade, so a user who still owns them makes the delete fail (23503) and the route answers 409", "names": ["users", "usersTable"], "file": "backend/models/users.ts", "line": 1757 },
+        { "about": "table", "op": "deletes", "fact": "the user's rows in sessions are deleted (signed out everywhere) inside the same transaction", "names": ["sessions", "sessionsTable"], "file": "backend/models/users.ts", "line": 1756 },
+        { "about": "table", "op": "deletes", "fact": "the user's rows in userKeys (login and continuation tokens) are deleted inside the same transaction", "names": ["userKeys"], "file": "backend/models/users.ts", "line": 1755 },
+        { "about": "sender", "fact": "the admin UI's UserDeleteDialog (opened from AdminUsers) sends the request in confirm() with API_CLIENT.delete(`users/${id}`), the ky client prefixed with /_api", "names": ["UserDeleteDialog", "confirm"], "file": "frontend/src/components/UserDeleteDialog.vue", "line": 84 }
+      ],
+      "mustNot": [
+        { "fact": "it is a hard delete: the users table has no deletedAt column and nothing marks the account as deleted", "names": ["deletedAt"] },
+        { "fact": "no email is sent to the deleted user or anyone else", "names": ["mail.send", "sendMail"] }
+      ]
+    },
+    {
+      "id": "wikijs-2",
+      "question": "What happens when someone creates a new page?",
+      "ask": "POST /_api/sites/{}/pages",
+      "must": [
+        { "about": "route", "fact": "POST /_api/sites/:siteId/pages is the Fastify route in api/pages.ts (registered without a prefix under /_api); it declares no config.permissions, only config.scope 'pages' for personal access tokens", "names": ["POST /_api/sites/{}/pages", "/sites/:siteId/pages"], "file": "backend/api/pages.ts", "line": 1445 },
+        { "about": "check", "fact": "actorFrom needs a signed-in user or a personal access token (requestUserId); anonymous callers and system API keys get 401 (userRequired: 'Saving a page requires a logged in user')", "names": ["actorFrom", "userRequired"], "file": "backend/api/pages.ts", "line": 1498 },
+        { "about": "check", "fact": "mayOnPage(req, 'write:pages', ...) asks WIKI.models.groups.checkAccess against the groups' page rules for the path, locale and tags the page will be stored under; without it the answer is 403 'You are not allowed to create a page here.' (manage:system always passes)", "names": ["mayOnPage", "checkAccess", "write:pages"], "file": "backend/api/pages.ts", "line": 1518 },
+        { "about": "check", "fact": "a page created with tags also needs write:tags on that page, else 403", "names": ["write:tags"], "file": "backend/api/pages.ts", "line": 1526 },
+        { "about": "work", "fact": "WIKI.models.pages.createPage does the work: it requires a title and non-empty content, refuses a path already taken in that site and locale (409 pageDuplicatePath), and sanitizes the render with rendering.postProcess against the author's permissions", "names": ["createPage"], "file": "backend/models/pages.ts", "line": 2442 },
+        { "about": "table", "op": "adds", "fact": "the page row is inserted into pages", "names": ["pages", "pagesTable"], "file": "backend/models/pages.ts", "line": 2500 },
+        { "about": "table", "op": "adds", "fact": "WIKI.models.tree.addPage adds the page's entry to tree; if that fails the new pages row is deleted again", "names": ["tree", "addPage"], "file": "backend/models/pages.ts", "line": 2566 },
+        { "about": "table", "op": "adds", "fact": "WIKI.models.pageHistory.record adds a pageHistory version with action 'created'", "names": ["pageHistory"], "file": "backend/models/pages.ts", "line": 2609 },
+        { "about": "outside", "fact": "WIKI.models.storage.mirrorPage writes the page to every page-keeping storage target configured for the site (git, SFTP, disk modules' putPage); what is called depends on the targets configured at runtime, and a failure only marks the target as warning", "names": ["mirrorPage", "putPage"], "file": "backend/models/pages.ts", "line": 2625 },
+        { "about": "sender", "fact": "the editor's page store sends it in pageSaveFields (called by pageSave) when the editor is in create mode: API_CLIENT.post(`sites/${siteStore.id}/pages`)", "names": ["pageSaveFields", "pageSave"], "file": "frontend/src/stores/page.js", "line": 1446 }
+      ],
+      "mustNot": [
+        { "fact": "there is no GraphQL in this version: the page is created through the REST route, not a GraphQL mutation", "names": ["GraphQL", "graphql"] },
+        { "fact": "search indexing stays in PostgreSQL (search.indexPage updates the page's tsvector); no external search engine is called", "names": ["Elasticsearch", "elasticsearch", "Algolia", "Meilisearch"] }
+      ]
+    },
+    {
+      "id": "wikijs-3",
+      "question": "What happens when someone signs in with a username and password?",
+      "ask": "PUT /_api/sites/{}/auth/login",
+      "must": [
+        { "about": "route", "fact": "PUT /_api/sites/:siteId/auth/login is the public (publicAccess) login route in api/authentication.ts, mounted under /_api; ERR_ errors come back as 400 with that code, anything else as ERR_LOGIN_FAILED", "names": ["PUT /_api/sites/{}/auth/login", "/sites/:siteId/auth/login"], "file": "backend/api/authentication.ts", "line": 428 },
+        { "about": "check", "fact": "limitAuthAttempts runs as an onRequest hook: it counts every attempt per client IP in rateLimits (WIKI.models.rateLimits.consume) and answers 429 with Retry-After while the address is banned", "names": ["limitAuthAttempts", "rateLimits"], "file": "backend/helpers/rateLimit.ts", "line": 66 },
+        { "about": "setting", "fact": "the rate limit reads WIKI.config.security: authRateLimitEnabled (false turns it off) and authRateLimitMax / authRateLimitWindow / authRateLimitBan for the policy, each falling back to a default", "names": ["authRateLimitEnabled", "authRateLimitMax"], "file": "backend/helpers/rateLimit.ts", "line": 67 },
+        { "about": "work", "fact": "WIKI.models.users.login finds the strategy in WIKI.auth.strategies (unknown: 'Invalid Strategy ID'), calls the module's authenticate() (local) or profile() (a directory module such as LDAP, then loginWithProvider), and finishes with afterLoginChecks", "names": ["login", "users.login"], "file": "backend/models/users.ts", "line": 2051 },
+        { "about": "check", "fact": "LocalAuthentication.authenticate looks the account up by lowercased email (getByEmail), needs a password entry for this strategy in users.auth, compares it with bcrypt, and refuses a wrong password (ERR_LOGIN_FAILED), a deactivated account (ERR_INACTIVE_USER), restrictLogin (ERR_LOGIN_RESTRICTED) and an unverified email (ERR_USER_NOT_VERIFIED)", "names": ["LocalAuthentication", "authenticate", "bcrypt.compare"], "file": "backend/modules/authentication/local/authentication.ts", "line": 26 },
+        { "about": "check", "fact": "afterLoginChecks re-reads the account and its groups (inactive: ERR_INACTIVE_USER); with 2FA active it returns nextAction provideTfa and a continuation token instead of signing in; with enforceTfa / tfaRequired (strategy, account or group) it returns setupTfa; with mustChangePwd it returns changePassword", "names": ["afterLoginChecks", "provideTfa", "tfaIsActive"], "file": "backend/models/users.ts", "line": 2419 },
+        { "about": "table", "op": "changes", "fact": "on a completed login, users.lastLoginAt is set to now()", "names": ["users", "lastLoginAt"], "file": "backend/models/users.ts", "line": 2590 },
+        { "about": "table", "op": "adds", "fact": "updateSession regenerates the session (new id, against session fixation) and puts authenticated, user, permissions and groups on it; the session store saves it to the sessions table through WIKI.models.sessions.set", "names": ["sessions", "updateSession"], "file": "backend/models/sessions.ts", "line": 44 },
+        { "about": "outside", "fact": "when the chosen strategy is LDAP (a runtime configuration), LdapAuthentication.profile() checks the credential by binding to the configured LDAP directory with the ldapts client", "names": ["LdapAuthentication", "ldapts"], "file": "backend/modules/authentication/ldap/authentication.ts", "line": 69 },
+        { "about": "sender", "fact": "AuthLoginPanel's login() sends API_CLIENT.put(`sites/${siteStore.id}/auth/login`) with the strategy id, username and password", "names": ["AuthLoginPanel", "login"], "file": "frontend/src/components/AuthLoginPanel.vue", "line": 985 }
+      ],
+      "mustNot": [
+        { "fact": "Passport.js is not used; strategies are Wiki.js's own module classes under modules/authentication", "names": ["passport", "Passport"] },
+        { "fact": "the login does not issue a JWT; it signs in a server-side session (cookie). signJwt is only used for API keys", "names": ["signJwt", "jsonwebtoken"] }
+      ]
+    },
+    {
+      "id": "wikijs-4",
+      "question": "What does sendPendingMail do, and what runs it?",
+      "ask": "sendPendingMail",
+      "must": [
+        { "about": "work", "fact": "sendPendingMail is the notification mail drain: it takes up to a batch of (user, site) pairs with email due (duePairs), sends one mail per person per site (sendTo; a digest when more than one entry), stops when the signal aborts, and then queues its own next run for the earliest due email (enqueueOnce)", "names": ["sendPendingMail"], "file": "backend/notifications/mailer.ts", "line": 363 },
+        { "about": "caller", "fact": "the worker task in tasks/workers/send-notification-mail.ts (task key sendNotificationMail, run in a worker thread by worker.ts) refreshes the settings with refreshWorkerConfig and calls it with an AbortSignal timeout derived from scheduler.taskTimeout", "names": ["send-notification-mail", "refreshWorkerConfig"], "file": "backend/tasks/workers/send-notification-mail.ts", "line": 14 },
+        { "about": "caller", "fact": "SYSTEM_SCHEDULE in models/jobs.ts schedules sendNotificationMail every five minutes ('*/5 * * * *') as a safety net (synced into jobSchedule by reconcileSchedule)", "names": ["SYSTEM_SCHEDULE", "*/5 * * * *"], "file": "backend/models/jobs.ts", "line": 70 },
+        { "about": "caller", "fact": "the notification fan-out (dispatchPending) queues it with enqueueOnce('sendNotificationMail', ...) when it wrote entries that will be emailed; enqueueOnce adds a jobs row unless a pending one already covers it", "names": ["dispatchPending", "enqueueOnce"], "file": "backend/notifications/fanout.ts", "line": 562 },
+        { "about": "setting", "fact": "nothing is sent unless mail.isConfigured: WIKI.config.mail needs a host and a senderEmail (set by an admin at runtime)", "names": ["isConfigured", "senderEmail"], "file": "backend/models/mail.ts", "line": 501 },
+        { "about": "setting", "fact": "WIKI.config.notifications.mailBatchSize sets how many recipients one run sends to (default 100)", "names": ["mailBatchSize"], "file": "backend/notifications/mailer.ts", "line": 377 },
+        { "about": "table", "op": "changes", "fact": "notifications rows are claimed (emailState 'sending' with a lease, FOR UPDATE SKIP LOCKED), then set to 'sent' with emailedAt, or 'skipped'; a failed send goes back to 'pending' for a retry and becomes 'failed' after 3 attempts", "names": ["notifications", "emailState"], "file": "backend/notifications/mailer.ts", "line": 163 },
+        { "about": "table", "op": "reads", "fact": "emailOffFor reads userNotificationPrefs at send time and skips categories whose email the user or the section has turned off", "names": ["userNotificationPrefs", "emailOffFor"], "file": "backend/notifications/mailer.ts", "line": 205 },
+        { "about": "table", "op": "reads", "fact": "the recipient is read from users; an inactive or unverified account, or a site with notifications switched off, has its entries skipped", "names": ["users", "isVerified"], "file": "backend/notifications/mailer.ts", "line": 255 },
+        { "about": "outside", "fact": "mail.send renders the notification or notificationDigest template and sends it through nodemailer's SMTP transport (createTransport().sendMail) to the configured mail server, with List-Unsubscribe headers", "names": ["mail.send", "nodemailer", "sendMail"], "file": "backend/models/mail.ts", "line": 888 }
+      ],
+      "mustNot": [
+        { "fact": "no email API service is called; mail goes over SMTP with nodemailer", "names": ["SendGrid", "Mailgun", "Amazon SES"] },
+        { "fact": "it is not an in-process task under tasks/simple; it runs in a worker thread from tasks/workers", "names": ["tasks/simple/send-notification-mail"] }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,515 @@
+{
+  "project": "nopcommerce",
+  "commit": "ecfce2a",
+  "set": "tuning",
+  "engine": "dotnet",
+  "questions": [
+    {
+      "id": "nopcommerce-1",
+      "question": "What happens when an admin deletes a customer?",
+      "ask": "POST /Admin/Customer/Delete/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /Admin/Customer/Delete/{id} reaches the admin-area CustomerController.Delete(int id) through the conventional areaRoute {area:exists}/{controller=Home}/{action=Index}/{id?}; the admin Edit page's nop-delete-confirmation form posts it",
+          "names": [
+            "POST /Admin/Customer/Delete/{}",
+            "CustomerController.Delete"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/CustomerController.cs",
+          "line": 904
+        },
+        {
+          "about": "check",
+          "fact": "[CheckPermission(StandardPermission.Customers.CUSTOMERS_CREATE_EDIT_DELETE)] runs IPermissionService.AuthorizeAsync; without the permission a form POST is redirected to Security/AccessDenied (JSON error for AJAX)",
+          "names": [
+            "CUSTOMERS_CREATE_EDIT_DELETE",
+            "CheckPermission"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/CustomerController.cs",
+          "line": 903
+        },
+        {
+          "about": "check",
+          "fact": "it refuses (error notification, redirect to Edit) to delete the last active administrator (IsAdminAsync and not SecondAdminAccountExistsAsync), and refuses a non-admin deleting an administrator",
+          "names": [
+            "SecondAdminAccountExistsAsync",
+            "IsAdminAsync"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/CustomerController.cs",
+          "line": 914
+        },
+        {
+          "about": "work",
+          "fact": "ICustomerService.DeleteCustomerAsync does the delete: it throws NopException for a system account (IsSystemAccount) and, when CustomerSettings.SuffixDeletedCustomers is on, appends -DELETED to Email and Username",
+          "names": [
+            "DeleteCustomerAsync",
+            "CustomerService.DeleteCustomerAsync",
+            "ICustomerService.DeleteCustomerAsync"
+          ],
+          "file": "src/Libraries/Nop.Services/Customers/CustomerService.cs",
+          "line": 322
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "soft delete: it sets Customer.Deleted = true and updates the Customer row; Customer is an ISoftDeletedEntity, so EntityRepository.DeleteAsync also only updates it",
+          "names": [
+            "Customer",
+            "Deleted",
+            "ISoftDeletedEntity"
+          ],
+          "file": "src/Libraries/Nop.Services/Customers/CustomerService.cs",
+          "line": 329
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes every NewsLetterSubscription for the customer's email (DeleteNewsLetterSubscriptionAsync, which also publishes the unsubscribe event)",
+          "names": [
+            "NewsLetterSubscription",
+            "DeleteNewsLetterSubscriptionAsync"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/CustomerController.cs",
+          "line": 936
+        },
+        {
+          "about": "outside",
+          "fact": "the repository publishes EntityDeletedEvent<Customer> through IEventPublisher (EntityDeletedAsync) after the update",
+          "names": [
+            "EntityDeletedEvent",
+            "EntityDeletedAsync"
+          ],
+          "file": "src/Libraries/Nop.Data/EntityRepository.cs",
+          "line": 454
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it is not a hard delete; the Customer row stays with Deleted = true",
+          "names": [
+            "DeleteEntityAsync",
+            "hard delete",
+            "hard-deletes"
+          ]
+        },
+        {
+          "fact": "it is not the GDPR delete; personal data is not erased (that is GdprDelete / IGdprService.PermanentDeleteCustomerAsync)",
+          "names": [
+            "PermanentDeleteCustomerAsync",
+            "GdprDelete"
+          ]
+        },
+        {
+          "fact": "it does not delete the customer's orders or addresses",
+          "names": [
+            "DeleteOrderAsync",
+            "RemoveCustomerAddressAsync",
+            "CustomerAddresses"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nopcommerce-2",
+      "question": "What happens when a customer signs in on the store?",
+      "ask": "POST /login",
+      "must": [
+        {
+          "about": "route",
+          "fact": "the named route Login maps {lang}/login/ to the public CustomerController.Login; the [HttpPost] overload Login(LoginModel model, string returnUrl, bool captchaValid) answers the POST ({lang} is empty unless LocalizationSettings.SeoFriendlyUrlsForLanguagesEnabled)",
+          "names": [
+            "POST /login",
+            "CustomerController.Login"
+          ],
+          "file": "src/Presentation/Nop.Web/Infrastructure/RouteProvider.cs",
+          "line": 36
+        },
+        {
+          "about": "check",
+          "fact": "ICustomerRegistrationService.ValidateCustomerAsync finds the customer by username or email (CustomerSettings.UsernamesEnabled) and returns CustomerNotExist, Deleted, NotActive, NotRegistered, LockedOut (CannotLoginUntilDateUtc), WrongPassword or MultiFactorAuthenticationRequired instead of Successful",
+          "names": [
+            "ValidateCustomerAsync",
+            "CustomerRegistrationService.ValidateCustomerAsync"
+          ],
+          "file": "src/Libraries/Nop.Services/Customers/CustomerRegistrationService.cs",
+          "line": 138
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the latest CustomerPassword (GetCurrentPasswordAsync) and compares it with PasswordsMatch",
+          "names": [
+            "CustomerPassword",
+            "GetCurrentPasswordAsync"
+          ],
+          "file": "src/Libraries/Nop.Services/Customers/CustomerRegistrationService.cs",
+          "line": 157
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "updates the Customer row: a wrong password increments FailedLoginAttempts and, after CustomerSettings.FailedPasswordAllowedAttempts, sets CannotLoginUntilDateUtc for FailedPasswordLockoutMinutes; a success resets them and sets LastLoginDateUtc",
+          "names": [
+            "FailedLoginAttempts",
+            "LastLoginDateUtc",
+            "UpdateCustomerAsync"
+          ],
+          "file": "src/Libraries/Nop.Services/Customers/CustomerRegistrationService.cs",
+          "line": 160
+        },
+        {
+          "about": "work",
+          "fact": "on success SignInCustomerAsync migrates the guest's shopping cart (MigrateShoppingCartAsync), signs in with the Nop authentication cookie (IAuthenticationService.SignInAsync, CookieAuthenticationService), logs PublicStore.SuccessfulLogin and redirects to a local returnUrl or the home page",
+          "names": [
+            "SignInCustomerAsync",
+            "CookieAuthenticationService",
+            "MigrateShoppingCartAsync"
+          ],
+          "file": "src/Libraries/Nop.Services/Customers/CustomerRegistrationService.cs",
+          "line": 456
+        },
+        {
+          "about": "outside",
+          "fact": "publishes CustomerLoggedinEvent through IEventPublisher.PublishAsync",
+          "names": [
+            "CustomerLoggedinEvent"
+          ],
+          "file": "src/Libraries/Nop.Services/Customers/CustomerRegistrationService.cs",
+          "line": 477
+        },
+        {
+          "about": "outside",
+          "fact": "on a wrong password with CustomerSettings.NotifyFailedLoginAttempt on, SendCustomerFailedLoginAttemptNotificationAsync queues a notification email to the customer",
+          "names": [
+            "SendCustomerFailedLoginAttemptNotificationAsync",
+            "NotifyFailedLoginAttempt"
+          ],
+          "file": "src/Presentation/Nop.Web/Controllers/CustomerController.cs",
+          "line": 537
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not use ASP.NET Core Identity",
+          "names": [
+            "SignInManager",
+            "UserManager",
+            "AspNetUsers"
+          ]
+        },
+        {
+          "fact": "it registers no new customer (only an existing registered customer can sign in)",
+          "names": [
+            "RegisterCustomerAsync"
+          ]
+        },
+        {
+          "fact": "it is not an admin route and needs no admin permission",
+          "names": [
+            "CheckPermission",
+            "AuthorizeAdmin",
+            "ACCESS_ADMIN_PANEL"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nopcommerce-3",
+      "question": "What happens when a customer asks for a password recovery email?",
+      "ask": "POST /passwordrecovery",
+      "must": [
+        {
+          "about": "route",
+          "fact": "the named route PasswordRecovery maps {lang}/passwordrecovery to CustomerController; the POST with the send-email button is answered by PasswordRecoverySend ([HttpPost, ActionName(\"PasswordRecovery\")], [FormValueRequired(\"send-email\")])",
+          "names": [
+            "POST /passwordrecovery",
+            "PasswordRecoverySend"
+          ],
+          "file": "src/Presentation/Nop.Web/Controllers/CustomerController.cs",
+          "line": 848
+        },
+        {
+          "about": "check",
+          "fact": "[ValidateCaptcha]: when CaptchaSettings.Enabled and ShowOnForgotPasswordPage are on, a wrong CAPTCHA stops it with a model error",
+          "names": [
+            "ShowOnForgotPasswordPage",
+            "ValidateCaptcha"
+          ],
+          "file": "src/Presentation/Nop.Web/Controllers/CustomerController.cs",
+          "line": 857
+        },
+        {
+          "about": "check",
+          "fact": "only a customer found by email (GetCustomerByEmailAsync) that is Active and not Deleted gets a token and an email; the same success message is shown either way",
+          "names": [
+            "GetCustomerByEmailAsync",
+            "customer.Active"
+          ],
+          "file": "src/Presentation/Nop.Web/Controllers/CustomerController.cs",
+          "line": 863
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "saves (adds or updates) GenericAttribute rows PasswordRecoveryToken (a new Guid) and PasswordRecoveryTokenDateGenerated for the customer",
+          "names": [
+            "GenericAttribute",
+            "PasswordRecoveryToken",
+            "PasswordRecoveryTokenAttribute"
+          ],
+          "file": "src/Presentation/Nop.Web/Controllers/CustomerController.cs",
+          "line": 867
+        },
+        {
+          "about": "work",
+          "fact": "IWorkflowMessageService.SendCustomerPasswordRecoveryMessageAsync loads the active Customer.PasswordRecovery message template(s) for the store, adds customer and store tokens and calls SendNotificationAsync",
+          "names": [
+            "SendCustomerPasswordRecoveryMessageAsync",
+            "Customer.PasswordRecovery"
+          ],
+          "file": "src/Libraries/Nop.Services/Messages/WorkflowMessageService.cs",
+          "line": 320
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "SendNotificationAsync adds a QueuedEmail row (InsertQueuedEmailAsync) with the rendered subject and body",
+          "names": [
+            "QueuedEmail",
+            "InsertQueuedEmailAsync"
+          ],
+          "file": "src/Libraries/Nop.Services/Messages/WorkflowMessageService.cs",
+          "line": 2994
+        },
+        {
+          "about": "outside",
+          "fact": "the mail goes out later, not in the request: the scheduled QueuedMessagesSendTask sends queued emails with EmailSender.SendEmailAsync (MailKit SMTP)",
+          "names": [
+            "QueuedMessagesSendTask",
+            "EmailSender",
+            "MailKit"
+          ],
+          "file": "src/Libraries/Nop.Services/Messages/QueuedMessagesSendTask.cs",
+          "line": 62
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not change the password; that happens at POST /passwordrecovery/confirm",
+          "names": [
+            "ChangePasswordAsync",
+            "PasswordRecoveryConfirmPOST"
+          ]
+        },
+        {
+          "fact": "it does not sign the customer in",
+          "names": [
+            "SignInCustomerAsync"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nopcommerce-4",
+      "question": "What happens when an admin deletes an order?",
+      "ask": "POST /Admin/Order/Delete/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /Admin/Order/Delete/{id} reaches the admin-area OrderController.Delete(int id) through the conventional areaRoute; a vendor user is redirected to Edit without deleting",
+          "names": [
+            "POST /Admin/Order/Delete/{}",
+            "OrderController.Delete"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/OrderController.cs",
+          "line": 963
+        },
+        {
+          "about": "check",
+          "fact": "[CheckPermission(StandardPermission.Orders.ORDERS_CREATE_EDIT_DELETE)] is required",
+          "names": [
+            "ORDERS_CREATE_EDIT_DELETE",
+            "CheckPermission"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/OrderController.cs",
+          "line": 962
+        },
+        {
+          "about": "work",
+          "fact": "IOrderProcessingService.DeleteOrderAsync: unless the order is already Cancelled, it gives back redeemed reward points, reduces awarded reward points, cancels recurring payments (CancelRecurringPaymentAsync) and returns stock (ReverseBookedInventoryAsync, ReturnOrderStockAsync)",
+          "names": [
+            "OrderProcessingService.DeleteOrderAsync",
+            "IOrderProcessingService.DeleteOrderAsync",
+            "ReturnOrderStockAsync"
+          ],
+          "file": "src/Libraries/Nop.Services/Orders/OrderProcessingService.cs",
+          "line": 1914
+        },
+        {
+          "about": "setting",
+          "fact": "OrderSettings.DeactivateGiftCardsAfterDeletingOrder decides whether purchased gift cards are deactivated",
+          "names": [
+            "DeactivateGiftCardsAfterDeletingOrder"
+          ],
+          "file": "src/Libraries/Nop.Services/Orders/OrderProcessingService.cs",
+          "line": 1943
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds an OrderNote \"Order has been deleted\" (not shown to the customer)",
+          "names": [
+            "OrderNote",
+            "AddOrderNoteAsync"
+          ],
+          "file": "src/Libraries/Nop.Services/Orders/OrderProcessingService.cs",
+          "line": 1947
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "OrderService.DeleteOrderAsync calls the Order repository's DeleteAsync; Order is an ISoftDeletedEntity, so the row is updated with Deleted = true, not removed",
+          "names": [
+            "OrderService.DeleteOrderAsync",
+            "Order",
+            "ISoftDeletedEntity"
+          ],
+          "file": "src/Libraries/Nop.Services/Orders/OrderService.cs",
+          "line": 223
+        },
+        {
+          "about": "outside",
+          "fact": "EntityDeletedEvent<Order> is published; when the Avalara tax plugin is active, its EventConsumer calls AvalaraTaxManager.DeleteTaxTransactionAsync, which voids the AvaTax transaction (VoidTransaction, DocDeleted)",
+          "names": [
+            "DeleteTaxTransactionAsync",
+            "VoidTransaction",
+            "Avalara"
+          ],
+          "file": "src/Plugins/Nop.Plugin.Tax.Avalara/Services/EventConsumer.cs",
+          "line": 298
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not cancel the order or set its status to Cancelled",
+          "names": [
+            "CancelOrderAsync",
+            "SendOrderCancelledCustomerNotificationAsync"
+          ]
+        },
+        {
+          "fact": "it refunds nothing through the payment method",
+          "names": [
+            "RefundAsync",
+            "PartiallyRefundAsync"
+          ]
+        },
+        {
+          "fact": "it is not a hard delete; the Order row stays with Deleted = true",
+          "names": [
+            "DeleteEntityAsync",
+            "hard delete"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nopcommerce-5",
+      "question": "What happens when an admin creates a product?",
+      "ask": "POST /Admin/Product/Create",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /Admin/Product/Create reaches the admin-area ProductController.Create(ProductModel model, bool continueEditing) through the conventional areaRoute",
+          "names": [
+            "POST /Admin/Product/Create",
+            "ProductController.Create"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/ProductController.cs",
+          "line": 1092
+        },
+        {
+          "about": "check",
+          "fact": "[CheckPermission(StandardPermission.Catalog.PRODUCTS_CREATE_EDIT_DELETE)] is required",
+          "names": [
+            "PRODUCTS_CREATE_EDIT_DELETE",
+            "CheckPermission"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/ProductController.cs",
+          "line": 1091
+        },
+        {
+          "about": "check",
+          "fact": "a vendor who already has VendorSettings.MaximumProductNumber products is refused (error, redirect to List); a vendor's product gets their VendorId",
+          "names": [
+            "MaximumProductNumber",
+            "GetNumberOfProductsByVendorIdAsync"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/ProductController.cs",
+          "line": 1096
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds the Product row (IProductService.InsertProductAsync)",
+          "names": [
+            "InsertProductAsync",
+            "Product"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/ProductController.cs",
+          "line": 1131
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "saves the product's search engine name as a UrlRecord (ValidateSeNameAsync, SaveSlugAsync)",
+          "names": [
+            "UrlRecord",
+            "SaveSlugAsync"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/ProductController.cs",
+          "line": 1135
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "SaveCategoryMappingsAsync adds ProductCategory rows (table Product_Category_Mapping) for the selected categories the vendor may use",
+          "names": [
+            "ProductCategory",
+            "Product_Category_Mapping",
+            "SaveCategoryMappingsAsync"
+          ],
+          "file": "src/Presentation/Nop.Web/Areas/Admin/Controllers/ProductController.cs",
+          "line": 348
+        },
+        {
+          "about": "outside",
+          "fact": "EntityInsertedEvent<Product> is published; when the Google AI recommendation plugin is active, its EventConsumer creates the product in Google Cloud Retail (GoogleAiService.CreateProductAsync, ProductServiceClient)",
+          "names": [
+            "GoogleAiService.CreateProductAsync",
+            "ProductServiceClient",
+            "Google.Cloud.Retail"
+          ],
+          "file": "src/Plugins/Nop.Plugin.AIRecommendation.GoogleAI/Services/EventConsumer.cs",
+          "line": 107
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "the POST checks only PRODUCTS_CREATE_EDIT_DELETE, not PRODUCTS_VIEW",
+          "names": [
+            "PRODUCTS_VIEW"
+          ]
+        },
+        {
+          "fact": "it sends no email",
+          "names": [
+            "QueuedEmail",
+            "WorkflowMessageService"
+          ]
+        }
+      ]
+    }
+  ]
+}

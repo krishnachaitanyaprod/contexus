@@ -1,0 +1,1 @@
+{ "name": "sequelize-app", "dependencies": { "sequelize": "^6.0.0", "sequelize-typescript": "^2.1.0", "koa": "^2.15.0", "koa-router": "^12.0.0", "pg": "^8.11.0" } }

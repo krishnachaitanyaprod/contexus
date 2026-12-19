@@ -1,0 +1,283 @@
+{
+  "project": "btcpayserver",
+  "commit": "d77917cc",
+  "set": "held-out",
+  "engine": "dotnet",
+  "questions": [
+    {
+      "id": "btcpayserver-1",
+      "question": "What happens when someone deletes a store through the Greenfield API?",
+      "ask": "DELETE /api/v1/stores/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /api/v1/stores/{storeId} is answered by GreenfieldStoresController.RemoveStore ([HttpDelete(\"~/api/v1/stores/{storeId}\")]); it answers 200 OK",
+          "names": ["DELETE /api/v1/stores/{}", "GreenfieldStoresController.RemoveStore"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoresController.cs",
+          "line": 84
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(Policy = Policies.CanModifyStoreSettings, AuthenticationSchemes = AuthenticationSchemes.Greenfield)]: the caller signs in with an API key or basic auth (Greenfield.APIKeys, Greenfield.Basic) and needs btcpay.store.canmodifystoresettings for this store",
+          "names": ["CanModifyStoreSettings", "Policies.CanModifyStoreSettings", "btcpay.store.canmodifystoresettings"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoresController.cs",
+          "line": 83
+        },
+        {
+          "about": "check",
+          "fact": "PermissionAuthorizationHandler checks the API key's permission claims, then BuiltInPermissionHandler requires the user's store role to grant the policy (store.HasPolicy); a server admin who is not a store member only gets CanViewStoreSettings, so is refused (403)",
+          "names": ["BuiltInPermissionHandler", "PermissionAuthorizationHandler", "HasPolicy"],
+          "file": "BTCPayServer/Security/BuiltInPermissionHandler.cs",
+          "line": 47
+        },
+        {
+          "about": "work",
+          "fact": "StoreRepository.RemoveStore(storeId, User.GetId()) removes only the caller's own access to the store; it returns silently when the caller has no UserStore row",
+          "names": ["StoreRepository.RemoveStore", "_storeRepository.RemoveStore", "_repo.RemoveStore"],
+          "file": "BTCPayServer/Services/Stores/StoreRepository.cs",
+          "line": 696
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the caller's UserStore row for the store (ctx.UserStore.Remove, SaveChangesAsync)",
+          "names": ["UserStore", "ctx.UserStore.Remove"],
+          "file": "BTCPayServer/Services/Stores/StoreRepository.cs",
+          "line": 703
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "UpdateStoreNoActiveUserForStores updates the Stores row's StoreBlob noActiveUser flag (true when no active user is left), which later makes invoice creation refuse the store",
+          "names": ["UpdateStoreNoActiveUserForStores", "noActiveUser", "NoActiveUser"],
+          "file": "BTCPayServer.Data/ApplicationDbContextExtensions.Users.cs",
+          "line": 64
+        },
+        {
+          "about": "caller",
+          "fact": "the web UI's UIUserStoresController.DeleteStorePost (POST /stores/{storeId}/me/delete, cookie auth) runs the same StoreRepository.RemoveStore",
+          "names": ["UIUserStoresController.DeleteStorePost", "DeleteStorePost"],
+          "file": "BTCPayServer/Controllers/UIUserStoresController.cs",
+          "line": 268
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not delete the Stores row, its webhooks or its invoices; that is StoreRepository.DeleteStore, used by the UI store settings page, and no StoreEvent.Removed is published",
+          "names": ["StoreRepository.DeleteStore", "StoreEvent.Removed", "ctx.Stores.Remove"]
+        },
+        {
+          "fact": "it does not check that another owner remains (that 409 check belongs to removing another store user)",
+          "names": ["store-user-role-orphaned", "EnsureRemainingOwner"]
+        }
+      ]
+    },
+    {
+      "id": "btcpayserver-2",
+      "question": "What happens when a merchant creates an invoice through the Greenfield API?",
+      "ask": "POST /api/v1/stores/{}/invoices",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /api/v1/stores/{storeId}/invoices is answered by GreenfieldInvoiceController.CreateInvoice; it validates Amount (0 to MaxAmount), RedirectURL (absolute http/https), PaymentMethods (at most 100, known ids), Expiration (at least 30 s), Monitoring and PaymentTolerance (0-100) and answers a validation error when any fails",
+          "names": ["POST /api/v1/stores/{}/invoices", "GreenfieldInvoiceController.CreateInvoice"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldInvoiceController.cs",
+          "line": 169
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(Policy = Policies.CanCreateInvoice, AuthenticationSchemes = AuthenticationSchemes.Greenfield)]: an API key or basic-auth user whose store role grants btcpay.store.cancreateinvoice",
+          "names": ["CanCreateInvoice", "Policies.CanCreateInvoice", "btcpay.store.cancreateinvoice"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldInvoiceController.cs",
+          "line": 167
+        },
+        {
+          "about": "check",
+          "fact": "a store with StoreBlob.NoActiveUser is refused with BitpayHttpException 400 (\"Invoice creation is disabled for this store\"), and a zero-amount Standard invoice is refused unless AllowZeroAmountInvoices",
+          "names": ["NoActiveUser", "AllowZeroAmountInvoices", "BitpayHttpException"],
+          "file": "BTCPayServer/Controllers/UIInvoiceController.cs",
+          "line": 208
+        },
+        {
+          "about": "work",
+          "fact": "UIInvoiceController.CreateInvoiceCoreRaw builds the InvoiceEntity (expiry, monitoring, speed policy, tolerance from the store's settings), creates the payment prompts, saves it, writes the invoice logs and publishes InvoiceEvent.Created (which drives the InvoiceCreated webhook)",
+          "names": ["CreateInvoiceCoreRaw", "UIInvoiceController.CreateInvoiceCoreRaw", "_invoiceController.CreateInvoiceCoreRaw"],
+          "file": "BTCPayServer/Controllers/UIInvoiceController.cs",
+          "line": 159
+        },
+        {
+          "about": "outside",
+          "fact": "InvoiceCreationContext.FetchingRates asks RateFetcher.FetchRates for the needed currency pairs using the store's rate rules (exchange rate providers); a failed or zero rate disables that payment method",
+          "names": ["RateFetcher", "FetchRates", "FetchingRates"],
+          "file": "BTCPayServer/Payments/IPaymentMethodHandler.cs",
+          "line": 203
+        },
+        {
+          "about": "outside",
+          "fact": "payment prompts call outside services: BitcoinLikePaymentHandler reserves a deposit address from NBXplorer (BTCPayWallet.ReserveAddressAsync, GetUnusedAsync) and LightningLikePaymentHandler asks the store's Lightning node for a BOLT11 invoice (client.CreateInvoice), unless the store's LazyPaymentMethods leaves the prompts inactive until checkout; when no payment method works the request fails with 400",
+          "names": ["ReserveAddressAsync", "BitcoinLikePaymentHandler", "LightningLikePaymentHandler", "GetUnusedAsync"],
+          "file": "BTCPayServer/Payments/Bitcoin/BitcoinLikePaymentHandler.cs",
+          "line": 124
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "InvoiceRepository.CreateInvoiceAsync adds the Invoices row (InvoiceData, Status New), an AddressInvoices row per tracked address, and InvoiceSearches rows (InvoiceSearchData) for text search; logs go to InvoiceEvents",
+          "names": ["context.Invoices", "InvoiceData", "AddressInvoices", "InvoiceRepository.CreateInvoiceAsync", "CreateInvoiceAsync"],
+          "file": "BTCPayServer/Services/Invoices/InvoiceRepository.cs",
+          "line": 258
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "the route needs CanCreateInvoice, not CanModifyInvoices (that guards updating, archiving and unarchiving)",
+          "names": ["CanModifyInvoices"]
+        },
+        {
+          "fact": "it is not the legacy Bitpay API; no SIN or Bitpay token authorization is involved",
+          "names": ["BitpayAuthorizationHandler", "PairedSINData"]
+        },
+        {
+          "fact": "creating the invoice records no payment and does not settle it; the invoice starts as New",
+          "names": ["InvoiceStatus.Settled", "InvoiceEvent.ReceivedPayment"]
+        }
+      ]
+    },
+    {
+      "id": "btcpayserver-3",
+      "question": "What happens when someone registers a new user through the Greenfield API?",
+      "ask": "POST /api/v1/users",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /api/v1/users is answered by GreenfieldUsersController.CreateUser, marked [AllowAnonymous]; it validates Email, Name and ImageUrl and answers 201 CreatedAtAction with the user",
+          "names": ["POST /api/v1/users", "GreenfieldUsersController.CreateUser"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldUsersController.cs",
+          "line": 336
+        },
+        {
+          "about": "check",
+          "fact": "reads PoliciesSettings from the Settings table: once an admin exists, an unauthenticated caller gets 401 when LockSubscription is on or IsAdministrator is asked; creating an admin needs CanModifyServerSettings and Unrestricted, and the first user when no admin exists counts as admin",
+          "names": ["LockSubscription", "PoliciesSettings", "Policies.Unrestricted"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldUsersController.cs",
+          "line": 358
+        },
+        {
+          "about": "check",
+          "fact": "a non-admin caller needs the CanCreateUser permission when LockSubscription or DisableNonAdminCreateUserApi is set, and is rate-limited by ZoneLimits.Register (TooManyRequestsResult); a given password must pass IPasswordValidator",
+          "names": ["CanCreateUser", "Policies.CanCreateUser", "DisableNonAdminCreateUserApi", "ZoneLimits.Register"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldUsersController.cs",
+          "line": 376
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "UserManager.CreateAsync adds the AspNetUsers row (ApplicationUser with RequiresEmailConfirmation, RequiresApproval from the policies, Approved when created by an admin); with IsAdministrator, AddToRoleAsync(Roles.ServerAdmin) adds an AspNetUserRoles row (and the ServerAdmin role is created when none exists)",
+          "names": ["AspNetUsers", "_userManager.CreateAsync", "AspNetUserRoles", "AddToRoleAsync"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldUsersController.cs",
+          "line": 413
+        },
+        {
+          "about": "setting",
+          "fact": "the disable-registration option (default true, BTCPayServerOptions.DisableRegistration) and updateurl are read when the first admin is created: FirstAdminRegistered then sets PoliciesSettings.LockSubscription (and CheckForNewVersions) and saves it",
+          "names": ["disable-registration", "DisableRegistration", "FirstAdminRegistered"],
+          "file": "BTCPayServer/Configuration/BTCPayServerOptions.cs",
+          "line": 114
+        },
+        {
+          "about": "outside",
+          "fact": "publishes UserEvent.Registered (UserEvent.Invited when a signed-in user creates it); UserEventHostedService then emails the invitation link (ServerMailTriggers.InvitePending, unless SendInvitationEmail is false) or the confirmation link (ServerMailTriggers.EmailConfirm), and notifies admins when approval is required (NewUserRequiresApprovalNotification)",
+          "names": ["UserEvent.Registered", "UserEventHostedService", "ServerMailTriggers.EmailConfirm", "ServerMailTriggers.InvitePending"],
+          "file": "BTCPayServer/Plugins/Emails/HostedServices/UserEventTriggerHostedService.cs",
+          "line": 47
+        },
+        {
+          "about": "caller",
+          "fact": "the web sign-up form UIAccountController.Register (POST /register) does the same work: UserManager.CreateAsync, ServerAdmin for the first user, FirstAdminRegistered and UserEvent.Registered",
+          "names": ["UIAccountController.Register", "POST /register"],
+          "file": "BTCPayServer/Controllers/UIAccountController.cs",
+          "line": 583
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it creates no store and gives the user no store access",
+          "names": ["StoreRepository.CreateStore", "CreateStoreResult"]
+        },
+        {
+          "fact": "it does not confirm the email address itself; the user must follow the confirmation link",
+          "names": ["ConfirmEmailAsync"]
+        }
+      ]
+    },
+    {
+      "id": "btcpayserver-4",
+      "question": "What happens when a store owner invites a user to a store?",
+      "ask": "POST /api/v1/stores/{}/users",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /api/v1/stores/{storeId}/users is answered by GreenfieldStoreUsersController.AddStoreUser, rate-limited by [RateLimitsFilter(ZoneLimits.Register)]; 409 already-store-user when the user is already a member",
+          "names": ["POST /api/v1/stores/{}/users", "GreenfieldStoreUsersController.AddStoreUser"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoreUsersController.cs",
+          "line": 108
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(Policy = Policies.CanModifyStoreSettings, AuthenticationSchemes = AuthenticationSchemes.Greenfield)]: the caller's API key and store role must grant btcpay.store.canmodifystoresettings for the store",
+          "names": ["CanModifyStoreSettings", "Policies.CanModifyStoreSettings"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoreUsersController.cs",
+          "line": 107
+        },
+        {
+          "about": "check",
+          "fact": "RequireInvitation defaults to true; adding without an invitation needs PoliciesSettings.AllowStoreOwnersToSkipInvitation or the CanModifyServerSettings permission, else a 403 permission error",
+          "names": ["AllowStoreOwnersToSkipInvitation", "RequireInvitation"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoreUsersController.cs",
+          "line": 113
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "GetStoreUserRequest resolves the StoreRole (ResolveStoreRoleId) and, when the email has no account, creates one (userManager.CreateAsync adds an AspNetUsers row; needs CanCreateUser when LockSubscription or DisableNonAdminCreateUserApi) and publishes UserEvent.Registered",
+          "names": ["GetStoreUserRequest", "AspNetUsers", "userManager.CreateAsync"],
+          "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoreUsersController.cs",
+          "line": 237
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "StoreRepository.CreateStoreInvitation inserts (or replaces) a store_invitations row with the role, inviter, a 24-hour expires_at and the SHA-256 token_hash of a random Base58 token; the plain token and link are returned in the response",
+          "names": ["store_invitations", "CreateStoreInvitation", "StoreRepository.CreateStoreInvitation"],
+          "file": "BTCPayServer/Services/Stores/StoreRepository.Invitation.cs",
+          "line": 51
+        },
+        {
+          "about": "outside",
+          "fact": "NotifyStoreInvitation publishes StoreUserInvitationEvent.Created; StoreInvitationEventHostedService adds a StoreInvitationNotification for the user and publishes a TriggerEvent StoreMailTriggers.StoreInvitePending, which the store's EmailRules turn into an email",
+          "names": ["StoreUserInvitationEvent.Created", "StoreInvitationEventHostedService", "StoreInvitePending", "NotifyStoreInvitation"],
+          "file": "BTCPayServer/Plugins/Emails/HostedServices/StoreInvitationEventHostedService.cs",
+          "line": 76
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "with RequireInvitation false, StoreRepository.AddStoreUser adds the UserStore row at once (default role when none given), updates the store's noActiveUser flag, deletes any pending store_invitations row and publishes StoreUserEvent.Added",
+          "names": ["StoreRepository.AddStoreUser", "storeRepository.AddStoreUser", "UserStore"],
+          "file": "BTCPayServer/Services/Stores/StoreRepository.cs",
+          "line": 340
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "with an invitation the user is not a member yet; the acceptance events fire only when the invitee accepts (POST /api/v1/invitations/{token})",
+          "names": ["StoreUserInvitationEvent.Accepted", "StoreMailTriggers.UserJoined"]
+        },
+        {
+          "fact": "it does not change an existing member's role; that is the PUT route (UpdateStoreUserRole)",
+          "names": ["UpdateStoreUserRole"]
+        }
+      ]
+    }
+  ]
+}

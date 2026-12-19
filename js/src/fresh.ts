@@ -20,7 +20,7 @@ export interface Stale {
 }
 
 // Files that shape the facts without being read as code: packages, compiler settings, schemas, settings files.
-const Watched = /(^|\/)(package\.json|project\.json|tsconfig[^/]*\.json|jsconfig\.json|pnpm-workspace\.yaml|lerna\.json|nx\.json|turbo\.json|rush\.json|next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json|nswag\.json|openapitools\.json|orval\.config\.(js|mjs|cjs|ts)|[^/]+\.prisma|\.env(\.[^/]+)?)$/;
+const Watched = /(^|\/)(package\.json|project\.json|tsconfig[^/]*\.json|jsconfig\.json|pnpm-workspace\.yaml|lerna\.json|nx\.json|turbo\.json|rush\.json|next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json|nswag\.json|openapitools\.json|orval\.config\.(js|mjs|cjs|ts)|[^/]+\.prisma|[^/]+\.sql|\.env(\.[^/]+)?)$/i;
 const EnvFile = /(^|\/)\.env(\.[^/]+)?$/;
 
 function kind(path: string): 'source' | 'watched' | null {
@@ -84,6 +84,16 @@ export function check(root: string, version: string): Stale | null {
   const other = meta.pipeline_version !== version ? meta.pipeline_version ?? 'an older version' : null;
   if (changed.size === 0 && other === null) return null;
   return { changed: [...changed].sort(), version: other, readSeconds: Number(meta.read_seconds ?? 'NaN') };
+}
+
+/** True when the last read was made by this version of the JavaScript tool and no file it depends on changed since. */
+export function upToDate(root: string, version: string): boolean {
+  const path = join(root, '.ctx', 'store.db');
+  if (!existsSync(path)) return false;
+  const db = openReadOnly(path);
+  let engine: string | undefined;
+  try { engine = (db.prepare("SELECT value FROM meta WHERE key = 'engine'").get() as { value: string } | undefined)?.value; } finally { db.close(); }
+  return engine === 'js' && check(root, version) === null;
 }
 
 /** The files that may differ from the commit read last: changed since it, or not in git. Every file when git cannot say. */

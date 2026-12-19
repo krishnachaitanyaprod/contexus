@@ -1,0 +1,495 @@
+{
+  "project": "eshop",
+  "commit": "f75cb1d",
+  "set": "tuning",
+  "engine": "dotnet",
+  "questions": [
+    {
+      "id": "eshop-1",
+      "question": "What happens when a customer cancels an order?",
+      "ask": "PUT /api/orders/cancel",
+      "must": [
+        {
+          "about": "route",
+          "fact": "PUT /api/orders/cancel (MapGroup api/orders, API version 1.0) is answered by OrdersApi.CancelOrderAsync; an empty x-requestid header answers 400, and a command that returns false answers 500",
+          "names": [
+            "PUT /api/orders/cancel",
+            "OrdersApi.CancelOrderAsync",
+            "CancelOrderAsync"
+          ],
+          "file": "src/Ordering.API/Apis/OrdersApi.cs",
+          "line": 10
+        },
+        {
+          "about": "check",
+          "fact": "the orders group is mapped with RequireAuthorization, so any signed-in user (JWT bearer from Identity.API) may call it; no role or policy is asked for",
+          "names": [
+            "RequireAuthorization"
+          ],
+          "file": "src/Ordering.API/Program.cs",
+          "line": 22
+        },
+        {
+          "about": "work",
+          "fact": "CancelOrderCommandHandler.Handle loads the order (OrderRepository.GetAsync) and calls Order.SetCancelledStatus, which throws OrderingDomainException for a Paid or Shipped order, else sets OrderStatus Cancelled and raises OrderCancelledDomainEvent",
+          "names": [
+            "CancelOrderCommandHandler",
+            "SetCancelledStatus"
+          ],
+          "file": "src/Ordering.Domain/AggregatesModel/OrderAggregate/Order.cs",
+          "line": 142
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "changes the order's row in orders (Orders DbSet): OrderStatus Cancelled and Description, saved by SaveEntitiesAsync",
+          "names": [
+            "Orders",
+            "orders"
+          ],
+          "file": "src/Ordering.API/Application/Commands/CancelOrderCommandHandler.cs",
+          "line": 28
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "CancelOrderIdentifiedCommandHandler (IdentifiedCommandHandler) returns true without cancelling when the x-requestid was seen before; otherwise RequestManager adds a requests row (ClientRequest) for it",
+          "names": [
+            "requests",
+            "ClientRequest",
+            "RequestManager"
+          ],
+          "file": "src/Ordering.Infrastructure/Idempotency/RequestManager.cs",
+          "line": 34
+        },
+        {
+          "about": "outside",
+          "fact": "OrderCancelledDomainEventHandler saves an OrderStatusChangedToCancelledIntegrationEvent to the IntegrationEventLog table in the same transaction; after commit TransactionBehavior publishes it on the RabbitMQ event bus (eshop_event_bus), where WebApp subscribes",
+          "names": [
+            "OrderStatusChangedToCancelledIntegrationEvent"
+          ],
+          "file": "src/Ordering.API/Application/DomainEventHandlers/OrderCancelledDomainEventHandler.cs",
+          "line": 30
+        },
+        {
+          "about": "sender",
+          "fact": "the MAUI ClientApp's OrderService.CancelOrderAsync (called from OrderDetailViewModel) PUTs a CancelOrderCommand to api/orders/cancel?api-version=1.0 with an x-requestid header",
+          "names": [
+            "OrderService.CancelOrderAsync",
+            "OrderDetailViewModel",
+            "ClientApp"
+          ],
+          "file": "src/ClientApp/Services/Order/OrderService.cs",
+          "line": 100
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not check that the order belongs to the caller; any signed-in user can cancel any order number",
+          "names": [
+            "GetUserIdentity"
+          ]
+        },
+        {
+          "fact": "no stock is given back; Catalog.API does not subscribe to OrderStatusChangedToCancelledIntegrationEvent",
+          "names": [
+            "AddStock"
+          ]
+        },
+        {
+          "fact": "no role is required",
+          "names": [
+            "RequireRole"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "eshop-2",
+      "question": "What happens when a customer places an order?",
+      "ask": "POST /api/orders",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /api/orders is answered by OrdersApi.CreateOrderAsync: 400 when x-requestid is empty; it builds a CreateOrderCommand from the body and sends it inside an IdentifiedCommand; it answers 200 OK even when the command fails (only a warning is logged)",
+          "names": [
+            "POST /api/orders",
+            "OrdersApi.CreateOrderAsync"
+          ],
+          "file": "src/Ordering.API/Apis/OrdersApi.cs",
+          "line": 15
+        },
+        {
+          "about": "check",
+          "fact": "the orders group is mapped with RequireAuthorization (any signed-in user)",
+          "names": [
+            "RequireAuthorization"
+          ],
+          "file": "src/Ordering.API/Program.cs",
+          "line": 22
+        },
+        {
+          "about": "work",
+          "fact": "after CreateOrderCommandValidator (address, PaymentToken, at least one item), CreateOrderCommandHandler.Handle builds an Order (status Submitted, raising OrderStartedDomainEvent) and calls AddOrderItem for each basket item",
+          "names": [
+            "CreateOrderCommandHandler",
+            "CreateOrderCommandHandler.Handle"
+          ],
+          "file": "src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs",
+          "line": 40
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds the order to orders and its lines to orderItems (OrderRepository.Add, then SaveEntitiesAsync)",
+          "names": [
+            "Orders",
+            "orders",
+            "OrderItems",
+            "orderItems"
+          ],
+          "file": "src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs",
+          "line": 49
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler finds the buyer by identity, adds a buyers row if there is none, and a paymentmethods row unless that payment token is already known",
+          "names": [
+            "ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler",
+            "buyers",
+            "Buyers",
+            "paymentmethods"
+          ],
+          "file": "src/Ordering.API/Application/DomainEventHandlers/ValidateOrAddBuyerAggregateWhenOrderStartedDomainEventHandler.cs",
+          "line": 39
+        },
+        {
+          "about": "outside",
+          "fact": "it saves OrderStartedIntegrationEvent (and, from the buyer handler, OrderStatusChangedToSubmittedIntegrationEvent) to the IntegrationEventLog and publishes them on RabbitMQ after commit; Basket.API's OrderStartedIntegrationEventHandler then deletes the user's basket",
+          "names": [
+            "OrderStartedIntegrationEvent"
+          ],
+          "file": "src/Ordering.API/Application/Commands/CreateOrderCommandHandler.cs",
+          "line": 32
+        },
+        {
+          "about": "sender",
+          "fact": "WebApp's OrderingService.CreateOrder POSTs /api/Orders/ with an x-requestid header; BasketState.CheckoutAsync calls it from the Checkout page",
+          "names": [
+            "OrderingService.CreateOrder",
+            "BasketState.CheckoutAsync",
+            "Checkout.razor"
+          ],
+          "file": "src/WebApp/Services/OrderingService.cs",
+          "line": 14
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "the buyer is not taken from the token; UserId and UserName come from the request body (IIdentityService is injected into CreateOrderCommandHandler but not used)",
+          "names": [
+            "GetUserIdentity"
+          ]
+        },
+        {
+          "fact": "no stock is checked or taken now; Catalog.API checks stock later on OrderStatusChangedToAwaitingValidationIntegrationEvent and takes it on OrderStatusChangedToPaidIntegrationEvent",
+          "names": [
+            "RemoveStock"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "eshop-3",
+      "question": "What happens when someone changes a catalog item, for example its price?",
+      "ask": "PUT /api/catalog/items/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "PUT /api/catalog/items/{id:int} (the api-version 2.0 group of api/catalog) is answered by CatalogApi.UpdateItem; 404 with ProblemDetails when no item has that id",
+          "names": [
+            "PUT /api/catalog/items/{}",
+            "CatalogApi.UpdateItem",
+            "UpdateItem"
+          ],
+          "file": "src/Catalog.API/Apis/CatalogApi.cs",
+          "line": 105
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "reads the item from CatalogItems (table Catalog) and overwrites it with the request body (SetValues)",
+          "names": [
+            "CatalogItems",
+            "Catalog"
+          ],
+          "file": "src/Catalog.API/Apis/CatalogApi.cs",
+          "line": 390
+        },
+        {
+          "about": "work",
+          "fact": "only when Price changed (priceEntry.IsModified) is a ProductPriceChangedIntegrationEvent(ProductId, NewPrice, OldPrice) made; otherwise it just calls SaveChangesAsync",
+          "names": [
+            "IsModified",
+            "priceEntry"
+          ],
+          "file": "src/Catalog.API/Apis/CatalogApi.cs",
+          "line": 396
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "SaveEventAndCatalogContextChangesAsync saves the item and adds an IntegrationEventLog row in one local transaction (ResilientTransaction)",
+          "names": [
+            "IntegrationEventLog",
+            "IntegrationEventLogEntry",
+            "SaveEventAndCatalogContextChangesAsync"
+          ],
+          "file": "src/Catalog.API/IntegrationEvents/CatalogIntegrationEventService.cs",
+          "line": 38
+        },
+        {
+          "about": "outside",
+          "fact": "PublishThroughEventBusAsync publishes ProductPriceChangedIntegrationEvent on the RabbitMQ event bus, marking the log entry InProgress, then Published (PublishedFailed on error)",
+          "names": [
+            "ProductPriceChangedIntegrationEvent",
+            "PublishThroughEventBusAsync"
+          ],
+          "file": "src/Catalog.API/IntegrationEvents/CatalogIntegrationEventService.cs",
+          "line": 18
+        },
+        {
+          "about": "setting",
+          "fact": "OllamaEnabled or ConnectionStrings:textEmbeddingModel decide whether an embedding generator is registered; with one, CatalogAI.GetEmbeddingAsync recomputes the item's Embedding through Ollama or OpenAI, without one Embedding is set to null",
+          "names": [
+            "OllamaEnabled",
+            "textEmbeddingModel",
+            "GetEmbeddingAsync"
+          ],
+          "file": "src/Catalog.API/Extensions/Extensions.cs",
+          "line": 38
+        },
+        {
+          "about": "caller",
+          "fact": "the v1 PUT /api/catalog/items (UpdateItemV1) takes the id from the body (400 when missing) and calls UpdateItem",
+          "names": [
+            "UpdateItemV1"
+          ],
+          "file": "src/Catalog.API/Apis/CatalogApi.cs",
+          "line": 370
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "no sign-in, role or policy is required; Catalog.API adds no authentication and maps its routes without RequireAuthorization",
+          "names": [
+            "RequireAuthorization",
+            "AddDefaultAuthentication"
+          ]
+        },
+        {
+          "fact": "no webhook is sent for a price change; Webhooks.API's ProductPriceChangedIntegrationEventHandler does nothing",
+          "names": [
+            "WebhooksSender",
+            "SendAll"
+          ]
+        },
+        {
+          "fact": "saved baskets are not repriced; Basket.API does not subscribe to ProductPriceChangedIntegrationEvent",
+          "names": [
+            "RedisBasketRepository"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "eshop-4",
+      "question": "What happens when a user registers a webhook?",
+      "ask": "POST /api/webhooks",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /api/webhooks (MapGroup /api/webhooks, API version 1.0) is a lambda in WebHooksApi.MapWebHooksApiV1; it answers 201 Created with /api/webhooks/{id}",
+          "names": [
+            "POST /api/webhooks",
+            "MapWebHooksApiV1",
+            "WebHooksApi"
+          ],
+          "file": "src/Webhooks.API/Apis/WebHooksApi.cs",
+          "line": 35
+        },
+        {
+          "about": "check",
+          "fact": "the webhooks group is mapped with RequireAuthorization (any signed-in user, JWT bearer)",
+          "names": [
+            "RequireAuthorization"
+          ],
+          "file": "src/Webhooks.API/Program.cs",
+          "line": 21
+        },
+        {
+          "about": "check",
+          "fact": "the ValidateWebhookSubscriptionRequest endpoint filter runs WebhookSubscriptionRequest.Validate: Url and GrantUrl must be absolute URLs and Event a WebhookType name (CatalogItemPriceChange, OrderShipped, OrderPaid), else 400 ValidationProblem",
+          "names": [
+            "ValidateWebhookSubscriptionRequest",
+            "WebhookSubscriptionRequest"
+          ],
+          "file": "src/Webhooks.API/Extensions/RouteHandlerBuilderExtensions.cs",
+          "line": 16
+        },
+        {
+          "about": "outside",
+          "fact": "GrantUrlTesterService.TestGrantUrl needs GrantUrl on the same scheme, host and port as Url, then sends an HTTP OPTIONS to GrantUrl with the X-eshop-whtoken header; it passes only on a success status with the same token echoed back, else the route answers 400 Invalid grant URL",
+          "names": [
+            "TestGrantUrl",
+            "GrantUrlTesterService",
+            "X-eshop-whtoken"
+          ],
+          "file": "src/Webhooks.API/Services/GrantUrlTesterService.cs",
+          "line": 14
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds a WebhookSubscription row to Subscriptions with DestUrl, Token, Type and UserId from the token's sub claim (GetUserId)",
+          "names": [
+            "Subscriptions",
+            "WebhookSubscription"
+          ],
+          "file": "src/Webhooks.API/Apis/WebHooksApi.cs",
+          "line": 54
+        },
+        {
+          "about": "sender",
+          "fact": "WebhookClient's AddWebhook page calls WebhooksClient.AddWebHookAsync, which POSTs /api/webhooks (Event OrderPaid, GrantUrl <own base>/check)",
+          "names": [
+            "AddWebHookAsync",
+            "AddWebhook.razor",
+            "WebhooksClient"
+          ],
+          "file": "src/WebhookClient/Services/WebHooksClient.cs",
+          "line": 7
+        },
+        {
+          "about": "outside",
+          "fact": "in this repository the grant URL is WebhookClient's OPTIONS /check endpoint, which echoes X-eshop-whtoken when the token matches its configured token or ValidateToken is off",
+          "names": [
+            "WebhookEndpoints",
+            "/check"
+          ],
+          "file": "src/WebhookClient/Endpoints/WebhookEndpoints.cs",
+          "line": 16
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "registering sends no webhook; WebhooksSender.SendAll runs only when an OrderPaid or OrderShipped integration event arrives",
+          "names": [
+            "SendAll",
+            "WebhooksSender"
+          ]
+        },
+        {
+          "fact": "no role or policy beyond being signed in",
+          "names": [
+            "RequireRole",
+            "AddPolicy"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "eshop-5",
+      "question": "What happens when a user signs in with a username and password?",
+      "ask": "POST /Account/Login",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /Account/Login (conventional route from MapDefaultControllerRoute in Identity.API) is answered by AccountController.Login(LoginInputModel model, string button)",
+          "names": [
+            "POST /Account/Login",
+            "AccountController.Login"
+          ],
+          "file": "src/Identity.API/Quickstart/Account/AccountController.cs",
+          "line": 61
+        },
+        {
+          "about": "check",
+          "fact": "[ValidateAntiForgeryToken] rejects a post without the form's anti-forgery token; the controller itself is [AllowAnonymous]",
+          "names": [
+            "ValidateAntiForgeryToken"
+          ],
+          "file": "src/Identity.API/Quickstart/Account/AccountController.cs",
+          "line": 60
+        },
+        {
+          "about": "work",
+          "fact": "with button 'login' and a valid model it calls SignInManager.PasswordSignInAsync(Username, Password, RememberLogin, lockoutOnFailure: true), which sets the sign-in cookie on success; any other button denies the authorization request (DenyAuthenticationAsync, AccessDenied)",
+          "names": [
+            "PasswordSignInAsync"
+          ],
+          "file": "src/Identity.API/Quickstart/Account/AccountController.cs",
+          "line": 95
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the user from AspNetUsers (ApplicationUser, through ASP.NET Identity's EF store on ApplicationDbContext and UserManager.FindByNameAsync); with lockoutOnFailure a wrong password counts toward lockout",
+          "names": [
+            "AspNetUsers",
+            "ApplicationUser",
+            "FindByNameAsync"
+          ],
+          "file": "src/Identity.API/Quickstart/Account/AccountController.cs",
+          "line": 98
+        },
+        {
+          "about": "work",
+          "fact": "raises UserLoginSuccessEvent, or UserLoginFailureEvent ('invalid credentials'), through IdentityServer's IEventService",
+          "names": [
+            "UserLoginSuccessEvent",
+            "UserLoginFailureEvent"
+          ],
+          "file": "src/Identity.API/Quickstart/Account/AccountController.cs",
+          "line": 99
+        },
+        {
+          "about": "check",
+          "fact": "after success it redirects only to the ReturnUrl of a valid authorization request (GetAuthorizationContextAsync) or a local URL (Url.IsLocalUrl); any other ReturnUrl throws 'invalid return URL'",
+          "names": [
+            "IsLocalUrl",
+            "GetAuthorizationContextAsync",
+            "invalid return URL"
+          ],
+          "file": "src/Identity.API/Quickstart/Account/AccountController.cs",
+          "line": 115
+        },
+        {
+          "about": "sender",
+          "fact": "the Login view's form (Views/Account/Login.cshtml) posts Username, Password, RememberLogin and button=login",
+          "names": [
+            "Login.cshtml"
+          ],
+          "file": "src/Identity.API/Views/Account/Login.cshtml",
+          "line": 18
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "EFLoginService (ILoginService) is registered but this action does not use it",
+          "names": [
+            "EFLoginService"
+          ]
+        },
+        {
+          "fact": "nothing is published on the RabbitMQ event bus; the login events go to IdentityServer's event service",
+          "names": [
+            "IEventBus",
+            "eshop_event_bus"
+          ]
+        }
+      ]
+    }
+  ]
+}

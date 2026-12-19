@@ -1,0 +1,358 @@
+{
+  "project": "jellyfin",
+  "commit": "4ed6ac1",
+  "set": "held-out",
+  "engine": "dotnet",
+  "questions": [
+    {
+      "id": "jellyfin-1",
+      "question": "What happens when an administrator deletes a user?",
+      "ask": "DELETE /Users/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /Users/{userId} is answered by UserController.DeleteUser (controller [Route(\"Users\")], [HttpDelete(\"{userId}\")]); it answers 404 when GetUserById finds no user and 204 when done",
+          "names": ["DELETE /Users/{}", "UserController.DeleteUser", "DeleteUser"],
+          "file": "Jellyfin.Api/Controllers/UserController.cs",
+          "line": 151
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(Policy = Policies.RequiresElevation)] requires the Administrator role claim, which CustomAuthenticationHandler gives to an API key or a user with the IsAdministrator permission",
+          "names": ["RequiresElevation", "Policies.RequiresElevation"],
+          "file": "Jellyfin.Api/Controllers/UserController.cs",
+          "line": 152
+        },
+        {
+          "about": "work",
+          "fact": "IUserManager.DeleteUserAsync (UserManager.DeleteUserAsync) does the delete under a per-user lock; it refuses to delete the only user (InvalidOperationException) or the last administrator (ArgumentException)",
+          "names": ["UserManager.DeleteUserAsync", "IUserManager.DeleteUserAsync", "DeleteUserAsync"],
+          "file": "Jellyfin.Server.Implementations/Users/UserManager.cs",
+          "line": 389
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the User row from Users (dbContext.Users.Remove, SaveChangesAsync); EF cascades remove the user's Permissions, Preferences, AccessSchedules, DisplayPreferences, ItemDisplayPreferences, profile ImageInfos, UserData and Devices rows",
+          "names": ["Users", "dbContext.Users.Remove"],
+          "file": "Jellyfin.Server.Implementations/Users/UserManager.cs",
+          "line": 410
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "before that, ISessionManager.RevokeUserTokens logs out every device of the user: DeviceManager.DeleteDevice deletes each Devices row (its access token) and the live sessions are ended",
+          "names": ["RevokeUserTokens", "DeleteDevice", "Devices"],
+          "file": "Jellyfin.Server.Implementations/Devices/DeviceManager.cs",
+          "line": 216
+        },
+        {
+          "about": "work",
+          "fact": "IPlaylistManager.RemovePlaylistsAsync hands each shared playlist to the first share (CanEdit first) and deletes the user's unshared, non-public playlists through LibraryManager.DeleteItem (files kept)",
+          "names": ["RemovePlaylistsAsync", "PlaylistManager.RemovePlaylistsAsync"],
+          "file": "Emby.Server.Implementations/Playlists/PlaylistManager.cs",
+          "line": 575
+        },
+        {
+          "about": "outside",
+          "fact": "publishes UserDeletedEventArgs: UserDeletedLogger adds an ActivityLogs row and UserDeletedNotifier sends a UserDeleted message to the user's sessions",
+          "names": ["UserDeletedEventArgs", "UserDeletedLogger", "UserDeletedNotifier"],
+          "file": "Jellyfin.Server.Implementations/Users/UserManager.cs",
+          "line": 415
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it is a hard delete; it does not just disable the account or set a soft-delete flag",
+          "names": ["soft delete", "soft-delete", "IsDisabled"]
+        },
+        {
+          "fact": "it deletes no API keys; ApiKeys rows are not tied to a user",
+          "names": ["ApiKeys"]
+        },
+        {
+          "fact": "the RequiresElevation policy only requires the Administrator role claim; DefaultAuthorizationHandler (remote access, parental schedule) does not run for it",
+          "names": ["DefaultAuthorizationHandler", "DefaultAuthorizationRequirement"]
+        }
+      ]
+    },
+    {
+      "id": "jellyfin-2",
+      "question": "What happens when a user signs in with a username and password?",
+      "ask": "POST /Users/AuthenticateByName",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /Users/AuthenticateByName is answered by UserController.AuthenticateUserByName, which has no [Authorize]; it reads Client, Device, DeviceId and Version from the Authorization header (IAuthorizationContext.GetAuthorizationInfo)",
+          "names": ["POST /Users/AuthenticateByName", "UserController.AuthenticateUserByName", "AuthenticateUserByName"],
+          "file": "Jellyfin.Api/Controllers/UserController.cs",
+          "line": 175
+        },
+        {
+          "about": "work",
+          "fact": "ISessionManager.AuthenticateNewSession runs AuthenticateNewSessionInternal with enforcePassword; it also refuses a device the user may not use (CanAccessDevice) and a user already at MaxActiveSessions",
+          "names": ["AuthenticateNewSession", "AuthenticateNewSessionInternal", "SessionManager.AuthenticateNewSession"],
+          "file": "Emby.Server.Implementations/Session/SessionManager.cs",
+          "line": 1716
+        },
+        {
+          "about": "check",
+          "fact": "IUserManager.AuthenticateUser tries the authentication providers; DefaultAuthenticationProvider checks the password against the stored PasswordHash (ICryptoProvider.Verify); a wrong password ends in AuthenticationException (401)",
+          "names": ["UserManager.AuthenticateUser", "IUserManager.AuthenticateUser", "DefaultAuthenticationProvider", "AuthenticateLocalUser"],
+          "file": "Jellyfin.Server.Implementations/Users/DefaultAuthenticationProvider.cs",
+          "line": 77
+        },
+        {
+          "about": "check",
+          "fact": "a disabled account (IsDisabled), a remote address when EnableRemoteAccess is off, or a time outside the parental access schedule (IsParentalScheduleAllowed) is refused with SecurityException (403)",
+          "names": ["IsDisabled", "EnableRemoteAccess", "IsParentalScheduleAllowed"],
+          "file": "Jellyfin.Server.Implementations/Users/UserManager.cs",
+          "line": 622
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "changes the Users row: success sets LastActivityDate and LastLoginDate and resets InvalidLoginAttemptCount to 0; a failure adds 1 to InvalidLoginAttemptCount and, at LoginAttemptsBeforeLockout, sets IsDisabled and publishes UserLockedOutEventArgs",
+          "names": ["InvalidLoginAttemptCount", "LastLoginDate", "LoginAttemptsBeforeLockout", "LastActivityDate"],
+          "file": "Jellyfin.Server.Implementations/Users/UserManager.cs",
+          "line": 657
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "GetAuthorizationToken deletes this user's existing Devices rows for the same DeviceId (Logout, DeleteDevice) and adds a new Device whose AccessToken (a new Guid) is returned to the client",
+          "names": ["Devices", "CreateDevice", "GetAuthorizationToken"],
+          "file": "Emby.Server.Implementations/Session/SessionManager.cs",
+          "line": 1810
+        },
+        {
+          "about": "outside",
+          "fact": "publishes AuthenticationResultEventArgs on success (AuthenticationSucceededLogger adds an ActivityLogs row) and AuthenticationRequestEventArgs on failure (AuthenticationFailedLogger)",
+          "names": ["AuthenticationResultEventArgs", "AuthenticationSucceededLogger", "AuthenticationRequestEventArgs", "AuthenticationFailedLogger"],
+          "file": "Emby.Server.Implementations/Session/SessionManager.cs",
+          "line": 1780
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "the route needs no sign-in and no policy",
+          "names": ["RequiresElevation"]
+        },
+        {
+          "fact": "the token is a random Guid stored on the Devices row, not a JWT, and no cookie is set",
+          "names": ["JWT", "JwtSecurityToken", "Set-Cookie"]
+        },
+        {
+          "fact": "it creates no API key",
+          "names": ["ApiKeys"]
+        }
+      ]
+    },
+    {
+      "id": "jellyfin-3",
+      "question": "What happens when someone deletes a library item?",
+      "ask": "DELETE /Items/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /Items/{itemId} is answered by LibraryController.DeleteItem (controller [Route(\"\")], [HttpDelete(\"Items/{itemId}\")]); 404 when the item is not found for the caller",
+          "names": ["DELETE /Items/{}", "LibraryController.DeleteItem"],
+          "file": "Jellyfin.Api/Controllers/LibraryController.cs",
+          "line": 362
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize] uses the default policy: DefaultAuthorizationHandler lets API keys through and needs a known user with remote access when remote and inside the parental schedule",
+          "names": ["DefaultAuthorizationHandler", "DefaultAuthorizationRequirement", "[Authorize]"],
+          "file": "Jellyfin.Api/Controllers/LibraryController.cs",
+          "line": 363
+        },
+        {
+          "about": "check",
+          "fact": "for a user (not an API key) item.CanDelete(user) must pass: the item must be a file item and the user needs EnableContentDeletion or the library in EnableContentDeletionFromFolders (IsAuthorizedToDelete); otherwise 401 Unauthorized",
+          "names": ["CanDelete", "IsAuthorizedToDelete", "EnableContentDeletion", "EnableContentDeletionFromFolders"],
+          "file": "Jellyfin.Api/Controllers/LibraryController.cs",
+          "line": 386
+        },
+        {
+          "about": "work",
+          "fact": "ILibraryManager.DeleteItem (LibraryManager.DeleteItem) is called with DeleteFileLocation = true; it fixes up alternate versions, deletes metadata folders and children, then reports ItemRemoved",
+          "names": ["LibraryManager.DeleteItem", "ILibraryManager.DeleteItem", "_libraryManager.DeleteItem"],
+          "file": "Emby.Server.Implementations/Library/LibraryManager.cs",
+          "line": 422
+        },
+        {
+          "about": "work",
+          "fact": "the media files or folders themselves are deleted from disk (GetDeletePaths, DeleteItemPath with File.Delete / Directory.Delete)",
+          "names": ["GetDeletePaths", "DeleteItemPath", "DeleteFileLocation"],
+          "file": "Emby.Server.Implementations/Library/LibraryManager.cs",
+          "line": 583
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "IItemPersistenceService.DeleteItem deletes, in one transaction, the BaseItems rows (BaseItemEntity) of the item and its descendants plus their AncestorIds, Chapters, MediaStreamInfos, BaseItemImageInfos, LinkedChildren, PeopleBaseItemMap, TrickplayInfos, KeyframeData and MediaSegments rows",
+          "names": ["BaseItems", "BaseItemEntity", "ItemPersistenceService.DeleteItem", "IItemPersistenceService.DeleteItem"],
+          "file": "Jellyfin.Server.Implementations/Item/ItemPersistenceService.cs",
+          "line": 148
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "the users' UserData rows (play state, favorites) are kept: they are moved to BaseItemRepository.PlaceholderId with a RetentionDate (only duplicates are deleted)",
+          "names": ["PlaceholderId", "RetentionDate", "UserData"],
+          "file": "Jellyfin.Server.Implementations/Item/ItemPersistenceService.cs",
+          "line": 129
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not require the RequiresElevation policy; any signed-in user with deletion rights, or an API key, may delete",
+          "names": ["RequiresElevation"]
+        },
+        {
+          "fact": "it is a hard delete with no soft-delete flag",
+          "names": ["soft delete", "soft-delete", "IsDeleted"]
+        },
+        {
+          "fact": "it is not the bulk route DELETE /Items?ids= (LibraryController.DeleteItems)",
+          "names": ["LibraryController.DeleteItems"]
+        }
+      ]
+    },
+    {
+      "id": "jellyfin-4",
+      "question": "What happens when a user creates a playlist?",
+      "ask": "POST /Playlists",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /Playlists is answered by PlaylistsController.CreatePlaylist (route from the base [Route(\"[controller]\")]); name, ids, userId, mediaType come from the body (CreatePlaylistDto) or obsolete query parameters",
+          "names": ["POST /Playlists", "PlaylistsController.CreatePlaylist"],
+          "file": "Jellyfin.Api/Controllers/PlaylistsController.cs",
+          "line": 76
+        },
+        {
+          "about": "check",
+          "fact": "the controller carries [Authorize] (default policy, DefaultAuthorizationHandler), so any signed-in user or API key",
+          "names": ["[Authorize]", "DefaultAuthorizationHandler", "DefaultAuthorizationRequirement"],
+          "file": "Jellyfin.Api/Controllers/PlaylistsController.cs",
+          "line": 31
+        },
+        {
+          "about": "check",
+          "fact": "RequestHelpers.GetUserId: creating a playlist for another userId needs the Administrator role, else SecurityException (403)",
+          "names": ["RequestHelpers.GetUserId", "GetUserId"],
+          "file": "Jellyfin.Api/Helpers/RequestHelpers.cs",
+          "line": 79
+        },
+        {
+          "about": "work",
+          "fact": "IPlaylistManager.CreatePlaylist (PlaylistManager.CreatePlaylist) works out the media type from the items (Audio if none), and builds a Playlist with OwnerUserId, Shares (Users) and OpenAccess (IsPublic)",
+          "names": ["PlaylistManager.CreatePlaylist", "IPlaylistManager.CreatePlaylist"],
+          "file": "Emby.Server.Implementations/Playlists/PlaylistManager.cs",
+          "line": 80
+        },
+        {
+          "about": "work",
+          "fact": "creates a folder for the playlist on disk under the PlaylistsFolder (Directory.CreateDirectory; a name already taken gets \"1\" appended)",
+          "names": ["Directory.CreateDirectory", "GetPlaylistsFolder", "PlaylistsFolder"],
+          "file": "Emby.Server.Implementations/Playlists/PlaylistManager.cs",
+          "line": 137
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "parentFolder.AddChild runs LibraryManager.CreateItem, and ItemPersistenceService saves a new BaseItems row (BaseItemEntity) for the playlist",
+          "names": ["BaseItems", "BaseItemEntity", "AddChild", "LibraryManager.CreateItem"],
+          "file": "Jellyfin.Server.Implementations/Item/ItemPersistenceService.cs",
+          "line": 346
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "when ids are given, AddToPlaylistInternal adds the items that SupportsAddingToPlaylist as linked children, saved as LinkedChildren rows (LinkedChildEntity), then queues a metadata refresh (IProviderManager.QueueRefresh)",
+          "names": ["LinkedChildren", "LinkedChildEntity", "AddToPlaylistInternal"],
+          "file": "Jellyfin.Server.Implementations/Item/ItemPersistenceService.cs",
+          "line": 640
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "a playlist is not a collection: no BoxSet, ICollectionManager or CollectionManagement policy is involved",
+          "names": ["CollectionManagement", "BoxSet", "ICollectionManager"]
+        },
+        {
+          "fact": "it does not require the RequiresElevation policy",
+          "names": ["RequiresElevation"]
+        }
+      ]
+    },
+    {
+      "id": "jellyfin-5",
+      "question": "What happens when an administrator installs a plugin package?",
+      "ask": "POST /Packages/Installed/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /Packages/Installed/{name} is answered by PackageController.InstallPackage (controller [Route(\"\")]); assemblyGuid, version and repositoryUrl are query parameters",
+          "names": ["POST /Packages/Installed/{}", "PackageController.InstallPackage"],
+          "file": "Jellyfin.Api/Controllers/PackageController.cs",
+          "line": 105
+        },
+        {
+          "about": "check",
+          "fact": "the controller carries [Authorize(Policy = Policies.RequiresElevation)], which requires the Administrator role claim",
+          "names": ["RequiresElevation", "Policies.RequiresElevation"],
+          "file": "Jellyfin.Api/Controllers/PackageController.cs",
+          "line": 22
+        },
+        {
+          "about": "check",
+          "fact": "a plugin bundled with the server (IsBundledPlugin, Instance.CanUninstall false) answers 404, as does a package with no compatible version (GetCompatibleVersions)",
+          "names": ["IsBundledPlugin", "CanUninstall", "GetCompatibleVersions"],
+          "file": "Jellyfin.Api/Controllers/PackageController.cs",
+          "line": 114
+        },
+        {
+          "about": "setting",
+          "fact": "the repositories come from the server configuration's PluginRepositories (only Enabled ones with a Url)",
+          "names": ["PluginRepositories"],
+          "file": "Emby.Server.Implementations/Updates/InstallationManager.cs",
+          "line": 180
+        },
+        {
+          "about": "outside",
+          "fact": "GetAvailablePackages fetches each repository's JSON manifest over HTTP (GetPackages, GetFromJsonAsync with the Default named client)",
+          "names": ["GetAvailablePackages", "GetPackages", "GetFromJsonAsync"],
+          "file": "Emby.Server.Implementations/Updates/InstallationManager.cs",
+          "line": 108
+        },
+        {
+          "about": "outside",
+          "fact": "PerformPackageInstallation downloads the .zip from package.SourceUrl, refuses it when its MD5 hash does not match package.Checksum, and extracts it into PluginsPath/<name>_<version> (ZipFile.ExtractToDirectoryAsync)",
+          "names": ["PerformPackageInstallation", "SourceUrl", "Checksum", "ExtractToDirectoryAsync"],
+          "file": "Emby.Server.Implementations/Updates/InstallationManager.cs",
+          "line": 563
+        },
+        {
+          "about": "work",
+          "fact": "IInstallationManager.InstallPackage (InstallationManager.InstallPackage) publishes PluginInstallingEventArgs, then PluginInstalledEventArgs or PluginUpdatedEventArgs (PluginInstalledLogger adds an ActivityLogs row, PluginInstalledNotifier messages admin sessions), and calls NotifyPendingRestart",
+          "names": ["InstallationManager.InstallPackage", "IInstallationManager.InstallPackage", "_installationManager.InstallPackage"],
+          "file": "Emby.Server.Implementations/Updates/InstallationManager.cs",
+          "line": 305
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not restart the server; NotifyPendingRestart only flags that a restart is pending",
+          "names": ["ISystemManager.Restart", "SystemManager.Restart"]
+        },
+        {
+          "fact": "the RequiresElevation policy only requires the Administrator role claim; DefaultAuthorizationHandler does not run for it",
+          "names": ["DefaultAuthorizationHandler", "DefaultAuthorizationRequirement"]
+        }
+      ]
+    }
+  ]
+}

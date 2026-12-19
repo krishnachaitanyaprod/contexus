@@ -8,6 +8,7 @@ The short version is in the [README](../README.md). This page has the rest.
 contexus index            # in the repository; or: contexus index path/to/repo
 contexus link [address]   # several repositories: how this one connects to the others (asks where each is)
 contexus find <words>     # find code by what it does: "place order"; also show <name>, sql "<select>"
+contexus brief <route>    # a route or method in a few plain sentences, then every part with its file and line
 contexus flow <route>     # what happens when a route, method or message runs
 contexus callers <name>   # who calls a method; --up follows them to the routes and pages
 contexus code <name>      # the lines of one method, secrets masked; --lines from-to or --about <words>: part of it; --at <commit>: as it was then; --vs: what changed in it
@@ -111,7 +112,9 @@ dotnet tool install -g Contexus --prerelease --add-source ./nupkg
 | `src/Ctx/ConfigFiles.cs`, `Views.cs`, `Infra.cs` | Settings files, pages and views, deployment files |
 | `src/Ctx/Redact.cs` | Masking of secrets and personal data |
 | `src/Ctx/Dispatch.cs` | Mediator: who handles what is sent |
-| `src/Ctx/Search.cs`, `Query.cs`, `Ask.cs` | The search table; `find`, `show`, `sql`; `callers`, `flow` |
+| `src/Ctx/Search.cs`, `Query.cs`, `Ask.cs`, `Brief.cs` | The search table; `find`, `show`, `sql`; `callers`, `flow`; `brief` |
+| `src/Ctx/Fresh.cs`, `Outside.cs`, `Help.cs` | Whether `.ctx/` still matches the code; where the service that answers a call may be; the help pages |
+| `src/Ctx/NullChecks.cs`, `SqlFiles.cs` | Null checks a repository method makes needless; tables and seed data in `.sql` files (names only) |
 | `src/Ctx/Diff.cs` | `diff`: two commits compared |
 | `src/Ctx/Facts.cs`, `Store.cs` | The facts in memory and in SQLite (same tables as the Rails engine) |
 | `src/Ctx/Specs.cs`, `Pages.cs` | The Markdown pages |

@@ -1,0 +1,1 @@
+{ "name": "dbs", "private": true, "workspaces": ["apps/*"] }

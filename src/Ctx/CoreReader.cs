@@ -22,6 +22,7 @@ public sealed partial class CoreReader(string root, Facts facts)
     readonly string _root = Path.GetFullPath(root);
     // Rooted project path -> its entity id.
     readonly Dictionary<string, string> _projectIds = new(StringComparer.OrdinalIgnoreCase);
+    string? _solutionDir;
     // Assembly name -> project entity id, to say which project declares a type.
     readonly Dictionary<string, string> _assemblyProject = new(StringComparer.Ordinal);
 
@@ -37,6 +38,7 @@ public sealed partial class CoreReader(string root, Facts facts)
     public async Task ReadAsync(LoadResult load)
     {
         _config = ConfigFiles.Read(_root, facts);
+        Inside(load);
         Apart(load);
         foreach (var p in load.Projects)
         {
@@ -52,9 +54,10 @@ public sealed partial class CoreReader(string root, Facts facts)
             facts.Gap("project not read", $"dotnet:project:{Rel(path)}", Rel(path), 1, reason);
             AddFile(path);
         }
+        _solutionDir = load.SolutionDir;
         foreach (var p in load.Projects) ReadProjectFile(p);
         foreach (var p in load.Projects) foreach (var t in p.Compilation.SyntaxTrees) _treeOwners.TryAdd(t, p.Compilation);
-        foreach (var p in load.Projects) _routeTables[p.Path] = RouteTables.Read(p.Compilation);
+        foreach (var p in load.Projects) { _routeTables[p.Path] = RouteTables.Read(p.Compilation); _routePrefixes[p.Path] = RouteTables.ConventionPrefix(p.Compilation); }
         foreach (var p in load.Projects) Declare(p);
         foreach (var p in load.Projects)
         {
@@ -72,6 +75,8 @@ public sealed partial class CoreReader(string root, Facts facts)
         Timing.Mark("finish");
         Views.Read(_root, facts, ViewCalls, PageRoutes);
         Infra.Read(_root, facts);
+        SqlFiles.Read(_root, facts);
+        SqlFiles.Prune(facts);
         Timing.Mark("views and infra");
     }
 
@@ -80,6 +85,27 @@ public sealed partial class CoreReader(string root, Facts facts)
     /// a v2 folder). Their types would then be taken for one another, so every copy after the first is read under
     /// a name of its own.
     /// </summary>
+    /// <summary>
+    /// A source file reached through a link that leads outside the repository (a linked file or folder) is not the
+    /// repository's: it is taken out before anything is read, and named as a gap.
+    /// </summary>
+    void Inside(LoadResult load)
+    {
+        var pruned = new Dictionary<Compilation, Compilation>();
+        for (var i = 0; i < load.Projects.Count; i++)
+        {
+            var p = load.Projects[i];
+            var outside = p.Compilation.SyntaxTrees.Where(t => t.FilePath.Length > 0 && Loader.LeavesThroughLink(_root, t.FilePath)).ToList();
+            if (outside.Count == 0) continue;
+            facts.Gap("files reached through a link that leads outside the repository: not read", $"dotnet:project:{Rel(p.Path)}", Rel(outside[0].FilePath), null,
+                      $"{outside.Count} files, for example {Rel(outside[0].FilePath)}");
+            var kept = p.Compilation.RemoveSyntaxTrees(outside);
+            pruned[p.Compilation] = kept;
+            load.Projects[i] = p with { Compilation = kept };
+        }
+        Rewire(load, pruned);
+    }
+
     static void Apart(LoadResult load)
     {
         var taken = new HashSet<string>(StringComparer.Ordinal);
@@ -95,6 +121,12 @@ public sealed partial class CoreReader(string root, Facts facts)
             renamed[p.Compilation] = apart;
             load.Projects[i] = p with { Compilation = apart };
         }
+        Rewire(load, renamed);
+    }
+
+    /// <summary>Points the references of every project at the compilations that replaced the old ones.</summary>
+    static void Rewire(LoadResult load, Dictionary<Compilation, Compilation> renamed)
+    {
         if (renamed.Count == 0) return;
         for (var i = 0; i < load.Projects.Count; i++)
         {
@@ -234,6 +266,8 @@ public sealed partial class CoreReader(string root, Facts facts)
         {
             var include = r.Attribute("Include")?.Value;
             if (string.IsNullOrWhiteSpace(include)) continue;
+            // $(SolutionDir)\Presentation\Nop.Web\Nop.Web.csproj: the solution's folder, as the load set it.
+            if (_solutionDir != null) include = include.Replace("$(SolutionDir)", _solutionDir, StringComparison.OrdinalIgnoreCase);
             var full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(p.Path)!, include.Replace('\\', Path.DirectorySeparatorChar)));
             if (_projectIds.TryGetValue(full, out var other)) facts.Edge(id, "references_project", other, rel, Line(r));
             else facts.Gap("referenced project not found", id, rel, Line(r), include);
@@ -325,6 +359,8 @@ public sealed partial class CoreReader(string root, Facts facts)
 
     readonly Dictionary<string, List<RouteTables.Template>> _routeTables = new(StringComparer.OrdinalIgnoreCase);
     List<RouteTables.Template> _routeTable = [];
+    readonly Dictionary<string, string?> _routePrefixes = new(StringComparer.OrdinalIgnoreCase);
+    string? _routePrefix;
 
     void Declare(LoadedProject p)
     {
@@ -332,6 +368,7 @@ public sealed partial class CoreReader(string root, Facts facts)
         // The route table of the project itself; a class library of controllers answers to the one application's.
         _routeTable = _routeTables[p.Path] is { Count: > 0 } own ? own
             : _routeTables.Values.Where(t => t.Count > 0).ToList() is [var only] ? only : [];
+        _routePrefix = _routePrefixes[p.Path] ?? (_routePrefixes.Values.OfType<string>().Distinct().ToList() is [var one] ? one : null);
         foreach (var tree in p.Compilation.SyntaxTrees)
             if (RepoPath(tree.FilePath) is { } inRepo)
             {
@@ -458,6 +495,8 @@ public sealed partial class CoreReader(string root, Facts facts)
                 if (b.TypeArguments.Length > 0)
                 {
                     inherits.Attrs["type_arguments"] = b.TypeArguments.Select(t => t.ToDisplayString(Short)).ToList();
+                    // The types it closes a generic base with: ProviderFactory<IDownloadClient, DownloadClientDefinition>.
+                    inherits.Attrs["type_argument_ids"] = b.TypeArguments.Select(t => t is INamedTypeSymbol named ? IdOf(named.OriginalDefinition) : "").ToList();
                     a["base_type"] = b.ToDisplayString(Short);
                 }
             }
@@ -484,6 +523,7 @@ public sealed partial class CoreReader(string root, Facts facts)
                 if (IsTopLevel(m)) a["top_level_statements"] = true;
                 if (m.OverriddenMethod is { } om && Target(om, allowSystem: true) is { } omId) facts.Edge(id, "overrides", omId, file, e.LineStart);
                 UsesTypes(id, [m.ReturnType, .. m.Parameters.Select(p => p.Type)], file, e.LineStart);
+                if (IsAction(m)) foreach (var p in m.Parameters) AnnotatedRules(p.Type);
                 break;
             case IPropertySymbol p:
                 a["type"] = p.Type.ToDisplayString(Short);
@@ -493,7 +533,7 @@ public sealed partial class CoreReader(string root, Facts facts)
             case IFieldSymbol f:
                 a["type"] = f.Type.ToDisplayString(Short);
                 // A constant's value is kept (it is part of what the code says) unless it looks like a secret.
-                if (f.HasConstantValue) a["value"] = f.ConstantValue is string text ? Redact.Named(f.Name, text) : f.ConstantValue?.ToString();
+                if (f.HasConstantValue && (f.ConstantValue is string text ? Redact.Constant(f.Name, text) : f.ConstantValue?.ToString()) is { } kept) a["value"] = kept;
                 if (f.ContainingType.TypeKind != TypeKind.Enum) UsesTypes(id, [f.Type], file, e.LineStart);
                 break;
             case IEventSymbol ev:
@@ -556,10 +596,67 @@ public sealed partial class CoreReader(string root, Facts facts)
         return text.Length > 300 ? text[..300] + "…" : text;
     }
 
-    static string AttributeText(AttributeData a)
+    /// <summary>A public method of an MVC or Web API controller: what it takes in is bound and validated.</summary>
+    static bool IsAction(IMethodSymbol m)
+    {
+        if (m.MethodKind != MethodKind.Ordinary || m.DeclaredAccessibility != Accessibility.Public || m.IsStatic) return false;
+        for (var b = m.ContainingType?.BaseType; b != null; b = b.BaseType)
+            if (b.Name is "ControllerBase" or "Controller" or "ApiController" && b.ContainingNamespace?.ToDisplayString() is "Microsoft.AspNetCore.Mvc" or "System.Web.Mvc" or "System.Web.Http") return true;
+        return false;
+    }
+
+    static readonly HashSet<string> NotRules = new(StringComparer.Ordinal)
+        { "Display", "DisplayName", "DisplayFormat", "DataType", "Key", "ScaffoldColumn", "Editable", "Timestamp", "ConcurrencyCheck", "UIHint", "MetadataType", "Association", "FilterUIHint", "DisplayColumn" };
+
+    /// <summary>The DataAnnotations rules of a request class ([Required], [MaxLength(200)]), kept on a validates edge to itself.</summary>
+    void AnnotatedRules(ITypeSymbol t)
+    {
+        if (t is not INamedTypeSymbol type || type.TypeKind != TypeKind.Class || !InRepo(type) || type.SpecialType != SpecialType.None) return;
+        var rules = new List<string>();
+        Location? first = null;
+        void Of(INamedTypeSymbol c, string path, int depth)
+        {
+            var members = new List<(string Name, ImmutableArray<AttributeData> Attrs, ITypeSymbol Type, Location? At)>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (var b = c; b != null && InRepo(b) && seen.Count < 200; b = b.BaseType)
+            {
+                // A record's positional parameter: [Required] on it counts for the property.
+                foreach (var ctor in b.InstanceConstructors.Where(x => x.Parameters.Length > 0 && b.IsRecord))
+                    foreach (var p in ctor.Parameters) if (seen.Add(p.Name)) members.Add((p.Name, p.GetAttributes(), p.Type, p.Locations.FirstOrDefault()));
+                foreach (var p in b.GetMembers().OfType<IPropertySymbol>().Where(p => p.DeclaredAccessibility == Accessibility.Public && !p.IsStatic))
+                    if (seen.Add(p.Name)) members.Add((p.Name, p.GetAttributes(), p.Type, p.Locations.FirstOrDefault()));
+            }
+            foreach (var (name, attrs, type, at) in members)
+            {
+                var words = attrs.Where(a => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "System.ComponentModel.DataAnnotations")
+                    .Select(a => (Name: a.AttributeClass!.Name.EndsWith("Attribute", StringComparison.Ordinal) ? a.AttributeClass.Name[..^9] : a.AttributeClass.Name, a))
+                    .Where(x => !NotRules.Contains(x.Name))
+                    .Select(x => x.a.ConstructorArguments.Where(c => c.Kind == TypedConstantKind.Primitive && c.Value is not string and not bool).Select(c => c.Value?.ToString()).ToList() is { Count: > 0 } nums
+                        ? $"{x.Name}({string.Join(", ", nums)})" : x.Name).Distinct().ToList();
+                if (words.Count > 0)
+                {
+                    var rule = $"{path}{name}: {string.Join(", ", words)}";
+                    if (!rules.Contains(rule)) rules.Add(rule);
+                    first ??= at;
+                }
+                if (depth < 1 && (type is INamedTypeSymbol { IsGenericType: true, TypeArguments: [var item] } && item is INamedTypeSymbol ? item : type) is INamedTypeSymbol { TypeKind: TypeKind.Class, SpecialType: SpecialType.None } inner && InRepo(inner) && !SymbolEqualityComparer.Default.Equals(inner, c))
+                    Of(inner, $"{path}{name}.", depth + 1);
+            }
+        }
+        Of(type, "", 0);
+        if (rules.Count == 0) return;
+        var id = DeclareSymbol(type);
+        var span = first?.GetLineSpan();
+        var e = facts.Entities[id];
+        facts.Edge(id, "validates", id, RepoPath(span?.Path) ?? e.File, span?.StartLinePosition.Line + 1 ?? e.LineStart).Attrs["rules"] = string.Join("; ", rules);
+    }
+
+    internal static string AttributeText(AttributeData a)
     {
         var name = a.AttributeClass!.Name;
         if (name.EndsWith("Attribute", StringComparison.Ordinal) && name.Length > 9) name = name[..^9];
+        // A generic attribute names what it asks for in its type: [Authorize<ManageUsersRequirement>].
+        if (a.AttributeClass.TypeArguments is { Length: > 0 } types) name += $"<{string.Join(", ", types.Select(t => t.Name))}>";
         // Rows of test data are data, not structure: the attribute is named, its values are left in the code.
         if (TestData.Contains(name)) return a.ConstructorArguments.Length + a.NamedArguments.Length == 0 ? name : $"{name}(…)";
         var args = a.ConstructorArguments.Select(c => Constant(c, null))
@@ -620,7 +717,7 @@ public sealed partial class CoreReader(string root, Facts facts)
 
     static bool IsSystemAssembly(string? name) =>
         name == null || name is "mscorlib" or "netstandard" or "Microsoft.CSharp" or "System" ||
-        name.StartsWith("System.", StringComparison.Ordinal) || name.StartsWith("Microsoft.VisualBasic", StringComparison.Ordinal);
+        name.StartsWith("System.", StringComparison.Ordinal) && name != "System.Net.Mail" || name.StartsWith("Microsoft.VisualBasic", StringComparison.Ordinal); // sending mail is not noise
 
     /// <summary>
     /// The entity id for something a fact points at. A symbol declared in the repo gets its full entity;
@@ -662,6 +759,8 @@ public sealed partial class CoreReader(string root, Facts facts)
         public readonly ConcurrentBag<(Location Location, string Reason, ISymbol? Owner)> Unresolved = [];
         public readonly ConcurrentBag<Seen> Doors = [];
         public readonly ConcurrentBag<Note> Notes = [];
+        public readonly ConcurrentBag<(ISymbol Owner, IMethodSymbol Target, Location Block)> NullBranches = [];
+        public readonly ConcurrentBag<(IMethodSymbol Method, bool Never)> Returns = [];
 
         public override void Initialize(AnalysisContext context)
         {
@@ -672,7 +771,8 @@ public sealed partial class CoreReader(string root, Facts facts)
                 OperationKind.PropertyReference, OperationKind.FieldReference, OperationKind.EventReference,
                 OperationKind.MethodReference, OperationKind.TypeOf, OperationKind.Invalid, OperationKind.SimpleAssignment, OperationKind.EventAssignment, OperationKind.CompoundAssignment,
                 OperationKind.DynamicInvocation, OperationKind.DynamicMemberReference, OperationKind.DynamicObjectCreation,
-                OperationKind.Throw, OperationKind.IsType, OperationKind.IsPattern, OperationKind.CatchClause);
+                OperationKind.Throw, OperationKind.IsType, OperationKind.IsPattern, OperationKind.CatchClause, OperationKind.DeclarationPattern, OperationKind.TypePattern, OperationKind.Return);
+            context.RegisterSyntaxNodeAction(c => NullChecks.Inspect(c, Owner(c.ContainingSymbol), NullBranches, Returns), SyntaxKind.IfStatement, SyntaxKind.MethodDeclaration);
         }
 
         void On(OperationAnalysisContext c)
@@ -686,6 +786,8 @@ public sealed partial class CoreReader(string root, Facts facts)
                 // A designer file is generated, but it is where a form ties its controls to its methods.
                 if (op is IEventAssignmentOperation or ICompoundAssignmentOperation or IInvalidOperation &&
                     (loc.SourceTree?.FilePath ?? "").Contains(".designer.", StringComparison.OrdinalIgnoreCase)) BodyNotes.Inspect(op, owner, Notes, Unresolved, eventsOnly: true);
+                // The EF Core model snapshot is generated too, but it says what the database does on a delete.
+                else if (op is IInvocationOperation { TargetMethod.Name: "OnDelete" } && owner.ContainingType?.BaseType?.Name == "ModelSnapshot") BodyNotes.Inspect(op, owner, Notes, Unresolved);
                 return;
             }
             if (op is IInvocationOperation or IObjectCreationOperation) BodyDoors.Inspect(op, owner, Doors, Unresolved, Notes);
@@ -783,6 +885,11 @@ public sealed partial class CoreReader(string root, Facts facts)
             {
                 var edge = facts.Edge(src, u.Rel, dst, file, line);
                 if (u.Write) edge.Attrs["write"] = true;
+                // A call made in a catch: what it changes undoes a failed step.
+                if (u.Rel == "calls" && BodyNotes.InCatch(u.Location)) edge.Attrs["on_failure"] = true;
+                // What a controller runs before each action: the conditions each call there is under (Request.Method is "POST" or "PUT").
+                if (u.Rel == "calls" && u.Owner is IMethodSymbol { Name: "OnActionExecuting" or "OnActionExecutionAsync", IsOverride: true } && BodyNotes.Conditions(u.Location) is { } cond)
+                    edge.Attrs["when"] = Redact.Value(cond) is var shown && shown.Length > 120 ? shown[..120] + "…" : shown;
                 if (u.TypeArgs.Length > 0) edge.Attrs["type_arguments"] = u.TypeArgs.Select(t => t.ToDisplayString(Short)).ToList();
                 // Which of its constructors: what runs when it is created is that one, not all of them.
                 if (u.Constructor != null && InRepo(Canon(u.Constructor)) && Target(u.Constructor) is { } ctor)
@@ -795,6 +902,16 @@ public sealed partial class CoreReader(string root, Facts facts)
             }
             UsesTypes(src, u.TypeArgs, file, line);
         }
+
+        // Null checks that may never be true: decided once every project's methods are known (see DropDeadBranches).
+        foreach (var (m, never) in collector.Returns)
+            if (InRepo(m) && Target(m) is { } mid) (never ? _neverNull : _maybeNull).Add(mid);
+        foreach (var (o, t, block) in collector.NullBranches)
+            if (RepoPath(block.SourceTree?.FilePath) is { } bf && InRepo(o) && Target(t, allowSystem: true) is { } tid)
+            {
+                var span = block.GetLineSpan();
+                _nullBranches.Add((DeclareSymbol(o), tid, bf, span.StartLinePosition.Line + 1, span.EndLinePosition.Line + 1));
+            }
 
         // Ways in and out, registrations, table uses: kept until every project has been read (see Finish).
         EnterProject(p);

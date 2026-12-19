@@ -103,7 +103,8 @@ public static class ConfigFiles
                 var edge = facts.Edge(file.Id, "sets", facts.Entity(KeyId(key), "config_key", key).Id, rel, line);
                 if (environment != null) edge.Attrs["environment"] = environment;
                 if (value == null || !keepValues) continue;
-                var safe = Redact.Named(key, value);
+                var safe = Redact.Setting(key, value);
+                if (safe == null) continue;
                 if (safe.Length > MaxValue) safe = safe[..MaxValue] + "…";
                 edge.Attrs["value"] = safe;
                 store.Add(key, dir, rank, safe.Length > MaxValue ? "" : safe);

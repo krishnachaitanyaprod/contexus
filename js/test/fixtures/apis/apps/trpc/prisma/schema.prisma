@@ -1,0 +1,17 @@
+model Team {
+  id      String   @id
+  members Member[]
+  invites Invite[]
+}
+
+model Member {
+  id     String @id
+  teamId String
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+}
+
+model Invite {
+  id     String  @id
+  teamId String?
+  team   Team?   @relation(fields: [teamId], references: [id], onDelete: SetNull)
+}

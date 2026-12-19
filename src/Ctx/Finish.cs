@@ -9,6 +9,8 @@ public sealed partial class CoreReader
 {
     readonly List<(Seen S, bool Test)> _seen = [];
     readonly List<(Note N, bool Test)> _notes = [];
+    readonly List<(string Owner, string Target, string File, int From, int To)> _nullBranches = [];
+    readonly HashSet<string> _neverNull = new(StringComparer.Ordinal), _maybeNull = new(StringComparer.Ordinal);
     readonly List<(INamedTypeSymbol Context, IPropertySymbol Set, INamedTypeSymbol Row)> _dbSets = [];
     internal readonly List<(string Owner, string Controller, string? Name, bool Partial, string File, int Line)> ViewCalls = [];
     /// <summary>Addresses given to pages in code: `routes.MapPageRoute("x", "Catalog/Edit/{id}", "~/Catalog/Edit.aspx")`.</summary>
@@ -97,6 +99,67 @@ public sealed partial class CoreReader
 
     Entity ConfigKey(string key) => facts.Entity(ConfigFiles.KeyId(key), "config_key", key);
 
+    /// <summary>The kind of change a method makes to its rows: RemoveRange and ExecuteDeleteAsync delete, AddAsync inserts.</summary>
+    /// <summary>SQL a generic class names after the type it is used with: Repository&lt;Cipher, Guid&gt;.DeleteAsync runs
+    /// [dbo].[Cipher_DeleteById]. Each call through a closed type, or through an interface the class implements, gets
+    /// the procedure of its own type. One with no .sql file is dropped once the .sql files are read (SqlFiles.Prune).</summary>
+    void NamedAfterType(List<(Note N, bool Test)> notes)
+    {
+        var templates = new Dictionary<IMethodSymbol, List<(string Text, string? Via)>>(SymbolEqualityComparer.Default);
+        foreach (var (n, _) in notes)
+            if (n.Kind == "sql-template" && n.Owner is IMethodSymbol m)
+            {
+                if (!templates.TryGetValue(m.OriginalDefinition, out var list)) templates[m.OriginalDefinition] = list = [];
+                list.Add((n.Text!, n.Extra));
+            }
+        if (templates.Count == 0) return;
+        // An interface method a generic method answers for, with where each type parameter of its class sits among the interface's.
+        var through = new Dictionary<IMethodSymbol, (IMethodSymbol Impl, int[] At)>(SymbolEqualityComparer.Default);
+        foreach (var m in templates.Keys)
+            foreach (var iface in m.ContainingType.AllInterfaces)
+                foreach (var im in iface.GetMembers(m.Name).OfType<IMethodSymbol>())
+                    if (SymbolEqualityComparer.Default.Equals(m.ContainingType.FindImplementationForInterfaceMember(im)?.OriginalDefinition, m))
+                        through.TryAdd(im.OriginalDefinition, (m, m.ContainingType.TypeParameters.Select(tp => iface.TypeArguments.ToList().FindIndex(a => SymbolEqualityComparer.Default.Equals(a, tp))).ToArray()));
+        foreach (var (n, test) in notes)
+        {
+            if (n.Kind != "generic-call" || n.A is not IMethodSymbol def || n.More is not { } given) continue;
+            IMethodSymbol? impl = null;
+            List<string>? args = null;
+            if (templates.ContainsKey(def)) (impl, args) = (def, given);
+            else if (through.TryGetValue(def, out var t)) (impl, args) = (t.Impl, t.At.Select(j => j >= 0 && j < given.Count ? given[j] : "{}").ToList());
+            if (impl == null || args == null || Site(n.Owner, n.Location) is not var (file, line, src)) continue;
+            _inTests = test;
+            foreach (var (text, via) in templates[impl])
+            {
+                if (Eval.Plain(Eval.Close(text, args)) is not { } sql || BodyNotes.Tables(sql) is not { } found) continue;
+                foreach (var part in found.Split(';').Where(p => p.StartsWith("calls ", StringComparison.Ordinal)))
+                {
+                    var name = part[6..];
+                    var edge = facts.Edge(src, "calls_procedure", facts.Entity($"db:procedure:{name.ToLowerInvariant()}", "db_procedure", name).Id, file, line);
+                    edge.Attrs["via"] = via ?? "SQL in code";
+                    edge.Attrs["named_after"] = string.Join(", ", Eval.NamedAfter(text, args));
+                }
+            }
+        }
+    }
+
+    static string? OpOf(string? method) => method switch
+    {
+        null => null,
+        _ when method.StartsWith("Remove", StringComparison.Ordinal) || method.StartsWith("Delete", StringComparison.Ordinal) || method.StartsWith("ExecuteDelete", StringComparison.Ordinal) => "delete",
+        _ when method.StartsWith("Add", StringComparison.Ordinal) || method.StartsWith("Insert", StringComparison.Ordinal) || method.StartsWith("Create", StringComparison.Ordinal) => "insert",
+        _ when method.StartsWith("Update", StringComparison.Ordinal) || method.StartsWith("ExecuteUpdate", StringComparison.Ordinal) || method.StartsWith("Attach", StringComparison.Ordinal) => "update",
+        _ => null,
+    };
+
+    /// <summary>A class of the application's entities: it derives from a BaseEntity or Entity of the application, or implements IEntity.</summary>
+    static bool EntityKind(INamedTypeSymbol t)
+    {
+        for (var b = t.BaseType; b != null; b = b.BaseType)
+            if (b.Locations.Any(l => l.IsInSource) && b.Name.EndsWith("Entity", StringComparison.Ordinal)) return true;
+        return t.AllInterfaces.Any(i => i.Name is "IEntity" or "IAggregateRoot");
+    }
+
     Entity Table(string name, string? schema = null, string provenance = "parsed")
     {
         // One table whether the code says Orders, dbo.Orders or ordering.Orders: the schema is kept beside the name.
@@ -152,6 +215,10 @@ public sealed partial class CoreReader
         }
 
         // ---- ways in and out
+        var guardsOn = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        // The groups a mapping helper is called on: their prefixes go in front of what it maps on the builder it is given.
+        var groupsOf = _seen.Where(x => x.S.Kind == "prefix" && x.S.Handler != null).GroupBy(x => IdOf(x.S.Handler!.OriginalDefinition), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(x => (Prefix: x.S.Text, x.S.Version, x.S.Partial)).Distinct().ToList(), StringComparer.Ordinal);
         var fastPrefixes = Of("fastendpoints-prefix").Select(x => x.N.Text!.Trim('/')).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         foreach (var (s, test) in _seen.OrderBy(x => x.S.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(x => x.S.Location.SourceSpan.Start)
                      .ThenBy(x => x.S.Rel, StringComparer.Ordinal).ThenBy(x => x.S.Text, StringComparer.Ordinal))
@@ -160,6 +227,11 @@ public sealed partial class CoreReader
             _inTests = test;
             switch (s.Kind)
             {
+                case "guard" when s.Handler != null && InRepo(s.Handler):
+                    var guarded = DeclareSymbol(s.Handler);
+                    if (!guardsOn.TryGetValue(guarded, out var given)) guardsOn[guarded] = given = [];
+                    given.AddRange(s.Text.Split('\n'));
+                    break;
                 case "http" when s.Rel == "serves_http":
                     var space = s.Text.IndexOf(' ');
                     var named = s.Handler != null && InRepo(s.Handler);
@@ -184,10 +256,18 @@ public sealed partial class CoreReader
                         break;
                     }
                     path = Eval.Plain(path)!;
+                    if (partial && groupsOf.TryGetValue(IdOf(s.Owner.OriginalDefinition), out var groups))
+                    {
+                        foreach (var g in groups)
+                            Serve(named ? DeclareSymbol(s.Handler!) : src, s.Text[..space], g.Prefix.TrimEnd('/') + "/" + path.TrimStart('/'), s.Via, file, line, g.Partial,
+                                  mappedIn: named ? facts.Entities[src].Name : null, body: s.Body,
+                                  handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version ?? g.Version, checks: s.Checks);
+                        break;
+                    }
                     Serve(named ? DeclareSymbol(s.Handler!) : src, s.Text[..space], path, s.Via, file, line, partial,
                           mappedIn: named ? facts.Entities[src].Name : null, body: s.Body,
                           // A lambda that only hands the request over: the method it hands it to answers the route.
-                          handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version);
+                          handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version, checks: s.Checks);
                     break;
                 case "http":
                     var holder = (s.Owner as INamedTypeSymbol ?? s.Owner.ContainingType)?.OriginalDefinition;
@@ -224,6 +304,16 @@ public sealed partial class CoreReader
                     var wire = Grpc(src, s.Rel, GrpcName((INamedTypeSymbol)s.Type!) + (s.Key.Length > 0 ? "/" + s.Key : ""), file, line);
                     if (s.Host != null) wire.Attrs["host"] = s.Host;
                     break;
+            }
+        }
+        // Guards given to a mapping helper: on every route it maps, by a lambda in it or by a method it names.
+        foreach (var (helper, given) in guardsOn)
+        {
+            var helperName = facts.Entities[helper].Name;
+            foreach (var e in facts.Edges.Values.Where(e => e.Rel == "serves_http" && (e.Src == helper || e.Attrs.GetValueOrDefault("mapped_in") as string == helperName)))
+            {
+                var checks = e.Attrs.GetValueOrDefault("checks") as List<string> ?? [];
+                e.Attrs["checks"] = checks.Concat(given).Distinct().ToList();
             }
         }
 
@@ -286,6 +376,32 @@ public sealed partial class CoreReader
             if (!held.TryGetValue(mapped[IdOf(row)], out var below)) held[mapped[IdOf(row)]] = below = [];
             if (!below.Any(x => x.Table == mapped[IdOf(other.OriginalDefinition)])) below.Add((mapped[IdOf(other.OriginalDefinition)], $"{row.Name}.{p.Name}"));
         }
+        // What the database does to a row's rows when it is deleted: OnDelete(DeleteBehavior.Cascade) in the model snapshot or the configuration.
+        foreach (var (n, _) in Of("on-delete").OrderBy(x => x.N.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(x => x.N.Location.SourceSpan.Start))
+        {
+            if (!mapped.TryGetValue(IdOf(n.A!.OriginalDefinition), out var principalTable) || !mapped.TryGetValue(IdOf(n.B!.OriginalDefinition), out var dependentTable)
+                || principalTable == dependentTable || Site(n.Owner, n.Location) is not var (deleteFile, deleteLine, _)) continue;
+            var link = facts.Edge(dependentTable, "relates_to", principalTable, deleteFile, deleteLine);
+            link.Attrs.TryAdd("on_delete", n.Text!);
+            if (n.Extra != null) link.Attrs.TryAdd("property", n.Extra);
+        }
+        // Rows of a kind the code marks deleted instead of removing (entity is ISoftDeletable): their deletes are soft.
+        var softKinds = notes.Where(x => x.N.Kind == "soft-delete").Select(x => IdOf(x.N.A!)).ToHashSet(StringComparer.Ordinal);
+        string? SoftBy(ISymbol row)
+        {
+            if (softKinds.Count == 0 || row is not INamedTypeSymbol t) return null;
+            for (var b = t; b != null; b = b.BaseType)
+            {
+                if (softKinds.Contains(IdOf(b.OriginalDefinition))) return b.Name;
+                if (b.Interfaces.FirstOrDefault(i => softKinds.Contains(IdOf(i.OriginalDefinition))) is { } i) return i.Name;
+            }
+            return t.AllInterfaces.FirstOrDefault(i => softKinds.Contains(IdOf(i.OriginalDefinition)))?.Name;
+        }
+        void Soft(Edge e, ISymbol row)
+        {
+            if (e.Attrs.GetValueOrDefault("op") as string == "delete" && SoftBy(row) is { } by) { e.Attrs["op"] = "soft delete"; e.Attrs["soft"] = by; }
+        }
+
         void WithHeld(string src, string table, string file, int line, int depth = 0)
         {
             if (depth > 2 || !held.TryGetValue(table, out var below)) return;
@@ -302,6 +418,7 @@ public sealed partial class CoreReader
 
         // Where each options class is filled, and by which method: each application binds its own.
         var bindSites = new List<(string Options, string Section, string By, string File, int Line)>();
+        var ruleSets = new Dictionary<(string Validator, string Request), (string File, int Line, bool Test, List<string> Rules)>();
         foreach (var (n, test) in notes)
         {
             if (Site(n.Owner, n.Location) is not var (file, line, src)) continue;
@@ -323,28 +440,101 @@ public sealed partial class CoreReader
                     string? table = null;
                     for (var b = row; b != null && table == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out table);
                     table ??= Table(row.Name, provenance: "inferred").Id; // used as a table, but no DbSet or mapping was found for it
-                    facts.Edge(src, n.Flag ? "writes_table" : "reads_table", table, file, line).Attrs["via"] = "Entity Framework";
-                    if (n.Flag && n.More is not [BodyNotes.NewRow]) WithHeld(src, table, file, line);
+                    var efUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", table, file, line);
+                    efUse.Attrs["via"] = "Entity Framework";
+                    if (n.Flag && BodyNotes.InCatch(n.Location)) efUse.Attrs["on_failure"] = true;
+                    if (n.Flag && OpOf(n.Extra) is { } efOp) { efUse.Attrs["op"] = efOp; Soft(efUse, row); }
+                    // A removed row takes its children along only by cascade, not by being saved together.
+                    if (n.Flag && n.More is not [BodyNotes.NewRow] && OpOf(n.Extra) != "delete") WithHeld(src, table, file, line);
+                    break;
+                case "validation-rule":
+                    // A validator's rules, kept on one edge to the request it checks, at its first rule.
+                    if ((n.Owner.ContainingType ?? n.Owner as INamedTypeSymbol) is not { } validatorType || Target(validatorType) is not { } validatorId || Target(n.A!) is not { } requestId) break;
+                    if (!ruleSets.TryGetValue((validatorId, requestId), out var set)) ruleSets[(validatorId, requestId)] = set = (file, line, test, []);
+                    if (!set.Rules.Contains(n.Text!)) set.Rules.Add(n.Text!);
+                    break;
+                case "identity-use":
+                    // The user's (or role's) row: in the table the model names, else ASP.NET Identity's own, placed at the class.
+                    var identityRow = (INamedTypeSymbol)n.A!.OriginalDefinition;
+                    string? identityTable = null;
+                    for (var b = identityRow; b != null && identityTable == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out identityTable);
+                    if (identityTable == null)
+                    {
+                        var own = Table(n.More![0], provenance: "inferred");
+                        identityTable = own.Id;
+                        if (Target(identityRow, allowSystem: false) is { } identityId && facts.Entities.TryGetValue(identityId, out var identityType) && identityType.File != null)
+                        {
+                            own.File ??= identityType.File;
+                            own.LineStart ??= identityType.LineStart;
+                            own.LineEnd ??= identityType.LineStart;
+                            facts.Edge(identityId, "maps_to", own.Id, identityType.File, identityType.LineStart, "inferred").Attrs["via"] = "ASP.NET Identity's default table";
+                        }
+                    }
+                    var identityUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", identityTable, file, line, "inferred");
+                    identityUse.Attrs["via"] = $"ASP.NET Identity, {n.Extra}";
+                    if (n.Flag && BodyNotes.InCatch(n.Location)) identityUse.Attrs["on_failure"] = true;
+                    if (n.Text != null) { identityUse.Attrs["op"] = n.Text; Soft(identityUse, identityRow); }
                     break;
                 case "include-use":
                     // `.Include(o => o.OrderItems)`: the rows of that table are read along.
                     if (mapped.TryGetValue(IdOf(n.A!.OriginalDefinition), out var along)) facts.Edge(src, "reads_table", along, file, line).Attrs["via"] = "Entity Framework, Include";
                     break;
                 case "repository-use":
-                    // Only for an entity that is mapped: a repository of something else says nothing about tables.
+                    // Only for an entity that is mapped: a repository of something else says nothing about tables. An entity of the
+                    // application's own kind (Customer : BaseEntity) with no mapping the reader found (LinqToDB, a migration tool) is named after its class.
                     string? kept = null;
-                    for (var b = (INamedTypeSymbol)n.A!.OriginalDefinition; b != null && kept == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out kept);
-                    if (kept != null) facts.Edge(src, n.Flag ? "writes_table" : "reads_table", kept, file, line, "inferred").Attrs["via"] = n.Extra!.StartsWith("Set<", StringComparison.Ordinal) ? $"Entity Framework, read from the words {n.Extra}" : $"the repository call {n.Extra}";
-                    if (kept != null && n.Flag && n.More is not [BodyNotes.NewRow]) WithHeld(src, kept, file, line);
+                    var kept_row = (INamedTypeSymbol)n.A!.OriginalDefinition;
+                    for (var b = kept_row; b != null && kept == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out kept);
+                    var unmapped = kept == null && EntityKind(kept_row);
+                    if (unmapped)
+                    {
+                        // Placed at the class it is named after, not at a script that only alters it.
+                        var named = Table(kept_row.Name, provenance: "inferred");
+                        kept = named.Id;
+                        if (Target(kept_row, allowSystem: false) is { } rowId && facts.Entities.TryGetValue(rowId, out var rowType) && rowType.File != null)
+                        {
+                            named.File ??= rowType.File;
+                            named.LineStart ??= rowType.LineStart;
+                            named.LineEnd ??= rowType.LineStart;
+                            facts.Edge(rowId, "maps_to", named.Id, rowType.File, rowType.LineStart, "inferred").Attrs["via"] = "named after the class: the reader found no table mapping";
+                        }
+                    }
+                    if (kept != null)
+                    {
+                        var repoUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", kept, file, line, "inferred");
+                        repoUse.Attrs["via"] = n.Extra!.StartsWith("Set<", StringComparison.Ordinal) ? $"Entity Framework, read from the words {n.Extra}"
+                            : $"the repository call {n.Extra}{(unmapped ? $" (no table mapping found: named after the class {kept_row.Name})" : "")}";
+                        if (n.Flag && OpOf(n.Extra[(n.Extra.LastIndexOf('.') + 1)..]) is { } repoOp) { repoUse.Attrs["op"] = repoOp; Soft(repoUse, kept_row); }
+                        if (n.Flag && BodyNotes.InCatch(n.Location)) repoUse.Attrs["on_failure"] = true;
+                    }
+                    if (kept != null && n.Flag && n.More is not [BodyNotes.NewRow] && OpOf(n.Extra![(n.Extra!.LastIndexOf('.') + 1)..]) != "delete") WithHeld(src, kept, file, line);
+                    break;
+                case "repository-use-open":
+                    // One table for each class that closes the generic class with a mapped row type; a brief keeps the one its route binds.
+                    var genericId = IdOf(((INamedTypeSymbol)n.A!).OriginalDefinition);
+                    foreach (var closing in facts.Edges.Values.Where(e => e.Rel == "inherits" && e.Dst == genericId).ToList())
+                    {
+                        if (!closing.Attrs.TryGetValue("type_argument_ids", out var ids) || ids is not List<string> argIds || argIds.Count <= n.Index) continue;
+                        if (!mapped.TryGetValue(argIds[n.Index], out var closedTable)) continue;
+                        var openUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", closedTable, file, line, "inferred");
+                        openUse.Attrs["via"] = $"the repository call {n.Extra}, for {facts.Entities[closing.Src].Name.Split('.')[^1]}";
+                        openUse.Attrs["closed_with"] = argIds[n.Index];
+                        if (n.Flag && OpOf(n.Extra![(n.Extra.LastIndexOf('.') + 1)..]) is { } openOp) openUse.Attrs["op"] = openOp;
+                        if (n.Flag && BodyNotes.InCatch(n.Location)) openUse.Attrs["on_failure"] = true;
+                    }
                     break;
                 case "sql":
                     foreach (var part in n.Text!.Split(';'))
                     {
                         var cut = part.IndexOf(' ');
                         var (what, name) = (part[..cut], part[(cut + 1)..]);
+                        string? op = null;
+                        if (what.IndexOf(':') is var colon and > 0) (what, op) = (what[..colon], what[(colon + 1)..]);
                         var dst = what == "calls" ? facts.Entity($"db:procedure:{name.ToLowerInvariant()}", "db_procedure", name).Id
                             : what == "takes" ? facts.Entity($"db:sequence:{name.ToLowerInvariant()}", "db_sequence", name).Id : Table(name).Id;
-                        facts.Edge(src, what switch { "calls" => "calls_procedure", "takes" => "uses_sequence", "writes" => "writes_table", _ => "reads_table" }, dst, file, line).Attrs["via"] = n.Extra;
+                        var edge = facts.Edge(src, what switch { "calls" => "calls_procedure", "takes" => "uses_sequence", "writes" => "writes_table", _ => "reads_table" }, dst, file, line);
+                        edge.Attrs["via"] = n.Extra;
+                        if (op != null) edge.Attrs["op"] = op;
                     }
                     break;
                 case "migration":
@@ -437,6 +627,7 @@ public sealed partial class CoreReader
                     break;
             }
         }
+        NamedAfterType(notes);
         // ---- a row that is loaded, changed and saved in one method is a write to its table, though no
         // call says "update": Entity Framework writes what changed when SaveChanges runs.
         var saving = Of("saves").Select(x => Site(x.N.Owner, x.N.Location)?.Src).Where(x => x != null).ToHashSet(StringComparer.Ordinal);
@@ -448,7 +639,9 @@ public sealed partial class CoreReader
             for (var b = (INamedTypeSymbol)n.A!.OriginalDefinition; b != null && table == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out table);
             if (table == null || !written.Add((src, table))) continue;
             _inTests = test;
-            facts.Edge(src, "writes_table", table, file, line, "inferred").Attrs["via"] = $"a row is changed here ({n.Extra}) and saved in the same method";
+            var saved = facts.Edge(src, "writes_table", table, file, line, "inferred");
+            saved.Attrs["via"] = $"a row is changed here ({n.Extra}) and saved in the same method";
+            saved.Attrs["op"] = "update";
         }
         // ---- an event declared in the repository: where it is raised, its subscribers run
         var subscribedAt = Of("own-event").Select(x => Site(x.N.Owner, x.N.Location)).Where(x => x != null).Select(x => (x!.Value.File, x.Value.Line)).ToHashSet();
@@ -505,7 +698,42 @@ public sealed partial class CoreReader
             if (Site(n.Owner, n.Location) is not var (file, line, src) || Target(n.A!, allowSystem: true) is not { } thrown) continue;
             if (!InRepo(n.A!) && !handled.Contains(thrown)) continue;
             _inTests = test;
-            facts.Edge(src, "throws", thrown, file, line);
+            var thrownEdge = facts.Edge(src, "throws", thrown, file, line);
+            if (n.Extra != null) thrownEdge.Attrs["says"] = n.Extra;
+            // The condition it is thrown under, as written; a value written in it is masked.
+            if (n.More is [var when] && Redact.Value(when) is var shown) thrownEdge.Attrs["when"] = shown.Length > 80 ? shown[..80] : shown;
+            if (n.Text != null)
+            {
+                var codes = (thrownEdge.Attrs.GetValueOrDefault("statuses") as string)?.Split(", ").ToList() ?? [];
+                if (!codes.Contains(n.Text)) thrownEdge.Attrs["statuses"] = string.Join(", ", codes.Append(n.Text));
+            }
+        }
+        // A rule a value must meet, as a guard clause: the method checks it where it is written.
+        foreach (var (n, test) in Of("guard-clause"))
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, src)) continue;
+            _inTests = test;
+            facts.Edge(src, "guards", src, file, line).Attrs["text"] = n.Text!;
+        }
+        // A handler that stops before its work under a condition: a redirect, the page again, or nothing.
+        foreach (var (n, test) in Of("early-exit"))
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, src)) continue;
+            _inTests = test;
+            var edge = facts.Edge(src, "exits", src, file, line);
+            edge.Attrs["what"] = n.Text!;
+            edge.Attrs["text"] = n.More![0];
+            edge.Attrs["when"] = n.More[1];
+        }
+        // An answer with an error status given instead of the work (return NotFound()): the request is refused there.
+        foreach (var (n, test) in Of("error-answer"))
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, src)) continue;
+            _inTests = test;
+            var edge = facts.Edge(src, "refuses", facts.Entity($"http:status:{n.Text}", "http_status", n.Text!).Id, file, line);
+            edge.Attrs["error"] = n.More![0];
+            if (n.Extra != null) edge.Attrs["message"] = n.Extra;
+            if (n.More is [_, var when] && Redact.Value(when) is var shown) edge.Attrs["when"] = shown.Length > 80 ? shown[..80] : shown;
         }
         // ---- a setting read through an options class: reading CatalogOptions.PicBaseUrl reads the setting Catalog:PicBaseUrl
         var memberOf = facts.Edges.Values.Where(e => e.Rel == "has_member").ToLookup(e => e.Src, e => e.Dst, StringComparer.Ordinal);
@@ -520,6 +748,11 @@ public sealed partial class CoreReader
             for (var i = 0; i < seen.Count && seen.Count < 200; i++)
                 foreach (var user in usersOf[seen[i]].Order(StringComparer.Ordinal)) if (!seen.Contains(user)) seen.Add(user);
             return seen;
+        }
+        foreach (var ((validator, request), set) in ruleSets)
+        {
+            _inTests = set.Test;
+            facts.Edge(validator, "validates", request, set.File, set.Line).Attrs["rules"] = string.Join("; ", set.Rules);
         }
         foreach (var group in bindSites.GroupBy(b => b.Options).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
@@ -552,11 +785,77 @@ public sealed partial class CoreReader
                     }
                 }
         }
+        // ---- a settings class no binding fills that the reader saw: nopCommerce's ISettings classes, a GlobalSettings
+        // bound by hand. Reading OrderSettings.DeactivateGiftCardsAfterDeletingOrder reads that setting.
+        var boundTypes = bindSites.Select(b => b.Options).ToHashSet(StringComparer.Ordinal);
+        var rowTypes = facts.Edges.Values.Where(e => e.Rel == "maps_to").Select(e => e.Src).ToHashSet(StringComparer.Ordinal);
+        foreach (var type in facts.Entities.Values.Where(e => e.Kind is "class" or "interface" or "record" && !boundTypes.Contains(e.Id) && !rowTypes.Contains(e.Id)).OrderBy(e => e.Id, StringComparer.Ordinal).ToList())
+        {
+            var typeName = type.Name.Split('<')[0].Split('.')[^1];
+            if (!typeName.EndsWith("Settings", StringComparison.Ordinal) || typeName.Length <= "Settings".Length) continue;
+            var own = memberOf[type.Id].ToHashSet(StringComparer.Ordinal);
+            var props = own.Where(m => facts.Entities.TryGetValue(m, out var p) && p.Kind == "property").Order(StringComparer.Ordinal).ToList();
+            // It holds values: a class with more methods than values does work of its own.
+            if (props.Count == 0 || own.Count(m => facts.Entities.TryGetValue(m, out var x) && x.Kind == "method") > props.Count) continue;
+            var said = type.Kind == "interface" && typeName.Length > 1 && typeName[0] == 'I' && char.IsUpper(typeName[1]) ? typeName[1..] : typeName;
+            foreach (var property in props)
+                foreach (var use in usedBy[property].Where(u => !own.Contains(u.Src) && u.Src != type.Id && u.Attrs.GetValueOrDefault("write") is not true).ToList())
+                {
+                    _inTests = projectsOf.GetValueOrDefault(use.Src) is { } project && _testProjects.GetValueOrDefault(project);
+                    var key = ConfigKey($"{said}.{facts.Entities[property].Name.Split('.')[^1]}");
+                    facts.Edge(use.Src, "reads_config", key.Id, use.File, use.Line, "inferred").Attrs["via"] = $"through the settings class {typeName}";
+                }
+        }
         _inTests = false;
         Wrappers(notes);
         Dispatches(notes);
         Resolve();
+        DropDeadBranches();
+        // ---- the policy of every endpoint that sets none of its own, on the routes of its application: those of its project
+        // and of the projects it references (the host's policy covers the controllers of a library it loads).
+        var referenced = facts.Edges.Values.Where(e => e.Rel == "references_project").ToLookup(e => e.Src, e => e.Dst, StringComparer.Ordinal);
+        var homes = Graph.Projects(facts);
+        // What checks each authentication scheme a policy names: "for the scheme API, checked by ApiKeyAuthenticationHandler from the header X-Api-Key".
+        var schemes = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (n, _) in Of("auth-scheme")) schemes.TryAdd(n.Text!, $"checked by {n.Extra}{(n.More is [var header] ? $" from the header {header}" : "")}");
+        foreach (var (h, _) in Of("auth-scheme-helper"))
+            foreach (var (c, _) in Of("auth-scheme-call").Where(x => SymbolEqualityComparer.Default.Equals(x.N.A, h.A)))
+                if (c.More?.FirstOrDefault(m => m.StartsWith(h.Text + "=", StringComparison.Ordinal)) is { } given)
+                    schemes.TryAdd(given[(h.Text!.Length + 1)..], $"checked by {h.Extra}{(c.Extra != null ? $" from the header {c.Extra}" : "")}");
+        string? Schemed(string? text) => text == null || schemes.Count == 0 || text.IndexOf(", for the scheme", StringComparison.Ordinal) is var at && at < 0 ? text
+            : text[..at] + System.Text.RegularExpressions.Regex.Replace(text[at..], @"(?<= )([^\s,]+)(?= and |$)", m => schemes.TryGetValue(m.Value, out var by) ? $"{m.Value}, {by}" : m.Value);
+        foreach (var (n, test) in Of("fallback-policy"))
+        {
+            if (test || Site(n.Owner, n.Location) is not var (file, line, src) || homes.GetValueOrDefault(src) is not { } home) continue;
+            var covered = new HashSet<string>(StringComparer.Ordinal) { home };
+            var todo = new Queue<string>([home]);
+            while (todo.TryDequeue(out var at)) foreach (var r in referenced[at]) if (covered.Add(r)) todo.Enqueue(r);
+            foreach (var e in facts.Edges.Values.Where(e => e.Rel == "serves_http" && !e.Attrs.ContainsKey("fallback_policy") && homes.GetValueOrDefault(e.Src) is { } p && covered.Contains(p)))
+            {
+                e.Attrs["fallback_policy"] = Schemed(n.Text) ?? "a policy built elsewhere";
+                e.Attrs["fallback_at"] = $"{file}:{line}";
+                if (n.Extra == "filter") e.Attrs["fallback_by"] = "filter";
+            }
+        }
         _inTests = false;
+    }
+
+    /// <summary>if (x is null) { ... } after a method that never returns null, nor does any method that stands
+    /// behind it: what that block calls and throws never happens, so it is taken out (see NullChecks).</summary>
+    void DropDeadBranches()
+    {
+        if (_nullBranches.Count == 0) return;
+        var behind = facts.Edges.Values.Where(e => e.Rel is "implements" or "overrides").ToLookup(e => e.Dst, e => e.Src, StringComparer.Ordinal);
+        bool Never(string id)
+        {
+            if (_maybeNull.Contains(id)) return false;
+            var all = behind[id].ToList();
+            return (_neverNull.Contains(id) || all.Count > 0) && all.All(_neverNull.Contains);
+        }
+        var dead = _nullBranches.Where(b => Never(b.Target)).ToLookup(b => b.Owner, StringComparer.Ordinal);
+        if (dead.Count == 0) return;
+        foreach (var e in facts.Edges.Values.Where(e => e.Line is { } l && dead.Contains(e.Src) && dead[e.Src].Any(b => b.File == e.File && l >= b.From && l <= b.To)).ToList())
+            facts.Edges.Remove(e.Id);
     }
 
     /// <summary>BasketViewComponent is the view component "Basket".</summary>

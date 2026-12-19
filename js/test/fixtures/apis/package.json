@@ -1,0 +1,1 @@
+{ "name": "apis", "private": true, "workspaces": ["apps/*"] }

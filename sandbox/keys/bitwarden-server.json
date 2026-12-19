@@ -1,0 +1,485 @@
+{
+  "project": "bitwarden-server",
+  "commit": "416c90a",
+  "set": "tuning",
+  "engine": "dotnet",
+  "questions": [
+    {
+      "id": "bitwarden-server-1",
+      "question": "What happens when a user permanently deletes a vault item?",
+      "ask": "DELETE /ciphers/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /ciphers/{id} is answered by CiphersController.Delete; it loads the item with CipherDetails_ReadByIdUserId (only items the user can reach) and throws NotFoundException (404) when there is none, then calls CipherService.DeleteAsync",
+          "names": [
+            "DELETE /ciphers/{}",
+            "CiphersController.Delete"
+          ],
+          "file": "src/Api/Vault/Controllers/CiphersController.cs",
+          "line": 1196
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(\"Application\")] on CiphersController: the Application policy needs an authenticated user with amr Application or external and the api scope",
+          "names": [
+            "Authorize(\"Application\")",
+            "Policies.Application",
+            "Application policy"
+          ],
+          "file": "src/Api/Vault/Controllers/CiphersController.cs",
+          "line": 42
+        },
+        {
+          "about": "check",
+          "fact": "CipherService.DeleteAsync calls UserCanDeleteAsync, i.e. NormalCipherPermissions.CanDelete: a personal item only by its owner; an organization item needs Manage when the organization has LimitItemDeletion, otherwise Manage or Edit; else BadRequestException 'You do not have permissions to delete this.'",
+          "names": [
+            "NormalCipherPermissions.CanDelete",
+            "UserCanDeleteAsync",
+            "LimitItemDeletion"
+          ],
+          "file": "src/Core/Vault/Authorization/Permissions/NormalCipherPermissions.cs",
+          "line": 27
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "the stored procedure Cipher_DeleteById deletes the Cipher row (a hard delete), then updates storage when it had attachments and bumps AccountRevisionDate on User for the owner or the organization's users",
+          "names": [
+            "Cipher_DeleteById",
+            "Cipher"
+          ],
+          "file": "src/Sql/dbo/Vault/Stored Procedures/Cipher/Cipher_DeleteById.sql",
+          "line": 21
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "the item's CollectionCipher rows (and SecurityTask rows) go by ON DELETE CASCADE on CipherId",
+          "names": [
+            "CollectionCipher",
+            "FK_CollectionCipher_Cipher"
+          ],
+          "file": "src/Sql/dbo/Tables/CollectionCipher.sql",
+          "line": 5
+        },
+        {
+          "about": "work",
+          "fact": "EventService.LogCipherEventAsync records Cipher_Deleted only for an organization item whose organization uses events; a personal item logs no event",
+          "names": [
+            "Cipher_Deleted",
+            "LogCipherEventAsync"
+          ],
+          "file": "src/Core/Dirt/Services/Implementations/EventService.cs",
+          "line": 145
+        },
+        {
+          "about": "outside",
+          "fact": "CipherSyncPushService.PushSyncCipherDeleteAsync pushes a SyncLoginDelete notification (to the owner, or for an organization item to the organization or the members of its collections) through IPushNotificationService, leaving out the current device",
+          "names": [
+            "PushSyncCipherDeleteAsync",
+            "SyncLoginDelete"
+          ],
+          "file": "src/Core/Vault/Services/Implementations/CipherService.cs",
+          "line": 478
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it is a hard delete and does not set DeletedDate; the soft delete is PUT /ciphers/{id}/delete (SoftDeleteAsync)",
+          "names": [
+            "SoftDeleteAsync",
+            "soft delete"
+          ]
+        },
+        {
+          "fact": "no email is sent",
+          "names": [
+            "IMailService"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bitwarden-server-2",
+      "question": "What happens when an admin removes a member from an organization?",
+      "ask": "DELETE /organizations/{}/users/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /organizations/{orgId}/users/{id} is answered by OrganizationUsersController.Remove, which calls RemoveOrganizationUserCommand.RemoveUserAsync with the caller's user id",
+          "names": [
+            "DELETE /organizations/{}/users/{}",
+            "OrganizationUsersController.Remove",
+            "RemoveUserAsync"
+          ],
+          "file": "src/Api/AdminConsole/Controllers/OrganizationUsersController.cs",
+          "line": 704
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize<ManageUsersRequirement>] (on top of the class's Application policy) lets through Owners, Admins, Custom users with the ManageUsers permission, and provider users of the organization in the route's orgId",
+          "names": [
+            "ManageUsersRequirement",
+            "BasePermissionRequirement"
+          ],
+          "file": "src/Api/AdminConsole/Controllers/OrganizationUsersController.cs",
+          "line": 705
+        },
+        {
+          "about": "check",
+          "fact": "RemoveOrganizationUserCommand refuses a member not in this organization (404 'User not found.'), removing yourself, a non-owner removing an Owner, removing the last confirmed owner, a Custom user removing an Admin, and a member whose account the organization claims (BadRequestException)",
+          "names": [
+            "RemoveOrganizationUserCommand",
+            "RepositoryRemoveUserAsync",
+            "HasConfirmedOwnersExceptAsync"
+          ],
+          "file": "src/Core/AdminConsole/OrganizationFeatures/OrganizationUsers/RemoveOrganizationUserCommand.cs",
+          "line": 143
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "the stored procedure OrganizationUser_DeleteById deletes the OrganizationUser row (after bumping the user's AccountRevisionDate)",
+          "names": [
+            "OrganizationUser_DeleteById",
+            "OrganizationUser"
+          ],
+          "file": "src/Sql/dbo/Stored Procedures/OrganizationUser_DeleteById.sql",
+          "line": 50
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "before that it deletes the member's CollectionUser, GroupUser and AccessPolicy rows and their SsoUser link (SsoUser_Delete)",
+          "names": [
+            "CollectionUser",
+            "GroupUser",
+            "AccessPolicy",
+            "SsoUser"
+          ],
+          "file": "src/Sql/dbo/Stored Procedures/OrganizationUser_DeleteById.sql",
+          "line": 30
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "OrganizationUser_MigrateDefaultCollection turns the member's default collection (Type 1) into a shared collection (Type 0) in Collection, keeping their email in DefaultUserCollectionEmail",
+          "names": [
+            "OrganizationUser_MigrateDefaultCollection",
+            "DefaultUserCollectionEmail"
+          ],
+          "file": "src/Sql/dbo/AdminConsole/Stored Procedures/OrganizationUser_MigrateDefaultCollection.sql",
+          "line": 8
+        },
+        {
+          "about": "outside",
+          "fact": "for a member with an account it removes the organization from their devices' push registrations (DeleteUserRegistrationOrganizationAsync) and pushes SyncOrgKeys to the user (PushSyncOrgKeysAsync)",
+          "names": [
+            "DeleteUserRegistrationOrganizationAsync",
+            "PushSyncOrgKeysAsync"
+          ],
+          "file": "src/Core/AdminConsole/OrganizationFeatures/OrganizationUsers/RemoveOrganizationUserCommand.cs",
+          "line": 194
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not delete the member's Bitwarden account; that is DELETE /organizations/{orgId}/users/{id}/delete-account",
+          "names": [
+            "User_DeleteById",
+            "DeleteClaimedOrganizationUserAccountCommand"
+          ]
+        },
+        {
+          "fact": "no email is sent to the removed member",
+          "names": [
+            "IMailService"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bitwarden-server-3",
+      "question": "What happens when a user deletes their own account?",
+      "ask": "DELETE /accounts",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /accounts is answered by the Api app's AccountsController.Delete with a SecretVerificationRequestModel body, which calls UserService.DeleteAsync",
+          "names": [
+            "DELETE /accounts",
+            "AccountsController.Delete"
+          ],
+          "file": "src/Api/Auth/Controllers/AccountsController.cs",
+          "line": 618
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(Policies.Application)] on AccountsController (authenticated user, amr Application or external, api scope)",
+          "names": [
+            "Policies.Application",
+            "Application policy"
+          ],
+          "file": "src/Api/Auth/Controllers/AccountsController.cs",
+          "line": 41
+        },
+        {
+          "about": "check",
+          "fact": "UserService.VerifySecretAsync must accept the secret (master password hash, or a one-time code); otherwise it waits 2 seconds and answers 400 'User verification failed.'",
+          "names": [
+            "VerifySecretAsync"
+          ],
+          "file": "src/Api/Auth/Controllers/AccountsController.cs",
+          "line": 627
+        },
+        {
+          "about": "check",
+          "fact": "UserService.DeleteAsync refuses an account claimed by an organization (CannotDeleteClaimedAccountError), the sole owner of an organization (SoleOwnerError) unless it is the only member of its single disabled or unsubscribed organization, which is then deleted too (DeleteAndCreateDeleteTasksAsync), and the sole owner of a provider",
+          "names": [
+            "IsClaimedByAnyOrganizationAsync",
+            "SoleOwnerError",
+            "GetCountByOnlyOwnerAsync"
+          ],
+          "file": "src/Core/Services/Implementations/UserService.cs",
+          "line": 234
+        },
+        {
+          "about": "outside",
+          "fact": "with a GatewaySubscriptionId it cancels the premium subscription in Stripe at period end (ISubscriberService.CancelSubscription, cancelImmediately: false); gateway and billing errors are ignored",
+          "names": [
+            "CancelSubscription",
+            "ISubscriberService",
+            "SubscriberService"
+          ],
+          "file": "src/Core/Services/Implementations/UserService.cs",
+          "line": 286
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "after deleting the user's Send files from storage, the stored procedure User_DeleteById deletes their Cipher rows in batches of 100, then in one transaction their WebAuthnCredential, Folder, AuthRequest, Device, CollectionUser, GroupUser, AccessPolicy, OrganizationUser, ProviderUser, SsoUser, EmergencyAccess, Send, NotificationStatus and Notification rows and the User row",
+          "names": [
+            "User_DeleteById",
+            "[dbo].[User]",
+            "Users"
+          ],
+          "file": "src/Sql/dbo/Stored Procedures/User_DeleteById.sql",
+          "line": 147
+        },
+        {
+          "about": "outside",
+          "fact": "PushLogOutAsync pushes a LogOut notification to the user's devices",
+          "names": [
+            "PushLogOutAsync"
+          ],
+          "file": "src/Core/Services/Implementations/UserService.cs",
+          "line": 297
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "this route sends no confirmation email; the emailed-token flow is POST /accounts/delete-recover and delete-recover-token",
+          "names": [
+            "SendDeleteConfirmationAsync"
+          ]
+        },
+        {
+          "fact": "the subscription is not cancelled immediately",
+          "names": [
+            "cancelImmediately: true",
+            "CancelSubscriptionImmediatelyAsync"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bitwarden-server-4",
+      "question": "What happens when an admin invites people to an organization?",
+      "ask": "POST /organizations/{}/users/invite",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /organizations/{orgId}/users/invite is answered by OrganizationUsersController.Invite, which calls OrganizationService.InviteUsersAsync",
+          "names": [
+            "POST /organizations/{}/users/invite",
+            "OrganizationUsersController.Invite",
+            "InviteUsersAsync"
+          ],
+          "file": "src/Api/AdminConsole/Controllers/OrganizationUsersController.cs",
+          "line": 384
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize<ManageUsersRequirement>] (on top of the class's Application policy) lets through Owners, Admins, Custom users with ManageUsers, and provider users of the organization",
+          "names": [
+            "ManageUsersRequirement"
+          ],
+          "file": "src/Api/AdminConsole/Controllers/OrganizationUsersController.cs",
+          "line": 385
+        },
+        {
+          "about": "check",
+          "fact": "when collections are given, the caller must pass BulkCollectionOperations.ModifyUserAccess on them, else NotFoundException",
+          "names": [
+            "ModifyUserAccess",
+            "BulkCollectionOperations"
+          ],
+          "file": "src/Api/AdminConsole/Controllers/OrganizationUsersController.cs",
+          "line": 393
+        },
+        {
+          "about": "check",
+          "fact": "OrganizationService.ValidateOrganizationUserUpdatePermissions: only an Owner may invite an Owner; a Custom user cannot invite Admins and may grant only custom permissions they hold",
+          "names": [
+            "ValidateOrganizationUserUpdatePermissions"
+          ],
+          "file": "src/Core/AdminConsole/Services/Implementations/OrganizationService.cs",
+          "line": 1167
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds an OrganizationUser row (status Invited) per new email with OrganizationUser_CreateMany, or OrganizationUser_CreateWithCollections, which also adds CollectionUser rows; emails already in the organization are skipped and Staged rows are promoted",
+          "names": [
+            "OrganizationUser_CreateMany",
+            "OrganizationUser_CreateWithCollections",
+            "OrganizationUser"
+          ],
+          "file": "src/Sql/dbo/Stored Procedures/OrganizationUser_CreateMany.sql",
+          "line": 7
+        },
+        {
+          "about": "outside",
+          "fact": "when the invites need more seats than the organization has, AutoAddSeatsAsync raises the seat count in Stripe (BadRequestException when it cannot scale) and emails the owners once (SendOrganizationAutoscaledEmailAsync)",
+          "names": [
+            "AutoAddSeatsAsync",
+            "AdjustSeatsAsync",
+            "SendOrganizationAutoscaledEmailAsync"
+          ],
+          "file": "src/Core/AdminConsole/Services/Implementations/OrganizationService.cs",
+          "line": 750
+        },
+        {
+          "about": "outside",
+          "fact": "SendOrganizationInvitesCommand.SendInvitesAsync emails each invitee a link with a protected OrgUserInviteTokenable (IMailService.SendUpdatedOrganizationInviteEmailsAsync) and starts their invite reminder sequence",
+          "names": [
+            "SendUpdatedOrganizationInviteEmailsAsync",
+            "SendOrganizationInvitesCommand",
+            "OrgUserInviteTokenable"
+          ],
+          "file": "src/Core/AdminConsole/OrganizationFeatures/OrganizationUsers/InviteUsers/SendOrganizationInvitesCommand.cs",
+          "line": 42
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it creates no User account; the invitee gets one only by registering or accepting the invite",
+          "names": [
+            "User_Create",
+            "RegisterUserCommand"
+          ]
+        },
+        {
+          "fact": "it does not confirm the member or give them the organization key",
+          "names": [
+            "ConfirmOrganizationUserCommand",
+            "OrganizationUser_ConfirmById"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bitwarden-server-5",
+      "question": "What happens when a client asks for a user's login (KDF) settings before signing in?",
+      "ask": "POST /accounts/prelogin/password",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /accounts/prelogin/password is answered by the Identity app's AccountsController.PostPasswordPrelogin through MakePasswordPreloginCall; no sign-in is needed",
+          "names": [
+            "POST /accounts/prelogin/password",
+            "PostPasswordPrelogin",
+            "MakePasswordPreloginCall"
+          ],
+          "file": "src/Identity/Controllers/AccountsController.cs",
+          "line": 229
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "UserRepository.GetKdfInformationByEmailAsync runs User_ReadKdfByEmail, reading Kdf, KdfIterations, KdfMemory, KdfParallelism and MasterPasswordSalt from User by email",
+          "names": [
+            "User_ReadKdfByEmail",
+            "GetKdfInformationByEmailAsync"
+          ],
+          "file": "src/Sql/dbo/Stored Procedures/User_ReadKdfByEmail.sql",
+          "line": 14
+        },
+        {
+          "about": "work",
+          "fact": "for an unknown email GetDefaultKdf returns made-up settings picked from _defaultKdfResults by an HMAC of the normalized email (EnumerationProtectionHelpers.GetIndexForInputHash), with the email or null as salt, so the answer looks the same whether or not the account exists",
+          "names": [
+            "GetDefaultKdf",
+            "GetIndexForInputHash",
+            "_defaultKdfResults"
+          ],
+          "file": "src/Identity/Controllers/AccountsController.cs",
+          "line": 262
+        },
+        {
+          "about": "setting",
+          "fact": "globalSettings.KdfDefaultHashKey is the HMAC key for the made-up settings",
+          "names": [
+            "KdfDefaultHashKey"
+          ],
+          "file": "src/Identity/Controllers/AccountsController.cs",
+          "line": 96
+        },
+        {
+          "about": "work",
+          "fact": "it answers a PasswordPreloginResponseModel with the KDF settings and the MasterPasswordSalt",
+          "names": [
+            "PasswordPreloginResponseModel"
+          ],
+          "file": "src/Identity/Controllers/AccountsController.cs",
+          "line": 240
+        },
+        {
+          "about": "caller",
+          "fact": "the obsolete POST /accounts/prelogin (PostPrelogin) runs the same MakePasswordPreloginCall",
+          "names": [
+            "PostPrelogin"
+          ],
+          "file": "src/Identity/Controllers/AccountsController.cs",
+          "line": 216
+        },
+        {
+          "about": "setting",
+          "fact": "when globalSettings.SelfHosted is set, the Identity app runs under the path base /identity",
+          "names": [
+            "UsePathBase",
+            "SelfHosted"
+          ],
+          "file": "src/Identity/Startup.cs",
+          "line": 187
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it checks no password and issues no token; that is the token endpoint's ResourceOwnerPasswordValidator",
+          "names": [
+            "ResourceOwnerPasswordValidator",
+            "CheckPasswordAsync"
+          ]
+        },
+        {
+          "fact": "an unknown email is not reported as an error",
+          "names": [
+            "NotFoundException"
+          ]
+        }
+      ]
+    }
+  ]
+}

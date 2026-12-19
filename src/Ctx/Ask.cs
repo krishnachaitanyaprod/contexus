@@ -7,6 +7,18 @@ namespace Ctx;
 // when this runs?" (flow). Both give the part that was asked for and keep the rest one step away.
 public static partial class Query
 {
+    static readonly Dictionary<string, string> StatusWords = new(StringComparer.Ordinal)
+    {
+        ["400"] = "Bad Request", ["401"] = "Unauthorized", ["403"] = "Forbidden", ["404"] = "Not Found", ["405"] = "Method Not Allowed",
+        ["409"] = "Conflict", ["410"] = "Gone", ["412"] = "Precondition Failed", ["413"] = "Payload Too Large", ["415"] = "Unsupported Media Type",
+        ["422"] = "Unprocessable Entity", ["423"] = "Locked", ["429"] = "Too Many Requests", ["500"] = "Internal Server Error", ["501"] = "Not Implemented",
+        ["502"] = "Bad Gateway", ["503"] = "Service Unavailable",
+    };
+
+    /// <summary>An error answer as it reads: 404 Not Found, or 400 Bad Request "Invalid id".</summary>
+    static string Refusal(Link l) =>
+        (StatusWords.TryGetValue(l.Dst.Split(':')[^1], out var w) ? $"{l.Dst.Split(':')[^1]} {w}" : l.Dst.Split(':')[^1]) + (l.Attr("message") is { } said ? $" \"{said}\"" : "");
+
     sealed record Link(string Src, string Rel, string Dst, string? File, long? Line, string? Attrs, string Provenance)
     {
         public string? Attr(string key)
@@ -97,7 +109,19 @@ public static partial class Query
                 .SelectMany(g => g.Select(n => n.Id)).ToHashSet(StringComparer.Ordinal);
             return _shared.Contains(id);
         }
-        public string Name(string id) => Nodes.TryGetValue(id, out var n) ? Search.Brief(n.Kind, n.Name) + (_overloads.Contains(id) ? Taking(id) : "") : id;
+        public string Name(string id) => Nodes.TryGetValue(id, out var n) ? Search.Brief(n.Kind, n.Name) + (_overloads.Contains(id) ? Taking(id) : "") : Outside(id);
+
+        /// <summary>A type or method of a package, not kept in the graph: dotnet:class:System.Runtime/System.AggregateException is AggregateException.</summary>
+        static string Outside(string id)
+        {
+            if (!id.StartsWith("dotnet:", StringComparison.Ordinal) || id.IndexOf('/') is var slash && slash < 0) return id;
+            var name = id[(slash + 1)..];
+            if (name.IndexOf('(') is var paren and > 0) name = name[..paren];
+            if (name.IndexOf('<') is var angle and > 0) name = name[..angle];
+            var parts = name.Split('.');
+            return id.StartsWith("dotnet:class:", StringComparison.Ordinal) || id.StartsWith("dotnet:type:", StringComparison.Ordinal) || parts.Length < 2
+                ? parts[^1] : $"{parts[^2]}.{parts[^1]}".Replace(".#ctor", "");
+        }
 
         /// <summary>The method a route is answered by: the one its lambda hands the request to, or the one it is mapped to.</summary>
         public static string Handler(Link serve) => serve.Attr("handler") ?? serve.Src;
@@ -368,7 +392,7 @@ public static partial class Query
     [
         ("writes_table", "writes the table"), ("migrates", "changes the table"), ("reads_table", "reads the table"), ("calls_procedure", "calls the stored procedure"), ("uses_sequence", "takes the next number of the sequence"),
         ("publishes", "publishes"), ("calls_http", "calls over HTTP"), ("calls_grpc", "calls the gRPC service"), ("calls_wcf", "calls the WCF service"), ("renders", "shows the view"),
-        ("writes_cache", "writes the cache key"), ("reads_cache", "reads the cache key"), ("throws", "throws"),
+        ("writes_cache", "writes the cache key"), ("reads_cache", "reads the cache key"), ("throws", "throws"), ("refuses", "answers with"),
     ];
 
     static (int From, int To)? Lines(string? text) =>
@@ -440,7 +464,7 @@ public static partial class Query
                 {
                     // A table that is saved with the row that holds it is said so: it was worked out, not read.
                     _path[^1] = (id, l.Line);
-                    stage.Does.Add((label, net.Name(l.Dst) + (l.Rel == "writes_table" && l.Attr("with") is { } parent ? $" (saved together with {parent})" : "") + (l.Rel == "throws" ? Answered(l) : "") + (l.Rel is "writes_cache" or "reads_cache" ? Cached(l) : ""), net.Name(id), l.File, l.Line, id));
+                    stage.Does.Add((label, (l.Rel == "refuses" ? Refusal(l) : net.Name(l.Dst)) + (l.Rel == "writes_table" && l.Attr("with") is { } parent ? $" (saved together with {parent})" : "") + (l.Rel == "throws" ? WithStatus(l.Attr("statuses"), Answered(l)) : "") + (l.Rel is "writes_cache" or "reads_cache" ? Cached(l) : ""), net.Name(id), l.File, l.Line, id));
                     if (l.Rel is "publishes" or "calls_http" or "calls_grpc" or "calls_wcf") sent.Add(l);
                     continue;
                 }
@@ -448,6 +472,9 @@ public static partial class Query
                 {
                     // A generated client hands the call to the channel: it goes over the wire, not to the class in this process.
                     case "calls" or "references" when net.From(id, "calls_wcf").Any():
+                        break;
+                    // A command queued here runs later, on its own: not part of this work.
+                    case "calls" when l.Attr("queued") != null:
                         break;
                     case "calls" or "references":
                         _path[^1] = (id, l.Line);
@@ -483,6 +510,15 @@ public static partial class Query
         /// <summary>What becomes of an exception: the catch on the way that stops it; else the middleware, handler
         /// or filter of the application the flow runs in that turns it into a response, for its type or a type it
         /// derives from; else the one that takes any exception.</summary>
+        /// <summary>The statuses an exception is made with, put first in what becomes of it: (404 Not Found or 403 Forbidden; ...).</summary>
+        static string WithStatus(string? statuses, string answered)
+        {
+            if (statuses == null) return answered;
+            var codes = statuses.Split(", ").Select(c => StatusWords.TryGetValue(c, out var w) ? $"{c} {w}" : c).ToList();
+            var said = codes.Count == 1 ? codes[0] : $"{string.Join(", ", codes[..^1])} or {codes[^1]}";
+            return answered.Length == 0 ? $" ({said})" : $" ({said}; {answered[2..]}";
+        }
+
         string Answered(Link thrown)
         {
             var types = new List<string> { thrown.Dst };
@@ -513,7 +549,7 @@ public static partial class Query
             if (by.Count == 0) by = For(net.In.Where(g => g.Key.EndsWith("System.Exception", StringComparison.Ordinal)).SelectMany(g => g).Where(l => l.Rel == "handles_exception"));
             var thrownAgain = again.Count > 0 ? $"; thrown again by {string.Join(" and ", again)}" : "";
             if (by.Count == 0) return again.Count > 0 ? $" (caught and{thrownAgain[1..]})" : "";
-            return $" ({any}turned into a response by {string.Join("; ", by.DistinctBy(h => h.Src).Select(h => $"{net.Name(h.Src)}, {h.Attr("via")}{(h.Attr("status") is { } s ? $", {s}" : "")}"))}{thrownAgain})";
+            return $" ({any}turned into a response by {string.Join("; ", by.DistinctBy(h => h.Src).Select(h => $"{net.Name(h.Src)}, {h.Attr("via")}{(h.Attr("status") is { } s ? $", {s}" : "")}").Distinct())}{thrownAgain})";
         }
 
         /// <summary>What in the repository picks up something that was sent: the handlers of a message, the

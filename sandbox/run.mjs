@@ -4,7 +4,8 @@
 //   node sandbox/run.mjs clone  [--tier S,M] [--only a,b]
 //   node sandbox/run.mjs run    [--tools published|local] [--tier S,M] [--only a,b] [--engine js|dotnet] [--label x] [--jobs n] [--twice]
 //   node sandbox/run.mjs report [--label x] [--compare y]
-//   node sandbox/run.mjs keys   [--tools published|local] [--label x]   answer keys in sandbox/keys, asked with brief
+//   node sandbox/run.mjs keys   [--tools published|local] [--label x] [--reindex]   answer keys in sandbox/keys, asked with brief
+//   node sandbox/run.mjs privacy [--tools published|local] [--label x]  planted personal data, network blocked (part of run)
 // Repositories, tools and results live in $CONTEXUS_SANDBOX (default ~/Downloads/contexus-sandbox), never in this repository.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,6 +13,7 @@ import { existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, 
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { leaks, offline, writePlanted } from './privacy.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const home = resolve(process.env.CONTEXUS_SANDBOX ?? join(homedir(), 'Downloads', 'contexus-sandbox'));
@@ -50,12 +52,12 @@ function engines() {
   if (tools === 'local') {
     const dll = ['contexus.dll', 'Ctx.dll'].map(f => join(repoRoot, 'src', 'Ctx', 'bin', 'Release', 'net10.0', f)).find(existsSync);
     return {
-      js: { cmd: process.execPath, args: [...heap, join(repoRoot, 'js', 'bin', 'contexus.js')], env: jsEnv },
+      js: { ...offline(process.execPath, [...heap, join(repoRoot, 'js', 'bin', 'contexus.js')]), env: jsEnv },
       dotnet: { cmd: 'dotnet', args: [dll ?? 'missing-run-setup-local'], env: {} },
     };
   }
   return {
-    js: { cmd: process.execPath, args: [...heap, join(home, 'tools', 'npm', 'lib', 'node_modules', 'contexus', 'bin', 'contexus.js')], env: jsEnv },
+    js: { ...offline(process.execPath, [...heap, join(home, 'tools', 'npm', 'lib', 'node_modules', 'contexus', 'bin', 'contexus.js')]), env: jsEnv },
     dotnet: { cmd: join(home, 'tools', 'nuget', 'contexus'), args: [], env: {} },
   };
 }
@@ -143,6 +145,7 @@ async function run() {
     const from = present.find(p => p.name === l.from), to = present.find(p => p.name === l.to);
     if (from && to) await runLink(from, to, eng);
   }
+  if (!opt('only', null)) await privacy();
   report();
 }
 
@@ -190,6 +193,7 @@ async function runProject(p, eng) {
       result.sourceFiles = inDir.filter(f => (t.engine === 'js' ? JsExt : NetExt).test(f) && !/(^|\/)(node_modules|dist|build|vendor)\//.test(f)).length;
       Object.assign(result, storeStats(join(dir, '.ctx', 'store.db')));
       result.boundary = boundaryStats(join(dir, '.ctx', 'boundary.json'));
+      result.db = dbCoverage(repo, inDir, t.engine, result);
       result.privacy = privacyScan(join(dir, '.ctx'), repo, inDir);
       result.queries = await queries(dir, e, join(dir, '.ctx', 'store.db'));
       if (flag('twice') || p.tier === 'S') result.deterministic = await deterministic(dir, e);
@@ -235,6 +239,14 @@ async function linkDirs(name, fromDir, toDir, e) {
 
 // ------------------------------------------------------------------ what the index holds
 
+/** Which version of Contexus wrote a store: 'js', 'dotnet', or null when there is none. */
+function storeEngine(path) {
+  if (!existsSync(path)) return null;
+  const { DatabaseSync } = requireSqlite();
+  const db = new DatabaseSync(path, { readOnly: true });
+  try { return db.prepare(`SELECT value FROM meta WHERE key = 'engine'`).get()?.value ?? null; } catch { return null; } finally { db.close(); }
+}
+
 function storeStats(path) {
   const { DatabaseSync } = requireSqlite();
   const db = new DatabaseSync(path, { readOnly: true });
@@ -273,6 +285,31 @@ function storeStats(path) {
   stats.callsIntoPackagesShare = calls ? Math.round(toExternal / calls * 100) : 0;
   db.close();
   return stats;
+}
+
+// What the project uses to store data (database libraries, .sql files) against the tables the tool found.
+const JsDbLibs = ['prisma', '@prisma/client', 'typeorm', 'sequelize', 'sequelize-typescript', 'mongoose', '@nestjs/mongoose', 'drizzle-orm',
+  '@mikro-orm/core', 'objection', 'knex', 'kysely', 'bookshelf', 'pg', 'mysql', 'mysql2', 'better-sqlite3', 'sqlite3', 'mongodb', 'postgres'];
+const NetDbLibs = /^(Microsoft\.EntityFrameworkCore(\.\w+)?|Dapper|Npgsql|Microsoft\.Data\.SqlClient|System\.Data\.SqlClient|MongoDB\.Driver|LiteDB|linq2db|NHibernate|ServiceStack\.OrmLite|Microsoft\.Data\.Sqlite)$/;
+function dbCoverage(repo, files, engine, stats) {
+  const libs = new Set();
+  const plain = files.filter(f => !/(^|\/)(node_modules|vendor|dist|build)\//.test(f));
+  for (const f of plain) {
+    let text;
+    if (engine === 'js' && /(^|\/)package\.json$/.test(f)) {
+      try { text = JSON.parse(readFileSync(join(repo, f), 'utf8')); } catch { continue; }
+      for (const k of Object.keys({ ...text.dependencies, ...text.devDependencies, ...text.peerDependencies })) if (JsDbLibs.includes(k)) libs.add(k);
+    } else if (engine === 'dotnet' && /\.(cs|fs|vb)proj$|(^|\/)Directory\.Packages\.props$/.test(f)) {
+      try { text = readFileSync(join(repo, f), 'utf8'); } catch { continue; }
+      for (const m of text.matchAll(/<Package(?:Reference|Version)\s+Include="([^"]+)"/g)) if (NetDbLibs.test(m[1])) libs.add(m[1].replace(/^Microsoft\.EntityFrameworkCore\..*/, 'Microsoft.EntityFrameworkCore'));
+    }
+  }
+  const e = stats.entities ?? {}, g = stats.edges ?? {};
+  return {
+    libs: [...libs].sort(), sqlFiles: plain.filter(f => /\.sql$/i.test(f)).length,
+    tables: e.db_table ?? 0, relations: g.relates_to ?? 0, uses: (g.reads_table ?? 0) + (g.writes_table ?? 0),
+    routines: (e.db_procedure ?? 0) + (e.db_view ?? 0) + (e.db_trigger ?? 0), watchers: g.watches_table ?? 0,
+  };
 }
 
 function boundaryStats(path) {
@@ -431,7 +468,7 @@ async function freshness(dir, e, storePath, engine) {
 
 async function deterministic(dir, e) {
   const before = hashCtx(join(dir, '.ctx'));
-  const r = await runProcess(e.cmd, [...e.args, 'index', '.', '--json'], { cwd: dir, timeout: 1200, env: e.env });
+  const r = await runProcess(e.cmd, [...e.args, 'index', '.', '--force', '--json'], { cwd: dir, timeout: 1200, env: e.env });
   const after = hashCtx(join(dir, '.ctx'));
   const differ = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(k => before[k] !== after[k]);
   return { exit: r.exit, same: differ.length === 0, differ: differ.slice(0, 10) };
@@ -459,47 +496,72 @@ function median(xs) {
  * wrong claim when a name the key rules out is in the answer.
  */
 async function keys() {
-  const e = engines().js;
+  const all = engines();
+  const reindexed = new Set();   // --reindex: each project read again once, with the tools being graded
   const dir = join(repoRoot, 'sandbox', 'keys');
   mkdirSync(resultsDir, { recursive: true });
-  const norm = t => String(t).replace(/:[A-Za-z_]\w*|\[\[?\.{0,3}[^\]/]*\]?\]|\{[^}/]*\}/g, '{}').replace(/@\{\}/g, '{}');
+  // A route parameter (:id, [id] after a slash, {id}) is {}; [Authorize] elsewhere stays.
+  const norm = t => String(t).replace(/([\/@])\[\[?\.{0,3}[^\]/]*\]?\]/g, '$1{}').replace(/:[A-Za-z_]\w*|\{[^}/]*\}/g, '{}').replace(/@\{\}/g, '{}');
   const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const out = [];
-  for (const f of readdirSync(dir).filter(f => f.endsWith('.json')).sort()) {
+  const only = opt('only', '').split(',').filter(x => x.length > 0);   // --only ghost,novu: just these keys
+  for (const f of readdirSync(dir).filter(f => f.endsWith('.json') && (only.length === 0 || only.includes(f.slice(0, -5)))).sort()) {
     const key = JSON.parse(readFileSync(join(dir, f), 'utf8'));
     const repo = join(reposDir, key.project);
     if (!existsSync(repo)) { console.log(`not cloned: ${key.project}`); continue; }
-    if (!existsSync(join(repo, '.ctx', 'store.db'))) await runProcess(e.cmd, [...e.args, 'index', '.', '--json'], { cwd: repo, timeout: 3600, env: e.env });
+    // A key says which version answers it; the store is made again when the other version wrote it.
+    const engine = key.engine ?? 'js', e = all[engine];
+    if (flag('reindex') && !reindexed.has(key.project) || storeEngine(join(repo, '.ctx', 'store.db')) !== engine) {
+      reindexed.add(key.project);
+      if (engine === 'dotnet') relaxGlobalJson(repo);
+      clearCtx(repo);
+      await runProcess(e.cmd, [...e.args, 'index', '.', '--json'], { cwd: repo, timeout: 3600, env: e.env });
+    }
     for (const q of key.questions) {
       const r = await runProcess(e.cmd, [...e.args, 'brief', q.ask, '--json'], { cwd: repo, timeout: 600, env: e.env });
       let b = null;
       try { b = JSON.parse(r.out); } catch { /* not answered */ }
       const said = b ? norm([b.title, b.text, ...b.items.map(i => i.name)].join('\n')) : '';
-      const has = n => new RegExp(`(^|[^A-Za-z0-9_$])${esc(norm(n))}($|[^A-Za-z0-9_$])`, 'i').test(said);
+      // A table is found only outside the route itself: DELETE /Users/{} does not name the table Users.
+      const saidBesides = b ? norm([b.text.split(b.asked ?? q.ask).join(' '), ...b.items.filter(i => !/^(route|page|from|load)$/.test(i.what)).map(i => i.name)].join('\n')) : '';
+      const hasIn = (text, n) => new RegExp(`(^|[^A-Za-z0-9_$])${esc(norm(n))}($|[^A-Za-z0-9_$])`, 'i').test(text);
+      const has = n => hasIn(said, n);
+      // A name that is a file (src/routes/login/+page.svelte) is also said by an item at that file, near the fact's line.
+      const atFile = (m, n) => /\/[^/\s]+\.\w+$/.test(n) && !!b && b.items.some(i => i.file && (i.file === n || i.file.endsWith('/' + n))
+        && (m.line == null || i.line == null || Math.abs(i.line - m.line) <= 5));
       const at = m => !!b && !!m.file && b.items.some(i => i.file && (i.file === m.file || i.file.endsWith('/' + m.file) || m.file.endsWith('/' + i.file))
         && (m.line == null || i.line == null || Math.abs(i.line - m.line) <= 5));
-      const must = q.must.map(m => ({ about: m.about, fact: m.fact, found: m.names.some(has), cited: at(m) }));
+      const must = q.must.map(m => ({ about: m.about, fact: m.fact, found: m.names.some(n => (m.about === 'table' ? hasIn(saidBesides, n) : has(n)) || atFile(m, n)), cited: at(m) }));
       const wrong = (q.mustNot ?? []).filter(m => m.names.some(has)).map(m => m.fact);
-      out.push({ project: key.project, id: q.id, ask: q.ask, answered: !!b, error: b ? undefined : tail(r.err, 3), must, wrong });
+      // Named only where the answer says other code runs the same function ("also"): not a claim about this route.
+      const besidesAlso = b ? norm([b.title, b.text.replace(/\b(is also called by|also runs from)\b.*?\.(\s|$)/g, ' '), ...b.items.filter(i => i.what !== 'also').map(i => i.name)].join('\n')) : '';
+      const onlyAlso = (q.mustNot ?? []).filter(m => m.names.some(has) && !m.names.some(n => hasIn(besidesAlso, n))).map(m => m.fact);
+      out.push({ project: key.project, engine, set: key.set ?? 'tuning', id: q.id, ask: q.ask, answered: !!b, error: b ? undefined : tail(r.err, 3), must, wrong, onlyAlso });
       console.log(`${(b ? 'ok' : 'NO ANSWER').padEnd(10)} ${q.id.padEnd(28)} ${must.filter(m => m.found).length}/${must.length} found, ${wrong.length} wrong`);
     }
   }
   writeFileSync(join(resultsDir, 'keys.json'), JSON.stringify(out, null, 2));
-  const facts = out.flatMap(q => q.must);
   const pct = (a, b) => (b === 0 ? '-' : `${Math.round((100 * a) / b)}%`);
-  const L = [`# Answer keys: ${label}`, '',
-    `Questions: ${out.length}, answered: ${out.filter(q => q.answered).length}. Facts found: ${facts.filter(m => m.found).length}/${facts.length} (${pct(facts.filter(m => m.found).length, facts.length)}), ` +
-    `cited at the right place: ${facts.filter(m => m.cited).length}. Wrong claims: ${out.reduce((n, q) => n + q.wrong.length, 0)}.`, '',
-    '| part of the answer | found |', '|---|--:|'];
-  for (const about of [...new Set(facts.map(m => m.about))].sort()) {
-    const of = facts.filter(m => m.about === about);
-    L.push(`| ${about} | ${of.filter(m => m.found).length}/${of.length} (${pct(of.filter(m => m.found).length, of.length)}) |`);
+  // Tuning keys are on the projects the fixes were made on; held-out keys on projects the fixes never saw. Never added up.
+  const sets = ['tuning', 'held-out'].filter(s => out.some(q => q.set === s));
+  const named = { tuning: 'Tuning keys (projects the fixes were made on)', 'held-out': 'Held-out keys (projects the fixes never saw)' };
+  const L = [`# Answer keys: ${label}`, ''];
+  for (const s of sets) {
+    const qs = out.filter(q => q.set === s), facts = qs.flatMap(q => q.must);
+    L.push(`${named[s]}: ${qs.length} questions, ${qs.filter(q => q.answered).length} answered. Facts found: ${facts.filter(m => m.found).length}/${facts.length} (${pct(facts.filter(m => m.found).length, facts.length)}), ` +
+      `cited at the right place: ${facts.filter(m => m.cited).length}. Wrong claims: ${qs.reduce((n, q) => n + q.wrong.length, 0)}` +
+      ` (named only as other code that runs the same function: ${qs.reduce((n, q) => n + (q.onlyAlso ?? []).length, 0)}).`, '');
+  }
+  L.push(`| part of the answer | ${sets.join(' | ')} |`, `|---|${sets.map(() => '--:').join('|')}|`);
+  for (const about of [...new Set(out.flatMap(q => q.must).map(m => m.about))].sort()) {
+    const cell = s => { const of = out.filter(q => q.set === s).flatMap(q => q.must).filter(m => m.about === about); return of.length ? `${of.filter(m => m.found).length}/${of.length} (${pct(of.filter(m => m.found).length, of.length)})` : '-'; };
+    L.push(`| ${about} | ${sets.map(cell).join(' | ')} |`);
   }
   for (const q of out) {
     L.push('', `## ${q.id}: \`brief ${q.ask}\``, '');
     if (!q.answered) L.push(`Not answered: ${(q.error ?? '').split('\n')[0]}`, '');
     for (const m of q.must) L.push(`- ${m.found ? (m.cited ? 'found, cited' : 'found') : '**missing**'} (${m.about}): ${m.fact}`);
-    for (const w of q.wrong) L.push(`- **wrong claim**: ${w}`);
+    for (const w of q.wrong) L.push(`- **wrong claim**${(q.onlyAlso ?? []).includes(w) ? ' (named only as other code that runs the same function)' : ''}: ${w}`);
   }
   writeFileSync(join(resultsDir, 'keys.md'), L.join('\n') + '\n');
   console.log(`\nReport: ${join(resultsDir, 'keys.md')}`);
@@ -521,10 +583,14 @@ function report() {
   const nondet = runs.filter(r => r.deterministic && !r.deterministic.same);
   const qfail = runs.flatMap(r => (r.queries ?? []).filter(q => q.crash || (q.exit !== 0 && q.exit !== 1)).map(q => ({ ...q, project: r.project, engine: r.engine })));
   const missed = runs.filter(r => r.expectMissed?.length);
+  const noTables = runs.filter(r => r.db && (r.db.libs.length || r.db.sqlFiles) && r.db.tables === 0);
+  const planted = existsSync(join(dir, 'privacy.json')) ? JSON.parse(readFileSync(join(dir, 'privacy.json'), 'utf8')) : null;
   L.push(`Runs: ${runs.length} (${runs.filter(r => r.engine === 'js').length} js, ${runs.filter(r => r.engine === 'dotnet').length} dotnet). ` +
     `Failed: ${bad.length}. With privacy hits: ${leaks.length}. Not deterministic: ${nondet.length}. Query failures: ${qfail.length}. ` +
-    `Expected routes or calls missing: ${missed.length}. Guards: ${guards.filter(g => g.guardOk).length}/${guards.length} ok. ` +
+    `Expected routes or calls missing: ${missed.length}. Store data but no tables found: ${noTables.length}. Guards: ${guards.filter(g => g.guardOk).length}/${guards.length} ok. ` +
     `Change, then ask: ${runs.filter(r => r.fresh?.ok).length}/${runs.filter(r => r.fresh).length} ok (check alone: median ${median(runs.filter(r => r.fresh).map(r => r.fresh.checkMs))} ms).`, '');
+  if (planted) L.push(`Planted personal data: ${planted.hits.length} of ${planted.values} values found in .ctx or in ${planted.asks} answers; ` +
+    `${planted.network.length} commands tried the network (${planted.blocked ? 'blocked' : 'not blocked on this system'}); ${planted.failed.length} failed.`, '');
   L.push('| project | engine | dir | result | s | MB | files read / source | entities | routes served | http calls (inside) | gaps | config | privacy | same twice | change, then ask |');
   L.push('|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|---|');
   for (const r of runs.sort((a, b) => a.project.localeCompare(b.project) || a.engine.localeCompare(b.engine))) {
@@ -543,7 +609,24 @@ function report() {
     L.push('', '## Privacy hits', '');
     for (const r of leaks) { L.push(`### ${r.project} (${r.engine}): ${r.privacy.count}`, ''); for (const h of r.privacy.hits.slice(0, 12)) L.push(`- ${h.kind} in \`${h.file}\`: \`${h.sample.replace(/`/g, "'")}\``); L.push(''); }
   }
+  if (planted && (planted.hits.length || planted.network.length || planted.failed.length)) {
+    L.push('', '## Planted personal data', '');
+    for (const h of planted.hits.slice(0, 40)) L.push(`- ${h.kind} from \`${h.where}\` in ${h.source}: \`${h.sample.replace(/`/g, "'")}\``);
+    for (const r of planted.network) L.push(`- tried the network: ${r.engine} \`${r.ask}\``);
+    for (const r of planted.failed) L.push(`- failed: ${r.engine} \`${r.ask}\` exit ${r.exit}`);
+    L.push('');
+  }
   if (missed.length) { L.push('', '## Expected but not found', ''); for (const r of missed) L.push(`- ${r.project} (${r.engine}): no ${r.expectMissed.join(', no ')}`); }
+  const dbRuns = runs.filter(r => r.db && (r.db.libs.length || r.db.sqlFiles || r.db.tables));
+  if (dbRuns.length) {
+    L.push('', '## Databases: what the project uses, and what was found', '', '| project | engine | libraries | .sql files | tables | relations | reads and writes | views, procedures, triggers | watchers |', '|---|---|---|--:|--:|--:|--:|--:|--:|');
+    for (const r of dbRuns) {
+      const was = before[`${r.project}|${r.engine}|${r.dir}|${r.guard}`];
+      const b = was?.db ?? (was?.entities ? dbCoverage(join(reposDir, r.project), [], r.engine, was) : undefined);
+      const d = (k) => b === undefined || r.db[k] === b[k] ? `${r.db[k]}` : `${r.db[k]} (${r.db[k] > b[k] ? '+' : ''}${r.db[k] - b[k]})`;
+      L.push(`| ${r.project}${r.dir === '.' ? '' : `/${r.dir}`} | ${r.engine} | ${r.db.libs.join(', ')} | ${r.db.sqlFiles} | ${r.db.tables === 0 ? '**0**' : d('tables')} | ${d('relations')} | ${d('uses')} | ${d('routines')} | ${d('watchers')} |`);
+    }
+  }
   const oddRuns = runs.filter(r => r.routes?.oddCount || r.badPaths?.length);
   if (oddRuns.length) {
     L.push('', '## Odd route keys and paths', '');
@@ -564,6 +647,68 @@ function report() {
   if (slow.length) { L.push('', '## Slow commands (over 5 s)', ''); for (const s of slow) L.push(`- ${s}`); }
   writeFileSync(join(dir, 'report.md'), L.join('\n') + '\n');
   console.log(`\nReport: ${join(dir, 'report.md')}`);
+}
+
+// ------------------------------------------------------------------ planted personal data
+
+/**
+ * A project with fake personal data and secrets planted in every kind of place: .env and settings files, SQL inserts,
+ * database files, JSON and CSV fixtures, logs, docs, comments, literals and seed data. Both tools read it and are
+ * asked about it with the network blocked; a planted value in .ctx/ or in an answer is a leak.
+ */
+async function privacy() {
+  const repo = join(reposDir, 'privacy-planted');
+  const eng = engines();
+  mkdirSync(resultsDir, { recursive: true });
+  const { plants, writeDb } = writePlanted(repo);
+  writeDb(requireSqlite().DatabaseSync);
+  // .env files and logs stay on disk but out of git, as in most projects; the rest is committed.
+  writeFileSync(join(repo, '.gitignore'), '.env\nlogs/\n');
+  const git = (...a) => sh('git', ['-c', 'user.name=sandbox', '-c', 'user.email=sandbox@localhost', '-c', 'commit.gpgsign=false', ...a], { cwd: repo });
+  git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'planted');
+  // A restore is the one download a user's own build makes too; it runs before the network is blocked.
+  sh('dotnet', ['restore', join(repo, 'api'), '-v', 'q', '--nologo']);
+  const dotnet = { ...offline(eng.dotnet.cmd, eng.dotnet.args), env: eng.dotnet.env };
+  const texts = [], runs = [];
+  const ask = async (e, engine, dir, args, isCode = false) => {
+    const r = await runProcess(e.cmd, [...e.args, ...args], { cwd: join(repo, dir), timeout: 600, env: e.env });
+    runs.push({ engine, ask: args.join(' ').slice(0, 120), exit: r.exit, network: r.exit === 137 && !r.timedOut, crash: crashOf(r.err + r.out) });
+    let said = r.out + '\n' + r.err;
+    for (const a of args.slice(1)) if (a.length >= 4) said = said.split(a).join(' ');
+    texts.push([`${engine} ${args.join(' ').slice(0, 80)}`, said, isCode]);
+    return r;
+  };
+  for (const [engine, e, dir] of [['js', eng.js, 'web'], ['dotnet', dotnet, 'api']]) {
+    rmSync(join(repo, dir, '.ctx'), { recursive: true, force: true });
+    await ask(e, engine, dir, ['index', '.', '--json']);
+    const store = join(repo, dir, '.ctx', 'store.db');
+    if (!existsSync(store)) continue;
+    const db = new (requireSqlite().DatabaseSync)(store, { readOnly: true });
+    const routes = db.prepare(`SELECT DISTINCT e.name FROM entities e JOIN edges g ON g.dst = e.id AND g.rel = 'serves_http' WHERE e.kind = 'http_route'`).all().map(r => r.name);
+    const fns = db.prepare(`SELECT id FROM entities WHERE kind IN ('function', 'method')`).all().map(r => r.id);
+    const types = db.prepare(`SELECT id FROM entities WHERE kind IN ('class', 'type', 'db_table') LIMIT 20`).all().map(r => r.id);
+    db.close();
+    for (const r of routes) { if (engine === 'js') { await ask(e, engine, dir, ['brief', r]); await ask(e, engine, dir, ['brief', r, '--json']); } await ask(e, engine, dir, ['flow', r]); }
+    for (const f of fns) { if (engine === 'js') await ask(e, engine, dir, ['brief', f]); await ask(e, engine, dir, ['callers', f, '--up']); await ask(e, engine, dir, ['show', f]); await ask(e, engine, dir, ['code', f], true); }
+    for (const t of types) await ask(e, engine, dir, ['show', t]);
+    for (const w of ['patient', 'ssn', 'email', 'password', 'admin', ...plants.slice(0, 6).map(p => p.v.surname)]) await ask(e, engine, dir, ['find', w]);
+    for (const q of ['SELECT * FROM entities', 'SELECT * FROM edges', 'SELECT * FROM gaps']) await ask(e, engine, dir, ['sql', q]);
+    texts.push(...ctxTexts(join(repo, dir, '.ctx')).map(([f, t]) => [`${engine} ${f}`, t, false]));
+  }
+  const hits = leaks(plants, texts);
+  const network = runs.filter(r => r.network), failed = runs.filter(r => r.crash || (r.exit !== 0 && r.exit !== 1 && !r.network));
+  const result = { planted: plants.length, values: plants.length * Object.keys(plants[0].v).length, asks: runs.length, blocked: offline('x', []).blocked, hits, network, failed };
+  writeFileSync(join(resultsDir, 'privacy.json'), JSON.stringify(result, null, 2));
+  console.log(`privacy  ${plants.length} places, ${runs.length} commands, network ${result.blocked ? 'blocked' : 'NOT blocked on this system'}: ` +
+    `${hits.length} planted values found, ${network.length} tried the network, ${failed.length} failed`);
+  return result;
+}
+
+function ctxTexts(ctx) {
+  const out = [];
+  const walk = d => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else out.push([`.ctx/${relative(ctx, p)}`, readFileSync(p).toString('latin1')]); } };
+  if (existsSync(ctx)) walk(ctx);
+  return out;
 }
 
 // ------------------------------------------------------------------ processes
@@ -604,4 +749,5 @@ else if (command === 'clone') await clone();
 else if (command === 'run') await run();
 else if (command === 'report') report();
 else if (command === 'keys') await keys();
+else if (command === 'privacy') { await privacy(); }
 else { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 6).map(l => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(1); }

@@ -1,0 +1,81 @@
+{
+  "project": "n8n",
+  "commit": "fe08365e",
+  "set": "tuning",
+  "questions": [
+    {
+      "id": "n8n-1",
+      "question": "What happens when someone deletes a workflow?",
+      "ask": "DELETE /rest/workflows/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /rest/workflows/:workflowId is answered by WorkflowsController.delete (@RestController('/workflows') under the REST prefix, N8N_ENDPOINT_REST, default rest); it first calls collaborationService.validateWriteLock with the push-ref client id, then workflowService.delete", "names": ["WorkflowsController.delete", "DELETE /rest/workflows/{}"], "file": "packages/cli/src/workflows/workflows.controller.ts", "line": 312 },
+        { "about": "check", "fact": "the auth cookie middleware runs, then @ProjectScope('workflow:delete'): userHasScopes passes with a global workflow:delete scope or a project role with that scope on a project that shares the workflow; otherwise 403 (404 when the workflow has no sharing row)", "names": ["ProjectScope", "userHasScopes"], "file": "packages/cli/src/workflows/workflows.controller.ts", "line": 311 },
+        { "about": "check", "fact": "WorkflowService.delete loads the workflow with findWorkflowForUser(['workflow:delete']) (none: ForbiddenError 'Could not delete the workflow - workflow was not found in your projects'), refuses a workflow that is not archived with BadRequestError 'Workflow must be archived before it can be deleted.', and with the publication service refuses a published workflow (ConflictError)", "names": ["Workflow must be archived before it can be deleted", "isArchived"], "file": "packages/cli/src/workflows/workflow.service.ts", "line": 2027 },
+        { "about": "table", "op": "deletes", "fact": "an active workflow is first removed from activeWorkflowManager, then executionPersistence.hardDeleteByWorkflowId deletes its executions (ExecutionEntity, execution_entity, with their binary data) in batches", "names": ["hardDeleteByWorkflowId", "ExecutionEntity", "execution_entity"], "file": "packages/cli/src/workflows/workflow.service.ts", "line": 2054 },
+        { "about": "table", "op": "deletes", "fact": "in one transaction it deprovisions the workflow's scheduled jobs, removes it from caller allowlists and deletes the WorkflowEntity row (workflow_entity) with trx.delete", "names": ["WorkflowEntity", "workflow_entity", "trx.delete"], "file": "packages/cli/src/workflows/workflow.service.ts", "line": 2073 },
+        { "about": "outside", "fact": "external hooks workflow.delete (before) and workflow.afterDelete (after) run, and eventService emits workflow-deleted", "names": ["workflow-deleted", "workflow.afterDelete", "workflow.delete"], "file": "packages/cli/src/workflows/workflow.service.ts", "line": 2082 },
+        { "about": "sender", "fact": "the editor's workflowsList store deleteWorkflow sends DELETE /workflows/{id}; WorkflowCard.vue and MainHeader/WorkflowDetails.vue call it", "names": ["WorkflowCard.vue", "WorkflowDetails.vue", "workflowsList.store", "deleteWorkflow"], "file": "packages/frontend/editor-ui/src/app/stores/workflowsList.store.ts", "line": 287 }
+      ],
+      "mustNot": [
+        { "fact": "it does not archive the workflow; archiving is POST /rest/workflows/{}/archive and must come first", "names": ["workflowService.archive"] },
+        { "fact": "the scope is not a global-only @GlobalScope check", "names": ["GlobalScope"] },
+        { "fact": "credentials used by the workflow are not deleted", "names": ["CredentialsEntity", "credentials_entity"] }
+      ]
+    },
+    {
+      "id": "n8n-2",
+      "question": "What happens when a user signs in with email and password?",
+      "ask": "POST /rest/login",
+      "must": [
+        { "about": "route", "fact": "POST /rest/login is answered by AuthController.login (@RestController() with no base path, under the REST prefix); skipAuth: true, so no auth cookie is needed", "names": ["AuthController.login", "POST /rest/login"], "file": "packages/cli/src/controllers/auth.controller.ts", "line": 61 },
+        { "about": "check", "fact": "in production two rate limits apply: ipRateLimit 1000 requests per 5 minutes per IP and keyedRateLimit 5 per minute per emailOrLdapLoginId (createBodyKeyedRateLimiter)", "names": ["ipRateLimit", "keyedRateLimit", "createBodyKeyedRateLimiter"], "file": "packages/cli/src/controllers/auth.controller.ts", "line": 65 },
+        { "about": "table", "op": "reads", "fact": "EmailAuthHandler.handleLogin reads the Person (user table, kind person) with its auth identities by email (findByEmailWithAuthIdentities) and compares the password with bcrypt (passwordUtility.compare, against a dummy hash when none is stored)", "names": ["EmailAuthHandler", "handleLogin", "findByEmailWithAuthIdentities", "Person"], "file": "packages/cli/src/auth/handlers/email.auth-handler.ts", "line": 23 },
+        { "about": "check", "fact": "refusals: a non-email login id when the method is email ('Invalid email address'); SAML/OIDC active and the person is not the owner and lacks allowSSOManualLogin ('SSO is enabled, please log in with SSO'); no matching person, also after the LDAP handler when LDAP is the method: user-login-failed and AuthError 'Wrong username or password. Do you have caps lock on?'", "names": ["validateSsoRestrictions", "authenticateWithPassword", "validateEmailFormat"], "file": "packages/cli/src/controllers/auth.controller.ts", "line": 170 },
+        { "about": "check", "fact": "validateMfa: when the person has MFA enabled, an mfaCode or mfaRecoveryCode is required (AuthError 'MFA Error', 998) and mfaService.validateMfa must accept it", "names": ["validateMfa", "mfaService.validateMfa"], "file": "packages/cli/src/controllers/auth.controller.ts", "line": 187 },
+        { "about": "work", "fact": "authService.issueCookie refuses non-owners when the license user quota is exceeded, signs a JWT (issueJWT: id, hash, hashed browserId, usedMfa) and sets it as the httpOnly n8n-auth cookie; then user-logged-in is emitted and the public user is returned", "names": ["issueCookie", "issueJWT", "n8n-auth", "AUTH_COOKIE_NAME"], "file": "packages/cli/src/auth/auth.service.ts", "line": 393 },
+        { "about": "sender", "fact": "SigninView.vue calls usersStore.loginWithCreds, which posts to /login through usersApi.login (makeRestApiRequest)", "names": ["SigninView.vue", "SigninView", "loginWithCreds"], "file": "packages/frontend/editor-ui/src/features/core/auth/views/SigninView.vue", "line": 240 }
+      ],
+      "mustNot": [
+        { "fact": "no @GlobalScope or @ProjectScope check applies", "names": ["GlobalScope", "ProjectScope"] },
+        { "fact": "no email is sent", "names": ["UserManagementMailer", "sendMail"] },
+        { "fact": "no server-side session row is stored; the session is the JWT cookie", "names": ["express-session", "req.session"] }
+      ]
+    },
+    {
+      "id": "n8n-3",
+      "question": "What happens when an admin invites new users?",
+      "ask": "POST /rest/invitations",
+      "must": [
+        { "about": "route", "fact": "POST /rest/invitations is answered by InvitationController.inviteUser, which calls userService.inviteUser with the body (InviteUsersRequestDto: a list of { email, role }, role an assignable global role, default global:member)", "names": ["InvitationController.inviteUser", "POST /rest/invitations"], "file": "packages/cli/src/controllers/invitation.controller.ts", "line": 34 },
+        { "about": "check", "fact": "@GlobalScope('user:create'): only a global role with user:create passes (project roles do not count), else 403; in production ipRateLimit allows 10 requests per IP per 5 minutes (the default window)", "names": ["GlobalScope", "user:create"], "file": "packages/cli/src/controllers/invitation.controller.ts", "line": 35 },
+        { "about": "check", "fact": "UserService.inviteUser refuses: SSO as the sign-in method (unless SAML/OIDC with SCIM on), managed roles, an exceeded license user quota (USERS_QUOTA_REACHED), no instance owner yet ('You must set up your own account before inviting others'), and global:admin without the advanced-permissions license", "names": ["isWithinUsersLimit", "USERS_QUOTA_REACHED", "isAdvancedPermissionsLicensed", "hasInstanceOwner"], "file": "packages/cli/src/services/user.service.ts", "line": 635 },
+        { "about": "table", "op": "adds", "fact": "inviteUsers skips emails that already have an account (pending ones are re-invited), checks the roles exist, and in one transaction createPersonWithProject saves a Person shell without a password (user table) plus a personal Project and ProjectRelation", "names": ["createPersonWithProject", "Person", "Project", "ProjectRelation"], "file": "packages/cli/src/services/user.service.ts", "line": 399 },
+        { "about": "outside", "fact": "sendEmails mails each invitee through UserManagementMailer.invite ('You have been invited to n8n', user-invited template) and NodeMailer (nodemailer SMTP); the link is ${domain}/signup?token= with an invite JWT { inviterId, inviteeId } valid 90 days; it emits user-invited, and the user.invited external hook runs", "names": ["mailer.invite", "UserManagementMailer", "NodeMailer", "sendMail"], "file": "packages/cli/src/services/user.service.ts", "line": 307 },
+        { "about": "setting", "fact": "mail is only sent when N8N_EMAIL_MODE is smtp and N8N_SMTP_HOST is set (isEmailSetUp); otherwise emailSent is false and the response carries the inviteAcceptUrl unless N8N_INVITE_LINKS_EMAIL_ONLY", "names": ["N8N_SMTP_HOST", "N8N_EMAIL_MODE", "isEmailSetUp"], "file": "packages/@n8n/config/src/configs/user-management.config.ts", "line": 28 },
+        { "about": "sender", "fact": "InviteUsersModal.vue calls usersStore.inviteUsers, which posts to /invitations through invitationsApi.inviteUsers", "names": ["InviteUsersModal.vue", "InviteUsersModal", "inviteUsers"], "file": "packages/frontend/editor-ui/src/features/settings/users/components/InviteUsersModal.vue", "line": 152 }
+      ],
+      "mustNot": [
+        { "fact": "no @ProjectScope check: user:create is checked as a global scope only", "names": ["ProjectScope"] },
+        { "fact": "no password is set and no one is signed in here; that happens at POST /rest/invitations/accept", "names": ["issueCookie", "passwordUtility.hash"] }
+      ]
+    },
+    {
+      "id": "n8n-4",
+      "question": "What happens when someone deletes a credential?",
+      "ask": "DELETE /rest/credentials/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /rest/credentials/:credentialId is answered by CredentialsController.deleteCredentials, which calls credentialsService.delete and returns true", "names": ["CredentialsController.deleteCredentials", "deleteCredentials", "DELETE /rest/credentials/{}"], "file": "packages/cli/src/credentials/credentials.controller.ts", "line": 504 },
+        { "about": "check", "fact": "@ProjectScope('credential:delete'): userHasScopes passes with a global credential:delete scope, with credential:manageInstance for an instance credential, or with a project role holding the scope on a project the credential is shared with; else 403 (404 when it has no sharing row)", "names": ["ProjectScope", "userHasScopes"], "file": "packages/cli/src/credentials/credentials.controller.ts", "line": 503 },
+        { "about": "check", "fact": "findCredentialForUser(credentialId, user, ['credential:delete'], { includeInstanceCredentials: true }) must find it, else NotFoundError 'Credential to be deleted not found. You can only removed credentials owned by you'", "names": ["findCredentialForUser", "credentialsFinderService"], "file": "packages/cli/src/credentials/credentials.controller.ts", "line": 520 },
+        { "about": "check", "fact": "CredentialsService.delete: an end-user (isResolvable) credential also needs ensureCanManageEndUserCredential on its owning project; an instance credential (usageScope 'instance') still assigned to a credential use is refused by deleteInstanceCredentialIfUnassigned ('... and cannot be deleted')", "names": ["ensureCanManageEndUserCredential", "deleteInstanceCredentialIfUnassigned"], "file": "packages/cli/src/credentials/credentials.service.ts", "line": 1705 },
+        { "about": "table", "op": "deletes", "fact": "credentialsRepository.remove(credential) deletes the CredentialsEntity row (credentials_entity)", "names": ["CredentialsEntity", "credentials_entity", "credentialsRepository.remove"], "file": "packages/cli/src/credentials/credentials.service.ts", "line": 1719 },
+        { "about": "outside", "fact": "the credentials.delete external hook runs before the delete, and emitCredentialDeleted emits credentials-deleted after it", "names": ["credentials.delete", "credentials-deleted", "emitCredentialDeleted"], "file": "packages/cli/src/credentials/credentials.service.ts", "line": 1702 },
+        { "about": "sender", "fact": "CredentialCard.vue asks for confirmation, then credentialsStore.deleteCredential sends DELETE /credentials/{id} through credentials.api deleteCredential", "names": ["CredentialCard.vue", "CredentialCard", "deleteCredential"], "file": "packages/frontend/editor-ui/src/features/credentials/components/CredentialCard.vue", "line": 229 }
+      ],
+      "mustNot": [
+        { "fact": "workflows that use the credential are not changed or deleted", "names": ["WorkflowEntity", "workflow_entity"] },
+        { "fact": "the scope is not a global-only @GlobalScope check", "names": ["GlobalScope"] }
+      ]
+    }
+  ]
+}

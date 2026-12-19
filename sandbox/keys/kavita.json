@@ -1,0 +1,279 @@
+{
+  "project": "kavita",
+  "commit": "efeb37f8",
+  "set": "held-out",
+  "engine": "dotnet",
+  "questions": [
+    {
+      "id": "kavita-1",
+      "question": "What happens when a user signs in with a username and password?",
+      "ask": "POST /api/Account/login",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /api/Account/login is answered by AccountController.Login (BaseApiController [Route(\"api/[controller]\")], [HttpPost(\"login\")], [AllowAnonymous]); with LoginDto.ApiKey set it finds the user by auth key (GetUserByAuthKey) and skips the password check; an unknown user gets 401 \"Your credentials are not correct\"",
+          "names": ["POST /api/Account/login", "AccountController.Login"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 249
+        },
+        {
+          "about": "check",
+          "fact": "the user must have the Login role (PolicyConstants.LoginRole), else 401 disabled-account",
+          "names": ["LoginRole", "PolicyConstants.LoginRole"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 275
+        },
+        {
+          "about": "check",
+          "fact": "when OIDC is enabled with DisablePasswordAuthentication (OidcConfig in the server settings), a password login is refused with 401 password-authentication-disabled; an ApiKey login is still allowed",
+          "names": ["DisablePasswordAuthentication", "OidcConfig"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 279
+        },
+        {
+          "about": "check",
+          "fact": "SignInManager.CheckPasswordSignInAsync checks the password with lockout on failure (Lockout.MaxFailedAccessAttempts 5, 10 minutes); a locked-out account gets its security stamp rotated (UpdateSecurityStampAsync) and 401 locked-out, an unconfirmed one 401 confirm-email",
+          "names": ["CheckPasswordSignInAsync", "MaxFailedAccessAttempts", "UpdateSecurityStampAsync"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 285
+        },
+        {
+          "about": "work",
+          "fact": "ConstructUserDto returns a UserDto with a JWT from TokenService.CreateToken: claims name, NameIdentifier, SecurityStamp and roles, HmacSha512 signed, expires in 3 days",
+          "names": ["TokenService.CreateToken", "ITokenService.CreateToken", "tokenService.CreateToken", "ConstructUserDto"],
+          "file": "Kavita.Services/TokenService.cs",
+          "line": 48
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "TokenService.CreateRefreshToken replaces the user's refresh token in AspNetUserTokens (RemoveAuthenticationTokenAsync, then SetAuthenticationTokenAsync with RefreshTokenProvider)",
+          "names": ["AspNetUserTokens", "CreateRefreshToken", "SetAuthenticationTokenAsync"],
+          "file": "Kavita.Services/TokenService.cs",
+          "line": 81
+        },
+        {
+          "about": "setting",
+          "fact": "the JWT is signed with TokenKey from config/appsettings.json (AppSettingsDto.TokenKey, also read as config[\"TokenKey\"] for JwtBearer validation; generated at startup when unset)",
+          "names": ["TokenKey"],
+          "file": "Kavita.Services/TokenService.cs",
+          "line": 46
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "no auth cookie is set; the tokens are returned in the response body",
+          "names": ["Set-Cookie", "HttpContext.SignInAsync"]
+        },
+        {
+          "fact": "the login route has no rate-limiting policy (the Authentication rate limiter is only on forgot-password and resend-confirmation-email)",
+          "names": ["EnableRateLimiting", "AuthenticationRateLimiterPolicy"]
+        }
+      ]
+    },
+    {
+      "id": "kavita-2",
+      "question": "What happens when an admin invites a new user?",
+      "ask": "POST /api/Account/invite",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /api/Account/invite is answered by AccountController.InviteUser; it answers an InviteUserResponse with EmailLink and EmailSent",
+          "names": ["POST /api/Account/invite", "AccountController.InviteUser"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 784
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(Policy = PolicyGroups.AdminPolicy)]: the RequireAdminRole policy requires the Admin role (PolicyConstants.AdminRole)",
+          "names": ["AdminPolicy", "PolicyGroups.AdminPolicy", "RequireAdminRole"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 783
+        },
+        {
+          "about": "check",
+          "fact": "an empty email is 400 invalid-payload; AccountService.ValidateEmail finds an existing account with that email and the route answers 400 user-already-registered (email confirmed) or user-already-invited",
+          "names": ["ValidateEmail", "AccountService.ValidateEmail", "user-already-invited"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 798
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "userManager.CreateAsync adds an AspNetUsers row with no password (username = email, built by AppUserBuilder with the default theme); AccountService.SeedUser adds default dashboard and side-nav streams, AppUserAuthKey keys and a default reading profile; on failure the user is deleted again",
+          "names": ["AspNetUsers", "userManager.CreateAsync", "SeedUser"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 814
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "AddToRoleAsync adds AspNetUserRoles rows for the valid requested roles (Pleb added for non-admins, Read Only dropped for admins), and lib.AppUsers.Add gives library access through AppUserLibrary rows (every library for an admin, dto.Libraries otherwise) plus side-nav streams; AgeRestriction is set",
+          "names": ["AddToRoleAsync", "AppUserLibrary", "AspNetUserRoles"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 835
+        },
+        {
+          "about": "work",
+          "fact": "GenerateEmailConfirmationTokenAsync makes the token stored in AppUser.ConfirmationToken; EmailService.GenerateEmailLink builds <HostName or request host>/registration/confirm-email?token=&email=",
+          "names": ["GenerateEmailConfirmationTokenAsync", "GenerateEmailLink", "ConfirmationToken"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 863
+        },
+        {
+          "about": "outside",
+          "fact": "when the address is valid and email is set up (IsEmailSetup: SMTP host, sender address and HostName), a Hangfire job (BackgroundJob.Enqueue) runs EmailService.SendInviteEmail, which sends through MailKit SmtpClient and logs an EmailHistory row; otherwise EmailSent is false and the link is only returned",
+          "names": ["SendInviteEmail", "EmailService.SendInviteEmail", "IsEmailSetup"],
+          "file": "Kavita.Server/Controllers/AccountController.cs",
+          "line": 899
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it sets no password and returns no JWT; the invitee picks the username and password later at POST /api/Account/confirm-email",
+          "names": ["ChangeUserPassword", "tokenService.CreateToken"]
+        },
+        {
+          "fact": "it is not the first-user registration route (RegisterFirstUser)",
+          "names": ["RegisterFirstUser"]
+        }
+      ]
+    },
+    {
+      "id": "kavita-3",
+      "question": "What happens when an admin deletes a library?",
+      "ask": "DELETE /api/Library/delete",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /api/Library/delete?libraryId= is answered by LibraryController.DeleteLibrary; it answers 200 with true or false, because the private DeleteLibrary catches every error, rolls back and returns false",
+          "names": ["DELETE /api/Library/delete", "LibraryController.DeleteLibrary"],
+          "file": "Kavita.Server/Controllers/LibraryController.cs",
+          "line": 527
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(Policy = PolicyGroups.AdminPolicy)]: only the Admin role",
+          "names": ["AdminPolicy", "PolicyGroups.AdminPolicy", "RequireAdminRole"],
+          "file": "Kavita.Server/Controllers/LibraryController.cs",
+          "line": 528
+        },
+        {
+          "about": "check",
+          "fact": "refused while a scan job uses the library or its series (ScanJobQueue IsLibraryInUse, delete-library-while-scan) or when the library does not exist (library-doesnt-exist)",
+          "names": ["IsLibraryInUse", "ScanJobQueue", "delete-library-while-scan"],
+          "file": "Kavita.Server/Controllers/LibraryController.cs",
+          "line": 592
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "LibraryRepository.Delete removes the Library row (EF cascades remove its Series, FolderPath and other library rows) and the AppUserSideNavStream rows pointing at the library are removed",
+          "names": ["LibraryRepository.Delete", "AppUserSideNavStream", "GetSideNavStreamsByLibraryId"],
+          "file": "Kavita.Server/Controllers/LibraryController.cs",
+          "line": 604
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "AppUserProgressRepository.CleanupAbandonedChapters deletes AppUserProgresses, AppUserBookmark and ReadingListItem rows whose chapter no longer exists; each AppUserPreferences row has the library removed from SocialPreferences.SocialLibraries",
+          "names": ["CleanupAbandonedChapters", "AppUserProgresses", "SocialLibraries"],
+          "file": "Kavita.Database/Repositories/AppUserProgressRepository.cs",
+          "line": 51
+        },
+        {
+          "about": "outside",
+          "fact": "queues Hangfire jobs (BackgroundJob.Enqueue): folderWatchService.RestartWatching and, through taskScheduler.CleanupChapters, CacheService.CleanupChapters for the chapter cache folders; SignalR messages SideNavUpdate, SeriesRemoved for each series and LibraryModified (\"delete\") go out through IEventHub",
+          "names": ["RestartWatching", "CleanupChapters", "BackgroundJob.Enqueue", "LibraryModified"],
+          "file": "Kavita.Server/Controllers/LibraryController.cs",
+          "line": 622
+        },
+        {
+          "about": "caller",
+          "fact": "LibraryController.DeleteMultipleLibraries (DELETE /api/Library/delete-multiple, ids in the body) runs the same private DeleteLibrary for each library",
+          "names": ["LibraryController.DeleteMultipleLibraries", "DELETE /api/Library/delete-multiple"],
+          "file": "Kavita.Server/Controllers/LibraryController.cs",
+          "line": 573
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not delete any media files on disk; only database rows and the chapter cache folders",
+          "names": ["DeleteFiles", "File.Delete"]
+        },
+        {
+          "fact": "libraryId is a query parameter, not part of the path",
+          "names": ["DELETE /api/Library/{}", "DELETE /api/Library/delete/{}"]
+        }
+      ]
+    },
+    {
+      "id": "kavita-4",
+      "question": "What happens when an admin deletes a series?",
+      "ask": "DELETE /api/Series/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /api/Series/{seriesId} is answered by SeriesController.DeleteSeries (BaseApiController [Route(\"api/[controller]\")], [HttpDelete(\"{seriesId}\")]); it answers 200 with the service's true or false",
+          "names": ["DELETE /api/Series/{}", "SeriesController.DeleteSeries"],
+          "file": "Kavita.Server/Controllers/SeriesController.cs",
+          "line": 98
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(Policy = PolicyGroups.AdminPolicy)]: the RequireAdminRole policy needs the Admin role",
+          "names": ["AdminPolicy", "PolicyGroups.AdminPolicy", "RequireAdminRole"],
+          "file": "Kavita.Server/Controllers/SeriesController.cs",
+          "line": 99
+        },
+        {
+          "about": "work",
+          "fact": "ISeriesService.DeleteMultipleSeries([seriesId]) (SeriesService.DeleteMultipleSeries) does the delete, sends a SeriesRemoved SignalR event per series, and returns false on any exception",
+          "names": ["SeriesService.DeleteMultipleSeries", "ISeriesService.DeleteMultipleSeries", "seriesService.DeleteMultipleSeries"],
+          "file": "Kavita.Services/SeriesService.cs",
+          "line": 484
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "SeriesRepository.Remove deletes the Series row (context.Series.RemoveRange); EF cascades remove its Volume, Chapter and MangaFile rows; the Library row gets UpdateLastModified",
+          "names": ["SeriesRepository.Remove", "context.Series.RemoveRange", "Series.RemoveRange"],
+          "file": "Kavita.Services/SeriesService.cs",
+          "line": 499
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "CleanupAbandonedChapters deletes AppUserProgresses, AppUserBookmark and ReadingListItem rows of chapters that no longer exist, and RemoveCollectionsWithoutSeries deletes AppUserCollection rows left with no items",
+          "names": ["CleanupAbandonedChapters", "RemoveCollectionsWithoutSeries", "AppUserCollection"],
+          "file": "Kavita.Services/SeriesService.cs",
+          "line": 517
+        },
+        {
+          "about": "outside",
+          "fact": "taskScheduler.CleanupChapters queues a Hangfire job (BackgroundJob.Enqueue) that runs CacheService.CleanupChapters to delete the cached page folders of the series' chapters",
+          "names": ["CleanupChapters", "CacheService.CleanupChapters", "BackgroundJob.Enqueue"],
+          "file": "Kavita.Services/TaskScheduler.cs",
+          "line": 661
+        },
+        {
+          "about": "caller",
+          "fact": "SeriesController.DeleteMultipleSeries (POST /api/Series/delete-multiple) runs the same SeriesService.DeleteMultipleSeries and answers 400 generic-series-delete when it fails",
+          "names": ["SeriesController.DeleteMultipleSeries", "POST /api/Series/delete-multiple"],
+          "file": "Kavita.Server/Controllers/SeriesController.cs",
+          "line": 122
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not delete the series' files on disk; only database rows and cache folders",
+          "names": ["DeleteFiles", "File.Delete"]
+        },
+        {
+          "fact": "it has no [SeriesAccess] library-access check; the Admin role is the only check, and an unknown series id still answers true",
+          "names": ["SeriesAccess", "SeriesAccessAttribute"]
+        }
+      ]
+    }
+  ]
+}

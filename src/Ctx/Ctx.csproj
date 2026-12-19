@@ -11,7 +11,7 @@
     <RollForward>Major</RollForward>
     <!-- The collector is an analyzer only so the compiler hands us every operation; it is never shipped as one. -->
     <NoWarn>$(NoWarn);RS1030;RS1036;RS1038;RS1041;RS2008;RS1008</NoWarn>
-    <Version>1.0.0-preview.1</Version>
+    <Version>1.0.0-preview.2</Version>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>contexus</ToolCommandName>
     <PackageId>Contexus</PackageId>

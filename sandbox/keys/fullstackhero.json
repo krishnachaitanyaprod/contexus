@@ -1,0 +1,523 @@
+{
+  "project": "fullstackhero",
+  "commit": "7d4ba8f",
+  "set": "tuning",
+  "engine": "dotnet",
+  "questions": [
+    {
+      "id": "fullstackhero-1",
+      "question": "What happens when a user deletes a product from the catalog?",
+      "ask": "DELETE /api/v1/catalog/products/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /products/{productId:guid} is mapped by DeleteProductEndpoint.MapDeleteProductEndpoint on the Catalog group api/v{version:apiVersion}/catalog (version set has only v1); it sends DeleteProductCommand and answers 204",
+          "names": [
+            "DeleteProductEndpoint",
+            "MapDeleteProductEndpoint",
+            "DELETE /api/v1/catalog/products/{}"
+          ],
+          "file": "src/Modules/Catalog/Modules.Catalog/Features/v1/Products/DeleteProduct/DeleteProductEndpoint.cs",
+          "line": 15
+        },
+        {
+          "about": "check",
+          "fact": "RequirePermission(CatalogPermissions.Products.Delete), i.e. 'Permissions.Catalog.Products.Delete', on top of the group's RequireAuthorization() (whose default policy is the RequiredPermission policy): a signed-in user holding that permission; otherwise 401/403",
+          "names": [
+            "CatalogPermissions.Products.Delete",
+            "Permissions.Catalog.Products.Delete",
+            "RequirePermission"
+          ],
+          "file": "src/Modules/Catalog/Modules.Catalog/Features/v1/Products/DeleteProduct/DeleteProductEndpoint.cs",
+          "line": 23
+        },
+        {
+          "about": "check",
+          "fact": "RequiredPermissionAuthorizationHandler checks each required permission with userService.HasPermissionAsync (the user's role permissions, cached in HybridCache)",
+          "names": [
+            "RequiredPermissionAuthorizationHandler",
+            "HasPermissionAsync"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Authorization/RequiredPermissionAuthorizationHandler.cs",
+          "line": 52
+        },
+        {
+          "about": "check",
+          "fact": "404 (NotFoundException) when no product with that id is visible; the tenant filter and the ISoftDeletable query filter hide other tenants' and already-deleted products",
+          "names": [
+            "NotFoundException",
+            "Catalog.ProductNotFound"
+          ],
+          "file": "src/Modules/Catalog/Modules.Catalog/Features/v1/Products/DeleteProduct/DeleteProductCommandHandler.cs",
+          "line": 23
+        },
+        {
+          "about": "work",
+          "fact": "DeleteProductCommandHandler.Handle loads the product with IgnoreAutoIncludes (so its images are not loaded), calls dbContext.Products.Remove and saves",
+          "names": [
+            "DeleteProductCommandHandler",
+            "DeleteProductCommandHandler.Handle"
+          ],
+          "file": "src/Modules/Catalog/Modules.Catalog/Features/v1/Products/DeleteProduct/DeleteProductCommandHandler.cs",
+          "line": 13
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "soft delete: AuditableEntitySaveChangesInterceptor turns the Deleted entry for the ISoftDeletable Product into Modified and sets IsDeleted, DeletedOnUtc and DeletedBy, so the Products row is updated, not removed",
+          "names": [
+            "IsDeleted",
+            "AuditableEntitySaveChangesInterceptor",
+            "ISoftDeletable",
+            "soft delete",
+            "soft-delete"
+          ],
+          "file": "src/BuildingBlocks/Persistence/Inteceptors/AuditableEntitySaveChangesInterceptor.cs",
+          "line": 97
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "the row is in the Products table (catalog schema)",
+          "names": [
+            "Products",
+            "Product"
+          ],
+          "file": "src/Modules/Catalog/Modules.Catalog/Data/Configurations/ProductConfiguration.cs",
+          "line": 12
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "ProductImages rows are not deleted: the images are not loaded and the row is only updated, so the configured cascade never fires",
+          "names": [
+            "ProductImages"
+          ]
+        },
+        {
+          "fact": "no Admin role is required; the gate is the permission",
+          "names": [
+            "RoleConstants.Admin"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fullstackhero-2",
+      "question": "What happens when a user signs in with email and password?",
+      "ask": "POST /api/v1/identity/token/issue",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /token/issue is mapped by GenerateTokenEndpoint.MapGenerateTokenEndpoint on the Identity group api/v{version:apiVersion}/identity (v1); it is AllowAnonymous, rate-limited by the 'auth' policy, and sends GenerateTokenCommand",
+          "names": [
+            "GenerateTokenEndpoint",
+            "MapGenerateTokenEndpoint",
+            "POST /api/v1/identity/token/issue"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Features/v1/Tokens/TokenGeneration/GenerateTokenEndpoint.cs",
+          "line": 34
+        },
+        {
+          "about": "check",
+          "fact": "a root-tenant sign-in from the dashboard app (tenant header 'root' and X-FSH-App: dashboard) is refused with 403 (IsRootViaDashboard)",
+          "names": [
+            "IsRootViaDashboard",
+            "X-FSH-App"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Features/v1/Tokens/TokenGeneration/GenerateTokenEndpoint.cs",
+          "line": 43
+        },
+        {
+          "about": "check",
+          "fact": "IdentityService.ValidateCredentialsAsync: the tenant must resolve; unknown email -> 401; a locked-out account -> 423 before the password is checked; a wrong password counts a failure (AccessFailedAsync, lockout after 5) -> 401; an inactive user, unconfirmed email, or a deactivated or expired tenant -> 401; a 2FA code is required when TwoFactorEnabled",
+          "names": [
+            "ValidateCredentialsAsync",
+            "IsLockedOutAsync",
+            "AccessFailedAsync",
+            "ValidateUserStatus",
+            "ValidateTenantStatus"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/IdentityService.cs",
+          "line": 49
+        },
+        {
+          "about": "work",
+          "fact": "GenerateTokenCommandHandler.Handle validates the credentials, audits the login, and issues the access and refresh tokens with TokenService.IssueAsync",
+          "names": [
+            "GenerateTokenCommandHandler",
+            "GenerateTokenCommandHandler.Handle",
+            "IssueAsync"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Features/v1/Tokens/TokenGeneration/GenerateTokenCommandHandler.cs",
+          "line": 50
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "StoreRefreshTokenAsync saves the SHA-256 hash of the refresh token and its expiry on the user's Users row (ExecuteUpdateAsync on RefreshToken, RefreshTokenExpiryTime)",
+          "names": [
+            "Users",
+            "StoreRefreshTokenAsync",
+            "RefreshTokenExpiryTime"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/IdentityService.cs",
+          "line": 112
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "SessionService.CreateSessionAsync adds a UserSessions row (refresh-token hash, IP, user agent, device); a failure here is logged and the sign-in still succeeds",
+          "names": [
+            "UserSessions",
+            "UserSession",
+            "CreateSessionAsync"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/SessionService.cs",
+          "line": 72
+        },
+        {
+          "about": "outside",
+          "fact": "a TokenGeneratedIntegrationEvent is written to the outbox (OutboxMessages) for the outbox dispatcher to publish",
+          "names": [
+            "TokenGeneratedIntegrationEvent",
+            "OutboxMessages",
+            "IOutboxStore"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Features/v1/Tokens/TokenGeneration/GenerateTokenCommandHandler.cs",
+          "line": 147
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not use cookie sign-in through SignInManager",
+          "names": [
+            "SignInManager",
+            "PasswordSignInAsync"
+          ]
+        },
+        {
+          "fact": "the refresh token is not stored in the UserTokens table; only its hash goes on the Users row",
+          "names": [
+            "UserTokens",
+            "AspNetUserTokens"
+          ]
+        },
+        {
+          "fact": "a wrong password never reaches _securityAudit.LoginFailedAsync: ValidateCredentialsAsync throws instead of returning null",
+          "names": [
+            "LoginFailedAsync"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fullstackhero-3",
+      "question": "What happens when a user asks for a password reset email?",
+      "ask": "POST /api/v1/identity/forgot-password",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /forgot-password is mapped by ForgotPasswordEndpoint.MapForgotPasswordEndpoint on the Identity group api/v{version:apiVersion}/identity (v1); it is AllowAnonymous, binds the 'tenant' header and sends ForgotPasswordCommand",
+          "names": [
+            "ForgotPasswordEndpoint",
+            "MapForgotPasswordEndpoint",
+            "POST /api/v1/identity/forgot-password"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Features/v1/Users/ForgotPassword/ForgotPasswordEndpoint.cs",
+          "line": 15
+        },
+        {
+          "about": "check",
+          "fact": "RequireRateLimiting(\"auth\"): the fixed-window 'auth' policy (RateLimitingOptions.Auth, 10 requests per 60 s per user or IP) answers 429 beyond that",
+          "names": [
+            "RequireRateLimiting",
+            "auth"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/IdentityModule.cs",
+          "line": 225
+        },
+        {
+          "about": "check",
+          "fact": "EnsureValidTenant throws UnauthorizedException (401) when no tenant was resolved",
+          "names": [
+            "EnsureValidTenant",
+            "UnauthorizedException"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/UserPasswordService.cs",
+          "line": 125
+        },
+        {
+          "about": "work",
+          "fact": "ForgotPasswordCommandHandler.Handle resolves the front-end origin and calls UserPasswordService.ForgotPasswordAsync (through UserService), which makes a reset token with GeneratePasswordResetTokenAsync and builds the {origin}/reset-password link with token, email and tenant",
+          "names": [
+            "ForgotPasswordCommandHandler",
+            "ForgotPasswordAsync",
+            "GeneratePasswordResetTokenAsync"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/UserPasswordService.cs",
+          "line": 27
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the user from Users by email (userManager.FindByEmailAsync); an unknown email returns silently with the same 200",
+          "names": [
+            "Users",
+            "FindByEmailAsync"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/UserPasswordService.cs",
+          "line": 31
+        },
+        {
+          "about": "outside",
+          "fact": "the 'Reset Password' email is sent by a Hangfire background job: jobService.Enqueue(() => mailService.SendAsync(mailRequest)), via SMTP (MailKit) or SendGrid depending on MailOptions.UseSendGrid",
+          "names": [
+            "mailService.SendAsync",
+            "IMailService",
+            "jobService.Enqueue",
+            "SmtpMailService",
+            "SendGridMailService"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/UserPasswordService.cs",
+          "line": 67
+        },
+        {
+          "about": "setting",
+          "fact": "FrontendOriginResolver.ResolveForCurrentRequest picks the link origin from FrontendOptions: an Origin header must match FrontendOptions:AllowedOrigins (else 400); no Origin header, or an empty list, uses FrontendOptions:DefaultOrigin (500 if unset)",
+          "names": [
+            "FrontendOptions:DefaultOrigin",
+            "FrontendOptions:AllowedOrigins",
+            "DefaultOrigin",
+            "AllowedOrigins",
+            "ResolveForCurrentRequest"
+          ],
+          "file": "src/BuildingBlocks/Web/Frontend/FrontendOriginResolver.cs",
+          "line": 20
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "an unknown email is not reported as not found",
+          "names": [
+            "NotFoundException"
+          ]
+        },
+        {
+          "fact": "the reset token is not stored in a table (Identity's default data-protector token provider)",
+          "names": [
+            "UserTokens",
+            "AspNetUserTokens"
+          ]
+        },
+        {
+          "fact": "no permission is required; the endpoint is anonymous",
+          "names": [
+            "RequirePermission"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fullstackhero-4",
+      "question": "What happens when an administrator deletes a user?",
+      "ask": "DELETE /api/v1/identity/users/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /users/{id:guid} is mapped by DeleteUserEndpoint.MapDeleteUserEndpoint on the Identity group api/v{version:apiVersion}/identity (v1); it sends DeleteUserCommand and answers 204",
+          "names": [
+            "DeleteUserEndpoint",
+            "MapDeleteUserEndpoint",
+            "DELETE /api/v1/identity/users/{}"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Features/v1/Users/DeleteUser/DeleteUserEndpoint.cs",
+          "line": 15
+        },
+        {
+          "about": "check",
+          "fact": "RequirePermission(IdentityPermissions.Users.Delete), i.e. 'Permissions.Users.Delete', checked by RequiredPermissionAuthorizationHandler; otherwise 401/403",
+          "names": [
+            "IdentityPermissions.Users.Delete",
+            "Permissions.Users.Delete",
+            "RequirePermission"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Features/v1/Users/DeleteUser/DeleteUserEndpoint.cs",
+          "line": 22
+        },
+        {
+          "about": "check",
+          "fact": "the acting user must also be in the Admin role (userManager.IsInRoleAsync(actor, RoleConstants.Admin)); otherwise ForbiddenException (403) and a PolicyFailed security audit",
+          "names": [
+            "RoleConstants.Admin",
+            "IsInRoleAsync",
+            "ActorNotAdmin"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/UserStatusService.cs",
+          "line": 80
+        },
+        {
+          "about": "check",
+          "fact": "400 when the admin targets themselves or another Admin, or when no active admin would remain; 404 when the user is not found in the tenant",
+          "names": [
+            "SelfDeactivationBlocked",
+            "AdminDeactivationBlocked",
+            "EnsureMinimumActiveAdminsAsync"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/UserStatusService.cs",
+          "line": 87
+        },
+        {
+          "about": "work",
+          "fact": "DeleteUserCommandHandler.Handle calls IUserService.DeleteAsync -> UserStatusService.DeleteAsync, which is ToggleStatusAsync(activateUser: false): a delete is a deactivation",
+          "names": [
+            "DeleteUserCommandHandler",
+            "UserStatusService.DeleteAsync",
+            "ToggleStatusAsync"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/UserStatusService.cs",
+          "line": 24
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "FshUser.Deactivate sets IsActive = false (raising UserDeactivatedEvent) and userManager.UpdateAsync saves the Users row; the row stays",
+          "names": [
+            "Users",
+            "IsActive",
+            "Deactivate"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/UserStatusService.cs",
+          "line": 136
+        },
+        {
+          "about": "work",
+          "fact": "a 'ToggleUserStatus' activity is written to the audit trail with auditClient.WriteActivityAsync",
+          "names": [
+            "WriteActivityAsync",
+            "ToggleUserStatus"
+          ],
+          "file": "src/Modules/Identity/Modules.Identity/Services/UserStatusService.cs",
+          "line": 143
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "the Users row is not removed",
+          "names": [
+            "userManager.DeleteAsync",
+            "UserManager.DeleteAsync"
+          ]
+        },
+        {
+          "fact": "the user's sessions and refresh token are not revoked here; UserDeactivatedHandler only logs",
+          "names": [
+            "UserSessions",
+            "RevokeAllSessionsAsync"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fullstackhero-5",
+      "question": "What happens when a root operator creates a new tenant?",
+      "ask": "POST /api/v1/tenants",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST / is mapped by CreateTenantEndpoint.Map on the group api/v{version:apiVersion}/tenants (v1), with WithIdempotency(); it sends CreateTenantCommand and answers 201 Created",
+          "names": [
+            "CreateTenantEndpoint",
+            "CreateTenantEndpoint.Map",
+            "POST /api/v1/tenants"
+          ],
+          "file": "src/Modules/Multitenancy/Modules.Multitenancy/Features/v1/CreateTenant/CreateTenantEndpoint.cs",
+          "line": 18
+        },
+        {
+          "about": "check",
+          "fact": "RequirePermission(MultitenancyPermissions.Tenants.Create), i.e. 'Permissions.Tenants.Create', a root-only permission (IsRoot: true): RolePermissionSyncer gives it only to the root tenant's Admin role, and other tenants cannot grant it",
+          "names": [
+            "MultitenancyPermissions.Tenants.Create",
+            "Permissions.Tenants.Create",
+            "RequirePermission"
+          ],
+          "file": "src/Modules/Multitenancy/Modules.Multitenancy/Features/v1/CreateTenant/CreateTenantEndpoint.cs",
+          "line": 29
+        },
+        {
+          "about": "work",
+          "fact": "CreateTenantCommandHandler.Handle gets the plan term with GetPlanTermQuery (Billing; unknown plan -> not found), creates the tenant with ValidUpto = now + term, buffers the admin password (ITenantInitialPasswordBuffer) and starts provisioning",
+          "names": [
+            "CreateTenantCommandHandler",
+            "CreateTenantCommandHandler.Handle",
+            "GetPlanTermQuery"
+          ],
+          "file": "src/Modules/Multitenancy/Modules.Multitenancy/Features/v1/CreateTenant/CreateTenantCommandHandler.cs",
+          "line": 23
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "TenantService.CreateAsync adds the AppTenantInfo to the Tenants table through the Finbuckle EF store, then refreshes the distributed-cache store",
+          "names": [
+            "Tenants",
+            "AppTenantInfo"
+          ],
+          "file": "src/Modules/Multitenancy/Modules.Multitenancy/Services/TenantService.cs",
+          "line": 91
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "TenantProvisioningService.StartAsync adds a TenantProvisionings row with TenantProvisioningSteps (Database, Migrations, Seeding, CacheWarm) and enqueues the Hangfire TenantProvisioningJob",
+          "names": [
+            "TenantProvisionings",
+            "TenantProvisioning",
+            "TenantProvisioningSteps",
+            "TenantProvisioningJob"
+          ],
+          "file": "src/Modules/Multitenancy/Modules.Multitenancy/Provisioning/TenantProvisioningService.cs",
+          "line": 58
+        },
+        {
+          "about": "outside",
+          "fact": "a TenantSubscribedIntegrationEvent goes to the outbox; Billing's TenantSubscribedIntegrationEventHandler later creates the subscription and the term invoice",
+          "names": [
+            "TenantSubscribedIntegrationEvent",
+            "outbox.AddAsync",
+            "IOutboxWriter"
+          ],
+          "file": "src/Modules/Multitenancy/Modules.Multitenancy/Features/v1/CreateTenant/CreateTenantCommandHandler.cs",
+          "line": 55
+        },
+        {
+          "about": "setting",
+          "fact": "with no PlanKey in the request the plan is Billing:DefaultPlanKey (TenantBillingOptions, default \"free\")",
+          "names": [
+            "DefaultPlanKey",
+            "Billing:DefaultPlanKey",
+            "TenantBillingOptions"
+          ],
+          "file": "src/Modules/Multitenancy/Modules.Multitenancy/Features/v1/CreateTenant/CreateTenantCommandHandler.cs",
+          "line": 30
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "the route is /api/v1/tenants, not the /api/v1/multitenancy/tenants path used in the Created location",
+          "names": [
+            "/api/v1/multitenancy/tenants"
+          ]
+        },
+        {
+          "fact": "no email is sent to the new tenant's admin",
+          "names": [
+            "IMailService",
+            "MailRequest"
+          ]
+        }
+      ]
+    }
+  ]
+}

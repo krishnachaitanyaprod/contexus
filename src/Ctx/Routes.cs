@@ -252,10 +252,29 @@ static class Eval
         return null;
     }
 
+    /// <summary>typeof(T).Name, T a type parameter of the class: the name of the type a closed use gives it.</summary>
+    public static string? TypeName(IOperation? op) =>
+        Strip(op) is IPropertyReferenceOperation { Property: { Name: "Name", ContainingType.Name: "Type" or "MemberInfo" }, Instance: var on }
+        && Strip(on) is ITypeOfOperation { TypeOperand: ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Type } t } ? $"{Mark}T:{t.Ordinal}{Mark}" : null;
+
+    /// <summary>Puts the type arguments of a closed use in place of their markers.</summary>
+    public static string Close(string text, IReadOnlyList<string> args)
+    {
+        for (var k = 0; k < args.Count; k++) text = text.Replace($"{Mark}T:{k}{Mark}", args[k]);
+        return text;
+    }
+
+    /// <summary>The type arguments a text is named after.</summary>
+    public static IEnumerable<string> NamedAfter(string text, IReadOnlyList<string> args) =>
+        args.Where((_, k) => text.Contains($"{Mark}T:{k}{Mark}", StringComparison.Ordinal));
+
+    public static bool HasTypeName(string? text) => text != null && text.Contains(Mark + "T:", StringComparison.Ordinal);
+
     static string? Property(IPropertyReferenceOperation property, int depth)
     {
         var p = property.Property;
         if (Redact.SecretName(p.Name)) return null;
+        if (TypeName(property) is { } typeName) return typeName;
         if (p.IsIndexer)
         {
             if (property.Arguments.Length != 1 || Constant(property.Arguments[0].Value) is not { } key || Redact.SecretName(key)) return null;
@@ -267,6 +286,8 @@ static class Eval
             return BodyNotes.Section(property.Instance) is { Length: > 0 } whole ? ConfigKey(whole) : null;
         if (p.IsReadOnly && (Initializer(p, property.SemanticModel) ?? SetInConstructor(p, property.SemanticModel)) is { } set)
             return Text(set, depth + 1);
+        // protected string Table { get; private set; } = typeof(T).Name;
+        if (TypeName(Initializer(p, property.SemanticModel)) is { } named) return named;
         // A settable property of a class in this code: it may be an options class filled from configuration.
         if (p.Type.SpecialType != SpecialType.System_String && p.Type.Name != "Uri") return null;
         if (p.ContainingType is not { TypeKind: TypeKind.Class } owner || !owner.Locations.Any(l => l.IsInSource) || p.IsStatic) return null;

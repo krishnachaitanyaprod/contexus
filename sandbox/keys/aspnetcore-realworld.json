@@ -1,0 +1,497 @@
+{
+  "project": "aspnetcore-realworld",
+  "commit": "0b35992",
+  "set": "tuning",
+  "engine": "dotnet",
+  "questions": [
+    {
+      "id": "aspnetcore-realworld-1",
+      "question": "What happens when someone deletes an article?",
+      "ask": "DELETE /api/articles/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /api/articles/{slug} is answered by ArticlesController.Delete ([HttpDelete(\"{slug}\")] under [Route(\"articles\")], put under /api by ApiRoutePrefixConvention); it sends Delete.Command and answers 204 No Content",
+          "names": [
+            "ArticlesController.Delete",
+            "DELETE /api/articles/{}"
+          ],
+          "file": "src/Conduit/Features/Articles/ArticlesController.cs",
+          "line": 58
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(AuthenticationSchemes = JwtIssuerOptions.Schemes)] requires a valid JWT bearer token (the 'Token <jwt>' form is accepted too); without one the request gets 401",
+          "names": [
+            "Authorize",
+            "JwtIssuerOptions.Schemes"
+          ],
+          "file": "src/Conduit/Features/Articles/ArticlesController.cs",
+          "line": 59
+        },
+        {
+          "about": "check",
+          "fact": "the handler answers 404 when no article has the slug, and 403 (Constants.FORBIDDEN) unless the article's Author.PersonId is the current user: only the author can delete it",
+          "names": [
+            "Constants.FORBIDDEN",
+            "HttpStatusCode.Forbidden",
+            "GetCurrentPersonId"
+          ],
+          "file": "src/Conduit/Features/Articles/Delete.cs",
+          "line": 32
+        },
+        {
+          "about": "work",
+          "fact": "Delete.QueryHandler.Handle loads the article with its Author by slug, removes it and saves, inside the transaction opened by DBContextTransactionPipelineBehavior",
+          "names": [
+            "Delete.QueryHandler",
+            "QueryHandler.Handle",
+            "Delete.Command"
+          ],
+          "file": "src/Conduit/Features/Articles/Delete.cs",
+          "line": 24
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the Articles row (context.Articles.Remove)",
+          "names": [
+            "Articles",
+            "Article"
+          ],
+          "file": "src/Conduit/Features/Articles/Delete.cs",
+          "line": 37
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "the article's comments are deleted by the database: FK_Comments_Articles_ArticleId is ON DELETE CASCADE (the handler does not load or remove them itself)",
+          "names": [
+            "Comments",
+            "Comment"
+          ],
+          "file": "src/Conduit/Infrastructure/Migrations/Sqlite/20261006170650_InitialSchema.cs",
+          "line": 172
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "the article's tag links (ArticleTags) and favorites (ArticleFavorites) are deleted by ON DELETE CASCADE on their ArticleId foreign keys",
+          "names": [
+            "ArticleTags",
+            "ArticleFavorites",
+            "ArticleTag",
+            "ArticleFavorite"
+          ],
+          "file": "src/Conduit/Infrastructure/Migrations/Sqlite/20261006170650_InitialSchema.cs",
+          "line": 139
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it is a hard delete; Article has no soft-delete flag",
+          "names": [
+            "soft delete",
+            "soft-delete",
+            "IsDeleted"
+          ]
+        },
+        {
+          "fact": "there is no admin or role check; only the author may delete",
+          "names": [
+            "Admin",
+            "IsAdmin"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aspnetcore-realworld-2",
+      "question": "What happens when a signed-in user publishes a new article?",
+      "ask": "POST /api/articles",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /api/articles is answered by ArticlesController.Create ([HttpPost] under [Route(\"articles\")]); it sends Create.Command and answers 201 with the ArticleEnvelope",
+          "names": [
+            "ArticlesController.Create",
+            "POST /api/articles"
+          ],
+          "file": "src/Conduit/Features/Articles/ArticlesController.cs",
+          "line": 43
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(AuthenticationSchemes = JwtIssuerOptions.Schemes)] requires a valid JWT bearer token; otherwise 401",
+          "names": [
+            "Authorize",
+            "JwtIssuerOptions.Schemes"
+          ],
+          "file": "src/Conduit/Features/Articles/ArticlesController.cs",
+          "line": 44
+        },
+        {
+          "about": "work",
+          "fact": "Create.Handler.Handle builds the article (title, description and body are required by ArticleDataValidator, else 422); the slug comes from GenerateSlug(title) and gets -1, -2, ... until no article has it",
+          "names": [
+            "Create.Handler",
+            "Create.Command",
+            "GenerateSlug"
+          ],
+          "file": "src/Conduit/Features/Articles/Create.cs",
+          "line": 49
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the author from Persons by the current user's id",
+          "names": [
+            "Persons",
+            "Person"
+          ],
+          "file": "src/Conduit/Features/Articles/Create.cs",
+          "line": 54
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds a Tags row for each tag name not already there, saved immediately",
+          "names": [
+            "Tags",
+            "Tag"
+          ],
+          "file": "src/Conduit/Features/Articles/Create.cs",
+          "line": 65
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds the Articles row",
+          "names": [
+            "Articles",
+            "Article"
+          ],
+          "file": "src/Conduit/Features/Articles/Create.cs",
+          "line": 94
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "adds one ArticleTags row per distinct tag",
+          "names": [
+            "ArticleTags",
+            "ArticleTag"
+          ],
+          "file": "src/Conduit/Features/Articles/Create.cs",
+          "line": 96
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not notify followers or write a feed; FollowedPeople is not touched (the feed is computed when read)",
+          "names": [
+            "FollowedPeople"
+          ]
+        },
+        {
+          "fact": "it writes no favorites",
+          "names": [
+            "ArticleFavorites"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aspnetcore-realworld-3",
+      "question": "What happens when a user signs in?",
+      "ask": "POST /api/users/login",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /api/users/login is answered by UsersController.Login ([HttpPost(\"login\")] under [Route(\"users\")]), which has no [Authorize]; it sends Login.Command",
+          "names": [
+            "UsersController.Login",
+            "POST /api/users/login"
+          ],
+          "file": "src/Conduit/Features/Users/UsersController.cs",
+          "line": 22
+        },
+        {
+          "about": "check",
+          "fact": "an unknown email or a password that passwordHasher.Verify rejects (PasswordVerificationResult.Failed) answers 401 with errors.credentials = invalid",
+          "names": [
+            "PasswordVerificationResult.Failed",
+            "passwordHasher.Verify",
+            "PasswordHasher.Verify"
+          ],
+          "file": "src/Conduit/Features/Users/Login.cs",
+          "line": 74
+        },
+        {
+          "about": "work",
+          "fact": "Login.Handler.Handle finds the person by email, verifies the password (ASP.NET Identity PasswordHasher<object>, 210,000 iterations; legacy HMACSHA512 hashes still verify) and returns the user with a token",
+          "names": [
+            "Login.Handler",
+            "Login.Command"
+          ],
+          "file": "src/Conduit/Features/Users/Login.cs",
+          "line": 55
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the Persons row by Email",
+          "names": [
+            "Persons",
+            "Person"
+          ],
+          "file": "src/Conduit/Features/Users/Login.cs",
+          "line": 61
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "when the stored hash is a legacy one (SuccessRehashNeeded) it re-hashes the password and saves the new Hash and an empty Salt on Persons",
+          "names": [
+            "SuccessRehashNeeded",
+            "Persons"
+          ],
+          "file": "src/Conduit/Features/Users/Login.cs",
+          "line": 79
+        },
+        {
+          "about": "work",
+          "fact": "JwtTokenGenerator.CreateToken issues an HS256 JWT with sub 'user:<id>' and conduit_token_version '2', valid for 5 minutes (JwtIssuerOptions.ValidFor)",
+          "names": [
+            "JwtTokenGenerator.CreateToken",
+            "CreateToken"
+          ],
+          "file": "src/Conduit/Infrastructure/Security/JwtTokenGenerator.cs",
+          "line": 13
+        },
+        {
+          "about": "setting",
+          "fact": "the signing key is the base64 configuration value Jwt:SigningKey (at least 32 random bytes; placeholder keys are refused at startup)",
+          "names": [
+            "Jwt:SigningKey"
+          ],
+          "file": "src/Conduit/ServicesExtensions.cs",
+          "line": 100
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not use ASP.NET Identity's user store or sign-in manager",
+          "names": [
+            "SignInManager",
+            "UserManager"
+          ]
+        },
+        {
+          "fact": "it issues no refresh token",
+          "names": [
+            "RefreshToken",
+            "refresh token"
+          ]
+        },
+        {
+          "fact": "there is no lockout after failed attempts",
+          "names": [
+            "lockout",
+            "AccessFailedCount"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aspnetcore-realworld-4",
+      "question": "What happens when a user updates their account (username, email, password, bio, image)?",
+      "ask": "PUT /api/user",
+      "must": [
+        {
+          "about": "route",
+          "fact": "PUT /api/user is answered by UserController.UpdateUser ([HttpPut] under [Route(\"user\")]); it sends Edit.Command",
+          "names": [
+            "UserController.UpdateUser",
+            "PUT /api/user"
+          ],
+          "file": "src/Conduit/Features/Users/UserController.cs",
+          "line": 22
+        },
+        {
+          "about": "check",
+          "fact": "the class-level [Authorize(AuthenticationSchemes = JwtIssuerOptions.Schemes)] on UserController requires a valid JWT bearer token; otherwise 401",
+          "names": [
+            "Authorize",
+            "JwtIssuerOptions.Schemes"
+          ],
+          "file": "src/Conduit/Features/Users/UserController.cs",
+          "line": 12
+        },
+        {
+          "about": "check",
+          "fact": "JwtBearer OnTokenValidated rejects the token unless it has one sub 'user:<id>' and conduit_token_version '2' and that person still exists in Persons",
+          "names": [
+            "OnTokenValidated",
+            "conduit_token_version"
+          ],
+          "file": "src/Conduit/ServicesExtensions.cs",
+          "line": 161
+        },
+        {
+          "about": "work",
+          "fact": "Edit.Handler.Handle edits only the current user's own Person (GetCurrentPersonId); only fields present in the body change, 409 when the new username or email is already taken, empty bio/image become null",
+          "names": [
+            "Edit.Handler",
+            "Edit.Command"
+          ],
+          "file": "src/Conduit/Features/Users/Edit.cs",
+          "line": 132
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "changes the Persons row (Username, Email, Bio, Image, Hash, Salt) and saves",
+          "names": [
+            "Persons",
+            "Person"
+          ],
+          "file": "src/Conduit/Features/Users/Edit.cs",
+          "line": 191
+        },
+        {
+          "about": "work",
+          "fact": "a new password is hashed with passwordHasher.Hash (ASP.NET Identity PasswordHasher; Salt is set to empty)",
+          "names": [
+            "passwordHasher.Hash",
+            "PasswordHasher"
+          ],
+          "file": "src/Conduit/Features/Users/Edit.cs",
+          "line": 187
+        },
+        {
+          "about": "work",
+          "fact": "the response carries a fresh token from jwtTokenGenerator.CreateToken",
+          "names": [
+            "CreateToken",
+            "JwtTokenGenerator"
+          ],
+          "file": "src/Conduit/Features/Users/Edit.cs",
+          "line": 194
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "changing the email sends no confirmation email and needs no verification",
+          "names": [
+            "EmailConfirmed",
+            "confirmation email"
+          ]
+        },
+        {
+          "fact": "older tokens are not revoked; there is no security stamp",
+          "names": [
+            "SecurityStamp"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aspnetcore-realworld-5",
+      "question": "What happens when someone deletes a comment on an article?",
+      "ask": "DELETE /api/articles/{}/comments/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /api/articles/{slug}/comments/{id} is answered by CommentsController.Delete ([HttpDelete(\"{slug}/comments/{id}\")] under [Route(\"articles\")]); it sends Delete.Command and answers 204 No Content",
+          "names": [
+            "CommentsController.Delete",
+            "DELETE /api/articles/{}/comments/{}"
+          ],
+          "file": "src/Conduit/Features/Comments/CommentsController.cs",
+          "line": 30
+        },
+        {
+          "about": "check",
+          "fact": "[Authorize(AuthenticationSchemes = JwtIssuerOptions.Schemes)] requires a valid JWT bearer token; otherwise 401",
+          "names": [
+            "Authorize",
+            "JwtIssuerOptions.Schemes"
+          ],
+          "file": "src/Conduit/Features/Comments/CommentsController.cs",
+          "line": 31
+        },
+        {
+          "about": "check",
+          "fact": "404 when the article or a comment with that id on that article is missing; 403 (Constants.FORBIDDEN) unless the comment's Author.PersonId is the current user, so only the comment's author can delete it",
+          "names": [
+            "Constants.FORBIDDEN",
+            "HttpStatusCode.Forbidden",
+            "GetCurrentPersonId"
+          ],
+          "file": "src/Conduit/Features/Comments/Delete.cs",
+          "line": 38
+        },
+        {
+          "about": "work",
+          "fact": "Delete.QueryHandler.Handle (Conduit.Features.Comments) does the delete inside the DBContextTransactionPipelineBehavior transaction",
+          "names": [
+            "Delete.QueryHandler",
+            "QueryHandler.Handle"
+          ],
+          "file": "src/Conduit/Features/Comments/Delete.cs",
+          "line": 25
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the Articles row by slug with its Comments and their Author",
+          "names": [
+            "Articles",
+            "Article"
+          ],
+          "file": "src/Conduit/Features/Comments/Delete.cs",
+          "line": 29
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the Comments row (context.Comments.Remove)",
+          "names": [
+            "Comments",
+            "Comment"
+          ],
+          "file": "src/Conduit/Features/Comments/Delete.cs",
+          "line": 43
+        },
+        {
+          "about": "setting",
+          "fact": "the /api prefix comes from ApiRoutePrefixConvention with the configuration key ApiPrefix (default \"api\")",
+          "names": [
+            "ApiPrefix",
+            "ApiRoutePrefixConvention"
+          ],
+          "file": "src/Conduit/Program.cs",
+          "line": 53
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it is a hard delete; Comment has no soft-delete flag",
+          "names": [
+            "soft delete",
+            "soft-delete",
+            "IsDeleted"
+          ]
+        },
+        {
+          "fact": "there is no admin or moderator override",
+          "names": [
+            "Admin",
+            "moderator"
+          ]
+        }
+      ]
+    }
+  ]
+}

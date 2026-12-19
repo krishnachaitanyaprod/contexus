@@ -45,7 +45,7 @@ public static partial class Redact
     // ---------------------------------------------------------------- shapes
 
     // key=value, where the key says the value is a secret: Password=..., api_key=..., SharedAccessKey=...
-    [GeneratedRegex("""(?<key>[A-Za-z0-9_.\-]{2,60})(?<eq>\s*=\s*)(?<value>"[^"\n]*"|'[^'\n]*'|(?:[^;&\s"'|,()\]}]|\([^()\s;]*\))+)""")]
+    [GeneratedRegex("""(?<key>[A-Za-z0-9_.\-]{2,60})(?<eq>\s*!?={1,3}(?!>)\s*)(?<value>"[^"\n]*"|'[^'\n]*'|(?:[^;&\s"'|,()\]}]|\([^()\s;]*\))+)""")]
     private static partial Regex Pair();
 
     // scheme://user:password@host
@@ -105,6 +105,8 @@ public static partial class Redact
             {
                 var value = m.Groups["value"].Value;
                 var bare = value.Trim('"', '\'');
+                // A comparison (token == null) holds a value only when it compares with one written in quotes.
+                if ((m.Groups["eq"].Value.Contains("==", StringComparison.Ordinal) || m.Groups["eq"].Value.Contains('!', StringComparison.Ordinal)) && value[0] is not ('"' or '\'')) return m.Value;
                 // Not a secret: nothing, a number, a placeholder ({0}, <key>, ${VAR}), a default written in code, or already masked.
                 if (!SecretName(m.Groups["key"].Value) || Trivial.Contains(value) || bare.Length == 0 || decimal.TryParse(bare, out _) ||
                     bare[0] is '{' or '<' or '$' or '%' or '#' || Mark.StartsWith(bare, StringComparison.Ordinal) || value.Contains(Mark, StringComparison.Ordinal) ||
@@ -142,6 +144,39 @@ public static partial class Redact
         if (!SecretName(name) || v.Contains(Mark, StringComparison.Ordinal) || Plain(value)) return v;
         return Mark;
     }
+
+    /// <summary>
+    /// The value of a setting as it may be kept, or null when it must not be: settings files can hold people's data
+    /// (a demo patient, the admin's name), so only values with a shape that cannot be personal are kept: on/off,
+    /// numbers, times, addresses, connection strings with their secrets masked, placeholders and single words.
+    /// </summary>
+    public static string? Setting(string? name, string? value)
+    {
+        if (value == null) return null;
+        var safe = Named(name, value);
+        if (safe == Mark) return safe;
+        var v = value.Trim();
+        if (v.Length == 0 || bool.TryParse(v, out _)) return safe;
+        if (PersonalKey().IsMatch(name ?? "")) return null;
+        if (decimal.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _)) return safe;
+        if (Plain(value)) return safe;
+        if (TimeOrCron().IsMatch(v)) return safe;
+        if (v.Any(char.IsWhiteSpace) || IdLike().IsMatch(v) || v.Length > 60) return null;
+        return safe;
+    }
+
+    /// <summary>The value of a constant in code as it may be kept, or null: `const string Mrn = "MRN0048213"` is not kept.</summary>
+    public static string? Constant(string name, string value) =>
+        PersonalKey().IsMatch(name) || IdLike().IsMatch(value.Trim()) ? null : Named(name, value);
+
+    // Admin:Name, Contact:Email, DemoPatient:Ssn, SupportPhone: a key that names a person's details.
+    [GeneratedRegex(@"(?i)(^|[:._])((first|last|full|given|family|middle|display|user|contact|owner|admin|patient|customer|member|person|sender|recipient|support|demo\w*)[_-]?)?(name|e-?mail|phone|mobile|tel|telephone|address|street|city|zip|postcode|postalcode|ssn|dob|birth\w*|mrn|patient\w*|diagnosis|insurance\w*)$|(?i)(^|[:._])(patient|person|customer|member)s?([:._]|$)")]
+    private static partial Regex PersonalKey();
+    [GeneratedRegex(@"^(\d+(\.\d+)?(ms|s|m|h|d)?|\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?|\d+\.\d{1,2}:\d{2}:\d{2}|[\d*/,?\-LW#]+( [\d*/,?\-LW#A-Z]+){4,6})$")]
+    private static partial Regex TimeOrCron();
+    // MRN23261776, 123456789, AB-1234567: an identifier of a record or a person.
+    [GeneratedRegex(@"^[A-Za-z]{0,5}[-_ ]?\d{5,}$")]
+    private static partial Regex IdLike();
 
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9+.\-]*://")]
     private static partial Regex Scheme();

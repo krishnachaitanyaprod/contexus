@@ -21,6 +21,8 @@ public sealed class LoadResult : IDisposable
     public List<(string Path, string Reason)> Skipped { get; } = [];
     public List<string> Problems { get; } = [];
     internal MSBuildWorkspace? Workspace;
+    /// <summary>The value $(SolutionDir) was read with, when projects use it.</summary>
+    public string? SolutionDir { get; set; }
     public void Dispose() => Workspace?.Dispose();
 }
 
@@ -33,18 +35,102 @@ public static class Loader
     public static bool IsIgnoredPath(string relative) =>
         relative.Split('/', '\\').Any(SkipDirs.Contains);
 
+    /// <summary>
+    /// The files under the root that are wanted. A folder that is a link is not entered (it can lead outside the
+    /// repository, or back into it forever), and a file that is a link is taken only when it leads to a file inside.
+    /// </summary>
     public static IEnumerable<string> FindFiles(string root, Func<string, bool> wanted)
     {
         var stack = new Stack<string>([root]);
+        var real = RealPath(root);
         while (stack.Count > 0)
         {
             var dir = stack.Pop();
-            string[] files, dirs;
-            try { files = Directory.GetFiles(dir); dirs = Directory.GetDirectories(dir); }
+            List<FileSystemInfo> entries;
+            try { entries = new DirectoryInfo(dir).EnumerateFileSystemInfos().ToList(); }
             catch (Exception e) when (e is UnauthorizedAccessException or IOException) { continue; }
-            foreach (var f in files) if (wanted(f)) yield return f;
-            foreach (var d in dirs) if (!SkipDirs.Contains(System.IO.Path.GetFileName(d))) stack.Push(d);
+            foreach (var f in entries.OfType<FileInfo>())
+                if (wanted(f.FullName) && (f.LinkTarget == null || IsInside(real, RealPath(f.FullName)))) yield return f.FullName;
+            foreach (var d in entries.OfType<DirectoryInfo>())
+                if (d.LinkTarget == null && !SkipDirs.Contains(d.Name)) stack.Push(d.FullName);
         }
+    }
+
+    /// <summary>True when a path under the root leads outside it through a link (a linked file or folder).</summary>
+    public static bool LeavesThroughLink(string root, string path)
+    {
+        var full = System.IO.Path.GetFullPath(path);
+        var top = System.IO.Path.GetFullPath(root);
+        if (!IsInside(top, full)) return false; // named outside on purpose (`..\Shared\Version.cs`): not a link
+        return !IsInside(RealPath(top), RealPath(full));
+    }
+
+    static bool IsInside(string root, string path)
+    {
+        var r = root.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+        var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return path.Equals(r, cmp) || path.StartsWith(r + System.IO.Path.DirectorySeparatorChar, cmp);
+    }
+
+    /// <summary>The path with every link in it followed.</summary>
+    public static string RealPath(string path)
+    {
+        var full = System.IO.Path.GetFullPath(path);
+        var top = System.IO.Path.GetPathRoot(full) ?? "";
+        var current = top;
+        foreach (var part in full[top.Length..].Split(System.IO.Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var next = System.IO.Path.Combine(current, part);
+            try
+            {
+                FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+                if (info.LinkTarget != null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                    next = target.FullName.Equals(next, StringComparison.Ordinal) ? next : RealPath(target.FullName);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            current = next;
+        }
+        return current;
+    }
+
+    /// <summary>
+    /// Each project also gets the projects its references reference, as the SDK gives them from the restore. A restore
+    /// made another way (each project alone, without $(SolutionDir)) leaves them out. Kept in memory: nothing is written.
+    /// </summary>
+    static Solution WithTransitiveReferences(Solution solution)
+    {
+        foreach (var id in solution.ProjectIds)
+        {
+            var project = solution.GetProject(id)!;
+            var have = project.ProjectReferences.Select(r => r.ProjectId).ToHashSet();
+            var all = new HashSet<ProjectId>();
+            var todo = new Queue<ProjectId>(have);
+            while (todo.TryDequeue(out var at))
+                if (all.Add(at) && solution.GetProject(at) is { } below) foreach (var r in below.ProjectReferences) todo.Enqueue(r.ProjectId);
+            // Not one it already has as an assembly: the same types twice would be ambiguous.
+            var assemblies = project.MetadataReferences.OfType<PortableExecutableReference>().Select(r => System.IO.Path.GetFileNameWithoutExtension(r.FilePath ?? "")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var missing = all.Where(x => x != id && !have.Contains(x) && solution.GetProject(x) is { } other && !assemblies.Contains(other.AssemblyName)).ToList();
+            if (missing.Count == 0) continue;
+            try { solution = solution.AddProjectReferences(id, missing.Select(x => new ProjectReference(x))); }
+            catch (InvalidOperationException) { /* would make a cycle: left as the build has it */ }
+        }
+        return solution;
+    }
+
+    /// <summary>The folder of the solution that lists the projects which use $(SolutionDir), with a separator at the end; null when none do.</summary>
+    static string? SolutionDir(string root, List<string> projects)
+    {
+        var using_ = projects.Where(p => { try { return File.ReadAllText(p).Contains("$(SolutionDir)", StringComparison.OrdinalIgnoreCase); } catch (IOException) { return false; } }).ToList();
+        if (using_.Count == 0) return null;
+        var solutions = FindFiles(root, f => System.IO.Path.GetExtension(f).ToLowerInvariant() is ".sln" or ".slnx").Order(StringComparer.Ordinal).ToList();
+        var best = solutions.Select(sln =>
+            {
+                string text;
+                try { text = File.ReadAllText(sln); } catch (IOException) { return (Dir: "", Count: 0); }
+                return (Dir: System.IO.Path.GetDirectoryName(sln)!, Count: using_.Count(p => text.Contains(System.IO.Path.GetFileName(p), StringComparison.OrdinalIgnoreCase)));
+            })
+            .Where(x => x.Count > 0).OrderByDescending(x => x.Count).ThenBy(x => x.Dir.Length).FirstOrDefault();
+        return best.Count > 0 ? best.Dir + System.IO.Path.DirectorySeparatorChar : null;
     }
 
     /// <param name="sourceOnly">Read every project from its project file and source files, without the build.
@@ -59,7 +145,11 @@ public static class Loader
         var projects = all.Where(f => !f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)).ToList();
 
         var noSdk = sourceOnly ? new Dictionary<string, string>() : MissingSdk(root, projects, result.Problems);
-        if (restore && !sourceOnly) Restore(projects.Where(p => !noSdk.ContainsKey(p)).ToList(), log, result.Problems);
+        // Projects written to be built from their solution (nopCommerce's plugins reference $(SolutionDir)\Presentation\Nop.Web\Nop.Web.csproj):
+        // the folder of the solution that lists them, as building the solution sets it, for the restore and the read.
+        var solutionDir = sourceOnly ? null : SolutionDir(root, projects);
+        result.SolutionDir = solutionDir;
+        if (restore && !sourceOnly) Restore(projects.Where(p => !noSdk.ContainsKey(p)).ToList(), log, result.Problems, solutionDir);
         Timing.Mark("restore");
 
         // 1. The real thing: MSBuild evaluates each project, so references, packages, generated code and
@@ -71,7 +161,9 @@ public static class Loader
             try
             {
                 // Lets projects for Windows desktop (WPF, Windows Forms) load on macOS and Linux too.
-                var ws = result.Workspace = MSBuildWorkspace.Create(new Dictionary<string, string> { ["EnableWindowsTargeting"] = "true" });
+                var properties = new Dictionary<string, string> { ["EnableWindowsTargeting"] = "true" };
+                if (solutionDir != null) properties["SolutionDir"] = solutionDir;
+                var ws = result.Workspace = MSBuildWorkspace.Create(properties);
                 ws.RegisterWorkspaceFailedHandler(e => { lock (result.Problems) result.Problems.Add(e.Diagnostic.Message); });
                 foreach (var p in projects)
                 {
@@ -95,7 +187,7 @@ public static class Loader
                         if (reason != null) why[p] = FirstLine(reason.Replace(p, System.IO.Path.GetFileName(p)).Replace(root + System.IO.Path.DirectorySeparatorChar, ""));
                     }
                 }
-                foreach (var p in ws.CurrentSolution.Projects.Where(p => p.FilePath != null))
+                foreach (var p in WithTransitiveReferences(ws.CurrentSolution).Projects.Where(p => p.FilePath != null))
                 {
                     if (!loaded.TryGetValue(p.FilePath!, out var list)) loaded[p.FilePath!] = list = [];
                     list.Add(p);
@@ -265,7 +357,7 @@ public static class Loader
     /// Packages have to be on disk for MSBuild to resolve them. `dotnet restore` downloads packages and
     /// writes only to obj/; it does not build or run the project's code.
     /// </summary>
-    static void Restore(List<string> projects, Action<string> log, List<string> problems)
+    static void Restore(List<string> projects, Action<string> log, List<string> problems, string? solutionDir)
     {
         var failed = new List<(string Project, string Reason)>();
         foreach (var p in projects)
@@ -276,7 +368,9 @@ public static class Loader
             // resolved separately when the project is read (see SourceProject).
             if (SdkOf(Xml(p)) == null) continue;
             log($"  restoring packages for {System.IO.Path.GetFileName(p)}");
-            var run = Env.Run(System.IO.Path.GetDirectoryName(p)!, TimeSpan.FromMinutes(5), "restore", p, "-v", "q", "-p:EnableWindowsTargeting=true");
+            var run = solutionDir != null
+                ? Env.Run(System.IO.Path.GetDirectoryName(p)!, TimeSpan.FromMinutes(5), "restore", p, "-v", "q", "-p:EnableWindowsTargeting=true", $"-p:SolutionDir={solutionDir}")
+                : Env.Run(System.IO.Path.GetDirectoryName(p)!, TimeSpan.FromMinutes(5), "restore", p, "-v", "q", "-p:EnableWindowsTargeting=true");
             if (run == null) { problems.Add("could not run `dotnet restore`: no .NET SDK was found on this machine"); return; }
             if (run.Value.Code == 0) continue;
             // "/usr/.../Some.targets(184,5): error NETSDK1045: ..." -> "error NETSDK1045: ..."

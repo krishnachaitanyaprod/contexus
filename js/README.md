@@ -34,10 +34,14 @@ Every command takes `--json`, so AI tools can use it directly. `contexus --help`
 - Routes served by Express, Koa (koa-router), Hono, Fastify, NestJS, Next.js, SvelteKit, Nuxt, Remix,
   React Router and Medusa
 - HTTP calls made with fetch, axios, Angular's HttpClient, jQuery, ky, got, superagent and ofetch, also through
-  your own helpers and generated API clients, matched to the routes that answer them,
-  in this repository and across repositories
-- Tables read and changed through Prisma
-- Settings read from `process.env`, `import.meta.env` and NestJS `ConfigService`, and set in `.env` files
+  your own helpers and generated API clients, and by forms and links in server templates, matched to the routes
+  that answer them, in this repository and across repositories
+- Tables read and changed through Prisma, TypeORM, Sequelize, Mongoose, Drizzle, MikroORM, Objection, Knex,
+  Kysely and `.sql` files, with the rows the database deletes along with them
+- What a route checks before its work (middleware, guards, validation rules) and where it stops early; the events
+  and jobs it starts, and the mail and other outside services it uses
+- Settings read from `process.env`, `import.meta.env`, NestJS `ConfigService` and config or env objects built from
+  them, and set in `.env` files
 - Monorepos: npm, yarn and pnpm workspaces, Nx, Turborepo and Lerna
 
 It writes the same `.ctx/` as the .NET version, so `contexus link` connects JavaScript and .NET services

@@ -1,0 +1,10 @@
+extends layout
+
+block content
+  h3 Your account
+  form.form-horizontal(action='/v1/users/' + user.id + '?_method=DELETE',
+    method='POST')
+    input(type='hidden', name='_csrf', value=_csrf)
+    button.btn.btn-danger(type='submit') Delete my account
+  form(method='GET' action='/v1/users/search')
+    input(name='q')

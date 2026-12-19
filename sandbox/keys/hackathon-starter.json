@@ -1,0 +1,118 @@
+{
+  "project": "hackathon-starter",
+  "commit": "45829bb",
+  "set": "tuning",
+  "questions": [
+    {
+      "id": "hackathon-starter-1",
+      "question": "What happens when a signed-in user deletes their account?",
+      "ask": "POST /account/delete",
+      "must": [
+        { "about": "route", "fact": "POST /account/delete is answered by userController.postDeleteAccount", "names": ["POST /account/delete", "postDeleteAccount"], "file": "app.js", "line": 282 },
+        { "about": "check", "fact": "passportConfig.isAuthenticated runs first; a request without a signed-in user gets a flash error and a redirect to /login", "names": ["isAuthenticated", "passportConfig.isAuthenticated"], "file": "app.js", "line": 282 },
+        { "about": "check", "fact": "the app-wide lusca.csrf() middleware checks the form's _csrf token (every path except /api/upload and /ai/llm-camera)", "names": ["lusca.csrf", "lusca", "csrf", "_csrf"], "file": "app.js", "line": 163 },
+        { "about": "check", "fact": "only the global rate limiter applies (RATE_LIMIT_GLOBAL, default 200 requests per 15 minutes); the route adds no limiter of its own", "names": ["limiter", "RATE_LIMIT_GLOBAL"], "file": "app.js", "line": 139 },
+        { "about": "table", "op": "reads", "fact": "passport.deserializeUser loads req.user with User.findById from the session's user id; the handler uses req.user.id and req.user.tokens", "names": ["deserializeUser", "req.user.tokens"], "file": "config/passport.js", "line": 17 },
+        { "about": "work", "fact": "first revokes, best effort, every stored OAuth token whose provider has a revocation entry (revokeAllProviderTokens -> revokeProviderTokens -> revokeToken, run with Promise.allSettled so failures do not stop the delete)", "names": ["revokeAllProviderTokens", "revokeProviderTokens"], "file": "controllers/user.js", "line": 402 },
+        { "about": "outside", "fact": "revokeToken calls each provider's revokeURL with fetch (8 s timeout): Google, Facebook, GitHub, X, LinkedIn, Discord, Twitch, QuickBooks; providers with missing client config are skipped", "names": ["revokeToken", "revokeURL"], "file": "config/token-revocation.js", "line": 110 },
+        { "about": "setting", "fact": "providerRevocationConfig reads the provider credentials used for revocation: GOOGLE_CLIENT_ID/SECRET, GITHUB_ID/SECRET, X_KEY/X_SECRET, LINKEDIN_ID/SECRET, DISCORD_CLIENT_ID/SECRET, TWITCH_CLIENT_ID, QUICKBOOKS_CLIENT_ID/SECRET", "names": ["providerRevocationConfig", "GOOGLE_CLIENT_ID", "GITHUB_ID", "X_KEY", "LINKEDIN_ID", "DISCORD_CLIENT_ID", "TWITCH_CLIENT_ID", "QUICKBOOKS_CLIENT_ID"], "file": "config/passport.js", "line": 884 },
+        { "about": "work", "fact": "aiAgentController.deleteUserAIAgentData deletes the user's AI agent chat history; its errors are logged, not thrown, so the deletion goes on", "names": ["deleteUserAIAgentData"], "file": "controllers/user.js", "line": 403 },
+        { "about": "table", "op": "deletes", "fact": "deleteThread(userId) on the MongoDBSaver checkpointer removes the user's thread from the ai_agent_checkpoints and ai_agent_checkpoint_writes collections", "names": ["ai_agent_checkpoints", "ai_agent_checkpoint_writes", "deleteThread", "MongoDBSaver"], "file": "controllers/ai-agent.js", "line": 129 },
+        { "about": "table", "op": "deletes", "fact": "User.deleteOne({ _id: userId }) deletes the user document from the User model (users collection)", "names": ["User", "users", "User.deleteOne"], "file": "controllers/user.js", "line": 404 },
+        { "about": "table", "op": "deletes", "fact": "then req.logout and req.session.destroy remove the current session from the connect-mongo store (sessions collection) and redirect to /", "names": ["req.session.destroy", "session.destroy", "req.logout"], "file": "controllers/user.js", "line": 407 },
+        { "about": "sender", "fact": "the Delete Account form on the profile page posts to /account/delete with a hidden _csrf field after a browser confirm() dialog", "names": ["views/account/profile.pug", "account/profile.pug", "profile.pug"], "file": "views/account/profile.pug", "line": 184 }
+      ],
+      "mustNot": [
+        { "fact": "it does not call Session.removeSessionByUserId; the user's sessions on other devices are not deleted", "names": ["removeSessionByUserId"] },
+        { "fact": "isAuthorized does not run (it guards the /api provider examples)", "names": ["isAuthorized"] },
+        { "fact": "the password is not asked for or checked again on the server", "names": ["comparePassword"] },
+        { "fact": "no email is sent", "names": ["sendMail", "nodemailerConfig"] },
+        { "fact": "strictLimiter and loginLimiter do not apply to this route", "names": ["strictLimiter", "loginLimiter"] }
+      ]
+    },
+    {
+      "id": "hackathon-starter-2",
+      "question": "What happens when someone signs up for a new account?",
+      "ask": "POST /signup",
+      "must": [
+        { "about": "route", "fact": "POST /signup is answered by userController.postSignup, with no route-level middleware", "names": ["POST /signup", "postSignup"], "file": "app.js", "line": 269 },
+        { "about": "check", "fact": "the app-wide lusca.csrf() middleware checks the form's _csrf token", "names": ["lusca.csrf", "lusca", "csrf", "_csrf"], "file": "app.js", "line": 163 },
+        { "about": "check", "fact": "only the global rate limiter applies (RATE_LIMIT_GLOBAL, default 200 per 15 minutes), even though the comment on strictLimiter lists signup", "names": ["limiter", "RATE_LIMIT_GLOBAL"], "file": "app.js", "line": 139 },
+        { "about": "check", "fact": "validator.isEmail checks the email; unless passwordless is set, the password must be at least 8 characters and equal confirmPassword; errors flash and redirect to /signup", "names": ["validator.isEmail", "isEmail", "validator.isLength", "confirmPassword"], "file": "controllers/user.js", "line": 246 },
+        { "about": "check", "fact": "after validator.normalizeEmail, mailChecker.isValid rejects invalid or disposable email addresses", "names": ["mailChecker.isValid", "mailChecker", "mailchecker"], "file": "controllers/user.js", "line": 258 },
+        { "about": "table", "op": "reads", "fact": "User.findOne by email looks for an existing account in the User model (users collection)", "names": ["User", "users", "User.findOne"], "file": "controllers/user.js", "line": 264 },
+        { "about": "work", "fact": "if the email already exists, no account is made and no error is shown: sendPasswordlessLoginLinkIfUserExists emails a login link and the request redirects to /login (against account enumeration)", "names": ["sendPasswordlessLoginLinkIfUserExists"], "file": "controllers/user.js", "line": 268 },
+        { "about": "table", "op": "changes", "fact": "for an existing user it saves a new loginToken, loginExpires (15 minutes) and loginIpHash on the user", "names": ["loginToken", "loginExpires", "loginIpHash"], "file": "controllers/user.js", "line": 168 },
+        { "about": "table", "op": "adds", "fact": "otherwise it saves new User({ email, password }); for passwordless signup the password is crypto.randomBytes(16) hex", "names": ["new User", "user.save"], "file": "controllers/user.js", "line": 274 },
+        { "about": "work", "fact": "the User pre('save') hook hashPassword hashes the password with bcrypt (cost 10)", "names": ["hashPassword", "bcrypt.hash", "bcrypt"], "file": "models/User.js", "line": 123 },
+        { "about": "work", "fact": "the pre('save') hook updateGravatarOnEmailChange sets the profile picture to the email's Gravatar", "names": ["updateGravatarOnEmailChange", "gravatar"], "file": "models/User.js", "line": 154 },
+        { "about": "work", "fact": "for passwordless signup, sendPasswordlessSignupLink stores a login token and emails a /login/verify/{token} link, then redirects to /", "names": ["sendPasswordlessSignupLink"], "file": "controllers/user.js", "line": 282 },
+        { "about": "work", "fact": "for a password signup, req.logIn signs the new user in and redirects to / with a success flash", "names": ["req.logIn"], "file": "controllers/user.js", "line": 287 },
+        { "about": "outside", "fact": "the login-link emails go out through nodemailerConfig.sendMail, a nodemailer SMTP transport on port 465", "names": ["nodemailerConfig.sendMail", "sendMail", "nodemailer"], "file": "config/nodemailer.js", "line": 17 },
+        { "about": "setting", "fact": "SMTP_HOST, SMTP_USER and SMTP_PASSWORD configure the mail transport", "names": ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD"], "file": "config/nodemailer.js", "line": 8 },
+        { "about": "setting", "fact": "SITE_CONTACT_EMAIL is the email's from address", "names": ["SITE_CONTACT_EMAIL"], "file": "controllers/user.js", "line": 175 },
+        { "about": "setting", "fact": "BASE_URL starts the login link in the email", "names": ["BASE_URL"], "file": "controllers/user.js", "line": 180 },
+        { "about": "sender", "fact": "the signup page's form#signup-form posts to its own URL (/signup) with _csrf, email, passwordless, password and confirmPassword", "names": ["views/account/signup.pug", "account/signup.pug", "signup.pug", "signup-form"], "file": "views/account/signup.pug", "line": 6 }
+      ],
+      "mustNot": [
+        { "fact": "strictLimiter is not applied to POST /signup (only the comment mentions signup)", "names": ["strictLimiter"] },
+        { "fact": "isAuthenticated does not run", "names": ["isAuthenticated"] },
+        { "fact": "it does not go through passport's LocalStrategy", "names": ["LocalStrategy"] },
+        { "fact": "no email-verification token is made or sent at signup; emailVerified stays false", "names": ["emailVerificationToken", "getVerifyEmail"] }
+      ]
+    },
+    {
+      "id": "hackathon-starter-3",
+      "question": "What happens when someone sets a new password from a password reset link?",
+      "ask": "POST /reset/{}",
+      "must": [
+        { "about": "route", "fact": "POST /reset/:token is answered by userController.postReset", "names": ["POST /reset/{}", "postReset"], "file": "app.js", "line": 267 },
+        { "about": "check", "fact": "loginLimiter limits it to RATE_LIMIT_LOGIN requests per hour (default 10)", "names": ["loginLimiter"], "file": "app.js", "line": 267 },
+        { "about": "check", "fact": "the app-wide lusca.csrf() middleware checks the form's _csrf token", "names": ["lusca.csrf", "lusca", "csrf", "_csrf"], "file": "app.js", "line": 163 },
+        { "about": "check", "fact": "the password must be at least 8 characters and equal confirm, and the token must be hexadecimal; errors flash and redirect back to the Referrer", "names": ["validator.isHexadecimal", "isHexadecimal", "validator.isLength"], "file": "controllers/user.js", "line": 643 },
+        { "about": "table", "op": "reads", "fact": "User.findOne by passwordResetToken finds the user in the User model (users collection)", "names": ["User", "users", "passwordResetToken"], "file": "controllers/user.js", "line": 653 },
+        { "about": "check", "fact": "user.consumeToken(token, req.ip, 'passwordReset') must succeed, else 'Password reset token is invalid or has expired' and a redirect to /forgot; on success it clears the token so the link works once", "names": ["consumeToken"], "file": "controllers/user.js", "line": 654 },
+        { "about": "check", "fact": "verifyTokenAndIp compares the token timing-safely, requires the hash of the request IP (hashIP) to equal passwordResetIpHash, and passwordResetExpires to be in the future", "names": ["verifyTokenAndIp", "hashIP", "passwordResetIpHash", "timingSafeEqual"], "file": "models/User.js", "line": 241 },
+        { "about": "table", "op": "changes", "fact": "sets the new password and emailVerified = true and clears passwordResetToken/Expires/IpHash in one user.save()", "names": ["emailVerified", "user.save", "clearToken"], "file": "controllers/user.js", "line": 658 },
+        { "about": "work", "fact": "the User pre('save') hook hashPassword hashes the new password with bcrypt (cost 10)", "names": ["hashPassword", "bcrypt.hash", "bcrypt"], "file": "models/User.js", "line": 123 },
+        { "about": "outside", "fact": "a 'Your password has been changed' confirmation is mailed through nodemailerConfig.sendMail (nodemailer SMTP); if it fails only a warning is flashed and the password stays changed; then redirect to /", "names": ["nodemailerConfig.sendMail", "sendMail", "nodemailer"], "file": "controllers/user.js", "line": 669 },
+        { "about": "setting", "fact": "RATE_LIMIT_LOGIN sets loginLimiter's hourly maximum", "names": ["RATE_LIMIT_LOGIN"], "file": "app.js", "line": 44 },
+        { "about": "setting", "fact": "SITE_CONTACT_EMAIL is the confirmation email's from address", "names": ["SITE_CONTACT_EMAIL"], "file": "controllers/user.js", "line": 664 },
+        { "about": "setting", "fact": "SMTP_HOST, SMTP_USER and SMTP_PASSWORD configure the mail transport", "names": ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD"], "file": "config/nodemailer.js", "line": 8 },
+        { "about": "sender", "fact": "the reset page's form (rendered by getReset for GET /reset/:token) posts to its own URL with _csrf, password and confirm", "names": ["views/account/reset.pug", "account/reset.pug", "reset.pug"], "file": "views/account/reset.pug", "line": 6 }
+      ],
+      "mustNot": [
+        { "fact": "it does not sign the user in; it redirects to / without req.logIn", "names": ["req.logIn"] },
+        { "fact": "it does not end the user's other sessions", "names": ["removeSessionByUserId"] },
+        { "fact": "strictLimiter does not apply (it is on POST /forgot)", "names": ["strictLimiter"] },
+        { "fact": "the old password is not checked", "names": ["comparePassword"] }
+      ]
+    },
+    {
+      "id": "hackathon-starter-4",
+      "question": "What does getOauthUnlink do?",
+      "ask": "getOauthUnlink",
+      "must": [
+        { "about": "caller", "fact": "it answers GET /account/unlink/:provider", "names": ["GET /account/unlink/{}", "/account/unlink/{}"], "file": "app.js", "line": 284 },
+        { "about": "check", "fact": "passportConfig.isAuthenticated runs before it; a signed-out request is redirected to /login", "names": ["isAuthenticated", "passportConfig.isAuthenticated"], "file": "app.js", "line": 284 },
+        { "about": "check", "fact": "the :provider value is only passed through validator.escape and lowercased, then used as the field name; it is not checked against a list of providers", "names": ["validator.escape"], "file": "controllers/user.js", "line": 425 },
+        { "about": "table", "op": "reads", "fact": "User.findById(req.user.id) loads the user from the User model (users collection)", "names": ["User", "users", "User.findById", "findById"], "file": "controllers/user.js", "line": 426 },
+        { "about": "work", "fact": "clears the provider id field (user[provider] = undefined) and drops that provider's entry from user.tokens (token.kind)", "names": ["user.tokens", "token.kind", "tokenToRevoke"], "file": "controllers/user.js", "line": 427 },
+        { "about": "work", "fact": "removes the provider from profile.pictures and, if it was the pictureSource, falls back to gravatar, then any other provider, else none", "names": ["profile.pictures", "pictureSource", "fallbackSource"], "file": "controllers/user.js", "line": 432 },
+        { "about": "check", "fact": "refuses when the user lacks an email-and-password login and has no other provider token left: flash error, redirect to /account, nothing saved", "names": ["tokensWithoutProviderToUnlink"], "file": "controllers/user.js", "line": 459 },
+        { "about": "outside", "fact": "revokeProviderTokens revokes, best effort, that provider's refresh and access tokens at its revokeURL with fetch (revokeToken); providers without a revocation entry (Steam, Tumblr, Microsoft) are skipped", "names": ["revokeProviderTokens", "revokeToken"], "file": "controllers/user.js", "line": 467 },
+        { "about": "setting", "fact": "providerRevocationConfig reads the provider credentials used for revocation (GOOGLE_CLIENT_ID/SECRET, GITHUB_ID/SECRET, X_KEY/X_SECRET, LINKEDIN_ID/SECRET, DISCORD_CLIENT_ID/SECRET, TWITCH_CLIENT_ID, QUICKBOOKS_CLIENT_ID/SECRET)", "names": ["providerRevocationConfig", "GOOGLE_CLIENT_ID", "GITHUB_ID", "X_KEY", "LINKEDIN_ID", "DISCORD_CLIENT_ID", "TWITCH_CLIENT_ID", "QUICKBOOKS_CLIENT_ID"], "file": "config/passport.js", "line": 884 },
+        { "about": "table", "op": "changes", "fact": "user.save() stores the cleared provider id, the filtered tokens and the picture changes; then an info flash and a redirect to /account", "names": ["user.save"], "file": "controllers/user.js", "line": 469 },
+        { "about": "sender", "fact": "the profile page's Linked Accounts section has plain links (GET) such as /account/unlink/github for each linked provider", "names": ["views/account/profile.pug", "account/profile.pug", "profile.pug"], "file": "views/account/profile.pug", "line": 198 }
+      ],
+      "mustNot": [
+        { "fact": "it does not delete the user", "names": ["User.deleteOne"] },
+        { "fact": "it revokes only the unlinked provider's token, not all of them", "names": ["revokeAllProviderTokens"] },
+        { "fact": "isAuthorized does not run", "names": ["isAuthorized"] },
+        { "fact": "the route is a GET, not a POST form", "names": ["POST /account/unlink/{}"] },
+        { "fact": "it does not end any session", "names": ["removeSessionByUserId", "session.destroy"] },
+        { "fact": "no email is sent", "names": ["sendMail"] }
+      ]
+    }
+  ]
+}

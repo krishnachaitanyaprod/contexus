@@ -25,7 +25,7 @@ export function secretName(name: string | null | undefined): boolean {
   return SecretWords.some(w => n.includes(w)) && !DescribingTails.some(t => n.endsWith(t));
 }
 
-const Pair = /(?<key>[A-Za-z0-9_.\-]{2,60})(?<eq>\s*=\s*)(?<value>"[^"\n]*"|'[^'\n]*'|(?:[^;&\s"'|,()\]}]|\([^()\s;]*\))+)/g;
+const Pair = /(?<key>[A-Za-z0-9_.\-]{2,60})(?<eq>\s*!?={1,3}(?!>)\s*)(?<value>"[^"\n]*"|'[^'\n]*'|(?:[^;&\s"'|,()\]}]|\([^()\s;]*\))+)/g;
 const UserInfo = /(?<=:\/\/)[^/\s:@"']+:[^/\s@"']+(?=@)/g;
 const Jwt = /eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{4,}/g;
 const Pem = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g;
@@ -58,6 +58,8 @@ export function text(s: string | null | undefined, root?: string): string {
       const groups = args[args.length - 1] as { key: string; eq: string; value: string };
       const value = groups.value;
       const bare = value.replace(/^["']+|["']+$/g, '');
+      // A comparison (token == null) holds a value only when it compares with one written in quotes.
+      if ((groups.eq.includes('==') || groups.eq.includes('!')) && value[0] !== '"' && value[0] !== "'") return whole;
       if (!secretName(groups.key) || Trivial.has(value.toLowerCase()) || bare.length === 0 || Numeric.test(bare) ||
           '{<$%#'.includes(bare[0]) || Mark.startsWith(bare) || value.includes(Mark) ||
           bare.startsWith('default') || bare.startsWith('new ') || bare.startsWith('nameof') || bare.startsWith('process.env'))

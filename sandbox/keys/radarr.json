@@ -1,0 +1,113 @@
+{
+  "project": "radarr",
+  "engine": "dotnet",
+  "commit": "517efb8",
+  "questions": [
+    {
+      "id": "radarr-1",
+      "question": "What happens when someone deletes a movie?",
+      "ask": "DELETE /api/v3/movie/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/v3/movie/{id} is answered by MovieController.DeleteMovie ([V3ApiController] gives api/v3/movie, [RestDeleteById] adds {id:int}); query flags deleteFiles and addImportExclusion default to false", "names": ["DELETE /api/v3/movie/{}", "MovieController"], "file": "src/Radarr.Api.V3/Movies/MovieController.cs", "line": 280 },
+        { "about": "check", "fact": "the fallback authorization policy requires an authenticated user on the \"API\" scheme: ApiKeyAuthenticationHandler accepts the request only when the X-Api-Key header (or apikey query value) equals the configured ApiKey, otherwise 401", "names": ["FallbackPolicy", "ApiKeyAuthenticationHandler", "X-Api-Key"], "file": "src/NzbDrone.Host/Startup.cs", "line": 186 },
+        { "about": "work", "fact": "MovieService.DeleteMovie loads the movie, deletes its row, publishes MoviesDeletedEvent and logs the deletion", "names": ["MovieService.DeleteMovie", "MovieService"], "file": "src/NzbDrone.Core/Movies/MovieService.cs", "line": 213 },
+        { "about": "table", "op": "deletes", "fact": "reads the movie (an unknown id throws ModelNotFoundException, answered 404) and deletes its row from Movies (model Movie)", "names": ["Movies", "Movie"], "file": "src/NzbDrone.Core/Movies/MovieService.cs", "line": 217 },
+        { "about": "outside", "fact": "publishes MoviesDeletedEvent (with deleteFiles and addImportListExclusion) through the event aggregator; handlers in other services clean up after the movie", "names": ["MoviesDeletedEvent"], "file": "src/NzbDrone.Core/Movies/MovieService.cs", "line": 218 },
+        { "about": "outside", "fact": "only when deleteFiles is true, MediaFileDeletionService.HandleAsync removes the movie folder on disk through RecycleBinProvider.DeleteFolder (moved to the recycle bin, or deleted permanently when the RecycleBin setting is empty); it skips this if the folder is the same as or a parent of another movie's path", "names": ["MediaFileDeletionService", "RecycleBinProvider", "DeleteFolder"], "file": "src/NzbDrone.Core/MediaFiles/MediaFileDeletionService.cs", "line": 121 },
+        { "about": "table", "op": "adds", "fact": "only when addImportExclusion is true, ImportListExclusionService.HandleAsync inserts the movie's TmdbId, title and year into ImportExclusions (model ImportListExclusion), skipping ones already excluded", "names": ["ImportExclusions", "ImportListExclusion"], "file": "src/NzbDrone.Core/ImportLists/ImportExclusions/ImportListExclusionService.cs", "line": 109 },
+        { "about": "table", "op": "deletes", "fact": "MediaFileService.HandleAsync deletes the movie's rows from MovieFiles (model MovieFile)", "names": ["MovieFiles", "MovieFile"], "file": "src/NzbDrone.Core/MediaFiles/MediaFileService.cs", "line": 123 },
+        { "about": "sender", "fact": "DeleteMovieModalContent dispatches deleteMovie, which sends DELETE /movie/{id}?deleteFiles=&addImportExclusion= through createRemoveItemHandler", "names": ["DeleteMovieModalContent"], "file": "frontend/src/Movie/Delete/DeleteMovieModalContent.tsx", "line": 56 },
+        { "about": "caller", "fact": "ImportListSyncService.CleanLibrary also calls MovieService.DeleteMovie for movies no longer on any list, when the ListSyncLevel setting is removeAndKeep or removeAndDelete", "names": ["ImportListSyncService", "CleanLibrary"], "file": "src/NzbDrone.Core/ImportLists/ImportListSyncService.cs", "line": 217 }
+      ],
+      "mustNot": [
+        { "about": "work", "fact": "the request does not go through the command queue; there is no DeleteMovieCommand", "names": ["DeleteMovieCommand"] },
+        { "about": "outside", "fact": "it does not ask the download client to remove the movie's downloads", "names": ["RemoveItem"] }
+      ]
+    },
+    {
+      "id": "radarr-2",
+      "question": "What happens when someone adds a movie?",
+      "ask": "POST /api/v3/movie",
+      "must": [
+        { "about": "route", "fact": "POST /api/v3/movie is answered by MovieController.AddMovie ([RestPostById] is a plain HttpPost) and returns 201 with the created movie", "names": ["POST /api/v3/movie", "MovieController"], "file": "src/Radarr.Api.V3/Movies/MovieController.cs", "line": 242 },
+        { "about": "check", "fact": "the fallback authorization policy requires an authenticated user on the \"API\" scheme: the X-Api-Key header (or apikey query value) must equal the configured ApiKey, otherwise 401", "names": ["FallbackPolicy", "ApiKeyAuthenticationHandler", "X-Api-Key"], "file": "src/NzbDrone.Host/Startup.cs", "line": 186 },
+        { "about": "check", "fact": "PostValidator requires a TmdbId and MovieExistsValidator rejects one already in the library (\"This movie has already been added\"); without a Path, RootFolderPath must be set and exist (RootFolderExistsValidator); QualityProfileId must exist; failures return 400", "names": ["MovieExistsValidator", "This movie has already been added", "RootFolderExistsValidator", "QualityProfileExistsValidator"], "file": "src/Radarr.Api.V3/Movies/MovieController.cs", "line": 113 },
+        { "about": "work", "fact": "AddMovieService.AddMovie fetches metadata, builds the path, validates it with AddMovieValidator, upserts the metadata, applies auto tags and inserts the movie", "names": ["AddMovieService.AddMovie", "AddMovieService"], "file": "src/NzbDrone.Core/Movies/AddMovieService.cs", "line": 47 },
+        { "about": "outside", "fact": "AddSkyhookData calls SkyHookProxy.GetMovieInfo, an HTTP GET to Radarr's metadata server https://api.radarr.video/v1/movie/{tmdbId}; a 404 becomes a ValidationException (\"A movie with this ID was not found\")", "names": ["SkyHookProxy", "GetMovieInfo", "api.radarr.video"], "file": "src/NzbDrone.Core/MetadataSource/SkyHook/SkyHookProxy.cs", "line": 102 },
+        { "about": "setting", "fact": "when the request has no Path, the folder name comes from the naming setting MovieFolderFormat via FileNameBuilder.GetMovieFolder and is joined to RootFolderPath", "names": ["MovieFolderFormat", "GetMovieFolder"], "file": "src/NzbDrone.Core/Organizer/FileNameBuilder.cs", "line": 184 },
+        { "about": "table", "op": "adds", "fact": "MovieMetadataService.Upsert inserts the movie's MovieMetadata row (or updates the existing row with the same TmdbId) and links it by MovieMetadataId", "names": ["MovieMetadata"], "file": "src/NzbDrone.Core/Movies/AddMovieService.cs", "line": 56 },
+        { "about": "table", "op": "adds", "fact": "MovieService.AddMovie inserts the movie into Movies (model Movie)", "names": ["Movies", "Movie"], "file": "src/NzbDrone.Core/Movies/MovieService.cs", "line": 96 },
+        { "about": "outside", "fact": "publishes MovieAddedEvent; MovieAddedHandler then queues a RefreshMovieCommand for the new movie (and NotificationService sends OnMovieAdded to notifications that have it enabled)", "names": ["MovieAddedEvent", "MovieAddedHandler", "RefreshMovieCommand"], "file": "src/NzbDrone.Core/Movies/MovieService.cs", "line": 98 },
+        { "about": "sender", "fact": "the ADD_MOVIE action in addMovieActions POSTs the new movie as JSON to /movie (discoverMovieActions and movieCollectionActions send the same request)", "names": ["addMovieActions", "ADD_MOVIE"], "file": "frontend/src/Store/Actions/addMovieActions.js", "line": 124 }
+      ],
+      "mustNot": [
+        { "about": "work", "fact": "it does not publish MoviesImportedEvent; that is the bulk AddMovies path", "names": ["MoviesImportedEvent"] },
+        { "about": "table", "fact": "it does not touch the import exclusions table", "names": ["ImportExclusions"] }
+      ]
+    },
+    {
+      "id": "radarr-3",
+      "question": "What happens when someone deletes a tag?",
+      "ask": "DELETE /api/v3/tag/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/v3/tag/{id} is answered by TagController.DeleteTag", "names": ["DELETE /api/v3/tag/{}", "TagController"], "file": "src/Radarr.Api.V3/Tags/TagController.cs", "line": 65 },
+        { "about": "check", "fact": "the fallback authorization policy requires an authenticated user on the \"API\" scheme: the X-Api-Key header (or apikey query value) must equal the configured ApiKey, otherwise 401", "names": ["FallbackPolicy", "ApiKeyAuthenticationHandler", "X-Api-Key"], "file": "src/NzbDrone.Host/Startup.cs", "line": 186 },
+        { "about": "check", "fact": "RestController.OnActionExecuting runs ValidateId for [RestDeleteById] actions; an id of 0 or less is rejected with 400 (\"is not a valid ID\")", "names": ["ValidateId", "is not a valid ID"], "file": "src/Radarr.Http/REST/RestController.cs", "line": 103 },
+        { "about": "work", "fact": "TagService.Delete builds the tag's Details, refuses if it is in use, otherwise deletes the tag and publishes TagsUpdatedEvent", "names": ["TagService.Delete", "TagService"], "file": "src/NzbDrone.Core/Tags/TagService.cs", "line": 181 },
+        { "about": "check", "fact": "if the tag is still used (TagDetails.InUse) it throws ModelConflictException \"cannot be deleted since it's still in use\", which RadarrErrorPipeline answers with 409 Conflict", "names": ["ModelConflictException", "InUse", "still in use"], "file": "src/NzbDrone.Core/Tags/TagService.cs", "line": 186 },
+        { "about": "table", "op": "reads", "fact": "reads the tag from Tags (unknown id gives ModelNotFoundException, 404) and every movie's tags from Movies via AllMovieTags (SELECT Id, Tags FROM Movies)", "names": ["AllMovieTags", "Movies"], "file": "src/NzbDrone.Core/Tags/TagService.cs", "line": 95 },
+        { "about": "table", "op": "reads", "fact": "checks which DelayProfiles, ImportLists, Notifications, ReleaseProfiles, Indexers, AutoTagging and DownloadClients rows carry the tag (AllForTag)", "names": ["DelayProfiles", "ReleaseProfiles", "AutoTagging", "DownloadClients"], "file": "src/NzbDrone.Core/Tags/TagService.cs", "line": 91 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from Tags (model Tag)", "names": ["Tags", "Tag"], "file": "src/NzbDrone.Core/Tags/TagService.cs", "line": 189 },
+        { "about": "outside", "fact": "publishes TagsUpdatedEvent; TagController handles it and broadcasts a SignalR sync of the tag list to connected clients", "names": ["TagsUpdatedEvent"], "file": "src/NzbDrone.Core/Tags/TagService.cs", "line": 190 },
+        { "about": "sender", "fact": "the Settings > Tags card (Tag.tsx) dispatches deleteTag from handleConfirmDeleteTag; tagActions sends DELETE /tag/{id} through createRemoveItemHandler", "names": ["handleConfirmDeleteTag", "tagActions"], "file": "frontend/src/Settings/Tags/Tag.tsx", "line": 62 }
+      ],
+      "mustNot": [
+        { "about": "outside", "fact": "there is no TagDeletedEvent; the event published is TagsUpdatedEvent", "names": ["TagDeletedEvent"] },
+        { "about": "table", "fact": "it does not remove the tag from movies or other items that use it; it refuses with 409 instead, so no movie is updated", "names": ["UpdateMovie"] }
+      ]
+    },
+    {
+      "id": "radarr-4",
+      "question": "What happens when someone deletes a download client?",
+      "ask": "DELETE /api/v3/downloadclient/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/v3/downloadclient/{id} is answered by DeleteProvider, inherited by DownloadClientController ([V3ApiController], [controller] = DownloadClient) from ProviderControllerBase", "names": ["DELETE /api/v3/downloadclient/{}", "DeleteProvider", "DownloadClientController"], "file": "src/Radarr.Api.V3/ProviderControllerBase.cs", "line": 183 },
+        { "about": "check", "fact": "the fallback authorization policy requires an authenticated user on the \"API\" scheme: the X-Api-Key header (or apikey query value) must equal the configured ApiKey, otherwise 401", "names": ["FallbackPolicy", "ApiKeyAuthenticationHandler", "X-Api-Key"], "file": "src/NzbDrone.Host/Startup.cs", "line": 186 },
+        { "about": "check", "fact": "ValidateId rejects an id of 0 or less with 400 (\"is not a valid ID\")", "names": ["ValidateId", "is not a valid ID"], "file": "src/Radarr.Http/REST/RestController.cs", "line": 103 },
+        { "about": "work", "fact": "ProviderFactory.Delete(id), through the DownloadClientFactory, deletes the definition and publishes ProviderDeletedEvent", "names": ["ProviderFactory.Delete", "DownloadClientFactory", "_providerFactory.Delete"], "file": "src/NzbDrone.Core/ThingiProvider/ProviderFactory.cs", "line": 140 },
+        { "about": "table", "op": "deletes", "fact": "deletes the row from DownloadClients (model DownloadClientDefinition); an unknown id deletes nothing and still returns 200", "names": ["DownloadClients", "DownloadClientDefinition"], "file": "src/NzbDrone.Core/ThingiProvider/ProviderFactory.cs", "line": 142 },
+        { "about": "outside", "fact": "publishes ProviderDeletedEvent<IDownloadClient> through the event aggregator", "names": ["ProviderDeletedEvent"], "file": "src/NzbDrone.Core/ThingiProvider/ProviderFactory.cs", "line": 143 },
+        { "about": "table", "op": "deletes", "fact": "DownloadClientStatusService (ProviderStatusServiceBase.HandleAsync) deletes the client's DownloadClientStatus rows by ProviderId", "names": ["DownloadClientStatus", "DeleteByProviderId"], "file": "src/NzbDrone.Core/ThingiProvider/Status/ProviderStatusServiceBase.cs", "line": 154 },
+        { "about": "outside", "fact": "health checks marked [CheckOn(typeof(ProviderDeletedEvent<IDownloadClient>))] run again, e.g. DownloadClientCheck, IndexerDownloadClientCheck, ImportMechanismCheck", "names": ["DownloadClientCheck", "IndexerDownloadClientCheck", "CheckOn"], "file": "src/NzbDrone.Core/HealthCheck/Checks/DownloadClientCheck.cs", "line": 13 },
+        { "about": "sender", "fact": "DownloadClientsConnector calls deleteDownloadClient; the DELETE_DOWNLOAD_CLIENT handler sends DELETE /downloadclient/{id} through createRemoveItemHandler", "names": ["DownloadClientsConnector", "DELETE_DOWNLOAD_CLIENT"], "file": "frontend/src/Settings/DownloadClients/DownloadClients/DownloadClientsConnector.js", "line": 42 },
+        { "about": "caller", "fact": "DELETE /api/v3/downloadclient/bulk (DeleteProviders) runs the same delete for a list of ids, publishing ProviderDeletedEvent for each", "names": ["DELETE /api/v3/downloadclient/bulk", "DeleteProviders"], "file": "src/Radarr.Api.V3/ProviderControllerBase.cs", "line": 192 }
+      ],
+      "mustNot": [
+        { "about": "outside", "fact": "it does not contact the download client or remove its downloads", "names": ["RemoveItem"] },
+        { "about": "check", "fact": "it does not look the client up first, so an unknown id is not answered with 404", "names": ["ModelNotFoundException"] }
+      ]
+    },
+    {
+      "id": "radarr-5",
+      "question": "What does RefreshMovieService.Execute do, and what runs it?",
+      "ask": "RefreshMovieService.Execute",
+      "must": [
+        { "about": "work", "fact": "RefreshMovieService.Execute(RefreshMovieCommand) refreshes each movie in MovieIds through RefreshMovieInfo; with no ids it walks all movies and refreshes those changed upstream, due by ShouldRefresh, or all of them on a manual run; then updates tags and rescans", "names": ["RefreshMovieService.Execute", "RefreshMovieInfo"], "file": "src/NzbDrone.Core/Movies/RefreshMovieService.cs", "line": 225 },
+        { "about": "caller", "fact": "TaskManager schedules RefreshMovieCommand every 24 hours (Interval = 24 * 60)", "names": ["TaskManager"], "file": "src/NzbDrone.Core/Jobs/TaskManager.cs", "line": 96 },
+        { "about": "caller", "fact": "MovieAddedHandler pushes a RefreshMovieCommand (IsNewMovie true) when MovieAddedEvent is published", "names": ["MovieAddedHandler"], "file": "src/NzbDrone.Core/Movies/MovieAddedHandler.cs", "line": 21 },
+        { "about": "route", "fact": "POST /api/v3/command with name \"RefreshMovie\" is answered by CommandController.StartCommand, which queues the command; CommandExecutor then calls handler.Execute", "names": ["POST /api/v3/command", "StartCommand", "CommandController"], "file": "src/Radarr.Api.V3/Commands/CommandController.cs", "line": 56 },
+        { "about": "sender", "fact": "MovieDetails (handleRefreshPress) and MovieIndexRefreshMovieButton dispatch executeCommand with REFRESH_MOVIE, which POSTs to /command", "names": ["REFRESH_MOVIE", "handleRefreshPress", "MovieIndexRefreshMovieButton"], "file": "frontend/src/Movie/Details/MovieDetails.tsx", "line": 332 },
+        { "about": "outside", "fact": "fetches metadata with SkyHookProxy.GetMovieInfo from https://api.radarr.video/v1/movie/{tmdbId}; when the last run is under 14 days old it first asks GetChangedMovies (movie/changed) which movies changed", "names": ["GetMovieInfo", "api.radarr.video", "SkyHookProxy", "GetChangedMovies"], "file": "src/NzbDrone.Core/Movies/RefreshMovieService.cs", "line": 83 },
+        { "about": "table", "op": "changes", "fact": "updates the MovieMetadata row with the fetched fields (Upsert); if the movie is gone upstream it only sets Status to Deleted", "names": ["MovieMetadata"], "file": "src/NzbDrone.Core/Movies/RefreshMovieService.cs", "line": 166 },
+        { "about": "table", "op": "changes", "fact": "syncs AlternativeTitles, MovieTranslations and Credits for the metadata (inserts new, updates changed, deletes missing rows)", "names": ["AlternativeTitles", "MovieTranslations", "Credits"], "file": "src/NzbDrone.Core/Movies/RefreshMovieService.cs", "line": 161 },
+        { "about": "table", "op": "adds", "fact": "when the movie belongs to a TMDb collection not yet stored, AddMovieCollection adds it to Collections (model MovieCollection)", "names": ["Collections", "MovieCollection", "AddMovieCollection"], "file": "src/NzbDrone.Core/Movies/RefreshMovieService.cs", "line": 137 },
+        { "about": "setting", "fact": "the RescanAfterRefresh setting (default Always) decides whether DiskScanService.Scan rescans the movie folder on disk; new movies are always rescanned", "names": ["RescanAfterRefresh", "DiskScanService"], "file": "src/NzbDrone.Core/Movies/RefreshMovieService.cs", "line": 178 },
+        { "about": "outside", "fact": "publishes MovieRefreshStartingEvent, MovieUpdatedEvent for each refreshed movie, and MovieRefreshCompleteEvent at the end", "names": ["MovieUpdatedEvent", "MovieRefreshCompleteEvent", "MovieRefreshStartingEvent"], "file": "src/NzbDrone.Core/Movies/RefreshMovieService.cs", "line": 171 }
+      ],
+      "mustNot": [
+        { "about": "outside", "fact": "it does not call TMDb's own API; metadata comes from api.radarr.video", "names": ["api.themoviedb.org"] },
+        { "about": "work", "fact": "a movie missing upstream is not deleted from the library; its metadata is marked Deleted and an error is logged", "names": ["DeleteMovie"] }
+      ]
+    }
+  ]
+}

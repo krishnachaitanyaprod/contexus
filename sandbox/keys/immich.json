@@ -1,0 +1,133 @@
+{
+  "project": "immich",
+  "commit": "32fda96",
+  "set": "tuning",
+  "questions": [
+    {
+      "id": "immich-1",
+      "question": "What happens when someone creates a shared link for an album or for selected photos?",
+      "ask": "POST /api/shared-links",
+      "must": [
+        { "about": "route", "fact": "POST /api/shared-links is answered by SharedLinkController.createSharedLink (global prefix 'api' from setGlobalPrefix, controller path 'shared-links', no versioning)", "names": ["POST /api/shared-links", "SharedLinkController.createSharedLink", "createSharedLink"], "file": "server/src/controllers/shared-link.controller.ts", "line": 120 },
+        { "about": "check", "fact": "the global AuthGuard (APP_GUARD) calls AuthService.authenticate: a valid session token or cookie, API key or shared-link key is needed, else 401; a shared-link login is refused with 403 because the route is not marked sharedLink: true", "names": ["AuthGuard", "AuthService.authenticate"], "file": "server/src/middleware/auth.guard.ts", "line": 116 },
+        { "about": "check", "fact": "@Authenticated({ permission: Permission.SharedLinkCreate }): an API key must carry sharedLink.create (isGranted), else 403", "names": ["SharedLinkCreate", "sharedLink.create"], "file": "server/src/controllers/shared-link.controller.ts", "line": 114 },
+        { "about": "check", "fact": "SharedLinkCreateDto (zod, checked by the GlobalValidationPipe) needs albumId for type ALBUM and assetIds for type INDIVIDUAL and refuses mixing them; the service checks again ('Invalid albumId' / 'Invalid assetIds')", "names": ["SharedLinkCreateDto", "Invalid albumId", "Invalid assetIds"], "file": "server/src/dtos/shared-link.dto.ts", "line": 24 },
+        { "about": "check", "fact": "an album link needs AlbumShare access to the album: its owner, or a member with the editor role", "names": ["AlbumShare", "album.share"], "file": "server/src/services/shared-link.service.ts", "line": 78 },
+        { "about": "check", "fact": "an individual link needs AssetShare access to every asset: the owner, an album shared with the user, or a partner's asset", "names": ["AssetShare", "asset.share"], "file": "server/src/services/shared-link.service.ts", "line": 87 },
+        { "about": "check", "fact": "requireAccess fails with 400 'Not found or no ... access' unless every requested id is allowed", "names": ["requireAccess", "Not found or no"], "file": "server/src/utils/access.ts", "line": 54 },
+        { "about": "work", "fact": "SharedLinkService.create builds the link for the signed-in user (allowUpload false by default, allowDownload true unless showMetadata is false)", "names": ["SharedLinkService.create", "SharedLinkService"], "file": "server/src/services/shared-link.service.ts", "line": 72 },
+        { "about": "work", "fact": "the link key is 50 random bytes from cryptoRepository.randomBytes(50)", "names": ["randomBytes"], "file": "server/src/services/shared-link.service.ts", "line": 95 },
+        { "about": "table", "op": "reads", "fact": "the album access check reads album and album_user for an owner or editor membership (AlbumAccess.checkOwnerAccess / checkSharedAlbumAccess)", "names": ["checkSharedAlbumAccess", "AlbumAccess"], "file": "server/src/repositories/access.repository.ts", "line": 78 },
+        { "about": "table", "op": "reads", "fact": "the asset access check reads asset (ownerId), album_asset and partner (AssetAccess.checkOwnerAccess / checkAlbumAccess / checkPartnerAccess)", "names": ["checkPartnerAccess", "checkAlbumAccess", "AssetAccess"], "file": "server/src/repositories/access.repository.ts", "line": 189 },
+        { "about": "table", "op": "adds", "fact": "inserts the shared_link row (SharedLinkTable) through sharedLinkRepository.create", "names": ["shared_link", "SharedLinkTable"], "file": "server/src/repositories/shared-link.repository.ts", "line": 192 },
+        { "about": "table", "op": "adds", "fact": "for an individual link, inserts one shared_link_asset row per asset", "names": ["shared_link_asset", "SharedLinkAssetTable"], "file": "server/src/repositories/shared-link.repository.ts", "line": 199 },
+        { "about": "check", "fact": "a custom slug must be unique: a shared_link_slug_uq violation becomes 400 'Failed to save shared link'", "names": ["shared_link_slug_uq", "Failed to save shared link"], "file": "server/src/services/shared-link.service.ts", "line": 124 },
+        { "about": "table", "op": "reads", "fact": "for an album link, reads the album's member ids from album_user (albumRepository.getUserIds) to tell them", "names": ["getUserIds", "albumRepository.getUserIds"], "file": "server/src/repositories/album.repository.ts", "line": 68 },
+        { "about": "work", "fact": "pushes a ResourceEventV1 websocket message (resourceRepository.send) to the creator and, for an album link, to the album's members", "names": ["ResourceEventV1", "resourceRepository.send"], "file": "server/src/services/shared-link.service.ts", "line": 108 },
+        { "about": "sender", "fact": "the web SharedLinkCreateModal sends it from onSubmit with executeMutation(createSharedLinkMutation); it is opened by an album's Create link action or for selected assets", "names": ["SharedLinkCreateModal", "SharedLinkCreateModal.svelte"], "file": "web/src/lib/modals/SharedLinkCreateModal.svelte", "line": 42 },
+        { "about": "sender", "fact": "createSharedLinkMutation wraps the @immich/sdk createSharedLink, which POSTs /shared-links on the SDK's baseUrl /api", "names": ["createSharedLinkMutation", "shared-link.query.ts"], "file": "web/src/lib/queries/shared-link.query.ts", "line": 43 },
+        { "about": "sender", "fact": "the mobile app's shared link service sends it through sharedLinksApi.createSharedLink", "names": ["shared_link.service.dart", "sharedLinksApi"], "file": "mobile/lib/services/shared_link.service.dart", "line": 76 }
+      ],
+      "mustNot": [
+        { "fact": "creating a link sends no AlbumInvite event, in-app notification or email", "names": ["AlbumInvite", "NotifyAlbumInvite", "SendMail"] },
+        { "fact": "the link password is stored as given in shared_link.password; it is not bcrypt-hashed", "names": ["hashBcrypt", "bcrypt"] },
+        { "fact": "it adds no album_user rows: a link does not make anyone an album member", "names": ["albumUserRepository"] }
+      ]
+    },
+    {
+      "id": "immich-2",
+      "question": "What happens when someone shares an album with other users?",
+      "ask": "PUT /api/albums/{}/users",
+      "must": [
+        { "about": "route", "fact": "PUT /api/albums/:id/users is answered by AlbumController.addUsersToAlbum (global prefix 'api', controller path 'albums', no versioning)", "names": ["PUT /api/albums/{}/users", "AlbumController.addUsersToAlbum", "addUsersToAlbum"], "file": "server/src/controllers/album.controller.ts", "line": 161 },
+        { "about": "check", "fact": "the global AuthGuard (APP_GUARD) calls AuthService.authenticate: a valid session token or cookie, API key or shared-link key is needed, else 401; a shared-link login is refused with 403 because the route is not marked sharedLink: true", "names": ["AuthGuard", "AuthService.authenticate"], "file": "server/src/middleware/auth.guard.ts", "line": 116 },
+        { "about": "check", "fact": "@Authenticated({ permission: Permission.AlbumUserCreate }): an API key must carry albumUser.create, else 403", "names": ["AlbumUserCreate", "albumUser.create"], "file": "server/src/controllers/album.controller.ts", "line": 155 },
+        { "about": "check", "fact": "requireAccess with Permission.AlbumShare: only the album's owner or a member with the editor role may add users (a viewer gets 400)", "names": ["AlbumShare", "album.share"], "file": "server/src/services/album.service.ts", "line": 311 },
+        { "about": "check", "fact": "no one can be added with the owner role: 400 'Cannot add another owner'", "names": ["Cannot add another owner"], "file": "server/src/services/album.service.ts", "line": 317 },
+        { "about": "check", "fact": "each user must exist and not be deleted, else 400 'Invalid user'; users already in the album are skipped", "names": ["Invalid user"], "file": "server/src/services/album.service.ts", "line": 326 },
+        { "about": "work", "fact": "AlbumService.addUsers does the work and returns the album again with its metadata", "names": ["AlbumService.addUsers", "addUsers"], "file": "server/src/services/album.service.ts", "line": 310 },
+        { "about": "table", "op": "reads", "fact": "reads the album with its album_user members and shared links (albumRepository.getById through findOrFail; a missing album is 400)", "names": ["albumRepository.getById", "getById"], "file": "server/src/repositories/album.repository.ts", "line": 55 },
+        { "about": "table", "op": "reads", "fact": "the access check reads album and album_user (AlbumAccess.checkOwnerAccess / checkSharedAlbumAccess with the editor role)", "names": ["checkSharedAlbumAccess", "AlbumAccess"], "file": "server/src/repositories/access.repository.ts", "line": 78 },
+        { "about": "table", "op": "reads", "fact": "reads each user to add from user (userRepository.get, not deleted)", "names": ["userRepository.get"], "file": "server/src/repositories/user.repository.ts", "line": 48 },
+        { "about": "table", "op": "adds", "fact": "inserts an album_user row (albumId, userId, role; editor by default) for each new user (albumUserRepository.create)", "names": ["album_user", "AlbumUserTable", "albumUserRepository.create"], "file": "server/src/repositories/album-user.repository.ts", "line": 21 },
+        { "about": "table", "op": "changes", "fact": "the album_user_after_insert trigger bumps the album's updatedAt and updateId", "names": ["album_user_after_insert"], "file": "server/src/schema/tables/album-user.table.ts", "line": 29 },
+        { "about": "work", "fact": "emits an AlbumInvite event for each added user", "names": ["AlbumInvite"], "file": "server/src/services/album.service.ts", "line": 334 },
+        { "about": "work", "fact": "NotificationService.onAlbumInvite handles the event by queueing a NotifyAlbumInvite job", "names": ["onAlbumInvite", "NotifyAlbumInvite"], "file": "server/src/services/notification.service.ts", "line": 285 },
+        { "about": "outside", "fact": "jobs are queued in Redis through BullMQ (JobRepository.queue / addBulk)", "names": ["BullMQ", "bullmq", "Redis"], "file": "server/src/repositories/job.repository.ts", "line": 232 },
+        { "about": "work", "fact": "the NotifyAlbumInvite job runs NotificationService.handleAlbumInvite for the recipient", "names": ["handleAlbumInvite"], "file": "server/src/services/notification.service.ts", "line": 376 },
+        { "about": "table", "op": "adds", "fact": "handleAlbumInvite inserts a notification row for the recipient (sendAlbumLocalNotification) and sends it as on_notification over websocket", "names": ["sendAlbumLocalNotification", "notificationRepository.create", "NotificationTable"], "file": "server/src/services/notification.service.ts", "line": 568 },
+        { "about": "outside", "fact": "when the recipient's emailNotifications.albumInvite preference is on, it renders the album-invite email and queues SendMail; handleSendEmail sends it over SMTP with nodemailer when SMTP is enabled", "names": ["SendMail", "handleSendEmail", "nodemailer"], "file": "server/src/repositories/email.repository.ts", "line": 134 },
+        { "about": "outside", "fact": "when Apprise is enabled and the recipient opted in, queueAlbumApprise queues SendApprise, which posts to the Apprise server", "names": ["queueAlbumApprise", "SendApprise", "Apprise"], "file": "server/src/services/notification.service.ts", "line": 388 },
+        { "about": "work", "fact": "pushes a ResourceEventV1 websocket message (resourceRepository.send) to the existing and the new members", "names": ["ResourceEventV1", "resourceRepository.send"], "file": "server/src/services/album.service.ts", "line": 338 },
+        { "about": "sender", "fact": "the web album's Add users action opens AddUsersModal; handleAddUsersToAlbum sends the chosen users with executeMutation(addUsersToAlbumMutation)", "names": ["handleAddUsersToAlbum", "addUsersToAlbumMutation"], "file": "web/src/lib/services/album.service.ts", "line": 178 },
+        { "about": "sender", "fact": "AddUsersModal calls onAddUsers with the selected users when submitted", "names": ["AddUsersModal", "AddUsersModal.svelte"], "file": "web/src/lib/modals/AddUsersModal.svelte", "line": 53 },
+        { "about": "sender", "fact": "the mobile app's AlbumApiRepository.addUsers sends it through addUsersToAlbum", "names": ["AlbumApiRepository", "album_api_repository.dart"], "file": "mobile/lib/repositories/album_api_repository.dart", "line": 114 }
+      ],
+      "mustNot": [
+        { "fact": "it emits no AlbumUpdate event and queues no NotifyAlbumUpdate job (those are for added assets), and the AlbumUpdate permission is not checked", "names": ["AlbumUpdate", "NotifyAlbumUpdate", "onAlbumUpdate"] },
+        { "fact": "it creates no shared link", "names": ["sharedLinkRepository.create", "SharedLinkService.create"] },
+        { "fact": "the users do not need to be partners; partner is not consulted", "names": ["checkPartnerAccess", "partnerRepository"] }
+      ]
+    },
+    {
+      "id": "immich-3",
+      "question": "What happens when someone deletes photos, moving them to the trash or deleting them for good?",
+      "ask": "DELETE /api/assets",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/assets is answered by AssetController.deleteAssets (global prefix 'api', controller path RouteKey.Asset = 'assets', no versioning)", "names": ["DELETE /api/assets", "AssetController.deleteAssets", "deleteAssets"], "file": "server/src/controllers/asset.controller.ts", "line": 85 },
+        { "about": "check", "fact": "the global AuthGuard (APP_GUARD) calls AuthService.authenticate: a valid session token or cookie, API key or shared-link key is needed, else 401; a shared-link login is refused with 403 because the route is not marked sharedLink: true", "names": ["AuthGuard", "AuthService.authenticate"], "file": "server/src/middleware/auth.guard.ts", "line": 116 },
+        { "about": "check", "fact": "@Authenticated({ permission: Permission.AssetDelete }): an API key must carry asset.delete, else 403", "names": ["Permission.AssetDelete", "asset.delete"], "file": "server/src/controllers/asset.controller.ts", "line": 78 },
+        { "about": "check", "fact": "AssetDelete access is owner-only: AssetAccess.checkOwnerAccess keeps assets whose ownerId is the user, and locked-folder assets only with an elevated (PIN-unlocked) session", "names": ["checkOwnerAccess", "hasElevatedPermission"], "file": "server/src/utils/access.ts", "line": 239 },
+        { "about": "check", "fact": "if any id is not allowed the whole request fails with 400 'Not found or no asset.delete access' (requireAccess)", "names": ["requireAccess", "Not found or no"], "file": "server/src/utils/access.ts", "line": 54 },
+        { "about": "work", "fact": "AssetService.deleteAll does the work", "names": ["AssetService.deleteAll", "deleteAll"], "file": "server/src/services/asset.service.ts", "line": 413 },
+        { "about": "table", "op": "changes", "fact": "sets deletedAt to now and status to trashed, or to deleted when force is true, on the asset rows (assetRepository.updateAll); nothing is removed yet", "names": ["updateAll", "AssetStatus.Trashed", "AssetStatus.Deleted"], "file": "server/src/services/asset.service.ts", "line": 417 },
+        { "about": "table", "op": "changes", "fact": "the asset table's AFTER UPDATE trigger asset_face_update_asset_state copies deletedAt into asset_face.assetDeletedAt", "names": ["asset_face_update_asset_state", "asset_face", "assetDeletedAt"], "file": "server/src/schema/tables/asset.table.ts", "line": 32 },
+        { "about": "work", "fact": "pushes a ResourceEventV1 websocket message (resourceRepository.send) to the user", "names": ["ResourceEventV1", "resourceRepository.send"], "file": "server/src/services/asset.service.ts", "line": 421 },
+        { "about": "work", "fact": "without force it emits AssetTrashAll; NotificationService.onAssetsTrash sends on_asset_trash over websocket", "names": ["AssetTrashAll", "on_asset_trash", "onAssetsTrash"], "file": "server/src/services/asset.service.ts", "line": 425 },
+        { "about": "work", "fact": "with force it emits AssetDeleteAll; TrashService.onAssetsDelete queues AssetEmptyTrash, whose handleEmptyTrash queues an AssetDelete job (handleAssetDeletion) for every asset with status deleted", "names": ["AssetDeleteAll", "onAssetsDelete", "AssetEmptyTrash"], "file": "server/src/services/trash.service.ts", "line": 57 },
+        { "about": "outside", "fact": "the force path queues its jobs in Redis through BullMQ (JobRepository.queue / addBulk)", "names": ["BullMQ", "bullmq", "Redis"], "file": "server/src/repositories/job.repository.ts", "line": 232 },
+        { "about": "work", "fact": "trashed assets are deleted later by the nightly AssetDeleteCheck job (handleAssetDeletionCheck) once their deletedAt is older than the trash.days setting (0 days when trash is disabled)", "names": ["handleAssetDeletionCheck", "AssetDeleteCheck"], "file": "server/src/services/asset.service.ts", "line": 319 },
+        { "about": "sender", "fact": "the web deleteAssets helper sends it with executeMutation(deleteAssetsMutation, { ids, force }) and offers Undo (restore) after a trash", "names": ["web/src/lib/utils/actions.ts", "utils/actions.ts"], "file": "web/src/lib/utils/actions.ts", "line": 26 },
+        { "about": "sender", "fact": "the timeline's DeleteAssetsAction (multi-select) calls deleteAssets; force when asked or when trash is disabled", "names": ["DeleteAssetsAction", "DeleteAssetsAction.svelte"], "file": "web/src/lib/components/timeline/actions/DeleteAssetsAction.svelte", "line": 36 },
+        { "about": "sender", "fact": "the asset viewer sends it from handleTrash (force false) and handlePermanentlyDelete (force true)", "names": ["handleTrash", "handlePermanentlyDelete"], "file": "web/src/lib/services/asset.service.ts", "line": 643 },
+        { "about": "sender", "fact": "deleteAssetsMutation wraps the @immich/sdk deleteAssets, which sends DELETE /assets on the SDK's baseUrl /api", "names": ["deleteAssetsMutation", "asset.query.ts"], "file": "web/src/lib/queries/asset.query.ts", "line": 65 },
+        { "about": "sender", "fact": "the mobile app's AssetApiRepository.delete sends it with AssetBulkDeleteDto", "names": ["AssetApiRepository", "asset_api.repository.dart"], "file": "mobile/lib/repositories/asset_api.repository.dart", "line": 29 }
+      ],
+      "mustNot": [
+        { "fact": "album membership or partner sharing does not allow deleting: AssetDelete access does not use checkAlbumAccess or checkPartnerAccess", "names": ["checkPartnerAccess", "checkAlbumAccess"] },
+        { "fact": "it does not call TrashService.empty (that is POST /api/trash/empty)", "names": ["TrashService.empty"] }
+      ]
+    },
+    {
+      "id": "immich-4",
+      "question": "What does handleAssetDeletion do, and what runs it?",
+      "ask": "handleAssetDeletion",
+      "must": [
+        { "about": "work", "fact": "AssetService.handleAssetDeletion is the @OnJob handler of the AssetDelete job on the backgroundTask queue; it removes one asset for good", "names": ["handleAssetDeletion", "AssetService"], "file": "server/src/services/asset.service.ts", "line": 341 },
+        { "about": "table", "op": "reads", "fact": "loads the asset with its exif, files and stack (assetJobRepository.getForAssetDeletion); a missing asset ends the job as failed", "names": ["getForAssetDeletion"], "file": "server/src/repositories/asset-job.repository.ts", "line": 264 },
+        { "about": "check", "fact": "the original and sidecar files are deleted only when deleteOnDisk was asked for and the asset is not offline (isOffline)", "names": ["deleteOnDisk", "isOffline"], "file": "server/src/services/asset.service.ts", "line": 351 },
+        { "about": "table", "op": "deletes", "fact": "if fewer than two assets would stay in its stack, deletes the stack row (stackRepository.delete)", "names": ["stackRepository.delete"], "file": "server/src/services/asset.service.ts", "line": 365 },
+        { "about": "table", "op": "changes", "fact": "if the asset was its stack's primary and others stay, sets a new primaryAssetId (stackRepository.update)", "names": ["stackRepository.update", "primaryAssetId"], "file": "server/src/services/asset.service.ts", "line": 368 },
+        { "about": "table", "op": "deletes", "fact": "deletes the asset row (assetRepository.remove)", "names": ["assetRepository.remove", "AssetRepository.remove"], "file": "server/src/repositories/asset.repository.ts", "line": 667 },
+        { "about": "table", "op": "adds", "fact": "the asset table's AFTER DELETE trigger asset_delete_audit writes an asset_audit row (assetId, ownerId)", "names": ["asset_delete_audit", "asset_audit"], "file": "server/src/schema/tables/asset.table.ts", "line": 26 },
+        { "about": "table", "op": "deletes", "fact": "asset_exif and asset_file rows go by ON DELETE CASCADE", "names": ["asset_exif", "asset_file", "AssetExifTable", "AssetFileTable"], "file": "server/src/schema/tables/asset-exif.table.ts", "line": 23 },
+        { "about": "table", "op": "deletes", "fact": "album_asset rows go by ON DELETE CASCADE", "names": ["album_asset", "AlbumAssetTable"], "file": "server/src/schema/tables/album-asset.table.ts", "line": 27 },
+        { "about": "table", "op": "deletes", "fact": "asset_face rows go by ON DELETE CASCADE", "names": ["asset_face", "AssetFaceTable"], "file": "server/src/schema/tables/asset-face.table.ts", "line": 54 },
+        { "about": "table", "op": "changes", "fact": "for an uploaded (non-library) asset, subtracts its file size from the owner's quotaUsageInBytes (userRepository.updateUsage)", "names": ["updateUsage", "quotaUsageInBytes"], "file": "server/src/services/asset.service.ts", "line": 377 },
+        { "about": "work", "fact": "emits AssetDelete; NotificationService.onAssetDelete sends on_asset_delete over websocket", "names": ["on_asset_delete", "onAssetDelete"], "file": "server/src/services/asset.service.ts", "line": 380 },
+        { "about": "table", "op": "deletes", "fact": "on AssetDelete, StorageTemplateService.handleMoveHistoryCleanup deletes the asset's move_history rows (cleanMoveHistorySingle)", "names": ["move_history", "handleMoveHistoryCleanup", "cleanMoveHistorySingle"], "file": "server/src/services/storage-template.service.ts", "line": 243 },
+        { "about": "work", "fact": "for a live photo, when no other asset still uses the motion video (getLivePhotoCount is 0), queues another AssetDelete for it", "names": ["getLivePhotoCount", "livePhotoVideoId"], "file": "server/src/services/asset.service.ts", "line": 383 },
+        { "about": "work", "fact": "queues a FileDelete job for the thumbnail, preview, fullsize, edited and encoded-video files (plus sidecar and original when deleteOnDisk); StorageService.handleDeleteFiles unlinks them", "names": ["FileDelete", "handleDeleteFiles"], "file": "server/src/services/asset.service.ts", "line": 408 },
+        { "about": "outside", "fact": "the follow-up jobs are queued in Redis through BullMQ (JobRepository.queue / addBulk)", "names": ["BullMQ", "bullmq", "Redis"], "file": "server/src/repositories/job.repository.ts", "line": 232 },
+        { "about": "caller", "fact": "TrashService.handleEmptyTrash (AssetEmptyTrash job, after emptying the trash or a force delete) queues AssetDelete with deleteOnDisk true for every asset with status deleted", "names": ["handleEmptyTrash", "AssetEmptyTrash"], "file": "server/src/services/trash.service.ts", "line": 67 },
+        { "about": "caller", "fact": "AssetService.handleAssetDeletionCheck (nightly AssetDeleteCheck job) queues AssetDelete for assets trashed longer than trash.days", "names": ["handleAssetDeletionCheck", "AssetDeleteCheck"], "file": "server/src/services/asset.service.ts", "line": 329 },
+        { "about": "caller", "fact": "LibraryService.handleDeleteLibrary queues AssetDelete with deleteOnDisk false for a deleted library's assets", "names": ["handleDeleteLibrary", "LibraryService"], "file": "server/src/services/library.service.ts", "line": 509 },
+        { "about": "caller", "fact": "MetadataService.applyMotionPhotos queues AssetDelete for a replaced motion-photo video", "names": ["applyMotionPhotos", "MetadataService"], "file": "server/src/services/metadata.service.ts", "line": 792 }
+      ],
+      "mustNot": [
+        { "fact": "it runs as a queued job: no AuthGuard or requireAccess check runs in it", "names": ["requireAccess", "AuthGuard"] },
+        { "fact": "it deletes no album (only album_asset rows go, by cascade)", "names": ["albumRepository.delete"] }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+{ "name": "svelte-app", "dependencies": { "@sveltejs/kit": "^2.0.0" } }

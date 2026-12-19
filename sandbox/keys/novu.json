@@ -1,0 +1,700 @@
+{
+  "project": "novu",
+  "commit": "539f372",
+  "set": "tuning",
+  "questions": [
+    {
+      "id": "novu-1",
+      "question": "What happens when someone deletes a subscriber?",
+      "ask": "DELETE /v2/subscribers/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /v2/subscribers/:subscriberId is answered by SubscribersController.removeSubscriber (controller path /subscribers, version '2'; no global prefix, URI versioning)",
+          "names": ["DELETE /v2/subscribers/{}", "SubscribersController.removeSubscriber", "removeSubscriber"],
+          "file": "apps/api/src/app/subscribers-v2/subscribers.controller.ts",
+          "line": 281
+        },
+        {
+          "about": "setting",
+          "fact": "the version prefix is `${CONTEXT_PATH}v`; CONTEXT_PATH is empty unless GLOBAL_CONTEXT_PATH or API_CONTEXT_PATH is set, so the path is /v2/subscribers/... by default",
+          "names": ["API_CONTEXT_PATH", "GLOBAL_CONTEXT_PATH", "CONTEXT_PATH"],
+          "file": "apps/api/src/bootstrap.ts",
+          "line": 91
+        },
+        {
+          "about": "check",
+          "fact": "RequireAuthentication on the controller adds CommunityUserAuthGuard: a Bearer JWT or an ApiKey Authorization header is required (no header gives 401)",
+          "names": ["RequireAuthentication", "CommunityUserAuthGuard"],
+          "file": "apps/api/src/app/subscribers-v2/subscribers.controller.ts",
+          "line": 117
+        },
+        {
+          "about": "setting",
+          "fact": "with NOVU_ENTERPRISE (or CI_EE_TEST) set to true, RequireAuthentication is taken from @novu/ee-auth instead, which is not in this checkout",
+          "names": ["NOVU_ENTERPRISE", "isEEAuthEnabled"],
+          "file": "apps/api/src/app/auth/framework/auth.decorator.ts",
+          "line": 8
+        },
+        {
+          "about": "check",
+          "fact": "ExternalApiAccessible lets a secret key (Authorization: ApiKey ...) call it; CommunityUserAuthGuard refuses ApiKey on routes without it",
+          "names": ["ExternalApiAccessible", "external_api_accessible"],
+          "file": "apps/api/src/app/subscribers-v2/subscribers.controller.ts",
+          "line": 283
+        },
+        {
+          "about": "check",
+          "fact": "for the dashboard's Bearer token, JwtStrategy checks the user exists and belongs to the organization (validateUser) and that the Novu-Environment-Id header's environment belongs to the organization",
+          "names": ["JwtStrategy", "Novu-Environment-Id", "validateUser"],
+          "file": "apps/api/src/app/auth/services/passport/jwt.strategy.ts",
+          "line": 38
+        },
+        {
+          "about": "setting",
+          "fact": "JWT_SECRET verifies the Bearer token",
+          "names": ["JWT_SECRET"],
+          "file": "apps/api/src/app/auth/services/passport/jwt.strategy.ts",
+          "line": 19
+        },
+        {
+          "about": "check",
+          "fact": "RequirePermissions(PermissionsEnum.SUBSCRIBER_WRITE) marks it as needing subscriber write permission (only metadata here; no guard in this checkout reads it)",
+          "names": ["SUBSCRIBER_WRITE"],
+          "file": "apps/api/src/app/subscribers-v2/subscribers.controller.ts",
+          "line": 292
+        },
+        {
+          "about": "check",
+          "fact": "ThrottlerCategory(CONFIGURATION) on the controller; the global ApiRateLimitInterceptor limits only ApiKey/keyless calls and only when IS_API_RATE_LIMITING_ENABLED is on, so the dashboard's Bearer calls are not limited",
+          "names": ["ApiRateLimitInterceptor", "ThrottlerCategory"],
+          "file": "apps/api/src/app/subscribers-v2/subscribers.controller.ts",
+          "line": 112
+        },
+        {
+          "about": "work",
+          "fact": "the subscribers-v2 RemoveSubscriber use case does the deletion",
+          "names": ["RemoveSubscriber", "removeSubscriberUsecase"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 31
+        },
+        {
+          "about": "outside",
+          "fact": "first clears the cached subscriber and its message counts (InvalidateCacheService with buildSubscriberKey and buildMessageCountKey; the cache is Redis)",
+          "names": ["InvalidateCacheService", "buildSubscriberKey", "invalidateByKey"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 33
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the internal _ids of the Subscriber with that subscriberId in the environment (subscriberRepository._model.distinct)",
+          "names": ["SubscriberRepository", "distinct"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 47
+        },
+        {
+          "about": "check",
+          "fact": "no such subscriber in the environment gives 404 'Subscriber was not found'",
+          "names": ["Subscriber was not found", "NotFoundException"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 53
+        },
+        {
+          "about": "work",
+          "fact": "the deletes run one after another inside a MongoDB transaction (subscriberRepository.withTransaction); without a replica set they run without one",
+          "names": ["withTransaction"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 56
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the Subscriber (subscriberRepository.delete, a deleteMany)",
+          "names": ["SubscriberRepository", "subscriberRepository.delete"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 66
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes its topic memberships from TopicSubscribers (by externalSubscriberId)",
+          "names": ["TopicSubscribers", "TopicSubscribersRepository"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 74
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes its Preferences (by _subscriberId)",
+          "names": ["PreferencesRepository", "preferenceRepository"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 81
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes its Message documents (by _subscriberId)",
+          "names": ["MessageRepository", "messageRepository"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 89
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes its ChannelEndpoint documents",
+          "names": ["ChannelEndpoint", "ChannelEndpointRepository"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 97
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes its ChannelConnection documents",
+          "names": ["ChannelConnection", "ChannelConnectionRepository"],
+          "file": "apps/api/src/app/subscribers-v2/usecases/remove-subscriber/remove-subscriber.usecase.ts",
+          "line": 105
+        },
+        {
+          "about": "sender",
+          "fact": "the dashboard's deleteSubscriber sends it with delV2 (used through useDeleteSubscriber by the subscriber row and overview form)",
+          "names": ["deleteSubscriber", "useDeleteSubscriber", "apps/dashboard/src/api/subscribers.ts"],
+          "file": "apps/dashboard/src/api/subscribers.ts",
+          "line": 73
+        },
+        {
+          "about": "caller",
+          "fact": "RemoveContact (removing a human contact) runs the same RemoveSubscriber",
+          "names": ["RemoveContact"],
+          "file": "apps/api/src/app/human/usecases/remove-contact/remove-contact.usecase.ts",
+          "line": 80
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it is not answered by SubscribersV1Controller (that is DELETE /v1/subscribers/{}, whose own RemoveSubscriber keeps messages)",
+          "names": ["SubscribersV1Controller"]
+        },
+        {
+          "fact": "it does not delete Notification or Job records",
+          "names": ["NotificationRepository", "JobRepository"]
+        },
+        {
+          "fact": "it does not delete Topic documents, only the TopicSubscribers links",
+          "names": ["TopicRepository"]
+        }
+      ]
+    },
+    {
+      "id": "novu-2",
+      "question": "What happens when an event is triggered?",
+      "ask": "POST /v1/events/trigger",
+      "must": [
+        {
+          "about": "route",
+          "fact": "POST /v1/events/trigger is answered by EventsController.trigger (controller path 'events' with no version, so the default version 1)",
+          "names": ["POST /v1/events/trigger", "EventsController.trigger"],
+          "file": "apps/api/src/app/events/events.controller.ts",
+          "line": 64
+        },
+        {
+          "about": "check",
+          "fact": "RequireAuthentication on the controller adds CommunityUserAuthGuard: a Bearer JWT or an ApiKey Authorization header is required",
+          "names": ["RequireAuthentication", "CommunityUserAuthGuard"],
+          "file": "apps/api/src/app/events/events.controller.ts",
+          "line": 44
+        },
+        {
+          "about": "check",
+          "fact": "ExternalApiAccessible lets a secret key call it; ApiKeyStrategy hashes the key with sha256 (cached in an in-memory LRU) and refuses it when the org kill switch is on",
+          "names": ["ExternalApiAccessible", "ApiKeyStrategy"],
+          "file": "apps/api/src/app/auth/services/passport/apikey.strategy.ts",
+          "line": 38
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "an API key is resolved to its Environment by the key hash (environmentRepository.findByApiKey), then the key's User",
+          "names": ["findByApiKey", "getUserByApiKey", "EnvironmentRepository"],
+          "file": "apps/api/src/app/auth/services/community.auth.service.ts",
+          "line": 339
+        },
+        {
+          "about": "check",
+          "fact": "ApiKeyRevocationInterceptor rejects secret keys revoked by the API_KEY_REVOCATION_POLICY flag, before rate limits and the handler",
+          "names": ["ApiKeyRevocationInterceptor"],
+          "file": "apps/api/src/app/auth/api-key-revocation/api-key-revocation.interceptor.ts",
+          "line": 35
+        },
+        {
+          "about": "check",
+          "fact": "ThrottlerCategory(TRIGGER) on the controller; ApiRateLimitInterceptor limits ApiKey/keyless calls when IS_API_RATE_LIMITING_ENABLED is on and throws ThrottlerException 'API rate limit exceeded'",
+          "names": ["ApiRateLimitInterceptor", "ThrottlerCategory", "API rate limit exceeded"],
+          "file": "apps/api/src/app/events/events.controller.ts",
+          "line": 42
+        },
+        {
+          "about": "check",
+          "fact": "RequirePermissions(PermissionsEnum.EVENT_WRITE) marks it as needing event write permission (only metadata here)",
+          "names": ["EVENT_WRITE"],
+          "file": "apps/api/src/app/events/events.controller.ts",
+          "line": 79
+        },
+        {
+          "about": "check",
+          "fact": "checkTriggerKillSwitch refuses with 503 while the IS_ORG_KILLSWITCH_FLAG_ENABLED flag is on for the organization",
+          "names": ["checkTriggerKillSwitch", "IS_ORG_KILLSWITCH_FLAG_ENABLED"],
+          "file": "apps/api/src/app/events/utils/trigger-kill-switch.ts",
+          "line": 10
+        },
+        {
+          "about": "check",
+          "fact": "IdempotencyInterceptor deduplicates a POST sent with an Idempotency-Key header through the cache (for API keys only when IS_API_IDEMPOTENCY_ENABLED)",
+          "names": ["IdempotencyInterceptor", "Idempotency-Key"],
+          "file": "apps/api/src/app/shared/framework/idempotency.interceptor.ts",
+          "line": 84
+        },
+        {
+          "about": "work",
+          "fact": "ParseEventRequest.execute does the work, with a generated transactionId when none is given",
+          "names": ["ParseEventRequest", "parseEventRequest"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 77
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "finds the workflow in NotificationTemplate by triggers.identifier; none gives 422 workflow_not_found",
+          "names": ["NotificationTemplate", "NotificationTemplateRepository", "getNotificationTemplateByTriggerIdentifier"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 482
+        },
+        {
+          "about": "check",
+          "fact": "when the workflow has validatePayload and a payloadSchema, the payload is validated and defaults applied; failure throws PayloadValidationException",
+          "names": ["validateAndApplyPayloadDefaults", "PayloadValidationException"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 134
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "with a tenant, reads the Tenant by identifier (missing gives status TENANT_MISSING)",
+          "names": ["TenantRepository", "TENANT_MISSING"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 157
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "with a tenant, reads its WorkflowOverride; an inactive workflow or override gives NOT_ACTIVE, a workflow without steps NO_WORKFLOW_STEPS",
+          "names": ["WorkflowOverride", "WorkflowOverrideRepository", "NOT_ACTIVE"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 177
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "with an agentId, the Agent must exist in the environment (validateTriggerAgent), else 400",
+          "names": ["validateTriggerAgent", "AgentRepository"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 453
+        },
+        {
+          "about": "outside",
+          "fact": "with a bridgeUrl, checks it with assertSafeOutboundUrl and calls the bridge's DISCOVER action through ExecuteBridgeRequest to find the workflow",
+          "names": ["ExecuteBridgeRequest", "queryDiscoverWorkflow", "assertSafeOutboundUrl"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 305
+        },
+        {
+          "about": "outside",
+          "fact": "payload attachments are uploaded to file storage (StorageHelperService.uploadAttachments) and the file bytes removed from the payload",
+          "names": ["uploadAttachments", "StorageHelperService"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 209
+        },
+        {
+          "about": "setting",
+          "fact": "STORAGE_SERVICE picks the storage: GCS, AZURE, otherwise S3",
+          "names": ["STORAGE_SERVICE"],
+          "file": "libs/application-generic/src/services/storage/index.ts",
+          "line": 19
+        },
+        {
+          "about": "work",
+          "fact": "recipients in `to` are checked one by one (parseRecipients); all invalid gives INVALID_RECIPIENTS unless the subscriber-id validation dry run flag is on (default on)",
+          "names": ["parseRecipients", "INVALID_RECIPIENTS"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 370
+        },
+        {
+          "about": "outside",
+          "fact": "the job is added to the workflow queue (WorkflowQueueService.add, named by transactionId, grouped by organization) and the request returns PROCESSED with the transactionId",
+          "names": ["WorkflowQueueService", "workflowQueueService.add"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 415
+        },
+        {
+          "about": "setting",
+          "fact": "QUEUE_BACKEND decides whether the queue is BullMQ on Redis (default) or SQS",
+          "names": ["QUEUE_BACKEND"],
+          "file": "libs/application-generic/src/config/queue-backend.ts",
+          "line": 35
+        },
+        {
+          "about": "work",
+          "fact": "the worker app's WorkflowWorker takes the job and runs TriggerEvent; the API does not process it during the request",
+          "names": ["WorkflowWorker"],
+          "file": "apps/worker/src/app/workflow/services/workflow.worker.ts",
+          "line": 109
+        },
+        {
+          "about": "setting",
+          "fact": "DASHBOARD_URL (or FRONT_BASE_URL) builds activityFeedLink when ClickHouse is configured and the HTTP logs page flag is on",
+          "names": ["DASHBOARD_URL", "FRONT_BASE_URL", "activityFeedLink"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 422
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "on failure, a request trace row goes to ClickHouse traces (TraceLogRepository.createRequest)",
+          "names": ["TraceLogRepository", "createRequestTrace"],
+          "file": "apps/api/src/app/events/usecases/parse-event-request/parse-event-request.usecase.ts",
+          "line": 282
+        },
+        {
+          "about": "table",
+          "op": "adds",
+          "fact": "LogAnalytics(EVENTS) makes AnalyticsLogsInterceptor write a request row with the transaction id to ClickHouse requests_v2 (RequestLogRepository)",
+          "names": ["AnalyticsLogsInterceptor", "RequestLogRepository", "requests_v2"],
+          "file": "apps/api/src/app/shared/framework/analytics-logs.interceptor.ts",
+          "line": 85
+        },
+        {
+          "about": "setting",
+          "fact": "IS_ANALYTICS_LOGS_ENABLED must be 'true' for that request log",
+          "names": ["IS_ANALYTICS_LOGS_ENABLED"],
+          "file": "apps/api/src/app/shared/framework/analytics-logs.interceptor.ts",
+          "line": 103
+        },
+        {
+          "about": "sender",
+          "fact": "the dashboard's triggerWorkflow posts /events/trigger (used through useTriggerWorkflow by the test-workflow drawer and tabs)",
+          "names": ["triggerWorkflow", "useTriggerWorkflow"],
+          "file": "apps/dashboard/src/api/workflows.ts",
+          "line": 140
+        },
+        {
+          "about": "sender",
+          "fact": "the @novu/framework package's workflow().trigger posts /events/trigger to /v1 with the ApiKey secret key (initApiClient)",
+          "names": ["packages/framework/src/resources/workflow/workflow.resource.ts", "initApiClient"],
+          "file": "packages/framework/src/resources/workflow/workflow.resource.ts",
+          "line": 78
+        },
+        {
+          "about": "caller",
+          "fact": "ProcessBulkTrigger (POST /v1/events/trigger/bulk) and TriggerEventToAll (broadcast) run the same ParseEventRequest",
+          "names": ["ProcessBulkTrigger", "TriggerEventToAll"],
+          "file": "apps/api/src/app/events/usecases/process-bulk-trigger/process-bulk-trigger.usecase.ts",
+          "line": 47
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "the API request does not create Job or Notification records or send through providers; the worker does that later",
+          "names": ["JobRepository", "NotificationRepository"]
+        },
+        {
+          "fact": "it does not create or update the Subscriber during the request",
+          "names": ["SubscriberRepository", "CreateOrUpdateSubscriberUseCase"]
+        }
+      ]
+    },
+    {
+      "id": "novu-3",
+      "question": "What happens when someone deletes an integration?",
+      "ask": "DELETE /v1/integrations/{}",
+      "must": [
+        {
+          "about": "route",
+          "fact": "DELETE /v1/integrations/:integrationId is answered by IntegrationsController.removeIntegration (controller path /integrations, default version 1)",
+          "names": ["DELETE /v1/integrations/{}", "IntegrationsController.removeIntegration", "removeIntegration"],
+          "file": "apps/api/src/app/integrations/integrations.controller.ts",
+          "line": 486
+        },
+        {
+          "about": "check",
+          "fact": "RequireAuthentication adds CommunityUserAuthGuard: a Bearer JWT or an ApiKey Authorization header is required",
+          "names": ["RequireAuthentication", "CommunityUserAuthGuard"],
+          "file": "apps/api/src/app/integrations/integrations.controller.ts",
+          "line": 496
+        },
+        {
+          "about": "check",
+          "fact": "ExternalApiAccessible lets a secret key call it",
+          "names": ["ExternalApiAccessible"],
+          "file": "apps/api/src/app/integrations/integrations.controller.ts",
+          "line": 494
+        },
+        {
+          "about": "check",
+          "fact": "RequirePermissions(PermissionsEnum.INTEGRATION_WRITE) marks it as needing integration write permission (only metadata here)",
+          "names": ["INTEGRATION_WRITE"],
+          "file": "apps/api/src/app/integrations/integrations.controller.ts",
+          "line": 497
+        },
+        {
+          "about": "check",
+          "fact": "IntegrationsController has no ThrottlerCategory, so ApiRateLimitInterceptor limits ApiKey calls in the default GLOBAL category (when IS_API_RATE_LIMITING_ENABLED is on)",
+          "names": ["ApiRateLimitInterceptor"],
+          "file": "apps/api/src/app/rate-limiting/guards/throttler.guard.ts",
+          "line": 153
+        },
+        {
+          "about": "check",
+          "fact": "an API key is scoped to its environment: restrictToUserEnvironment (isEnvironmentScopedAuthScheme) makes assertIntegrationEnvironmentScope refuse with 403 an integration of another environment; a dashboard session may delete any of the organization's",
+          "names": ["assertIntegrationEnvironmentScope", "restrictToUserEnvironment", "isEnvironmentScopedAuthScheme"],
+          "file": "apps/api/src/app/integrations/usecases/remove-integration/remove-integration.usecase.ts",
+          "line": 41
+        },
+        {
+          "about": "work",
+          "fact": "RemoveIntegration.execute does the deletion",
+          "names": ["RemoveIntegration", "removeIntegrationUsecase"],
+          "file": "apps/api/src/app/integrations/usecases/remove-integration/remove-integration.usecase.ts",
+          "line": 31
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "reads the Integration by _id and _organizationId; none gives 404",
+          "names": ["IntegrationRepository", "integrationRepository.findOne"],
+          "file": "apps/api/src/app/integrations/usecases/remove-integration/remove-integration.usecase.ts",
+          "line": 33
+        },
+        {
+          "about": "work",
+          "fact": "the dependents and then the integration are deleted in one transaction (agentIntegrationRepository.withTransaction)",
+          "names": ["withTransaction"],
+          "file": "apps/api/src/app/integrations/usecases/remove-integration/remove-integration.usecase.ts",
+          "line": 53
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the ChannelConnection documents of the integration's identifier",
+          "names": ["ChannelConnection", "ChannelConnectionRepository"],
+          "file": "apps/api/src/app/integrations/usecases/remove-integration/remove-integration.usecase.ts",
+          "line": 54
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the AgentIntegration links to it",
+          "names": ["AgentIntegration", "AgentIntegrationRepository"],
+          "file": "apps/api/src/app/integrations/usecases/remove-integration/remove-integration.usecase.ts",
+          "line": 63
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the Integration; IntegrationRepository.delete is a mongoose-delete soft delete (marks it deleted)",
+          "names": ["IntegrationRepository", "integrationRepository.delete"],
+          "file": "libs/dal/src/repositories/integration/integration.repository.ts",
+          "line": 144
+        },
+        {
+          "about": "work",
+          "fact": "records INTEGRATION_DELETED through AuditLogService.record (handed to the enterprise audit log package; nothing is recorded without it)",
+          "names": ["AuditLogService", "INTEGRATION_DELETED"],
+          "file": "apps/api/src/app/integrations/usecases/remove-integration/remove-integration.usecase.ts",
+          "line": 85
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the subscribers' ChannelEndpoint documents for the integration after the commit, without waiting (a failure is only logged)",
+          "names": ["ChannelEndpoint", "ChannelEndpointRepository"],
+          "file": "apps/api/src/app/integrations/usecases/remove-integration/remove-integration.usecase.ts",
+          "line": 92
+        },
+        {
+          "about": "table",
+          "op": "changes",
+          "fact": "for a channel with a primary (CHANNELS_WITH_PRIMARY), renumbers the priority of the remaining active integrations (recalculatePriorityForAllActive)",
+          "names": ["recalculatePriorityForAllActive", "CHANNELS_WITH_PRIMARY"],
+          "file": "apps/api/src/app/integrations/usecases/remove-integration/remove-integration.usecase.ts",
+          "line": 107
+        },
+        {
+          "about": "work",
+          "fact": "returns the environment's remaining integrations through GetIntegrations, without credentials (returnCredentials false)",
+          "names": ["GetIntegrations", "getIntegrationsUsecase"],
+          "file": "apps/api/src/app/integrations/integrations.controller.ts",
+          "line": 513
+        },
+        {
+          "about": "sender",
+          "fact": "the dashboard's deleteIntegration sends it (from the integration card actions and useDeleteIntegration)",
+          "names": ["deleteIntegration", "useDeleteIntegration"],
+          "file": "apps/dashboard/src/api/integrations.ts",
+          "line": 109
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not clear any cache",
+          "names": ["InvalidateCacheService"]
+        },
+        {
+          "fact": "it does not delete Subscriber or Message documents",
+          "names": ["SubscriberRepository", "MessageRepository"]
+        }
+      ]
+    },
+    {
+      "id": "novu-4",
+      "question": "What does DeleteWorkflowUseCase do, and what calls it?",
+      "ask": "DeleteWorkflowUseCase",
+      "must": [
+        {
+          "about": "work",
+          "fact": "DeleteWorkflowUseCase.execute deletes a workflow with its steps, controls and preferences, then records and announces the deletion",
+          "names": ["DeleteWorkflowUseCase"],
+          "file": "apps/api/src/app/workflows-v1/usecases/delete-workflow/delete-workflow.usecase.ts",
+          "line": 44
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "GetWorkflowByIdsUseCase finds the NotificationTemplate by internal id or by trigger identifier; none gives 404 'Workflow cannot be found'",
+          "names": ["GetWorkflowByIdsUseCase", "Workflow cannot be found"],
+          "file": "libs/application-generic/src/usecases/workflow/get-workflow-by-ids/get-workflow-by-ids.usecase.ts",
+          "line": 12
+        },
+        {
+          "about": "work",
+          "fact": "the related deletes run in a transaction (notificationTemplateRepository.withTransaction) unless the caller passes its own session",
+          "names": ["withTransaction", "deleteRelatedEntities"],
+          "file": "apps/api/src/app/workflows-v1/usecases/delete-workflow/delete-workflow.usecase.ts",
+          "line": 129
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the workflow's ControlValues (model name 'controls') with deleteMany",
+          "names": ["ControlValues", "ControlValuesRepository"],
+          "file": "apps/api/src/app/workflows-v1/usecases/delete-workflow/delete-workflow.usecase.ts",
+          "line": 77
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes each step's MessageTemplate (deleteById, a mongoose-delete soft delete)",
+          "names": ["MessageTemplate", "MessageTemplateRepository"],
+          "file": "apps/api/src/app/workflows-v1/usecases/delete-workflow/delete-workflow.usecase.ts",
+          "line": 88
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the workflow's USER_WORKFLOW and WORKFLOW_RESOURCE Preferences through DeletePreferencesUseCase (each read first, skipped when missing)",
+          "names": ["DeletePreferencesUseCase", "USER_WORKFLOW", "WORKFLOW_RESOURCE"],
+          "file": "apps/api/src/app/workflows-v1/usecases/delete-workflow/delete-workflow.usecase.ts",
+          "line": 98
+        },
+        {
+          "about": "table",
+          "op": "deletes",
+          "fact": "deletes the NotificationTemplate (NotificationTemplateRepository.delete, a mongoose-delete soft delete)",
+          "names": ["NotificationTemplate", "NotificationTemplateRepository"],
+          "file": "apps/api/src/app/workflows-v1/usecases/delete-workflow/delete-workflow.usecase.ts",
+          "line": 122
+        },
+        {
+          "about": "setting",
+          "fact": "the workflow's translation group is deleted only when NOVU_ENTERPRISE (or CI_EE_TEST) is 'true' and IS_SELF_HOSTED is not, through @novu/ee-translation's DeleteTranslationGroup (not in this checkout; errors ignored)",
+          "names": ["NOVU_ENTERPRISE", "IS_SELF_HOSTED", "deleteTranslationGroup"],
+          "file": "apps/api/src/app/workflows-v1/usecases/delete-workflow/delete-workflow.usecase.ts",
+          "line": 137
+        },
+        {
+          "about": "work",
+          "fact": "records one WORKFLOW_DELETED audit event through AuditLogService.record; runWithoutAuditRecording keeps the related deletes from recording their own",
+          "names": ["AuditLogService", "WORKFLOW_DELETED", "runWithoutAuditRecording"],
+          "file": "apps/api/src/app/workflows-v1/usecases/delete-workflow/delete-workflow.usecase.ts",
+          "line": 55
+        },
+        {
+          "about": "outside",
+          "fact": "SendWebhookMessage sends a workflow.deleted outbound webhook through Svix (svix.message.create) when a Svix client exists and the environment has a webhookAppId",
+          "names": ["SendWebhookMessage", "Svix"],
+          "file": "libs/application-generic/src/webhooks/usecases/send-webhook-message/send-webhook-message.usecase.ts",
+          "line": 65
+        },
+        {
+          "about": "table",
+          "op": "reads",
+          "fact": "SendWebhookMessage reads the Environment's webhookAppId",
+          "names": ["webhookAppId", "EnvironmentRepository"],
+          "file": "libs/application-generic/src/webhooks/usecases/send-webhook-message/send-webhook-message.usecase.ts",
+          "line": 30
+        },
+        {
+          "about": "setting",
+          "fact": "SVIX_API_KEY creates the Svix client; without it webhooks are off",
+          "names": ["SVIX_API_KEY"],
+          "file": "libs/application-generic/src/webhooks/services/svix-provider.service.ts",
+          "line": 10
+        },
+        {
+          "about": "caller",
+          "fact": "WorkflowController.removeWorkflow (DELETE /v2/workflows/{}, WORKFLOW_WRITE) calls it",
+          "names": ["WorkflowController.removeWorkflow", "removeWorkflow", "DELETE /v2/workflows/{}"],
+          "file": "apps/api/src/app/workflows-v2/workflow.controller.ts",
+          "line": 263
+        },
+        {
+          "about": "caller",
+          "fact": "the deprecated DeleteNotificationTemplate (DELETE /v1/workflows/{} and DELETE /v1/notification-templates/{}) calls it, then records a Change",
+          "names": ["DeleteNotificationTemplate"],
+          "file": "apps/api/src/app/workflows-v1/usecases/delete-notification-template/delete-notification-template.usecase.ts",
+          "line": 26
+        },
+        {
+          "about": "caller",
+          "fact": "Sync.disposeOldWorkflows (POST /v1/bridge/sync) deletes the workflows no longer in the bridge with it",
+          "names": ["disposeOldWorkflows"],
+          "file": "apps/api/src/app/bridge/usecases/sync/sync.usecase.ts",
+          "line": 198
+        },
+        {
+          "about": "caller",
+          "fact": "WorkflowDeleteAdapter, used when publishing to another environment, deletes workflows in the target environment with it",
+          "names": ["WorkflowDeleteAdapter"],
+          "file": "apps/api/src/app/environments-v2/usecases/sync-strategies/adapters/workflow-delete.adapter.ts",
+          "line": 13
+        },
+        {
+          "about": "sender",
+          "fact": "the dashboard's deleteWorkflow sends DELETE /v2/workflows/{} with delV2 (through useDeleteWorkflow in the workflow row)",
+          "names": ["deleteWorkflow", "useDeleteWorkflow"],
+          "file": "apps/dashboard/src/api/workflows.ts",
+          "line": 203
+        }
+      ],
+      "mustNot": [
+        {
+          "fact": "it does not delete subscribers' own workflow preferences (SUBSCRIBER_WORKFLOW)",
+          "names": ["SUBSCRIBER_WORKFLOW"]
+        },
+        {
+          "fact": "it does not delete Message, Notification or Job records",
+          "names": ["MessageRepository", "NotificationRepository", "JobRepository"]
+        }
+      ]
+    }
+  ]
+}

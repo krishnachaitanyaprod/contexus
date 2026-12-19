@@ -1,0 +1,1 @@
+{ "name": "expressauth-app", "dependencies": { "express": "^4.19.0", "express-validator": "^7.0.0", "joi": "^17.13.0", "passport": "^0.7.0", "passport-jwt": "^4.0.1", "passport-local": "^1.0.0", "web-push": "^3.6.7" } }

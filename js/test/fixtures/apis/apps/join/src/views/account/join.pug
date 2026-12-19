@@ -1,0 +1,7 @@
+extends ../layout
+
+block content
+  form#signup-form(method='POST')
+    input(type='hidden', name='_csrf', value=_csrf)
+    input(name='email')
+    input(name='password', type='password')

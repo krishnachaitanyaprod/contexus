@@ -1,0 +1,82 @@
+{
+  "project": "nestjs-boilerplate",
+  "commit": "9620f15",
+  "set": "tuning",
+  "questions": [
+    {
+      "id": "nestjs-boilerplate-1",
+      "question": "What happens when an admin deletes a user?",
+      "ask": "DELETE /api/v1/users/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /api/v1/users/:id (global prefix API_PREFIX, default 'api'; URI version 1) is answered by UsersController.remove, which calls usersService.remove and answers 204 No Content", "names": ["DELETE /api/v1/users/{}", "UsersController.remove", "usersService.remove"], "file": "src/users/users.controller.ts", "line": 129 },
+        { "about": "check", "fact": "the class-level AuthGuard('jwt') runs JwtStrategy: the Bearer token must verify (HS256) and carry an id, else 401; the user and session are not looked up in the database", "names": ["AuthGuard('jwt')", "JwtStrategy"], "file": "src/users/users.controller.ts", "line": 41 },
+        { "about": "check", "fact": "RolesGuard with the class-level @Roles(RoleEnum.admin) requires request.user.role.id (taken from the JWT payload) to be admin (1); otherwise 403", "names": ["RolesGuard", "RoleEnum.admin"], "file": "src/roles/roles.guard.ts", "line": 21 },
+        { "about": "setting", "fact": "AUTH_JWT_SECRET (auth.secret) verifies the access token", "names": ["AUTH_JWT_SECRET", "auth.secret"], "file": "src/auth/config/auth.config.ts", "line": 69 },
+        { "about": "table", "op": "deletes", "fact": "with the relational database, UsersRelationalRepository.remove calls softDelete(id): it sets deletedAt on the UserEntity row (table \"user\") and keeps the row", "names": ["UserEntity", "softDelete", "UsersRelationalRepository"], "file": "src/users/infrastructure/persistence/relational/repositories/user.repository.ts", "line": 124 },
+        { "about": "table", "op": "deletes", "fact": "with MongoDB, UsersDocumentRepository.remove calls usersModel.deleteOne and hard-deletes the UserSchemaClass document", "names": ["usersModel.deleteOne", "deleteOne", "UserSchemaClass", "UsersDocumentRepository"], "file": "src/users/infrastructure/persistence/document/repositories/user.repository.ts", "line": 121 },
+        { "about": "setting", "fact": "DATABASE_TYPE decides which repository runs: isDocumentDatabase is true only for 'mongodb'", "names": ["DATABASE_TYPE", "isDocumentDatabase"], "file": "src/database/config/database.config.ts", "line": 79 }
+      ],
+      "mustNot": [
+        { "fact": "it does not delete or end the user's sessions", "names": ["deleteByUserId"] },
+        { "fact": "the :id is not parsed or validated by a pipe", "names": ["ParseIntPipe", "ParseUUIDPipe"] },
+        { "fact": "a user that does not exist does not give a 404", "names": ["NotFoundException"] }
+      ]
+    },
+    {
+      "id": "nestjs-boilerplate-2",
+      "question": "What happens when someone asks for a password reset email?",
+      "ask": "POST /api/v1/auth/forgot/password",
+      "must": [
+        { "about": "route", "fact": "POST /api/v1/auth/forgot/password is answered by AuthController.forgotPassword, which calls the AuthService forgotPassword with the email and answers 204 No Content; no guard", "names": ["POST /api/v1/auth/forgot/password", "AuthController.forgotPassword"], "file": "src/auth/auth.controller.ts", "line": 73 },
+        { "about": "check", "fact": "AuthForgotPasswordDto, checked by the global ValidationPipe, lowercases and trims the email (lowerCaseTransformer) and requires @IsEmail; otherwise 422", "names": ["AuthForgotPasswordDto", "IsEmail", "ValidationPipe"], "file": "src/auth/dto/auth-forgot-password.dto.ts", "line": 9 },
+        { "about": "table", "op": "reads", "fact": "usersService.findByEmail reads the user by email (UserEntity, table \"user\", or the UserSchemaClass model with MongoDB)", "names": ["usersService.findByEmail", "findByEmail"], "file": "src/auth/auth.service.ts", "line": 320 },
+        { "about": "check", "fact": "for an unknown email: if auth.uniformErrors is on (AUTH_UNIFORM_ERRORS = 'true') it returns as if it succeeded and sends nothing; otherwise 422 with email 'emailNotExists'", "names": ["uniformErrors", "AUTH_UNIFORM_ERRORS", "emailNotExists"], "file": "src/auth/auth.service.ts", "line": 330 },
+        { "about": "work", "fact": "signs a JWT hash { forgotUserId } with getForgotSecret(user), which is the forgot secret plus the user's current password hash (so the link stops working once the password changes); nothing is stored", "names": ["getForgotSecret", "forgotUserId"], "file": "src/auth/auth.service.ts", "line": 348 },
+        { "about": "setting", "fact": "AUTH_FORGOT_SECRET and AUTH_FORGOT_TOKEN_EXPIRES_IN (auth.forgotSecret, auth.forgotExpires) sign the hash and set its expiry", "names": ["AUTH_FORGOT_SECRET", "AUTH_FORGOT_TOKEN_EXPIRES_IN", "auth.forgotSecret", "auth.forgotExpires"], "file": "src/auth/config/auth.config.ts", "line": 73 },
+        { "about": "outside", "fact": "mailService.forgotPassword builds a FRONTEND_DOMAIN/password-change?hash=...&expires=... link, renders reset-password.hbs with Handlebars, and sends it through MailerService.sendMail, a nodemailer transport (MAIL_HOST, MAIL_PORT default 587, MAIL_USER, MAIL_PASSWORD; from MAIL_DEFAULT_NAME and MAIL_DEFAULT_EMAIL)", "names": ["mailService.forgotPassword", "mailerService.sendMail", "transporter.sendMail", "nodemailer"], "file": "src/mail/mail.service.ts", "line": 94 }
+      ],
+      "mustNot": [
+        { "fact": "sign-in is not required: no AuthGuard runs", "names": ["AuthGuard('jwt')"] },
+        { "fact": "no reset token is saved and the user is not changed", "names": ["usersService.update"] }
+      ]
+    },
+    {
+      "id": "nestjs-boilerplate-3",
+      "question": "What happens when someone sets a new password from a reset link?",
+      "ask": "POST /api/v1/auth/reset/password",
+      "must": [
+        { "about": "route", "fact": "POST /api/v1/auth/reset/password is answered by AuthController.resetPassword, which calls the AuthService resetPassword(hash, password) and answers 204 No Content; no guard", "names": ["POST /api/v1/auth/reset/password", "AuthController.resetPassword"], "file": "src/auth/auth.controller.ts", "line": 81 },
+        { "about": "check", "fact": "AuthResetPasswordDto only requires password and hash to be non-empty (@IsNotEmpty, no length rule); the global ValidationPipe answers 422 otherwise", "names": ["AuthResetPasswordDto", "IsNotEmpty"], "file": "src/auth/dto/auth-reset-password.dto.ts", "line": 6 },
+        { "about": "table", "op": "reads", "fact": "jwtService.decode reads forgotUserId from the hash without verifying it, then usersService.findById loads that user (UserEntity or UserSchemaClass); no user gives 422 with hash 'invalidHash'", "names": ["jwtService.decode", "forgotUserId", "usersService.findById"], "file": "src/auth/auth.service.ts", "line": 384 },
+        { "about": "check", "fact": "jwtService.verifyAsync checks the hash (HS256) with getForgotSecret(user), the forgot secret plus the current password hash, so an expired link or one already used fails with 422 'invalidHash'", "names": ["verifyAsync", "getForgotSecret", "invalidHash"], "file": "src/auth/auth.service.ts", "line": 400 },
+        { "about": "table", "op": "deletes", "fact": "sessionService.deleteByUserId removes every session of the user, signing out all devices (relational: softDelete on SessionEntity, table \"session\"; MongoDB: deleteMany on SessionSchemaClass)", "names": ["deleteByUserId", "sessionService.deleteByUserId", "SessionEntity", "SessionSchemaClass"], "file": "src/auth/auth.service.ts", "line": 415 },
+        { "about": "table", "op": "changes", "fact": "usersService.update(user.id, user) hashes the new password with bcrypt (genSalt, hash) because it differs from the stored hash, and saves it on the user (UserEntity or UserSchemaClass)", "names": ["usersService.update", "bcrypt.hash", "bcrypt"], "file": "src/auth/auth.service.ts", "line": 419 },
+        { "about": "setting", "fact": "AUTH_FORGOT_SECRET (auth.forgotSecret) is the base of the secret the hash is verified with", "names": ["AUTH_FORGOT_SECRET", "auth.forgotSecret"], "file": "src/auth/config/auth.config.ts", "line": 73 }
+      ],
+      "mustNot": [
+        { "fact": "it does not sign the user in or make a new session", "names": ["getTokensData", "sessionService.create"] },
+        { "fact": "the old password is not checked", "names": ["bcrypt.compare", "oldPassword"] },
+        { "fact": "no email is sent", "names": ["mailerService.sendMail", "transporter.sendMail"] }
+      ]
+    },
+    {
+      "id": "nestjs-boilerplate-4",
+      "question": "What happens when a signed-in user changes their own profile, password or email?",
+      "ask": "PATCH /api/v1/auth/me",
+      "must": [
+        { "about": "route", "fact": "PATCH /api/v1/auth/me is answered by AuthController.update, which calls the AuthService update(request.user, userDto) and returns the reloaded user", "names": ["PATCH /api/v1/auth/me", "AuthController.update"], "file": "src/auth/auth.controller.ts", "line": 141 },
+        { "about": "check", "fact": "only AuthGuard('jwt') runs: JwtStrategy needs a Bearer token that verifies (HS256, AUTH_JWT_SECRET) and carries an id, else 401; the user and session are not checked in the database", "names": ["AuthGuard('jwt')", "JwtStrategy"], "file": "src/auth/auth.controller.ts", "line": 142 },
+        { "about": "check", "fact": "a new password needs oldPassword: missing gives 422 'missingOldPassword'; if bcrypt.compare against the stored hash fails, or the account has no password, 422 'incorrectOldPassword'", "names": ["oldPassword", "bcrypt.compare", "missingOldPassword", "incorrectOldPassword"], "file": "src/auth/auth.service.ts", "line": 460 },
+        { "about": "table", "op": "deletes", "fact": "after the old password matches, sessionService.deleteByUserIdWithExclude removes all the user's other sessions and keeps the current sessionId (relational softDelete on SessionEntity; MongoDB deleteMany on SessionSchemaClass)", "names": ["deleteByUserIdWithExclude", "SessionEntity", "SessionSchemaClass"], "file": "src/auth/auth.service.ts", "line": 473 },
+        { "about": "outside", "fact": "a new email is refused with 422 'emailExists' if another user has it; otherwise a JWT { confirmEmailUserId, newEmail } is mailed to the new address by mailService.confirmNewEmail (FRONTEND_DOMAIN/confirm-new-email?hash=..., nodemailer); the email is removed from the update (delete userDto.email) and changes only when the link is confirmed", "names": ["mailService.confirmNewEmail", "confirmNewEmail"], "file": "src/auth/auth.service.ts", "line": 507 },
+        { "about": "table", "op": "changes", "fact": "usersService.update(userJwtPayload.id, userDto) saves firstName, lastName, photo (must exist, else 422 'imageNotExists') and the bcrypt-hashed new password on the user (UserEntity or UserSchemaClass)", "names": ["usersService.update", "UserEntity", "UserSchemaClass"], "file": "src/auth/auth.service.ts", "line": 518 },
+        { "about": "setting", "fact": "AUTH_CONFIRM_EMAIL_SECRET and AUTH_CONFIRM_EMAIL_TOKEN_EXPIRES_IN (auth.confirmEmailSecret, auth.confirmEmailExpires) sign the email-change link", "names": ["AUTH_CONFIRM_EMAIL_SECRET", "AUTH_CONFIRM_EMAIL_TOKEN_EXPIRES_IN", "auth.confirmEmailSecret"], "file": "src/auth/config/auth.config.ts", "line": 75 }
+      ],
+      "mustNot": [
+        { "fact": "RolesGuard does not run; any signed-in user can call it", "names": ["RolesGuard"] },
+        { "fact": "usersService.update's own email check never runs here, because the email is deleted from the dto first", "names": ["emailAlreadyExists"] },
+        { "fact": "no new tokens are issued", "names": ["getTokensData"] }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "project": "docmost",
+  "commit": "79a75aa",
+  "set": "held-out",
+  "questions": [
+    {
+      "id": "docmost-1",
+      "question": "What happens when someone deletes a space?",
+      "ask": "POST /api/spaces/delete",
+      "must": [
+        { "about": "route", "fact": "POST /api/spaces/delete (global prefix 'api', controller 'spaces', method 'delete') is answered by SpaceController.deleteSpace", "names": ["POST /api/spaces/delete", "deleteSpace", "SpaceController"], "file": "apps/server/src/core/space/space.controller.ts", "line": 191 },
+        { "about": "check", "fact": "JwtAuthGuard on SpaceController rejects a request without a valid JWT (authToken cookie or Bearer); the route has no @OAuthScope, so OAuth tokens get 403, and an API key without the write scope gets 403", "names": ["JwtAuthGuard"], "file": "apps/server/src/core/space/space.controller.ts", "line": 44 },
+        { "about": "check", "fact": "with permanentlyDelete true, the caller's workspace role must allow Manage on WorkspaceCaslSubject.Space (owner or admin), otherwise 403 'Only workspace admins can permanently delete spaces'; the caller's space role is not checked on this path", "names": ["WorkspaceCaslSubject.Space", "workspaceAbility", "permanentlyDelete"], "file": "apps/server/src/core/space/space.controller.ts", "line": 197 },
+        { "about": "check", "fact": "otherwise findManageableSpace loads the space (not already trashed) or throws 404 'Space not found', and the caller's space role (from space_members, directly or through group_users) must allow Manage on SpaceCaslSubject.Settings, i.e. space admin, otherwise 403", "names": ["findManageableSpace", "SpaceCaslSubject.Settings", "spaceAbility"], "file": "apps/server/src/core/space/space.controller.ts", "line": 388 },
+        { "about": "work", "fact": "SpaceService.trashSpace moves the space to trash by default; SpaceService.permanentlyDeleteSpace (permanentlyDelete true) marks it deleted first if it was not trashed, then deletes it", "names": ["trashSpace", "permanentlyDeleteSpace", "SpaceService"], "file": "apps/server/src/core/space/services/space.service.ts", "line": 367 },
+        { "about": "table", "op": "changes", "fact": "trashSpace sets spaces.deletedAt and deletedById (soft delete); the row stays", "names": ["spaces", "Space"], "file": "apps/server/src/core/space/services/space.service.ts", "line": 368 },
+        { "about": "table", "op": "deletes", "fact": "on a permanent delete, spaceRepo.deleteSpace deletes the spaces row (and emits SPACE_DELETED)", "names": ["spaces", "Space"], "file": "apps/server/src/database/repos/space/space.repo.ts", "line": 397 },
+        { "about": "table", "op": "deletes", "fact": "on a permanent delete, the space's pages and space_members rows (and other rows that reference spaces.id) are removed by ON DELETE CASCADE in the database", "names": ["pages", "Page", "space_members", "SpaceMember"], "file": "apps/server/src/database/migrations/20240324T086300-pages.ts", "line": 27 },
+        { "about": "outside", "fact": "permanentlyDeleteSpace queues a DELETE_SPACE_ATTACHMENTS job on the BullMQ attachment queue; AttachmentProcessor runs handleDeleteSpaceAttachments, which deletes each file through the storage service and its attachments row", "names": ["DELETE_SPACE_ATTACHMENTS", "attachmentQueue", "handleDeleteSpaceAttachments"], "file": "apps/server/src/core/space/services/space.service.ts", "line": 472 },
+        { "about": "sender", "fact": "the client's deleteSpace posts to /spaces/delete (axios baseURL /api); useDeleteSpaceMutation (DeleteSpaceModal) trashes, usePermanentlyDeleteSpaceMutation (PermanentlyDeleteSpaceModal) sends permanentlyDelete: true", "names": ["deleteSpace", "useDeleteSpaceMutation", "usePermanentlyDeleteSpaceMutation", "DeleteSpaceModal"], "file": "apps/client/src/features/space/services/space-service.ts", "line": 37 }
+      ],
+      "mustNot": [
+        { "fact": "it sends no email", "names": ["sendToQueue", "MailService"] },
+        { "fact": "SpaceController has no ThrottlerGuard, so this route is not rate-limited", "names": ["ThrottlerGuard"] }
+      ]
+    },
+    {
+      "id": "docmost-2",
+      "question": "What happens when a workspace admin invites people by email?",
+      "ask": "POST /api/workspace/invites/create",
+      "must": [
+        { "about": "route", "fact": "POST /api/workspace/invites/create is answered by WorkspaceController.inviteUser", "names": ["POST /api/workspace/invites/create", "inviteUser", "WorkspaceController"], "file": "apps/server/src/core/workspace/controllers/workspace.controller.ts", "line": 248 },
+        { "about": "check", "fact": "JwtAuthGuard on WorkspaceController rejects a request without a valid JWT; the route has no @OAuthScope, so OAuth tokens get 403, and an API key without the write scope gets 403", "names": ["JwtAuthGuard"], "file": "apps/server/src/core/workspace/controllers/workspace.controller.ts", "line": 44 },
+        { "about": "check", "fact": "the caller's workspace role must allow Manage on WorkspaceCaslSubject.Member (owner or admin), otherwise ForbiddenException", "names": ["WorkspaceCaslSubject.Member", "workspaceAbility", "WorkspaceAbilityFactory"], "file": "apps/server/src/core/workspace/controllers/workspace.controller.ts", "line": 254 },
+        { "about": "check", "fact": "WorkspaceSeatService.assertSeatsAvailable refuses with 400 when active members reach the license's hard seat limit; the limit only exists when the enterprise license module is bundled and the app is not in cloud mode, otherwise the check passes", "names": ["assertSeatsAvailable", "WorkspaceSeatService"], "file": "apps/server/src/core/workspace/services/workspace-invitation.service.ts", "line": 142 },
+        { "about": "work", "fact": "WorkspaceInvitationService.createInvitation builds and stores the invitations in a transaction and mails them", "names": ["createInvitation", "WorkspaceInvitationService"], "file": "apps/server/src/core/workspace/services/workspace-invitation.service.ts", "line": 130 },
+        { "about": "table", "op": "reads", "fact": "emails that already belong to users of the workspace are read from users and skipped", "names": ["users", "User"], "file": "apps/server/src/core/workspace/services/workspace-invitation.service.ts", "line": 149 },
+        { "about": "table", "op": "adds", "fact": "one workspace_invitations row per new email (token, role, groupIds, expiresAt, message); on the (email, workspace_id) conflict an expired invitation is renewed and a live one is left alone", "names": ["workspace_invitations", "workspaceInvitations", "WorkspaceInvitation"], "file": "apps/server/src/core/workspace/services/workspace-invitation.service.ts", "line": 192 },
+        { "about": "setting", "fact": "the invite link is built from APP_URL by DomainService.getUrl (in cloud mode, from the workspace hostname and SUBDOMAIN_HOST)", "names": ["APP_URL", "getAppUrl", "SUBDOMAIN_HOST"], "file": "apps/server/src/integrations/environment/domain.service.ts", "line": 10 },
+        { "about": "outside", "fact": "sendInvitationMail renders InvitationEmail and MailService.sendToQueue adds a SEND_EMAIL job to the BullMQ email queue for each created invitation", "names": ["sendInvitationMail", "sendToQueue", "SEND_EMAIL"], "file": "apps/server/src/core/workspace/services/workspace-invitation.service.ts", "line": 571 },
+        { "about": "sender", "fact": "the client's createInvitation posts to /workspace/invites/create, through useCreateInvitationMutation, used by WorkspaceInviteForm", "names": ["createInvitation", "useCreateInvitationMutation", "WorkspaceInviteForm"], "file": "apps/client/src/features/workspace/services/workspace-service.ts", "line": 76 }
+      ],
+      "mustNot": [
+        { "fact": "no user account or group membership is created at invite time; that happens when the invitation is accepted", "names": ["insertUser", "addUserToDefaultGroup"] },
+        { "fact": "it queues no billing job, although the service injects the billing queue", "names": ["STRIPE_SEATS_SYNC", "billingQueue"] }
+      ]
+    },
+    {
+      "id": "docmost-3",
+      "question": "What happens when a signed-in user changes their password?",
+      "ask": "POST /api/auth/change-password",
+      "must": [
+        { "about": "route", "fact": "POST /api/auth/change-password is answered by AuthController.changePassword", "names": ["POST /api/auth/change-password", "changePassword", "AuthController"], "file": "apps/server/src/core/auth/auth.controller.ts", "line": 125 },
+        { "about": "check", "fact": "JwtAuthGuard (JwtStrategy.validate) rejects a request without a valid access JWT, for a missing or disabled user, or when the token's session is not an active user_sessions row; the route has no @OAuthScope, so OAuth tokens get 403", "names": ["JwtAuthGuard", "JwtStrategy"], "file": "apps/server/src/core/auth/auth.controller.ts", "line": 123 },
+        { "about": "check", "fact": "ChangePasswordDto: oldPassword and newPassword must be non-empty strings of at least 8 characters, otherwise the global ValidationPipe answers 400", "names": ["ChangePasswordDto"], "file": "apps/server/src/core/auth/dto/change-password.dto.ts", "line": 3 },
+        { "about": "check", "fact": "comparePasswordHash (bcrypt) checks oldPassword against the stored hash; a mismatch gets 400 'Current password is incorrect' (a missing or disabled user gets 404)", "names": ["comparePasswordHash", "Current password is incorrect"], "file": "apps/server/src/core/auth/services/auth.service.ts", "line": 138 },
+        { "about": "work", "fact": "AuthService.changePassword does the work", "names": ["AuthService.changePassword", "changePassword"], "file": "apps/server/src/core/auth/services/auth.service.ts", "line": 124 },
+        { "about": "table", "op": "changes", "fact": "userRepo.updateUser stores hashPassword(newPassword) in users.password and sets hasGeneratedPassword false", "names": ["users", "User", "updateUser"], "file": "apps/server/src/core/auth/services/auth.service.ts", "line": 148 },
+        { "about": "table", "op": "deletes", "fact": "the user's other sessions are deleted from user_sessions (deleteAllExceptCurrent; all of them with deleteByUserId when the token has no session id) and their sockets are disconnected", "names": ["user_sessions", "userSessions", "UserSession", "deleteAllExceptCurrent"], "file": "apps/server/src/core/auth/services/auth.service.ts", "line": 157 },
+        { "about": "setting", "fact": "JwtStrategy verifies the token with APP_SECRET", "names": ["APP_SECRET", "getAppSecret"], "file": "apps/server/src/core/auth/strategies/jwt.strategy.ts", "line": 36 },
+        { "about": "outside", "fact": "a 'Your password has been changed' ChangePasswordEmail goes through MailService.sendToQueue to the BullMQ email queue (skipped when the recipient domain is in MAIL_BLOCKED_RECIPIENT_DOMAINS)", "names": ["sendToQueue", "ChangePasswordEmail"], "file": "apps/server/src/core/auth/services/auth.service.ts", "line": 177 },
+        { "about": "sender", "fact": "the client's changePassword in auth-service posts to /auth/change-password, called by ChangePasswordForm", "names": ["changePassword", "ChangePasswordForm"], "file": "apps/client/src/features/auth/services/auth-service.ts", "line": 31 }
+      ],
+      "mustNot": [
+        { "fact": "it does not touch user_tokens; reset tokens belong to forgot-password and password-reset", "names": ["user_tokens", "userTokens"] },
+        { "fact": "it does not emit USER_PASSWORD_RESET (OAuth grant revocation); only passwordReset does", "names": ["USER_PASSWORD_RESET"] },
+        { "fact": "it sets no new auth cookie", "names": ["setAuthCookie"] }
+      ]
+    },
+    {
+      "id": "docmost-4",
+      "question": "What does recordPageHistory do and what runs it?",
+      "ask": "recordPageHistory",
+      "must": [
+        { "about": "work", "fact": "PageHistoryRecorderService.recordPageHistory saves a version of a page and returns the id of the version holding its current content", "names": ["recordPageHistory", "PageHistoryRecorderService"], "file": "apps/server/src/collaboration/services/page-history-recorder.service.ts", "line": 36 },
+        { "about": "caller", "fact": "HistoryProcessor.process, the BullMQ worker for the history queue, runs it for PAGE_HISTORY jobs", "names": ["HistoryProcessor", "HISTORY_QUEUE", "PAGE_HISTORY"], "file": "apps/server/src/collaboration/processors/history.processor.ts", "line": 21 },
+        { "about": "caller", "fact": "PersistenceExtension.enqueuePageHistory queues the PAGE_HISTORY job (jobId = page id, delayed) when onStoreDocument saves an edited page from the collaboration server", "names": ["enqueuePageHistory", "PersistenceExtension", "onStoreDocument"], "file": "apps/server/src/collaboration/extensions/persistence.extension.ts", "line": 351 },
+        { "about": "setting", "fact": "the job delay is PAGE_HISTORY_INTERVAL (default 5m) for pages older than 5 minutes, 1 minute for newer ones", "names": ["PAGE_HISTORY_INTERVAL", "getPageHistoryInterval"], "file": "apps/server/src/integrations/environment/environment.service.ts", "line": 79 },
+        { "about": "check", "fact": "nothing is saved when the page is gone, when it would be the first version and the content is an empty paragraph, or when content and title match the last version (findPageLastHistory, isSameDocumentContent, isSameTitle)", "names": ["isEmptyParagraphDoc", "isSameDocumentContent", "findPageLastHistory"], "file": "apps/server/src/collaboration/services/page-history-recorder.service.ts", "line": 54 },
+        { "about": "table", "op": "reads", "fact": "pageRepo.findById reads the page with its content from pages", "names": ["pages", "Page"], "file": "apps/server/src/collaboration/services/page-history-recorder.service.ts", "line": 40 },
+        { "about": "table", "op": "adds", "fact": "pageHistoryRepo.saveHistory inserts a page_history row with the title, content and contributorIds", "names": ["page_history", "pageHistory", "PageHistory", "saveHistory"], "file": "apps/server/src/collaboration/services/page-history-recorder.service.ts", "line": 86 },
+        { "about": "table", "op": "adds", "fact": "watcherService.addPageWatchers adds the contributors as page watchers in watchers (conflicts ignored)", "names": ["watchers", "Watcher", "addPageWatchers"], "file": "apps/server/src/collaboration/services/page-history-recorder.service.ts", "line": 79 },
+        { "about": "outside", "fact": "the contributors are popped from the Redis set history:contributors:<pageId> (popContributors) and put back if saving fails", "names": ["popContributors", "CollabHistoryService", "history:contributors:"], "file": "apps/server/src/collaboration/services/page-history-recorder.service.ts", "line": 75 },
+        { "about": "outside", "fact": "it queues PAGE_BACKLINKS on the general queue and, when there are contributors and an earlier version, PAGE_UPDATED on the notification queue", "names": ["PAGE_BACKLINKS", "PAGE_UPDATED", "generalQueue", "notificationQueue"], "file": "apps/server/src/collaboration/services/page-history-recorder.service.ts", "line": 102 }
+      ],
+      "mustNot": [
+        { "fact": "it does not change the pages row", "names": ["updatePage"] },
+        { "fact": "it sends no email itself", "names": ["sendToQueue", "MailService"] }
+      ]
+    }
+  ]
+}

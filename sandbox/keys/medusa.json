@@ -1,0 +1,81 @@
+{
+  "project": "medusa",
+  "commit": "2f8579b6",
+  "set": "tuning",
+  "questions": [
+    {
+      "id": "medusa-1",
+      "question": "What happens when an admin deletes a product?",
+      "ask": "DELETE /admin/products/{}",
+      "must": [
+        { "about": "route", "fact": "DELETE /admin/products/:id is answered by the DELETE export of the file route admin/products/[id]/route.ts, which runs deleteProductsWorkflow with ids [id] and answers { id, object: 'product', deleted: true }", "names": ["DELETE /admin/products/{}", "deleteProductsWorkflow"], "file": "packages/medusa/src/api/admin/products/[id]/route.ts", "line": 76 },
+        { "about": "check", "fact": "every /admin route goes through the auth middleware for actor type user with bearer, session or api-key (a secret API key over Basic auth); without one the request gets 401 Unauthorized", "names": ["applyAuthMiddleware", "authenticate"], "file": "packages/core/framework/src/http/router.ts", "line": 815 },
+        { "about": "check", "fact": "authorize requires the RBAC policy product:delete (and product:read from the /admin/products/{*splat} entry); it does nothing when the RBAC module is not installed, otherwise it answers 403 'Insufficient permissions'", "names": ["authorize", "PolicyOperation.delete"], "file": "packages/medusa/src/api/admin/products/middlewares.ts", "line": 328 },
+        { "about": "table", "op": "deletes", "fact": "deleteProductsStep soft-deletes the products with the Product module's softDeleteProducts (Product model; its variants and images cascade); the compensation restores them with restoreProducts", "names": ["softDeleteProducts", "deleteProductsStep", "Product"], "file": "packages/core/core-flows/src/product/steps/delete-products.ts", "line": 19 },
+        { "about": "work", "fact": "deleteInventoryItemWorkflow deletes the inventory items of managed-inventory variants when every variant linked to the item is being deleted, and validateInventoryDeleteStep refuses when such an item has reserved quantity; the workflow also removes the product's links (removeRemoteLinkStep) and deletes its exclusive options (deleteProductOptionsWorkflow)", "names": ["deleteInventoryItemWorkflow", "validateInventoryDeleteStep"], "file": "packages/core/core-flows/src/product/workflows/delete-products.ts", "line": 132 },
+        { "about": "outside", "fact": "emitEventStep emits product.deleted (ProductWorkflowEvents.DELETED) with { id } for each deleted product", "names": ["product.deleted", "ProductWorkflowEvents.DELETED"], "file": "packages/core/core-flows/src/product/workflows/delete-products.ts", "line": 159 },
+        { "about": "sender", "fact": "the admin dashboard's ProductGeneralSection asks for confirmation, then useDeleteProduct calls sdk.admin.product.delete(id), which sends DELETE /admin/products/{id}", "names": ["ProductGeneralSection", "product-general-section", "useDeleteProduct"], "file": "packages/admin/dashboard/src/routes/products/product-detail/components/product-general-section/product-general-section.tsx", "line": 66 }
+      ],
+      "mustNot": [
+        { "fact": "the DELETE handler does not look the product up first or return 404 itself (only GET and POST call refetchEntity)", "names": ["refetchEntity"] },
+        { "fact": "no notification or email is sent", "names": ["createNotifications"] }
+      ]
+    },
+    {
+      "id": "medusa-2",
+      "question": "What happens when an admin cancels an order?",
+      "ask": "POST /admin/orders/{}/cancel",
+      "must": [
+        { "about": "route", "fact": "POST /admin/orders/:id/cancel is answered by the POST export of admin/orders/[id]/cancel/route.ts, which runs cancelOrderWorkflow with order_id and canceled_by = req.auth_context.actor_id, then reads the order back with remoteQuery", "names": ["POST /admin/orders/{}/cancel", "cancelOrderWorkflow"], "file": "packages/medusa/src/api/admin/orders/[id]/cancel/route.ts", "line": 25 },
+        { "about": "check", "fact": "after the admin-wide user authentication, authorize requires the RBAC policy order:update (and order:read from the /admin/orders/{*splat} entry); it does nothing when the RBAC module is not installed", "names": ["authorize", "PolicyOperation.update"], "file": "packages/medusa/src/api/admin/orders/middlewares.ts", "line": 158 },
+        { "about": "check", "fact": "cancelValidateOrder refuses an order that is already canceled (throwIfOrderIsCancelled), a completed order ('Cannot cancel a completed order...'), and an order with any fulfillment that is not canceled ('All fulfillments must be canceled before canceling an order')", "names": ["cancelValidateOrder", "throwIfOrderIsCancelled"], "file": "packages/core/core-flows/src/order/workflows/cancel-order.ts", "line": 79 },
+        { "about": "outside", "fact": "refundCapturedPaymentsWorkflow refunds captured payments through the payment provider, and cancelPaymentStep cancels uncaptured payments with the Payment module's cancelPayment (failures are only logged)", "names": ["refundCapturedPaymentsWorkflow", "cancelPaymentStep", "cancelPayment"], "file": "packages/core/core-flows/src/order/workflows/cancel-order.ts", "line": 183 },
+        { "about": "table", "op": "deletes", "fact": "deleteReservationsByLineItemsStep soft-deletes the ReservationItem rows (reservation_item) of the order's line items, under a lock on their inventory items", "names": ["deleteReservationsByLineItemsStep", "deleteReservationItemsByLineItem", "ReservationItem", "reservation_item"], "file": "packages/core/core-flows/src/reservation/steps/delete-reservations-by-line-items.ts", "line": 32 },
+        { "about": "table", "op": "changes", "fact": "cancelOrdersStep calls the Order module's cancel, which sets status canceled and canceled_at on the Order; updatePaymentCollectionStep sets the order's payment collections to canceled, and createOrderRefundCreditLinesWorkflow adds a credit line for what was refunded", "names": ["cancelOrdersStep", "Order", "updatePaymentCollectionStep"], "file": "packages/modules/order/src/services/order-module-service.ts", "line": 4221 },
+        { "about": "outside", "fact": "emits order.canceled (OrderWorkflowEvents.CANCELED) with the order id, and reservation-item.deleted for the removed reservations", "names": ["order.canceled", "OrderWorkflowEvents.CANCELED"], "file": "packages/core/core-flows/src/order/workflows/cancel-order.ts", "line": 189 }
+      ],
+      "mustNot": [
+        { "fact": "no notification or email is sent (the configurable-notifications subscriber only handles order.created)", "names": ["createNotifications"] },
+        { "fact": "it does not cancel the fulfillments itself; it refuses while any is not canceled", "names": ["cancelOrderFulfillmentWorkflow"] },
+        { "fact": "the order is not deleted", "names": ["softDeleteOrders", "deleteOrders"] }
+      ]
+    },
+    {
+      "id": "medusa-3",
+      "question": "What happens when an invited person accepts an admin invite?",
+      "ask": "POST /admin/invites/accept",
+      "must": [
+        { "about": "route", "fact": "POST /admin/invites/accept is answered by the POST export of admin/invites/accept/route.ts, which runs acceptInviteWorkflow with invite_token from the ?token query, the caller's auth_identity_id and the body (email, first_name, last_name)", "names": ["POST /admin/invites/accept", "acceptInviteWorkflow"], "file": "packages/medusa/src/api/admin/invites/accept/route.ts", "line": 32 },
+        { "about": "check", "fact": "the route exports AUTHENTICATE = false, so the admin-wide user auth is skipped; its own authenticate('user', ['session', 'bearer'], { allowUnregistered: true }) lets in the token of an auth identity that has no user yet, and the handler refuses a caller that already has an actor_id ('The user is already authenticated and cannot accept an invite.')", "names": ["allowUnregistered", "AUTHENTICATE"], "file": "packages/medusa/src/api/admin/invites/middlewares.ts", "line": 74 },
+        { "about": "check", "fact": "validateTokenStep calls the User module's validateInviteToken: jwt.verify with jwtSecret (or jwtPublicKey), the token must equal the invite's stored token (a resent invite voids old links) and expires_at must be in the future; any error in the workflow makes the route answer 401 Unauthorized", "names": ["validateInviteToken", "validateTokenStep"], "file": "packages/modules/user/src/services/user-module.ts", "line": 113 },
+        { "about": "table", "op": "adds", "fact": "createUsersWorkflow creates the user with the body's email or the invite's email, and createRoleAssignmentsStep gives it the invite's roles (with RBAC installed and no super admin yet, also the super admin role)", "names": ["createUsersWorkflow", "createUsersStep", "createRoleAssignmentsStep"], "file": "packages/core/core-flows/src/invite/workflows/accept-invite.ts", "line": 73 },
+        { "about": "table", "op": "changes", "fact": "setAuthAppMetadataStep sets app_metadata.user_id on the auth identity (auth_identity) with updateAuthIdentities, and fails if a user_id is already there", "names": ["setAuthAppMetadataStep", "updateAuthIdentities", "auth_identity", "AuthIdentity"], "file": "packages/core/core-flows/src/auth/steps/set-auth-app-metadata.ts", "line": 63 },
+        { "about": "table", "op": "deletes", "fact": "deleteInvitesStep soft-deletes the invite with softDeleteInvites, and deleteRoleAssignmentsStep removes the role assignments that belonged to the invite", "names": ["deleteInvitesStep", "softDeleteInvites", "deleteRoleAssignmentsStep"], "file": "packages/core/core-flows/src/invite/steps/delete-invites.ts", "line": 19 },
+        { "about": "outside", "fact": "emits invite.accepted (InviteWorkflowEvents.ACCEPTED), and createUsersWorkflow emits user.created", "names": ["invite.accepted", "InviteWorkflowEvents.ACCEPTED", "user.created"], "file": "packages/core/core-flows/src/invite/workflows/accept-invite.ts", "line": 107 }
+      ],
+      "mustNot": [
+        { "fact": "the granted roles are not checked against anyone's permissions: no rbac_context is passed, so validateActorRolePermissionsStep does not run", "names": ["validateActorRolePermissionsStep"] },
+        { "fact": "no notification or email is sent", "names": ["createNotifications"] }
+      ]
+    },
+    {
+      "id": "medusa-4",
+      "question": "What happens when an admin signs in with email and password?",
+      "ask": "POST /auth/{}/{}",
+      "must": [
+        { "about": "route", "fact": "POST /auth/:actor_type/:auth_provider (the dashboard uses /auth/user/emailpass) is answered by the POST export of auth/[actor_type]/[auth_provider]/route.ts, which runs the GET code: the Auth module's authenticate(auth_provider, { actor_type, url, headers, query, body, protocol })", "names": ["POST /auth/{}/{}", "/auth/:actor_type/:auth_provider"], "file": "packages/medusa/src/api/auth/[actor_type]/[auth_provider]/route.ts", "line": 36 },
+        { "about": "check", "fact": "validateScopeProviderAssociation refuses with NOT_ALLOWED when projectConfig.http.authMethodsPerActor lists providers for the actor type and auth_provider is not among them; defineConfig sets user to ['emailpass'] unless configured", "names": ["validateScopeProviderAssociation", "authMethodsPerActor", "isAuthProviderAllowedForActor"], "file": "packages/medusa/src/api/auth/utils/validate-scope-provider-association.ts", "line": 32 },
+        { "about": "table", "op": "reads", "fact": "for emailpass, EmailPassAuthService.authenticate needs string email and password, reads the auth identity (auth_identity, with its provider_identity) by entity_id = email, and checks the password with Scrypt.verify against provider_metadata.password; an unknown email still hashes a dummy and gets 'Invalid email or password'", "names": ["EmailPassAuthService", "auth_identity", "AuthIdentity", "Scrypt.verify", "isPasswordMatch_"], "file": "packages/modules/providers/auth-emailpass/src/services/emailpass.ts", "line": 157 },
+        { "about": "check", "fact": "the route answers 401 UNAUTHORIZED ('Authentication failed') unless authentication succeeded and, when http.requireActorAssociation is set for the provider, the identity's app_metadata has `${actor_type}_id`; without that setting an identity with no user still gets a token", "names": ["requireActorAssociation", "isActorAssociationRequired"], "file": "packages/medusa/src/api/auth/[actor_type]/[auth_provider]/route.ts", "line": 46 },
+        { "about": "check", "fact": "applyMfaRequirement_ looks for enabled MFA factors; if there are any, createAuthMfaChallenge_ stores a challenge and the route answers { mfa_required, mfa_challenge, token } with a token that carries no actor", "names": ["applyMfaRequirement_", "createAuthMfaChallenge_", "mfa_challenge", "mfa_required"], "file": "packages/modules/auth/src/services/auth-module.ts", "line": 770 },
+        { "about": "work", "fact": "generateJwtTokenWithChecks (validateVerification may first answer verification_required) signs the JWT with generateJwtToken: actor_id from app_metadata.user_id, actor_type, auth_identity_id, auth_provider and mfa_enabled, using http.jwtSecret (JWT_SECRET) and http.jwtExpiresIn; the answer is { token }", "names": ["generateJwtTokenWithChecks", "generateJwtTokenForAuthIdentity", "generateJwtToken"], "file": "packages/medusa/src/api/auth/utils/generate-jwt-token.ts", "line": 85 },
+        { "about": "sender", "fact": "the dashboard's EmailPassLogin form uses useSignInWithEmailPass, which calls sdk.auth.login('user', 'emailpass', payload) and so posts to /auth/user/emailpass", "names": ["EmailPassLogin", "email-pass-login", "useSignInWithEmailPass", "sdk.auth.login"], "file": "packages/admin/dashboard/src/routes/login/components/email-pass-login.tsx", "line": 41 }
+      ],
+      "mustNot": [
+        { "fact": "it does not start a cookie session; req.session.auth_context is set by POST /auth/session", "names": ["req.session.auth_context"] },
+        { "fact": "no rate limit or lockout guards it", "names": ["rateLimit", "rateLimiter"] },
+        { "fact": "it does not read the admin user record; the user id comes from the auth identity's app_metadata", "names": ["retrieveUser", "listUsers"] }
+      ]
+    }
+  ]
+}

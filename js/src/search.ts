@@ -68,6 +68,7 @@ const KindWords: Record<string, string> = {
   http_route: 'route endpoint http', config_key: 'setting config env environment variable', config_file: 'settings config configuration file env',
   view: 'view page screen', module: 'module file', package: 'package dependency library', workspace: 'workspace monorepo',
   project: 'project package app', db_table: 'database table', queue: 'queue exchange broker',
+  db_view: 'database view', db_procedure: 'database procedure function', db_trigger: 'database trigger', sql_script: 'sql script seed',
 };
 
 function names(facts: Facts, edges: Edge[], other: (e: Edge) => string, max = 3): string {

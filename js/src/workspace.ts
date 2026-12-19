@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { join, posix, sep } from 'node:path';
 
 // Files are the ones git would show (tracked, or new and not ignored), so build output and installed packages stay out.
 
@@ -38,6 +38,8 @@ export interface Workspace {
   workspaces: WorkspaceInfo[];
   projectOf(file: string): Project;
   ignoredByGit: boolean;
+  /** Links in the repository that lead outside it: never followed. */
+  linksOut: string[];
 }
 
 export const SourceExt = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte)$/i;
@@ -140,7 +142,18 @@ function pnpmPatterns(text: string): string[] {
 export function read(root: string): Workspace {
   const listed = gitFiles(root);
   const all = (listed ?? walk(root)).filter(f => !f.split('/').some(part => part === 'node_modules' || part === '.ctx'));
-  const exists = all.filter(f => { try { return statSync(join(root, f)).isFile(); } catch { return false; } });
+  // A link is followed only when it leads to a file inside the repository: what is outside is not the repository's.
+  const realRoot = (() => { try { return realpathSync(root); } catch { return root; } })();
+  const linksOut: string[] = [];
+  const exists = all.filter(f => {
+    try {
+      const p = join(root, f);
+      if (!lstatSync(p).isSymbolicLink()) return statSync(p).isFile();
+      const real = realpathSync(p);
+      if (real !== realRoot && !real.startsWith(realRoot + sep)) { linksOut.push(f); return false; }
+      return statSync(real).isFile();
+    } catch { return false; }
+  });
   const sources = exists.filter(f => SourceExt.test(f) && !/\.d\.(m|c)?ts$/i.test(f) && !/\.min\.js$/i.test(f) &&
     !f.split('/').slice(0, -1).some(part => SkipDirs.has(part)));
 
@@ -229,8 +242,8 @@ export function read(root: string): Workspace {
   for (const f of exists.filter(f => /(^|\/)\.env(\.[^/]+)?$/.test(f))) if (!envFiles.some(e => e.file === f)) envFiles.push({ file: f, ignored: false });
   envFiles.sort((a, b) => (a.file < b.file ? -1 : 1));
 
-  const others = exists.filter(f => /(^|\/)(next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json|nswag\.json|openapitools\.json|orval\.config\.(js|mjs|cjs|ts)|[^/]+\.prisma)$/.test(f));
-  return { root, sources: sources.sort(), all: exists, envFiles, others, projects, workspaces, projectOf, ignoredByGit: listed !== null };
+  const others = exists.filter(f => /(^|\/)(next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json|nswag\.json|openapitools\.json|orval\.config\.(js|mjs|cjs|ts)|[^/]+\.prisma|[^/]+\.sql|[^/]+\.(?:ejs|hbs|handlebars|pug|jade|njk|nunjucks|eta|mustache|html?))$/i.test(f));
+  return { root, sources: sources.sort(), all: exists, envFiles, others, projects, workspaces, projectOf, ignoredByGit: listed !== null, linksOut };
 }
 
 export function isTest(file: string): boolean {

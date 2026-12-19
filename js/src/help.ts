@@ -31,7 +31,7 @@ const Ask = `  --project <name>   only in this package, for a name that is in se
   --json             print the result as JSON`;
 
 const Pages: Record<string, string> = {
-  index: `Usage: contexus index [folder] [--json]
+  index: `Usage: contexus index [folder] [--force] [--json]
 
 Reads every JavaScript and TypeScript package under the folder (default: this one) and writes what it
 finds to <folder>/.ctx/: Markdown pages you can commit, and store.db (ignored by git) for the questions.
@@ -45,13 +45,14 @@ Examples:
   contexus index apps/web
 
 Options:
+  --force    read everything again, even when nothing changed since the last read
   --json     print the summary as JSON
 
 Reading the result:
   The summary says what was read, how many facts were found and where they were written. "Masked"
   counts values left out because they looked like secrets or personal data. "Outside" lists the calls
   nothing in this repository answers: \`contexus link\` finds the services behind them.
-  Run it again after the code changes.`,
+  Run it again after the code changes; when nothing changed it says so and reads nothing.`,
 
   link: `Usage: contexus link [address or folder ...] [--open] [--external place ...] [--no-ask] [--in folder] [--json]
 
@@ -143,10 +144,29 @@ ${Ask}
 
 Reading the result:
   The first line names the action. "Where it happens" gives one line per part: page (the page that
-  sends the request), route, check, deletes / adds / changes (the functions that write), tables,
-  reads, setting, calls (services outside this repository) and also (other code that does the same
-  work). Code called from many places (request parsing, responses) is not followed: it is not part
-  of this one action. Tables are read from Prisma schemas.`,
+  sends the request), from (code that sends it, or a server template with a form, named with the route
+  that shows it), route, check (guards, middleware, a Passport strategy, and the rules a
+  ValidationPipe, Joi, zod, yup or express-validator checks the request against), marked (a decorator a
+  guard reads), refuses (an error it answers with: what the error says, its status or code, and the
+  condition it is under), stops (where the handler stops before its work, with a redirect or the page
+  shown again, and the condition), entry (a GraphQL resolver or a @Cron method that runs a function no
+  route reaches, and the guards on it), sender (for a function, code in this repository that sends a
+  request to a route that reaches it), through (the main line of the work: the call under which most of
+  what it changes happens, one after the other, until the work splits), deletes / adds / changes (the
+  functions that write), tables, cascade (rows the database deletes with them), trigger and hook (code
+  the database or the model runs on a change), reads, setting, emits and handled (an event, also one a
+  model hook records for the table, and what listens to it), then (the tables a listener changes in
+  turn: for a switch on the event's name, only its case), mail, queue and service (packages that send
+  email, queue background work or call another service), job and runs (a BullMQ or Bull job it queues
+  and the worker that runs it), sign-in, token, password, audit, push, cache (a cache it clears) and
+  transaction (steps up to a few calls in, in this repository or a package), calls (services outside
+  this repository) and also (other code that does the same work). Code called from many places (request
+  parsing, responses) is not followed: it is not part of this one action. Checks and refusals are
+  looked for up to two calls into the work; a function that only hands the work on, and a private
+  helper of the same class or module, do not count as a call. Tables come from Prisma schemas, .sql
+  files (migrations, procedures, triggers) and the models of TypeORM, Sequelize, Mongoose, Drizzle,
+  MikroORM, Objection and Bookshelf; queries from Knex, Kysely and SQL written in the code. A database
+  is never connected to, and database files are never opened.`,
 
   callers: `Usage: contexus callers <name or id> [--up] [--project name] [--in folder] [--json]
 
@@ -225,7 +245,7 @@ Reading the result:
   serves_http, calls_http, reads_config, …), gaps (what could not be resolved), files and meta.`,
 };
 
-export const page = (command: string): string | null => Pages[command] ?? null;
+export const page = (command: string): string | null => (Object.hasOwn(Pages, command) ? Pages[command] : null);
 export const hint = (command: string): string => `Run \`contexus help ${command}\` for its options and examples.`;
 
 /** Prints the help asked for and returns the exit code, or null when the arguments ask for something else. */

@@ -15,6 +15,29 @@ sealed record Note(string Kind, ISymbol Owner, Location Location, ISymbol? A = n
 /// <summary>Finds those things. Runs inside the same pass over the code as the core reader.</summary>
 static partial class BodyNotes
 {
+    /// <summary>Whether code is in a catch block of its method: a change made there undoes a failed step, it is not the work.</summary>
+    /// <summary>The conditions of the ifs a call sits in, outermost first: what a base controller's OnActionExecuting runs it under.</summary>
+    public static string? Conditions(Location loc)
+    {
+        if (loc.SourceTree is not { } tree || !loc.IsInSource) return null;
+        var all = new List<string>();
+        for (var n = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true); n.Parent != null && n is not (CS.MemberDeclarationSyntax or CS.AnonymousFunctionExpressionSyntax or CS.LocalFunctionStatementSyntax); n = n.Parent)
+            if (n.Parent is CS.IfStatementSyntax p && n != p.Condition)
+                all.Insert(0, n == p.Statement ? Regex.Replace(p.Condition.ToString(), @"\s+", " ") : $"not ({Regex.Replace(p.Condition.ToString(), @"\s+", " ")})");
+        return all.Count > 0 ? string.Join(" and ", all) : null;
+    }
+
+    public static bool InCatch(Location loc)
+    {
+        if (loc.SourceTree is not { } tree || !loc.IsInSource) return false;
+        for (var n = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true); n != null; n = n.Parent)
+        {
+            if (n is CS.CatchClauseSyntax) return true;
+            if (n is CS.MemberDeclarationSyntax or CS.AnonymousFunctionExpressionSyntax or CS.LocalFunctionStatementSyntax) return false;
+        }
+        return false;
+    }
+
     public const string Scanned = "services registered by scanning an assembly: the list is not in the code";
     public const string NoSql = "SQL whose text is not in the code";
 
@@ -26,16 +49,27 @@ static partial class BodyNotes
         {
             switch (op)
             {
-                case IInvocationOperation i: Invocation(i, owner, notes, missed); break;
-                case IObjectCreationOperation c: Creation(c, owner, notes, missed); break;
+                case IInvocationOperation i: ErrorAnswer(i, owner, notes); GuardClause(i, owner, notes); Invocation(i, owner, notes, missed); break;
+                case IObjectCreationOperation c: ErrorAnswer(c, owner, notes); Creation(c, owner, notes, missed); break;
+                case IReturnOperation r: EarlyExit(r, owner, notes); break;
                 case IPropertyReferenceOperation p: Property(p, owner, notes); break;
                 case ISimpleAssignmentOperation a: Assignment(a, owner, notes, missed); break;
                 case IEventAssignmentOperation e: Event(e, owner, notes); break;
                 case IInvalidOperation x: Unresolved(x, owner, notes); break;
-                case IThrowOperation t when Eval.Strip(t.Exception) is IObjectCreationOperation { Type: INamedTypeSymbol thrown }:
-                    notes.Add(new Note("throws", owner, t.Syntax.GetLocation(), thrown.OriginalDefinition));
+                case IThrowOperation t when MadeException(t.Exception) is { Type: INamedTypeSymbol thrown } made:
+                    notes.Add(new Note("throws", owner, t.Syntax.GetLocation(), thrown.OriginalDefinition, Text: StatusGiven(made), Extra: MessageGiven(made), More: Condition(t.Syntax) is { } when ? [when] : null));
                     break;
-                case IIsTypeOperation it: Catches(it.TypeOperand, it, owner, notes); break;
+                // `entity is ISoftDeletedEntity`, `case ISoftDeletable x:`: the code treats rows of that kind apart, as soft deletes do.
+                case IDeclarationPatternOperation { MatchedType: { } softType } dp when SoftDeleted(softType):
+                    notes.Add(new Note("soft-delete", owner, dp.Syntax.GetLocation(), softType.OriginalDefinition));
+                    break;
+                case ITypePatternOperation { MatchedType: { } softType } tp when SoftDeleted(softType):
+                    notes.Add(new Note("soft-delete", owner, tp.Syntax.GetLocation(), softType.OriginalDefinition));
+                    break;
+                case IIsTypeOperation it:
+                    if (SoftDeleted(it.TypeOperand)) notes.Add(new Note("soft-delete", owner, it.Syntax.GetLocation(), it.TypeOperand.OriginalDefinition));
+                    Catches(it.TypeOperand, it, owner, notes);
+                    break;
                 case IIsPatternOperation ip when ip.Pattern is IDeclarationPatternOperation { MatchedType: { } declared }: Catches(declared, ip, owner, notes); break;
                 case IIsPatternOperation ip when ip.Pattern is ITypePatternOperation { MatchedType: { } typed }: Catches(typed, ip, owner, notes); break;
                 // A bare `catch { }` takes every exception.
@@ -53,6 +87,330 @@ static partial class BodyNotes
             missed.Add((op.Syntax.GetLocation(), "reader error: a fact about this line may be missing", owner));
         }
     }
+
+    static readonly Dictionary<string, int> ErrorStatus = new(StringComparer.Ordinal)
+    {
+        ["BadRequest"] = 400, ["ValidationProblem"] = 400, ["Unauthorized"] = 401, ["Challenge"] = 401, ["Forbid"] = 403,
+        ["NotFound"] = 404, ["Conflict"] = 409, ["UnprocessableEntity"] = 422,
+    };
+
+    /// <summary>An answer with an error status, given instead of the work: return NotFound(), Results.BadRequest("…"),
+    /// TypedResults.Forbid(), new UnauthorizedResult(), StatusCode(409), Problem(statusCode: 403). One in a catch is a
+    /// failure, not a refusal, and is left out.</summary>
+    static void ErrorAnswer(IOperation op, ISymbol owner, ConcurrentBag<Note> notes)
+    {
+        var (method, args) = op switch
+        {
+            IInvocationOperation i => (i.TargetMethod, i.Arguments),
+            IObjectCreationOperation { Constructor: { } ctor } c => (ctor, c.Arguments),
+            _ => ((IMethodSymbol?)null, System.Collections.Immutable.ImmutableArray<IArgumentOperation>.Empty),
+        };
+        if (method?.ContainingType is not { } type || type.ContainingNamespace?.ToDisplayString() is not { } ns || !ns.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal)) return;
+        string? name = null;
+        if (op is IInvocationOperation && type.Name is "ControllerBase" or "Controller" or "PageModel" or "Results" or "TypedResults") name = method.Name;
+        else if (op is IObjectCreationOperation && Regex.Match(type.Name, @"^(\w+?)(?:Object)?Result$") is { Success: true } made) name = made.Groups[1].Value;
+        if (name == null) return;
+        var code = ErrorStatus.TryGetValue(name, out var known) ? known.ToString() : name is "StatusCode" or "Problem" ? StatusIn(args) : null;
+        if (code == null || code.StartsWith('5') || InCatch(op.Syntax.GetLocation())) return;
+        var said = args.FirstOrDefault(a => a.ArgumentKind == ArgumentKind.Explicit && a.Parameter?.Name is "detail" or "title" or "error" or "message" or "value")
+                   ?? args.FirstOrDefault(a => a.ArgumentKind == ArgumentKind.Explicit && a.Parameter?.Type.SpecialType == SpecialType.System_String);
+        var message = Said(said?.Value);
+        var when = Condition(op.Syntax) ?? Choice(op.Syntax);
+        var written = op is IObjectCreationOperation ? $"new {type.Name}" : type.Name is "Results" or "TypedResults" ? $"{type.Name}.{name}" : name;
+        notes.Add(new Note("error-answer", owner, op.Syntax.GetLocation(), Text: code, Extra: message, More: when != null ? [written, when] : [written]));
+    }
+
+    /// <summary>A rule a value must meet, written as a guard clause: Guard.Against.NullOrEmpty(details.Name) (Ardalis),
+    /// ArgumentOutOfRangeException.ThrowIfNegativeOrZero(price). A bare null check of a service handed in is left out.</summary>
+    static void GuardClause(IInvocationOperation i, ISymbol owner, ConcurrentBag<Note> notes)
+    {
+        var m = i.TargetMethod.ReducedFrom ?? i.TargetMethod;
+        var ns = m.ContainingNamespace?.ToDisplayString();
+        var ardalis = ns == "Ardalis.GuardClauses" && m.ContainingType.Name == "GuardClauseExtensions";
+        var system = ns == "System" && m.ContainingType.Name is "ArgumentException" or "ArgumentNullException" or "ArgumentOutOfRangeException" or "ObjectDisposedException"
+                     && m.Name.StartsWith("ThrowIf", StringComparison.Ordinal) && m.Name is not ("ThrowIfNull" or "ThrowIf");
+        if (!ardalis && !system) return;
+        var value = i.Arguments.Where(a => a.ArgumentKind == ArgumentKind.Explicit && (!ardalis || a.Parameter?.Ordinal > 0)).Select(a => a.Value).FirstOrDefault();
+        if (value == null) return;
+        if (ardalis && m.Name == "Null" && Eval.Strip(value)?.Type is { TypeKind: TypeKind.Interface }) return;
+        var shown = Redact.Value(Regex.Replace(Eval.Strip(value)!.Syntax.ToString(), @"\s+", " "));
+        if (shown.Length > 60) shown = shown[..57] + "...";
+        var text = ardalis ? $"Guard.Against.{m.Name}({shown})" : $"{m.ContainingType.Name}.{m.Name}({shown})";
+        notes.Add(new Note("guard-clause", owner, i.Syntax.GetLocation(), Text: text));
+    }
+
+    /// <summary>A handler that stops before its work under a condition: if (item == null) return RedirectToPage("/Index");
+    /// if (!ModelState.IsValid) return Page(); or a bare return. Only an if with no else whose branch does nothing else counts.</summary>
+    static void EarlyExit(IReturnOperation r, ISymbol owner, ConcurrentBag<Note> notes)
+    {
+        if (owner is not IMethodSymbol { ContainingType: { } type, MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public } || !Handles(type)) return;
+        if (r.Syntax is not CS.ReturnStatementSyntax stmt || stmt.Ancestors().Any(a => a is CS.AnonymousFunctionExpressionSyntax or CS.LocalFunctionStatementSyntax)) return;
+        SyntaxNode at = stmt;
+        if (at.Parent is CS.BlockSyntax { Statements: var all } block && all.Count <= 2 && all.Last() == stmt) at = block;
+        if (at.Parent is not CS.IfStatementSyntax { Else: null } branch || branch.Statement != at) return;
+        // A guard is written at the top of the method (or of a try around its body), not inside another if or a loop.
+        if (branch.Parent is not CS.BlockSyntax { Parent: CS.BaseMethodDeclarationSyntax or CS.TryStatementSyntax { Parent: CS.BlockSyntax { Parent: CS.BaseMethodDeclarationSyntax } } } top
+            || top.Parent is CS.TryStatementSyntax t && t.Block != top) return;
+        var value = Eval.Strip(r.ReturnedValue);
+        string? Arg() => value is IInvocationOperation c && c.Arguments.FirstOrDefault(a => a.ArgumentKind == ArgumentKind.Explicit) is { } a ? Eval.Constant(a.Value) : null;
+        var what = value switch
+        {
+            null => Page(type) ? "the page again" : "nothing",
+            IInvocationOperation { TargetMethod: { ContainingType.Name: "ControllerBase" or "Controller" or "PageModel" } m } => m.Name switch
+            {
+                "RedirectToPage" or "RedirectToPagePermanent" or "Redirect" or "LocalRedirect" or "RedirectPermanent" => Arg() is { } to ? $"a redirect to {Redact.Value(to)}" : "a redirect",
+                "RedirectToAction" or "RedirectToActionPermanent" => Arg() is { } action ? $"a redirect to the action {action}" : "a redirect",
+                "Page" or "View" => "the page again",
+                _ => null,
+            },
+            _ => null,
+        };
+        if (what == null) return;
+        var written = value == null ? "return" : Redact.Value(Regex.Replace(value.Syntax.ToString(), @"\s+", " "));
+        if (written.Length > 60) written = written[..57] + "...";
+        var when = Redact.Value(Regex.Replace(branch.Condition.ToString(), @"\s+", " "));
+        notes.Add(new Note("early-exit", owner, stmt.GetLocation(), Text: what, More: [written, when.Length > 80 ? when[..80] : when]));
+    }
+
+    static bool Page(INamedTypeSymbol type)
+    {
+        for (var t = type; t != null; t = t.BaseType) if (t.Name == "PageModel") return true;
+        return false;
+    }
+
+    /// <summary>A controller or Razor page model: its public methods answer requests.</summary>
+    static bool Handles(INamedTypeSymbol type)
+    {
+        for (var t = type; t != null; t = t.BaseType)
+            if (t.Name is "ControllerBase" or "Controller" or "PageModel" && t.ContainingNamespace?.ToDisplayString().StartsWith("Microsoft.AspNetCore.Mvc", StringComparison.Ordinal) == true) return true;
+        return false;
+    }
+
+    /// <summary>What an answer says, as written: "Invalid id", $"No order {id}", or the Message of new { Message = "…" }.</summary>
+    static string? Said(IOperation? value)
+    {
+        value = Eval.Strip(value);
+        if (value is IAnonymousObjectCreationOperation anon)
+            value = anon.Initializers.OfType<ISimpleAssignmentOperation>()
+                .FirstOrDefault(a => (a.Target as IPropertyReferenceOperation)?.Property.Name is "message" or "Message" or "error" or "Error" or "detail" or "Detail")?.Value is { } v ? Eval.Strip(v) : null;
+        string? text = value is { ConstantValue: { HasValue: true, Value: string s } } ? s
+            : value?.Syntax is CS.InterpolatedStringExpressionSyntax i
+                ? string.Concat(i.Contents.Select(c => c is CS.InterpolatedStringTextSyntax t ? t.TextToken.ValueText : $"{{{((CS.InterpolationSyntax)c).Expression}}}"))
+                : null;
+        if (string.IsNullOrWhiteSpace(text) || !text.Any(char.IsLetter)) return null;
+        text = Redact.Value(Regex.Replace(text.Trim(), @"\s+", " "));
+        return text.Length > 100 ? text[..97] + "..." : text;
+    }
+
+    /// <summary>The condition of a ?: an answer is one side of: item is null ? NotFound() : Ok(item).</summary>
+    static string? Choice(SyntaxNode at)
+    {
+        for (var n = at; n.Parent != null && n is not (CS.StatementSyntax or CS.MemberDeclarationSyntax or CS.AnonymousFunctionExpressionSyntax); n = n.Parent)
+            if (n.Parent is CS.ConditionalExpressionSyntax p && n != p.Condition)
+            {
+                var t = Regex.Replace(p.Condition.ToString(), @"\s+", " ");
+                return n == p.WhenTrue ? t : $"not ({t})";
+            }
+        return null;
+    }
+
+    /// <summary>An interface or base class of the application that marks rows deleted instead of removing them: ISoftDeletable, ISoftDeletedEntity.</summary>
+    /// <summary>The exception a throw makes: new NotFoundException(...), also when a helper is called on it before it is thrown,
+    /// as in new NotFoundException(...).Localized(...).</summary>
+    static IObjectCreationOperation? MadeException(IOperation? thrown)
+    {
+        var at = Eval.Strip(thrown);
+        for (var depth = 0; depth < 4 && at is IInvocationOperation i; depth++)
+            at = Eval.Strip(i.Instance ?? (i.TargetMethod.IsExtensionMethod ? i.Arguments.FirstOrDefault()?.Value : null));
+        if (at is not IObjectCreationOperation { Type: { } made } creation) return null;
+        for (var b = made; b != null; b = b.BaseType) if (b.Name == "Exception" && b.ContainingNamespace?.ToDisplayString() == "System") return creation;
+        return null;
+    }
+
+    /// <summary>The HTTP status an exception is made with: new RestException(HttpStatusCode.NotFound, ...) is 404.</summary>
+    /// <summary>The condition of the if a throw sits in, within the same method: id == null, or not (a) on the else side.</summary>
+    static string? Condition(SyntaxNode at)
+    {
+        for (var n = at; n.Parent != null && n is not (CS.MemberDeclarationSyntax or CS.AnonymousFunctionExpressionSyntax or CS.LocalFunctionStatementSyntax); n = n.Parent)
+            if (n.Parent is CS.IfStatementSyntax p && n != p.Condition)
+            {
+                var t = Regex.Replace(p.Condition.ToString(), @"\s+", " ");
+                return n == p.Statement ? t : $"not ({t})";
+            }
+        return null;
+    }
+
+    static string? StatusGiven(IObjectCreationOperation made) =>
+        StatusIn(made.Arguments) ?? (made.Constructor is { } ctor && made.SemanticModel?.Compilation is { } c ? StatusOfConstructor(ctor, c, 0) : null);
+
+    static string? StatusIn(IEnumerable<IArgumentOperation> args)
+    {
+        foreach (var a in args)
+        {
+            if (Eval.Strip(a.Value) is not { ConstantValue: { HasValue: true, Value: { } value } } v || value is string or bool) continue;
+            var named = v.Type?.Name == "HttpStatusCode" || v is IFieldReferenceOperation { Field.ContainingType.Name: "StatusCodes" }
+                || (a.Parameter?.Name.Contains("status", StringComparison.OrdinalIgnoreCase) ?? false);
+            if (named && Convert.ToInt32(value) is var code && code is >= 400 and < 600) return code.ToString();
+        }
+        return null;
+    }
+
+    static readonly ConcurrentDictionary<string, string?> CtorStatus = new(StringComparer.Ordinal);
+
+    /// <summary>The status an exception class of the repository gives itself: ForbiddenException(string message)
+    /// : base(message, [], HttpStatusCode.Forbidden), or StatusCode = HttpStatusCode.NotFound in its constructor.</summary>
+    static string? StatusOfConstructor(IMethodSymbol ctor, Compilation compilation, int depth)
+    {
+        if (depth > 3 || ctor.DeclaringSyntaxReferences.Length == 0) return null;
+        var key = ctor.OriginalDefinition.ToDisplayString() + "|" + ctor.ContainingAssembly?.Name;
+        if (CtorStatus.TryGetValue(key, out var known)) return known;
+        string? found = null;
+        foreach (var r in ctor.DeclaringSyntaxReferences)
+        {
+            if (r.GetSyntax() is not CS.ConstructorDeclarationSyntax decl) continue;
+            // A class of another project: its tree is not in this compilation, so the code is read as written.
+            if (!compilation.ContainsSyntaxTree(decl.SyntaxTree))
+            {
+                found = decl.Initializer?.ArgumentList.Arguments.Select(a => StatusWritten(a.Expression)).FirstOrDefault(x => x != null)
+                    ?? decl.DescendantNodes().OfType<CS.AssignmentExpressionSyntax>()
+                        .Where(a => a.Left.ToString().Contains("status", StringComparison.OrdinalIgnoreCase)).Select(a => StatusWritten(a.Right)).FirstOrDefault(x => x != null);
+                if (found != null) break;
+                continue;
+            }
+            var model = compilation.GetSemanticModel(decl.SyntaxTree);
+            if (decl.Initializer != null && model.GetOperation(decl.Initializer) is { } init)
+            {
+                var call = init.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault();
+                if (call != null) found = StatusIn(call.Arguments) ?? StatusOfConstructor(call.TargetMethod, compilation, depth + 1);
+            }
+            if (found == null && (decl.Body ?? (SyntaxNode?)decl.ExpressionBody) is { } body && model.GetOperation(body) is { } ops)
+                foreach (var set in ops.DescendantsAndSelf().OfType<ISimpleAssignmentOperation>())
+                    if ((set.Target as IMemberReferenceOperation)?.Member.Name is { } p && p.Contains("status", StringComparison.OrdinalIgnoreCase)
+                        && Eval.Strip(set.Value) is { ConstantValue: { HasValue: true, Value: { } value and not string and not bool } }
+                        && Convert.ToInt32(value) is var code && code is >= 400 and < 600) { found = code.ToString(); break; }
+        }
+        CtorStatus[key] = found;
+        return found;
+    }
+
+    /// <summary>HttpStatusCode.Forbidden, StatusCodes.Status404NotFound, (HttpStatusCode)409, as written.</summary>
+    static string? StatusWritten(CS.ExpressionSyntax e)
+    {
+        var text = e.ToString().Replace(" ", "");
+        var code = Regex.Match(text, @"^(?:System\.Net\.)?HttpStatusCode\.(\w+)$") is { Success: true } named && Enum.TryParse<System.Net.HttpStatusCode>(named.Groups[1].Value, out var c) ? (int)c
+            : Regex.Match(text, @"^(?:\w+\.)*StatusCodes\.Status(\d{3})\w*$") is { Success: true } field ? int.Parse(field.Groups[1].Value)
+            : Regex.Match(text, @"^\((?:System\.Net\.)?HttpStatusCode\)(\d{3})$") is { Success: true } cast ? int.Parse(cast.Groups[1].Value) : 0;
+        return code is >= 400 and < 600 ? code.ToString() : null;
+    }
+
+    /// <summary>What the exception says, as written: new ForbiddenException("Only administrators can change user status.").
+    /// Holes in an interpolated string keep their names: $"User {id} not found".</summary>
+    static string? MessageGiven(IObjectCreationOperation made)
+    {
+        var arg = made.Arguments.FirstOrDefault(a => a.Parameter?.Name.Contains("message", StringComparison.OrdinalIgnoreCase) == true)
+            ?? made.Arguments.FirstOrDefault(a => a.Parameter?.Type.SpecialType == SpecialType.System_String);
+        if (arg == null || arg.ArgumentKind == ArgumentKind.DefaultValue) return null;
+        var value = Eval.Strip(arg.Value);
+        string? text = value is { ConstantValue: { HasValue: true, Value: string s } } ? s
+            : value.Syntax is CS.InterpolatedStringExpressionSyntax i
+                ? string.Concat(i.Contents.Select(c => c is CS.InterpolatedStringTextSyntax t ? t.TextToken.ValueText : $"{{{((CS.InterpolationSyntax)c).Expression}}}"))
+                : null;
+        if (string.IsNullOrWhiteSpace(text) || !text.Any(char.IsLetter)) return null;
+        text = Redact.Value(Regex.Replace(text.Trim(), @"\s+", " "));
+        return text.Length > 100 ? text[..97] + "..." : text;
+    }
+
+    /// <summary>The two row types of an EF Core relationship that ends in OnDelete(DeleteBehavior.Cascade or SetNull), and the key.
+    /// A generic builder says them in its type; the model snapshot says them by name:
+    /// modelBuilder.Entity("Ns.Comment", b => b.HasOne("Ns.Article", "Article").WithMany("Comments").HasForeignKey("ArticleId").OnDelete(...)).</summary>
+    static (INamedTypeSymbol Principal, INamedTypeSymbol Dependent, string How, string? Key)? OnDeleteOf(IInvocationOperation i)
+    {
+        if (i.Arguments.FirstOrDefault() is not { } given || Eval.Strip(given.Value) is not IFieldReferenceOperation { Field: { ContainingType.Name: "DeleteBehavior", Name: var how } }
+            || how is not ("Cascade" or "SetNull")) return null;
+        var compilation = i.SemanticModel?.Compilation;
+        INamedTypeSymbol? ByName(string? n) => n != null && n.Contains('.') ? compilation?.GetTypeByMetadataName(n) : null;
+        INamedTypeSymbol? principal = null, dependent = null, hasOne = null, hasMany = null, keyed = null;
+        if (i.Instance?.Type is INamedTypeSymbol { Name: "ReferenceCollectionBuilder" or "CollectionReferenceBuilder", TypeArguments: [INamedTypeSymbol p, INamedTypeSymbol d] }) (principal, dependent) = (p, d);
+        var pair = i.Instance?.Type is INamedTypeSymbol { Name: "ReferenceReferenceBuilder", TypeArguments: [INamedTypeSymbol one, INamedTypeSymbol other] } ? (one, other) : default;
+        var key = new List<string>();
+        for (var r = Eval.Strip(i.Instance) as IInvocationOperation; r != null; r = Eval.Strip(r.Instance) as IInvocationOperation)
+        {
+            var words = r.Arguments.SelectMany(a => Eval.Strip(a.Value) is IArrayCreationOperation { Initializer: { } init } ? init.ElementValues.Select(Eval.Constant) : [Eval.Constant(a.Value)]).OfType<string>().ToList();
+            switch (r.TargetMethod.Name)
+            {
+                case "HasForeignKey":
+                    keyed = r.TargetMethod.TypeArguments is [INamedTypeSymbol k] ? k : ByName(words.FirstOrDefault());
+                    key.AddRange(words.Where(w => !w.Contains('.')));
+                    foreach (var a in r.Arguments)
+                        if (Eval.Strip(a.Value) is IDelegateCreationOperation { Target: IAnonymousFunctionOperation f } && f.Body.Operations.LastOrDefault() is IReturnOperation { ReturnedValue: { } back })
+                            key.AddRange(Eval.Strip(back) is IPropertyReferenceOperation pr ? [pr.Property.Name] : back.Descendants().OfType<IPropertyReferenceOperation>().Select(x => x.Property.Name));
+                    break;
+                case "HasOne": hasOne = ByName(words.FirstOrDefault()); break;
+                case "HasMany": hasMany = ByName(words.FirstOrDefault()); break;
+            }
+        }
+        if (principal == null && pair.one != null && keyed != null) (principal, dependent) = SymbolEqualityComparer.Default.Equals(keyed, pair.one) ? (pair.other, pair.one) : (pair.one, pair.other);
+        if (principal == null)
+        {
+            // The snapshot: the entity the lambda configures.
+            INamedTypeSymbol? self = null;
+            for (var up = i.Parent; up != null && self == null; up = up.Parent)
+                if (up is IInvocationOperation { TargetMethod.Name: "Entity" } e && e.Arguments.FirstOrDefault(a => a.Value.Type?.SpecialType == SpecialType.System_String) is { } named)
+                    self = ByName(Eval.Constant(named.Value));
+            if (self == null) return null;
+            if (keyed != null) (principal, dependent) = SymbolEqualityComparer.Default.Equals(keyed, self) ? (hasOne ?? hasMany, self) : (self, keyed);
+            else if (hasOne != null) (principal, dependent) = (hasOne, self);
+            else if (hasMany != null) (principal, dependent) = (self, hasMany);
+        }
+        return principal != null && dependent != null ? (principal, dependent, how, key.Count > 0 ? string.Join(", ", key.Distinct()) : null) : null;
+    }
+
+    /// <summary>What a UserManager, SignInManager or RoleManager method does to the row: null when it is none of these.</summary>
+    static (bool Writes, string? Op)? IdentityOp(string method) => method switch
+    {
+        "FindByIdAsync" or "FindByEmailAsync" or "FindByNameAsync" or "FindByLoginAsync" or "GetUserAsync" or "CheckPasswordAsync" or "PasswordSignInAsync"
+            or "CheckPasswordSignInAsync" or "IsEmailConfirmedAsync" or "IsLockedOutAsync" or "RoleExistsAsync" or "ValidateSecurityStampAsync" => (false, null),
+        "CreateAsync" => (true, "insert"),
+        "DeleteAsync" => (true, "delete"),
+        "UpdateAsync" or "ChangePasswordAsync" or "ResetPasswordAsync" or "AddPasswordAsync" or "RemovePasswordAsync" or "ConfirmEmailAsync" or "ChangeEmailAsync"
+            or "SetEmailAsync" or "SetUserNameAsync" or "SetPhoneNumberAsync" or "ChangePhoneNumberAsync" or "SetLockoutEndDateAsync" or "SetLockoutEnabledAsync"
+            or "AccessFailedAsync" or "ResetAccessFailedCountAsync" or "UpdateSecurityStampAsync" or "SetTwoFactorEnabledAsync" or "SetRoleNameAsync" => (true, "update"),
+        _ => null,
+    };
+
+    static readonly HashSet<string> RuleWords = new(StringComparer.Ordinal)
+        { "WithMessage", "WithErrorCode", "WithName", "WithState", "WithSeverity", "OverridePropertyName", "Cascade", "When", "WhenAsync", "Unless", "UnlessAsync", "DependentRules" };
+
+    /// <summary>A FluentValidation rule as written: RuleFor(x => x.Article.Title).NotEmpty().MaximumLength(200) is "Article.Title: NotEmpty, MaximumLength(200)".</summary>
+    static string? RuleText(IInvocationOperation ruleFor)
+    {
+        if (ruleFor.Arguments.FirstOrDefault(a => a.ArgumentKind == ArgumentKind.Explicit)?.Value.Syntax is not CS.LambdaExpressionSyntax { Body: CS.ExpressionSyntax body } lambda) return null;
+        var self = lambda is CS.SimpleLambdaExpressionSyntax simple ? simple.Parameter.Identifier.ValueText : (lambda as CS.ParenthesizedLambdaExpressionSyntax)?.ParameterList.Parameters.FirstOrDefault()?.Identifier.ValueText;
+        var path = body.ToString();
+        if (self != null && path.StartsWith(self + ".", StringComparison.Ordinal)) path = path[(self.Length + 1)..];
+        if (path.Length > 40 || path.Contains('(')) return null;
+        var rules = new List<string>();
+        IOperation at = ruleFor;
+        for (var up = ruleFor.Parent; up != null && rules.Count < 6; up = up.Parent)
+        {
+            if (up is IArgumentOperation or IConversionOperation) continue;
+            if (up is not IInvocationOperation next || Eval.Strip(next.Instance ?? (next.TargetMethod.IsExtensionMethod ? next.Arguments.FirstOrDefault()?.Value : null)) != at) break;
+            at = next;
+            if (RuleWords.Contains(next.TargetMethod.Name)) continue;
+            var args = next.Arguments.Where(a => a.ArgumentKind == ArgumentKind.Explicit && !(next.TargetMethod.IsExtensionMethod && a.Parameter?.Ordinal == 0))
+                .Select(a => Eval.Strip(a.Value) switch
+                {
+                    { ConstantValue: { HasValue: true, Value: int or long or double or decimal } c } => Convert.ToString(c.Value, System.Globalization.CultureInfo.InvariantCulture),
+                    IObjectCreationOperation { Type: { } made } => made.Name,
+                    _ => null,
+                }).OfType<string>().ToList();
+            rules.Add(next.TargetMethod.Name + (args.Count > 0 ? $"({string.Join(", ", args)})" : ""));
+        }
+        return rules.Count > 0 ? $"{path}: {string.Join(", ", rules)}" : null;
+    }
+
+    static bool SoftDeleted(ITypeSymbol? t) => t is INamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.Class } n
+        && System.Text.RegularExpressions.Regex.IsMatch(n.Name, "Soft_?Delet", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     // ---------------------------------------------------------------- caches
 
@@ -93,6 +451,8 @@ static partial class BodyNotes
         }
         if (string.IsNullOrEmpty(text)) return null;
         text = System.Text.RegularExpressions.Regex.Replace(text, @"\{[^{}]*\}", "{}");
+        // A key that is only a parameter ({}) names nothing: a cache wrapper's own Set(key, value).
+        if (!System.Text.RegularExpressions.Regex.IsMatch(text.Replace("{}", ""), @"[A-Za-z0-9]")) return null;
         return Redact.Value(text) == text ? text : null;
     }
 
@@ -172,6 +532,12 @@ static partial class BodyNotes
     static IOperation? Arg(IInvocationOperation i, params string[] names) => i.Arguments
         .FirstOrDefault(a => a.ArgumentKind == ArgumentKind.Explicit && a.Parameter != null && names.Contains(a.Parameter.Name))?.Value;
 
+    static ITypeSymbol? FirstGeneric(ITypeSymbol? type, params string[] names)
+    {
+        for (var b = type as INamedTypeSymbol; b != null; b = b.BaseType) if (names.Contains(b.Name) && b.TypeArguments.Length == 1) return b.TypeArguments[0];
+        return null;
+    }
+
     static bool Derives(ITypeSymbol? type, params string[] names)
     {
         for (var b = type; b != null; b = b.BaseType) if (names.Contains(b.Name)) return true;
@@ -223,18 +589,35 @@ static partial class BodyNotes
         given = Eval.Strip(given);
         var made = given as IObjectCreationOperation;
         ILocalSymbol? local = null;
-        if (given is ILocalReferenceOperation l) { local = l.Local; made = Eval.Strip(Eval.Initializer(l.Local, given.SemanticModel)) as IObjectCreationOperation; }
+        if (given is ILocalReferenceOperation l)
+        {
+            local = l.Local;
+            made = Eval.Strip(Eval.Initializer(l.Local, given.SemanticModel)) as IObjectCreationOperation;
+            // t = new Tag { ... } just before, after t was looked up and not found: the row saved is the new one.
+            var top = given;
+            while (top.Parent != null) top = top.Parent;
+            if (top.Descendants().OfType<ISimpleAssignmentOperation>()
+                    .Where(a => a.Target is ILocalReferenceOperation t && SymbolEqualityComparer.Default.Equals(t.Local, l.Local) && a.Syntax.SpanStart < given.Syntax.SpanStart)
+                    .MaxBy(a => a.Syntax.SpanStart) is { } last)
+                made = Eval.Strip(last.Value) as IObjectCreationOperation;
+        }
         if (made == null || made.Arguments.Any(a => IsCollection(a.Value.Type))) return false;
         if (made.Initializer?.Initializers.Any(x => x is not ISimpleAssignmentOperation { Target.Type: var set } || IsCollection(set)) == true) return false;
         if (local == null) return true;
         var root = given!;
         while (root.Parent != null) root = root.Parent;
-        foreach (var use in root.Descendants().OfType<ILocalReferenceOperation>().Where(r => SymbolEqualityComparer.Default.Equals(r.Local, local) && !ReferenceEquals(r, given)))
+        // What is done with it after the last SaveChanges (return new ArticleEnvelope(article)) is not saved.
+        var lastSave = root.Descendants().OfType<IInvocationOperation>().Where(s => s.TargetMethod.Name.StartsWith("SaveChanges", StringComparison.Ordinal))
+            .Select(s => s.Syntax.SpanStart).DefaultIfEmpty(int.MaxValue).Max();
+        // Before the row was made, nothing was done to it.
+        var madeAt = made.Syntax.SpanStart;
+        foreach (var use in root.Descendants().OfType<ILocalReferenceOperation>().Where(r => SymbolEqualityComparer.Default.Equals(r.Local, local) && !ReferenceEquals(r, given) && r.Syntax.SpanStart < lastSave && r.Syntax.SpanStart > madeAt))
         {
             // A method called on it (basket.AddItem), a collection of it reached (basket.Items.Add), or handed to something else.
             if (use.Parent is IInvocationOperation { Instance: var on } && ReferenceEquals(on, use)) return false;
             if (use.Parent is IPropertyReferenceOperation p && IsCollection(p.Type)) return false;
-            if (use.Parent is IArgumentOperation) return false;
+            // Handed to code of the application or of a data library; a list of the framework (tags.Add(tag)) changes nothing in it.
+            if (use.Parent is IArgumentOperation { Parent: var call } && !(call is IInvocationOperation { TargetMethod.ContainingNamespace: var ns } && (ns?.ToDisplayString() ?? "").StartsWith("System", StringComparison.Ordinal))) return false;
             if (use.Parent is ISimpleAssignmentOperation assigned && ReferenceEquals(assigned.Target, use)) return false;
         }
         return true;
@@ -280,6 +663,11 @@ static partial class BodyNotes
 
         Relay(i, target, owner, notes);
         TextArguments(i.Arguments, target, owner, i.Syntax.GetLocation(), notes);
+        // ChangeTracker.Entries<ISoftDeletable>(), query.OfType<ISoftDeletedEntity>()
+        foreach (var softType in types.Where(SoftDeleted)) Add("soft-delete", softType.OriginalDefinition);
+        // repository.DeleteAsync(cipher) on IRepository<Cipher, Guid>: which type the generic code runs for here.
+        if (container is { IsGenericType: true } closed && closed.TypeArguments.All(a => a is not ITypeParameterSymbol) && target.OriginalDefinition.Locations.Any(l => l.IsInSource))
+            Add("generic-call", target.OriginalDefinition, more: closed.TypeArguments.Select(a => a.Name).ToList());
 
         // ---- a cache: the key a value is kept under, so the place that writes it and the place that reads it meet
         if (ns.StartsWith("Microsoft.Extensions.Caching", StringComparison.Ordinal) && CacheStore(container) is { } store && CacheUse(name) is var (reads, writes, removes) && (reads || writes))
@@ -287,12 +675,33 @@ static partial class BodyNotes
                 notes.Add(new Note("cache", owner, loc, Text: cacheKey, Extra: store, Flag: removes, Index: (reads ? 1 : 0) + (writes ? 2 : 0)));
             else missed.Add((loc, "cache key not known while reading: worked out when the program runs", owner));
 
+        // ---- the same policy set another way: `AddAuthorizationBuilder().SetFallbackPolicy(...)`, or [Authorize] on every controller by a filter
+        if (name == "SetFallbackPolicy" && container.Name == "AuthorizationBuilder")
+            Add("fallback-policy", text: PolicyText(i.Arguments.FirstOrDefault()?.Value));
+        if (name == "Add" && container.Name == "FilterCollection" && Eval.Strip(i.Arguments.FirstOrDefault()?.Value) is IObjectCreationOperation { Type.Name: "AuthorizeFilter" } filter)
+            Add("fallback-policy", text: PolicyText(filter.Arguments.FirstOrDefault()?.Value) ?? "[Authorize]", extra: "filter");
+
+        // ---- an authentication scheme and what checks it: AddScheme<ApiKeyOptions, ApiKeyHandler>("API", ...), also in a helper handed the
+        // name (AddApiKey("API", o => o.HeaderName = "X-Api-Key")); AddJwtBearer and AddCookie by their handlers.
+        if (container.Name == "AuthenticationBuilder" && ns.StartsWith("Microsoft.AspNetCore.Authentication", StringComparison.Ordinal)
+            && (name == "AddScheme" && types.Length == 2 ? types[1].Name : name == "AddJwtBearer" ? "JwtBearerHandler" : name == "AddCookie" ? "CookieAuthenticationHandler" : null) is { } handler)
+        {
+            var given = i.Arguments.FirstOrDefault(a => a.Parameter?.Name == "authenticationScheme" && a.ArgumentKind == ArgumentKind.Explicit)?.Value;
+            var scheme = given == null ? (name == "AddJwtBearer" ? "Bearer" : name == "AddCookie" ? "Cookies" : null) : Eval.Constant(given);
+            if (scheme != null) Add("auth-scheme", text: scheme, extra: handler, more: HeaderIn(i.Arguments) is { } h ? [h] : null);
+            else if (Eval.Strip(given) is IParameterReferenceOperation p && owner is IMethodSymbol)
+                Add("auth-scheme-helper", owner.OriginalDefinition, text: p.Parameter.Name, extra: handler);
+        }
+        if (i.TargetMethod.ReturnType.Name == "AuthenticationBuilder" && target.Locations.Any(l => l.IsInSource))
+            Add("auth-scheme-call", target.OriginalDefinition, extra: HeaderIn(i.Arguments),
+                more: i.Arguments.Where(a => a.Parameter != null && Eval.Constant(a.Value) is not null).Select(a => $"{a.Parameter!.Name}={Eval.Constant(a.Value)}").ToList());
+
         // ---- a request handed to a mediator: the class that handles it is found once every project is read
         if (Dispatch.Sender(container, name) is { } mediator &&
             i.Arguments.Where(a => a.ArgumentKind == ArgumentKind.Explicit && a.Parameter != null && a.Parameter.Type.Name != "CancellationToken")
                 .Skip(i.Instance == null && target.IsExtensionMethod ? 1 : 0).FirstOrDefault()?.Value is { } handed &&
             Eval.Strip(handed)?.Type is { TypeKind: not TypeKind.Error } request)
-            Add("dispatch", request, text: mediator, flag: name is "Send" or "SendAsync"); // a request sent, not a notification published
+            Add("dispatch", request, text: mediator, flag: name is "Send" or "SendAsync", extra: name); // a request sent, not a notification published
 
         // ---- dependency injection
         if (ns.StartsWith("Microsoft.Extensions.DependencyInjection", StringComparison.Ordinal) || ns.StartsWith("Microsoft.Extensions.Hosting", StringComparison.Ordinal))
@@ -375,6 +784,28 @@ static partial class BodyNotes
                 if (b.TypeArguments.Length == 1 && b.Name is "EntityTypeBuilder" or "EntityTypeConfiguration" or "OwnedNavigationBuilder") mapped = b.TypeArguments[0];
             if (IsType(mapped) && Eval.Constant(Arg(i, "name", "tableName")) is { } table) Add("to-table", mapped, text: table, extra: Eval.Constant(Arg(i, "schema", "schemaName")));
         }
+        // A table map of another kind: Radarr's `Mapper.Entity<Movie>("Movies")`, linq2db's `Entity<Person>().HasTableName("People")`,
+        // Dapper.FluentMap's `ToTable("movies")` in an EntityMap<Movie>.
+        else if (name == "Entity" && types is [INamedTypeSymbol entity] && entity.Locations.Any(l => l.IsInSource) && !ns.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)
+                 && !ns.StartsWith("System.Data.Entity", StringComparison.Ordinal) && i.Arguments.FirstOrDefault(a => a.Parameter?.Type.SpecialType == SpecialType.System_String)?.Value is { } entityTable
+                 && Eval.Constant(entityTable) is { Length: > 0 } entityName)
+            Add("to-table", entity, text: entityName);
+        else if (name is "HasTableName" or "TableName" or "ToTable" && Receiver(i)?.Type is INamedTypeSymbol { TypeArguments: [INamedTypeSymbol held] } && held.Locations.Any(l => l.IsInSource)
+                 && i.Arguments.FirstOrDefault(a => a.Parameter?.Type.SpecialType == SpecialType.System_String)?.Value is { } heldTable && Eval.Constant(heldTable) is { Length: > 0 } heldName)
+            Add("to-table", held, text: heldName);
+        else if (name == "ToTable" && ns.StartsWith("Dapper", StringComparison.Ordinal) && Eval.Strip(Receiver(i)) is null or IInstanceReferenceOperation
+                 && FirstGeneric(owner.ContainingType, "EntityMap", "DommelEntityMap") is INamedTypeSymbol fluentRow && Eval.Constant(i.Arguments.FirstOrDefault()?.Value) is { Length: > 0 } fluentName)
+            Add("to-table", fluentRow, text: fluentName);
+        if (name == "OnDelete" && ns.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) && OnDeleteOf(i) is var (deletedWith, deletedRow, onDelete, foreignKey))
+            Add("on-delete", deletedWith, deletedRow, text: onDelete, extra: foreignKey);
+        // FluentValidation: RuleFor(x => x.Email).NotEmpty().EmailAddress() in a validator of the request.
+        if (name is "RuleFor" or "RuleForEach" && ns.StartsWith("FluentValidation", StringComparison.Ordinal) && container is { Name: "AbstractValidator", TypeArguments: [INamedTypeSymbol validated] }
+            && validated.Locations.Any(l => l.IsInSource) && RuleText(i) is { } rule)
+            Add("validation-rule", validated, text: rule);
+        // ASP.NET Identity: UserManager<AppUser>.FindByEmailAsync reads the user's row, UpdateAsync changes it.
+        if (ns == "Microsoft.AspNetCore.Identity" && container is { Name: "UserManager" or "SignInManager" or "RoleManager", TypeArguments: [INamedTypeSymbol identityRow] }
+            && identityRow.Locations.Any(l => l.IsInSource) && IdentityOp(name) is var (identityWrites, identityOp))
+            Add("identity-use", identityRow, flag: identityWrites, text: identityOp, extra: $"{container.Name}.{name}", more: [container.Name == "RoleManager" ? "AspNetRoles" : "AspNetUsers"]);
         var on = Eval.Strip(Receiver(i))?.Type as INamedTypeSymbol;
         if (on is { Name: "DbSet" or "IDbSet", TypeArguments: [var row] } && IsType(row))
         {
@@ -386,10 +817,18 @@ static partial class BodyNotes
             else if (name is "Add" or "AddAsync" or "Remove" or "Update" or "Attach" && Eval.Strip(i.Arguments.FirstOrDefault()?.Value)?.Type is { } changed && IsType(changed))
                 Add("table-use", changed, flag: true, extra: name, more: Fresh());
         }
-        // A repository of one entity: `IRepository<Basket>.AddAsync(basket)`. The table is the entity's, when it has one.
-        else if (on is { TypeArguments: [var kept] } && IsType(kept) && kept.Locations.Any(l => l.IsInSource) &&
-                 (on.Name.Contains("Repositor", StringComparison.Ordinal) || on.AllInterfaces.Any(x => x.Name.Contains("Repositor", StringComparison.Ordinal))))
-            Add("repository-use", kept, flag: Writes(name) || name.StartsWith("Delete", StringComparison.Ordinal) || name.StartsWith("Save", StringComparison.Ordinal) || name.StartsWith("Insert", StringComparison.Ordinal), extra: $"{on.Name}<{kept.Name}>.{name}", more: Fresh());
+        // A repository of one entity: `IRepository<Basket>.AddAsync(basket)`, or one it inherits (`IMovieRepository : IBasicRepository<Movie>`).
+        // The table is the entity's, when it has one.
+        else if ((on is { TypeArguments: [_] } ? on : container) is { TypeArguments: [var kept] } repository && IsType(kept) && kept.Locations.Any(l => l.IsInSource) &&
+                 (repository.Name.Contains("Repositor", StringComparison.Ordinal) || repository.AllInterfaces.Any(x => x.Name.Contains("Repositor", StringComparison.Ordinal))))
+            Add("repository-use", kept, flag: Writes(name) || name.StartsWith("Delete", StringComparison.Ordinal) || name.StartsWith("Save", StringComparison.Ordinal) || name.StartsWith("Insert", StringComparison.Ordinal),
+                extra: repository == on ? $"{on.Name}<{kept.Name}>.{name}" : $"{(on ?? container).Name}.{name}", more: Fresh());
+        // A repository of a type parameter of the generic class it is used in: ProviderFactory<TProvider, TProviderDefinition> deletes through
+        // IProviderRepository<TProviderDefinition>. The classes that close the generic class say which table (DownloadClientFactory).
+        else if (on is { TypeArguments: [ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Type, ContainingType: { } generic } open] } openRepository &&
+                 (openRepository.Name.Contains("Repositor", StringComparison.Ordinal) || openRepository.AllInterfaces.Any(x => x.Name.Contains("Repositor", StringComparison.Ordinal))))
+            Add("repository-use-open", generic, flag: Writes(name) || name.StartsWith("Delete", StringComparison.Ordinal) || name.StartsWith("Save", StringComparison.Ordinal) || name.StartsWith("Insert", StringComparison.Ordinal),
+                extra: $"{on.Name}<{open.Name}>.{name}", index: open.Ordinal);
         // ---- a row that was loaded, is changed here and saved here: `item.RemoveStock(2); await db.SaveChangesAsync();`
         if (name.StartsWith("SaveChanges", StringComparison.Ordinal) || name.StartsWith("SaveEntities", StringComparison.Ordinal)) Add("saves");
         if (name == "Entry" && on != null && Derives(on, "DbContext") && Eval.Strip(i.Arguments.FirstOrDefault()?.Value)?.Type is { } entered && IsType(entered) &&
@@ -859,16 +1298,52 @@ static partial class BodyNotes
             notes.Add(new Note("fastendpoints-prefix", owner, a.Syntax.GetLocation(), Text: text));
         if (a.Target is IPropertyReferenceOperation { Property.Name: "CommandText" } p && Derives(p.Property.ContainingType, "DbCommand", "IDbCommand"))
             SqlText(a.Value, "SQL command", owner, a.Syntax.GetLocation(), notes, missed);
+        // The policy of every endpoint that sets none of its own: `options.FallbackPolicy = new AuthorizationPolicyBuilder("API").RequireAuthenticatedUser().Build()`.
+        if (a.Target is IPropertyReferenceOperation { Property: { Name: "FallbackPolicy", ContainingType.Name: "AuthorizationOptions" } })
+            notes.Add(new Note("fallback-policy", owner, a.Syntax.GetLocation(), Text: PolicyText(a.Value)));
+    }
+
+    /// <summary>The header a scheme's options name: `options.HeaderName = "X-Api-Key"` in a lambda handed to the call.</summary>
+    static string? HeaderIn(IEnumerable<IArgumentOperation> args) =>
+        args.SelectMany(a => a.Value.Descendants().OfType<ISimpleAssignmentOperation>())
+            .Where(x => x.Target is IPropertyReferenceOperation { Property.Name: var n } && n.EndsWith("HeaderName", StringComparison.Ordinal))
+            .Select(x => Eval.Constant(x.Value)).FirstOrDefault(v => v is { Length: > 0 and < 60 }) is { } header ? Redact.Value(header) : null;
+
+    /// <summary>What a policy built in place asks for: "RequireAuthenticatedUser, for the scheme API". Null when it is built elsewhere.</summary>
+    static string? PolicyText(IOperation? value)
+    {
+        // options.GetPolicy(RequiredPermissionDefaults.PolicyName): a policy added by its name.
+        if (Eval.Strip(value) is IInvocationOperation { TargetMethod.Name: "GetPolicy" } named && Eval.Constant(named.Arguments.FirstOrDefault()?.Value) is { Length: > 0 } policyName)
+            return $"the policy {policyName}";
+        var asks = new List<string>();
+        List<string> schemes = [];
+        static IEnumerable<string> Words(IEnumerable<IArgumentOperation> args) => args.SelectMany(x => Eval.Strip(x.Value) is IArrayCreationOperation { Initializer: { } init }
+            ? init.ElementValues.Select(Eval.Constant) : [Eval.Constant(x.Value)]).OfType<string>();
+        for (var op = Eval.Strip(value); op != null;)
+        {
+            if (op is IInvocationOperation call)
+            {
+                if (call.TargetMethod.Name.StartsWith("Require", StringComparison.Ordinal))
+                    asks.Insert(0, call.TargetMethod.Name + (Words(call.Arguments).ToList() is { Count: > 0 } said ? $"({string.Join(", ", said)})" : ""));
+                else if (call.TargetMethod.Name == "AddAuthenticationSchemes") schemes.AddRange(Words(call.Arguments));
+                op = Eval.Strip(call.Instance);
+            }
+            else
+            {
+                if (op is IObjectCreationOperation { Type.Name: "AuthorizationPolicyBuilder" } made) schemes.InsertRange(0, Words(made.Arguments));
+                break;
+            }
+        }
+        if (asks.Count == 0) return null;
+        return string.Join(", ", asks) + (schemes.Count > 0 ? $", for the scheme{(schemes.Count == 1 ? "" : "s")} {string.Join(" and ", schemes)}" : "");
     }
 
     // ---------------------------------------------------------------- SQL
 
-    [GeneratedRegex(@"(?is)\b(from|join|into|update|table|truncate\s+table|merge(?:\s+into)?|exec|execute|call)\s+((?:[\[""`]?[A-Za-z_#@][\w$#@]*[\]""`]?\s*\.\s*){0,2}[\[""`]?[A-Za-z_#][\w$#]*[\]""`]?)")]
-    private static partial Regex SqlTable();
     [GeneratedRegex(@"^\s*[\[""`]?[A-Za-z_][\w.\[\]""`]*\s*$")]
     private static partial Regex SqlName();
-    [GeneratedRegex(@"(?is)^\s*(\w+)")]
-    private static partial Regex FirstWord();
+    [GeneratedRegex(@"(?i)\b(create|alter|drop)\s+table\s+(?:if\s+(?:not\s+)?exists\s+)?((?:[\[""`]?[A-Za-z_#@][\w$#@]*[\]""`]?\s*\.\s*){0,2}[\[""`]?[A-Za-z_#][\w$#]*[\]""`]?)")]
+    private static partial Regex SqlDdl();
     [GeneratedRegex(@"(?s)/\*.*?\*/|--[^\n]*")]
     private static partial Regex SqlComment();
     [GeneratedRegex(@"(?i)\bnext\s+value\s+for\s+([\[\]\w.""`]+)|\bnextval\s*\(\s*'([\w.""]+)'")]
@@ -877,31 +1352,25 @@ static partial class BodyNotes
     static readonly HashSet<string> NotTables = new(StringComparer.OrdinalIgnoreCase)
         { "select", "set", "where", "values", "dual", "openjson", "unnest", "lateral", "only", "if", "exists", "as", "on", "into", "table", "sp_executesql" };
 
-    /// <summary>The tables a piece of SQL touches, as "reads Orders;writes OrderItems". Only the table names
-    /// and what is done to them are kept: the SQL itself can hold data, so it stays in the code.</summary>
+    /// <summary>The tables a piece of SQL touches, as "reads Orders;writes:delete OrderItems". Only the table names
+    /// and what is done to them are kept: the SQL itself can hold data, so it stays in the code. Read the same way
+    /// as .sql files (aliases, CTEs, the kind of change), with tables made or dropped by a migration as writes.</summary>
     public static string? Tables(string sql)
     {
         sql = SqlComment().Replace(sql, " ");
         if (SqlName().IsMatch(sql)) return "calls " + Table(sql); // a stored procedure named on its own
-        var verb = FirstWord().Match(sql).Groups[1].Value.ToLowerInvariant();
         var found = new List<string>();
+        void Add(string entry) { if (!found.Contains(entry)) found.Add(entry); }
         // A number taken from a sequence: `SELECT NEXT VALUE FOR catalog_hilo`.
         foreach (Match m in SqlSequence().Matches(sql))
-            if (Table(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value) is { Length: > 0 } sequence && !found.Contains($"takes {sequence}")) found.Add($"takes {sequence}");
-        foreach (Match m in SqlTable().Matches(sql))
+            if (Table(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value) is { Length: > 0 } sequence) Add($"takes {sequence}");
+        var text = SqlFiles.Blank(sql);
+        foreach (Match m in SqlDdl().Matches(text))
+            if (Table(m.Groups[2].Value) is { Length: > 0 } table && table[0] is not ('#' or '@') && !NotTables.Contains(table)) Add($"writes:{m.Groups[1].Value.ToLowerInvariant()} {table}");
+        foreach (var u in SqlFiles.Uses(text).Uses)
         {
-            var word = Regex.Replace(m.Groups[1].Value.ToLowerInvariant(), @"\s+", " ");
-            var table = Table(m.Groups[2].Value);
-            if (table.Length == 0 || NotTables.Contains(table) || table.StartsWith('@') || table.StartsWith('#')) continue;
-            var what = word switch
-            {
-                "exec" or "execute" or "call" => "calls",
-                "into" or "update" or "truncate table" or "merge" or "merge into" => "writes",
-                "table" => verb is "create" or "alter" or "drop" ? "writes" : "reads",
-                "from" => verb == "delete" && found.Count == 0 ? "writes" : "reads",
-                _ => "reads",
-            };
-            if (!found.Contains($"{what} {table}")) found.Add($"{what} {table}");
+            var name = u.Schema != null && !u.Schema.Equals("dbo", StringComparison.OrdinalIgnoreCase) ? $"{u.Schema}.{u.Name}" : u.Name;
+            Add(u.Op == null ? $"{u.What} {name}" : $"{u.What}:{u.Op} {name}");
         }
         return found.Count == 0 ? null : string.Join(";", found);
     }
@@ -916,7 +1385,10 @@ static partial class BodyNotes
 
     static void SqlText(IOperation text, string via, ISymbol owner, Location loc, ConcurrentBag<Note> notes, ConcurrentBag<(Location Location, string Reason, ISymbol? Owner)> missed)
     {
-        var sql = Eval.Plain(Eval.Text(text));
+        var raw = Eval.Text(text);
+        // $"[{Schema}].[{Table}_DeleteById]", Table = typeof(T).Name: a procedure for each type the class is used with.
+        if (Eval.HasTypeName(raw)) { notes.Add(new Note("sql-template", owner, loc, Text: raw, Extra: via)); return; }
+        var sql = Eval.Plain(raw);
         var tables = sql == null ? null : Tables(sql);
         if (tables == null) { if (sql == null || sql.Trim().Length < 3 || sql.Contains("{}", StringComparison.Ordinal)) missed.Add((loc, NoSql, owner)); return; }
         notes.Add(new Note("sql", owner, loc, Text: tables, Extra: via));

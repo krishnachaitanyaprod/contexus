@@ -20,6 +20,8 @@ function version(): string {
 }
 
 const say = (s: string) => process.stdout.write(s + '\n');
+// contexus sql ... | head: the reader closed the pipe, so there is no one left to write to.
+process.stdout.on('error', e => { if ((e as NodeJS.ErrnoException).code === 'EPIPE') process.exit(0); throw e; });
 const tell = (s: string) => process.stderr.write(s + '\n');
 
 linker.useFolderReader(async (folder, log) => indexer.boundaryOf(folder, log));
@@ -69,6 +71,7 @@ function take(args: string[], flag: string): boolean {
 
 function index(args: string[]): number {
   const json = take(args, '--json');
+  const force = take(args, '--force');
   const unknown = args.find(a => a.startsWith('-'));
   if (unknown) { tell(`contexus: unknown option ${unknown}. ${help.hint('index')}`); return 1; }
   const root = resolve(args[0] ?? '.');
@@ -80,6 +83,14 @@ function index(args: string[]): number {
     if (held.length > 0) tell(`     Index the JavaScript code in its own folder instead: ${held.map(d => `contexus index ${here(join(root, d))}`).join(', or ')}`);
     tell(`     To replace the .NET results with the JavaScript ones, delete ${here(join(root, '.ctx'))} and run contexus index again.`);
     return 1;
+  }
+  // Nothing changed since the last read: reading again would give the same context.
+  let same = false;
+  if (!force) try { same = fresh.upToDate(root, version()); } catch { /* read again */ }
+  if (same) {
+    if (json) say(JSON.stringify({ up_to_date: true, wrote: null }));
+    else say('Nothing changed since the last read: the context is up to date. To read everything again anyway: contexus index --force');
+    return 0;
   }
   const log = json ? tell : say;
   const started = Date.now();

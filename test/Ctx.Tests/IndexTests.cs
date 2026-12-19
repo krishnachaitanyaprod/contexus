@@ -690,6 +690,90 @@ public sealed class SampleRepo : IAsyncLifetime
             """);
         // Added later: a table saved with its parent, a gRPC call, an event of a control, a view component,
         // a route table, a registration under a condition, the columns of a migration, the files for all projects.
+        // For brief: who may send a route ([Authorize], a guard on what a mapping helper returns), and a row deleted.
+        Put("src/Api/Briefed.cs", """
+            namespace Api.Briefed
+            {
+                using System.Linq;
+                using Api.Data;
+                using Microsoft.AspNetCore.Authorization;
+                using Microsoft.AspNetCore.Builder;
+                using Microsoft.AspNetCore.Routing;
+
+                public static class MemberApi
+                {
+                    public static RouteGroupBuilder MapMembers(this IEndpointRouteBuilder app)
+                    {
+                        var group = app.MapGroup("/api/members");
+                        group.MapDelete("/{id:int}", (int id, ShopContext db) => Members.Remove(db, id));
+                        return group;
+                    }
+
+                    public static void Use(WebApplication app) => app.MapMembers().RequireAuthorization("Staff");
+                }
+
+                public static class Members
+                {
+                    public static int Remove(ShopContext db, int id) { var c = db.Customers.First(); db.Customers.Remove(c); return id; }
+                }
+
+                [Authorize(Roles = "Admin")]
+                public class VaultController : Microsoft.AspNetCore.Mvc.ControllerBase
+                {
+                    [Microsoft.AspNetCore.Mvc.HttpDelete("/api/vault/{id}")]
+                    public void Purge(int id) { }
+
+                    [AllowAnonymous]
+                    [Microsoft.AspNetCore.Mvc.HttpGet("/api/vault/status")]
+                    public string Status() => "ok";
+                }
+            }
+            """);
+        Put("src/Api/Vault.cs", """
+            namespace Dapper
+            {
+                public static class SqlMapper
+                {
+                    public static System.Threading.Tasks.Task<int> ExecuteAsync(this System.Data.IDbConnection cnn, string sql, object? param = null,
+                        System.Data.CommandType? commandType = null) => System.Threading.Tasks.Task.FromResult(0);
+                }
+            }
+
+            namespace Api.Vault
+            {
+                using System.Data;
+                using System.Threading.Tasks;
+                using Dapper;
+
+                public interface IRepository<T, TId> { Task DeleteAsync(T obj); }
+
+                // Each procedure is named after the type the repository is used with.
+                public abstract class Repository<T, TId> : IRepository<T, TId>
+                {
+                    protected string Schema { get; private set; } = "dbo";
+                    protected string Table { get; private set; } = typeof(T).Name;
+
+                    public virtual async Task DeleteAsync(T obj)
+                    {
+                        IDbConnection connection = null!;
+                        await connection.ExecuteAsync($"[{Schema}].[{Table}_DeleteById]", new { }, commandType: CommandType.StoredProcedure);
+                    }
+                }
+
+                public class Secret { public System.Guid Id { get; set; } }
+                public class Draft { public System.Guid Id { get; set; } }
+                public interface ISecretRepository : IRepository<Secret, System.Guid> { }
+                public class SecretRepository : Repository<Secret, System.Guid>, ISecretRepository { }
+                public class DraftRepository : Repository<Draft, System.Guid> { }
+
+                public class SecretService(ISecretRepository secrets, DraftRepository drafts)
+                {
+                    public Task Forget(Secret s) => secrets.DeleteAsync(s);
+                    public Task Discard(Draft d) => drafts.DeleteAsync(d);
+                }
+            }
+            """);
+        Put("src/Sql/Secret_DeleteById.sql", "CREATE PROCEDURE [dbo].[Secret_DeleteById]\n    @Id UNIQUEIDENTIFIER\nAS\nBEGIN\n    DELETE FROM [dbo].[Secret] WHERE [Id] = @Id\nEND\n");
         Put("src/Api/Later.cs", """
             namespace Grpc.Core
             {
@@ -1427,7 +1511,7 @@ public class RouteTests
 }
 
 /// <summary>Three services in three folders, each with only the boundary file another repository would fetch.</summary>
-public sealed class LinkTests : IDisposable
+public sealed partial class LinkTests : IDisposable
 {
     readonly string _root = Path.Combine(Path.GetTempPath(), "ctx-link-" + Guid.NewGuid().ToString("N")[..8]);
 
@@ -1540,8 +1624,12 @@ public sealed class LinkTests : IDisposable
 
         Assert.Contains("Api/Orders.cs", Ask(out var note, "find", "Orders.List"));
         Assert.Equal("", note);
+        // Nothing changed: contexus index has nothing to read again.
+        Assert.True(Fresh.UpToDate(dir, "test"));
+        Assert.False(Fresh.UpToDate(dir, "a later version"));
         // An edit in a file the answer uses, and the same in JSON.
         File.AppendAllText(Path.Combine(api, "Orders.cs"), "// edited\n");
+        Assert.False(Fresh.UpToDate(dir, "test"));
         Ask(out note, "find", "Orders.List");
         Assert.Equal("Note: Api/Orders.cs, which this answer uses, changed since the last read. Run `contexus index` to read the code again.", note);
         var json = System.Text.Json.Nodes.JsonNode.Parse(Ask(out _, "find", "Orders.List", "--json"))!;
