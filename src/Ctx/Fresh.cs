@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -9,11 +10,12 @@ namespace Ctx;
 
 /// <summary>Is .ctx/ still what the code says? The code is compared with what the last read saw, without reading it
 /// again: git names the files that may have changed since the commit that was read, and only those are fingerprinted.
-/// A .NET read takes seconds to minutes and may restore packages, so it is never started by a question: the answer
-/// says what changed instead.</summary>
+/// A .NET read takes seconds to minutes, so a question never waits for one: the answer says what changed, and a read
+/// starts in the background (without restoring packages) for the next question.</summary>
 public static partial class Fresh
 {
-    public sealed record Stale(List<string> Changed, string? Version);
+    /// <param name="Reading">A read of the code in the background: "started" by this question, or already "going".</param>
+    public sealed record Stale(List<string> Changed, string? Version, double? ReadSeconds = null, string? Reading = null, bool NoBuild = false);
 
     [GeneratedRegex(@"\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$", RegexOptions.IgnoreCase)]
     private static partial Regex Source();
@@ -105,7 +107,8 @@ public static partial class Fresh
         foreach (var p in Candidates(root, meta.GetValueOrDefault("snapshot") ?? "").Concat(edited))
             if (!changed.Contains(p) && (stored.ContainsKey(p) || watch.ContainsKey(p) || Counts(p)) && Differs(p)) changed.Add(p);
         var other = meta.GetValueOrDefault("pipeline_version") is var v && v != version ? v ?? "an older version" : null;
-        return changed.Count == 0 && other == null ? null : new Stale([.. changed], other);
+        double? took = double.TryParse(meta.GetValueOrDefault("read_seconds"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : null;
+        return changed.Count == 0 && other == null ? null : new Stale([.. changed], other, took, NoBuild: meta.GetValueOrDefault("reading") == "source");
     }
 
     static T? Json<T>(string? text) where T : class
@@ -130,10 +133,67 @@ public static partial class Fresh
             : Directory.EnumerateFiles(root, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
                 .Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).Where(p => !Skipped(p)).ToList();
 
+    /// <summary>
+    /// Reads the code again in the background, so the next question has it: a detached `contexus index --background`,
+    /// which reads only if no other read is going on. Nothing waits for it, and the store it writes replaces the old
+    /// one in one step. CONTEXUS_NO_BACKGROUND=1 turns it off.
+    /// </summary>
+    public static string? ReadInBackground(string root, bool noBuild = false)
+    {
+        if (Environment.GetEnvironmentVariable("CONTEXUS_NO_BACKGROUND") == "1") return null;
+        if (Reading(root)) return "going";
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (exe == null) return null;
+            // Run as `dotnet Ctx.dll`: the host, then the program.
+            string[] index = noBuild ? ["index", root, "--background", "--no-build"] : ["index", root, "--background"];
+            string[] how = Path.GetFileNameWithoutExtension(exe) == "dotnet" ? [Environment.GetCommandLineArgs()[0], .. index] : index;
+            var psi = new ProcessStartInfo(exe, how) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+            return Process.Start(psi) != null ? "started" : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    static bool Reading(string root)
+    {
+        var file = Path.Combine(root, ".ctx", "reading.lock");
+        return File.Exists(file) && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) <= TimeSpan.FromMinutes(10);
+    }
+
+    /// <summary>Only one read at a time in a folder. A lock older than ten minutes is left over from a read that was stopped, and is taken over.</summary>
+    public static IDisposable? Lock(string root)
+    {
+        var file = Path.Combine(root, ".ctx", "reading.lock");
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                using (var f = new FileStream(file, FileMode.CreateNew, FileAccess.Write)) f.Write(Encoding.UTF8.GetBytes(Environment.ProcessId.ToString()));
+                return new Release(file);
+            }
+            catch (IOException)
+            {
+                if (Reading(root)) return null;
+                try { File.Delete(file); } catch (IOException) { return null; }
+            }
+        }
+        return null;
+    }
+
+    sealed class Release(string file) : IDisposable
+    {
+        public void Dispose() { try { File.Delete(file); } catch (IOException) { } }
+    }
+
     /// <summary>One line for a person: what changed, which of it is in this answer, and how to read it again.</summary>
     public static string Note(Stale s, IReadOnlyList<string> inAnswer)
     {
-        const string again = "Run `contexus index` to read the code again.";
+        var took = s.ReadSeconds is { } t ? $" (the last read took {Math.Max(1, (int)Math.Round(t))} s)" : "";
+        var again = s.Reading == "started" ? $"The code is being read again in the background{took}: ask again after that."
+            : s.Reading == "going" ? "The code is being read again in the background: ask again after that."
+            : "Run `contexus index` to read the code again.";
         var version = s.Version != null ? $"The last read was made by Contexus {s.Version}. " : "";
         if (s.Changed.Count == 0) return $"Note: {version}{again}";
         var shown = string.Join(", ", inAnswer.Take(3)) + (inAnswer.Count > 3 ? $" and {inAnswer.Count - 3} more" : "");
@@ -148,6 +208,7 @@ public static partial class Fresh
     {
         var o = new JsonObject { ["files"] = s.Changed.Count, ["in_this_answer"] = new JsonArray([.. inAnswer.Select(p => (JsonNode)JsonValue.Create(p))]) };
         if (s.Version != null) o["read_by_version"] = s.Version;
+        if (s.Reading != null) o["reading_again"] = "in the background";
         o["read_again_with"] = "contexus index";
         return o;
     }

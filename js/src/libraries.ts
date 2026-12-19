@@ -776,11 +776,13 @@ export class Libraries {
     return null;
   }
 
-  private use(owner: string, m: Model, op: string, file: string, line: number, via?: string, method?: string): { attrs: Record<string, unknown> } {
+  // byName: the method whose name gave the operation (deleteBySubscriber deletes); the edge is then worked out, not read.
+  private use(owner: string, m: Model, op: string, file: string, line: number, via?: string, method?: string, byName?: string): { attrs: Record<string, unknown> } {
     // A table named by a call (knex('users')) is placed where the schema declares it, not where it is used.
     const t = /^(Knex|Kysely|SQL in code)$/.test(m.via) ? this.h.facts.entity(`db:table:${m.table.toLowerCase()}`, 'db_table', m.table).id : this.table(m);
-    const e = this.h.facts.edge(owner, op === Read ? 'reads_table' : 'writes_table', t, file, line);
+    const e = this.h.facts.edge(owner, op === Read ? 'reads_table' : 'writes_table', t, file, line, byName ? 'inferred' : 'parsed');
     e.attrs.via = via ?? m.via;
+    if (byName) e.attrs.by_name = byName;
     // A paranoid Sequelize model's destroy only sets deletedAt; TypeORM's softDelete does the same.
     const soft = op === 'soft delete' || op === 'delete' && m.paranoid;
     if (op !== Read) e.attrs.op = soft ? 'soft delete' : op;
@@ -862,7 +864,7 @@ export class Libraries {
     const repo = this.repositoryOf(recv);
     const byName = repo ? opByName(method) : null;
     if (repo && byName) {
-      const e = this.use(owner, repo, byName, file, line, `${repo.via}, through a repository`);
+      const e = this.use(owner, repo, byName, file, line, `${repo.via}, through a repository`, undefined, method);
       let named: string | undefined;
       try { named = this.h.checker().getTypeAtLocation(recv).getSymbol()?.name; } catch { /* not known */ }
       if (named && /^[A-Z]\w*$/.test(named)) e.attrs.repository = named;
@@ -903,7 +905,7 @@ export class Libraries {
       let typeName: string | undefined;
       try { typeName = this.h.checker().getTypeAtLocation(recv).getSymbol()?.name; } catch { /* not known */ }
       const own = typeName && /Repository$/.test(typeName) ? opByName(method) : null;
-      if (own) { this.use(owner, m, own, file, line).attrs.repository = typeName; return true; }
+      if (own) { this.use(owner, m, own, file, line, undefined, undefined, method).attrs.repository = typeName; return true; }
       // user.destroyWithCtx(ctx): a method the model gets from a base class of the repository, which runs this.destroy().
       if (ts.isPropertyAccessExpression(callee)) this.throughBase(owner, m, callee, n, ops, file, line);
       return false;

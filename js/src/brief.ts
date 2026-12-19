@@ -348,6 +348,7 @@ export function brief(c: Ctx, target: Row): number {
   const writes = allWrites.filter(e => !attrs(e).on_failure && (mainWork.has(e.src) || !depth.has(e.src) || mainWork.size >= 400));
   const undo = allWrites.filter(e => !writes.includes(e));
   const reads = ids.flatMap(id => c.edges("src = ? AND rel = 'reads_table'", id));
+  const byName = (e: EdgeRow) => e.provenance === 'inferred' && !!attrs(e).by_name;
   const byOp = new Map<string, Set<string>>();
   for (const e of writes) { const w = opWord(attrs(e).op as string | undefined); (byOp.get(w) ?? byOp.set(w, new Set()).get(w)!).add(c.name(e.dst)); }
   const phrases = ['deletes rows from', 'marks rows as deleted in', 'adds rows to', 'changes rows in', 'writes to'].filter(w => byOp.has(w)).map(w => `${w} ${tables([...byOp.get(w)!])}`);
@@ -357,6 +358,15 @@ export function brief(c: Ctx, target: Row): number {
   const softly = writes.filter(e => attrs(e).soft);
   if (phrases.length > 0) text.push(`It ${phrases.length <= 2 ? phrases.join(', and ') : `${phrases.slice(0, -1).join(', ')}, and ${phrases[phrases.length - 1]}`}.`);
   else if (reads.length > 0) text.push(`It reads ${tables([...new Set(reads.map(e => c.name(e.dst)))])}${changeWord ? ', and the reader found no table it changes' : ''}.`);
+  // A change told only by a repository method's name (deleteBySubscriber deletes) is said as worked out; a read so known
+  // is marked on the table's line.
+  const guessed = writes.filter(e => !writes.some(o => o.dst === e.dst && !byName(o)));
+  if (guessed.length > 0) {
+    const methods = [...new Set(guessed.map(e => String(attrs(e).by_name)))].sort(ordinal);
+    const ts = [...new Set(guessed.map(e => c.name(e.dst)))];
+    const whole = ts.length === new Set(writes.map(e => e.dst)).size;
+    text.push(`${whole ? (ts.length === 1 && byOp.size === 1 ? 'That change is' : 'Those changes are') : `The ${ts.length === 1 ? 'change' : 'changes'} to ${tables(ts)} ${ts.length === 1 ? 'is' : 'are'}`} worked out from the ${methods.length === 1 ? 'name of the repository method' : 'names of the repository methods'} it calls (${some(methods, 3)}).`);
+  }
   if (undo.length > 0) {
     const ops = new Map<string, Set<string>>();
     for (const e of undo) { const w = opWord(attrs(e).op as string | undefined); (ops.get(w) ?? ops.set(w, new Set()).get(w)!).add(c.name(e.dst)); }
@@ -441,7 +451,10 @@ export function brief(c: Ctx, target: Row): number {
     const by = [...new Set(reads.filter(e => e.dst === t && !starts.includes(e.src)).sort((x, y) => depth.get(x.src)! - depth.get(y.src)! || ordinal(c.name(x.src), c.name(y.src))).map(e => short(c.name(e.src))))];
     return by.length === 0 ? '' : ` in ${list([...by.slice(0, 2), ...(by.length > 2 ? [`${by.length - 2} more`] : [])])}`;
   };
-  upTo([...tableOps.keys()].sort((x, y) => ordinal(c.name(x), c.name(y))), 'table', t => ({ label: 'table', name: `${c.name(t)}${known(t)}: ${[...tableOps.get(t)!].sort(ordinal).join(', ')}${tableOps.get(t)!.size === 1 && tableOps.get(t)!.has('reads') ? readBy(t) : ''}`, file: c.row(t)?.file ?? null, line: c.row(t)?.line_start ?? null }));
+  // An operation known only from a method's name is marked so: deletes (by name).
+  const marked = (t: string, op: string) => op === 'reads' ? (reads.some(e => e.dst === t) && reads.filter(e => e.dst === t).every(byName) ? ' (by name)' : '')
+    : (() => { const of = writes.filter(e => e.dst === t && opShort(opWord(attrs(e).op as string | undefined)) === op); return of.length > 0 && of.every(byName) ? ' (by name)' : ''; })();
+  upTo([...tableOps.keys()].sort((x, y) => ordinal(c.name(x), c.name(y))), 'table', t => ({ label: 'table', name: `${c.name(t)}${known(t)}: ${[...tableOps.get(t)!].sort(ordinal).map(op => op + marked(t, op)).join(', ')}${tableOps.get(t)!.size === 1 && tableOps.get(t)!.has('reads') ? readBy(t) : ''}`, file: c.row(t)?.file ?? null, line: c.row(t)?.line_start ?? null }));
 
   // Rows the database deletes with a deleted row (onDelete: Cascade in the schema), followed down, and links it empties.
   // The table the action is about first (Deleting a team: Team), then those deleted nearest the handler: their rows come first in a cut list.

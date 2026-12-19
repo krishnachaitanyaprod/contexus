@@ -1,9 +1,10 @@
 // Is .ctx/ still what the code says? The code is compared with what the last read saw, without reading it again:
 // git names the files that may have changed since the commit that was read, and only those are fingerprinted.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { fileHash, plural } from './facts.js';
 import { openReadOnly } from './sqlite.js';
 import { SkipDirs, SourceExt, walk, Workspace } from './workspace.js';
@@ -17,6 +18,8 @@ export interface Stale {
   /** The version of Contexus that made the last read, when it is not this one. */
   version: string | null;
   readSeconds: number;
+  /** A read of the code in the background: started by this question, or already going on. */
+  reading?: 'started' | 'going';
 }
 
 // Files that shape the facts without being read as code: packages, compiler settings, schemas, settings files.
@@ -116,9 +119,34 @@ function git(root: string, ...args: string[]): string | null {
   }
 }
 
+/**
+ * Reads the code again in the background, so the next question has it: a detached `contexus index --background`,
+ * which reads only if no other read is going on. Nothing waits for it, and the store it writes replaces the old one
+ * in one step. CONTEXUS_NO_BACKGROUND=1 turns it off.
+ */
+export function readInBackground(root: string): 'started' | 'going' | null {
+  if (process.env.CONTEXUS_NO_BACKGROUND === '1') return null;
+  if (reading(root)) return 'going';
+  try {
+    const bin = fileURLToPath(new URL('../bin/contexus.js', import.meta.url));
+    spawn(process.execPath, [bin, 'index', root, '--background'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    return 'started';
+  } catch {
+    return null;
+  }
+}
+
+/** A read of this folder is going on: its lock is there and was not left over from one that was stopped. */
+function reading(root: string): boolean {
+  try { return Date.now() - statSync(join(root, '.ctx', 'reading.lock')).mtimeMs <= 600_000; } catch { return false; }
+}
+
 /** One line for a person: what changed, which of it is in this answer, and how to read it again. */
 export function note(s: Stale, inAnswer: string[]): string {
-  const again = 'Run `contexus index` to read the code again.';
+  const took = Number.isFinite(s.readSeconds) ? ` (the last read took ${Math.max(1, Math.round(s.readSeconds))} s)` : '';
+  const again = s.reading === 'started' ? `The code is being read again in the background${took}: ask again after that.`
+    : s.reading === 'going' ? 'The code is being read again in the background: ask again after that.'
+    : 'Run `contexus index` to read the code again.';
   const version = s.version !== null ? `The last read was made by Contexus ${s.version}. ` : '';
   if (s.changed.length === 0) return `Note: ${version}${again}`;
   const shown = inAnswer.slice(0, 3).join(', ') + (inAnswer.length > 3 ? ` and ${inAnswer.length - 3} more` : '');
@@ -129,7 +157,7 @@ export function note(s: Stale, inAnswer: string[]): string {
 }
 
 export function toJson(s: Stale, inAnswer: string[]): Record<string, unknown> {
-  return { files: s.changed.length, in_this_answer: inAnswer, read_by_version: s.version ?? undefined, read_again_with: 'contexus index' };
+  return { files: s.changed.length, in_this_answer: inAnswer, read_by_version: s.version ?? undefined, reading_again: s.reading ? 'in the background' : undefined, read_again_with: 'contexus index' };
 }
 
 /**

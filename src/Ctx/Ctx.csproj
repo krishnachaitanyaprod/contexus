@@ -26,7 +26,15 @@
     <RepositoryType>git</RepositoryType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageTags>contexus;dotnet-tool;roslyn;code-context;ai-agents;static-analysis;microservices;architecture</PackageTags>
+    <!-- The compiler's messages in English only: the translations were a third of the package. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
+  <!-- SQLite's native builds for platforms a command-line tool does not run on (a browser, Mac Catalyst apps). -->
+  <Target Name="DropAppOnlyRuntimes" AfterTargets="ResolvePackageAssets">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="$([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)').StartsWith('browser-')) Or $([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)').StartsWith('maccatalyst-'))" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />

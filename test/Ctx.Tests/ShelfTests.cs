@@ -119,7 +119,8 @@ public sealed partial class LinkTests
         Assert.Contains("It marks rows as deleted in the table Book.", delete);
         Assert.Contains("The rows stay in the table Book: a delete only marks them as deleted (ISoftDeletedEntity).", delete);
         // A table no mapping names is named after its class, and placed there.
-        Assert.Matches(@"table\s+Book: marks deleted\s+Shelf/Books\.cs:6", delete);
+        Assert.Matches(@"table\s+Book: marks deleted \(by name\)\s+Shelf/Books\.cs:6", delete);
+        Assert.Contains("That change is worked out from the name of the repository method it calls (DeleteAsync).", delete);
         // The mediator hands the request to its handler, which adds a loan.
         var back = Ask("brief", "POST /v2/api/books/7/return");
         Assert.Contains("ReturnBookHandler.Handle", back);

@@ -12,7 +12,10 @@ if (args[0] is "find" or "show" or "callers" or "flow" or "brief" or "code" or "
     var asked = args.Skip(1).ToList();
     var inAt = asked.IndexOf("--in");
     Fresh.Stale? stale = null;
-    try { stale = Fresh.Check(Path.GetFullPath(inAt >= 0 && inAt + 1 < asked.Count ? asked[inAt + 1] : "."), version); } catch (Exception) { }
+    var folder = Path.GetFullPath(inAt >= 0 && inAt + 1 < asked.Count ? asked[inAt + 1] : ".");
+    try { stale = Fresh.Check(folder, version); } catch (Exception) { }
+    // The answer comes from the last read; a read for the next question goes on in the background.
+    if (stale != null) stale = stale with { Reading = Fresh.ReadInBackground(folder, stale.NoBuild) };
     return Query.Run(args[0], asked, Console.Out, Console.Error, stale);
 }
 if (args[0] == "diff") return await Diff.RunAsync(args.Skip(1).ToList(), version, Console.Out, Console.Error, Console.Error.WriteLine);
@@ -89,6 +92,13 @@ if (args[0] == "link")
     catch (Exception e) when (e is UnauthorizedAccessException or IOException) { Console.Error.WriteLine($"contexus: {e.Message}"); return 1; }
 }
 var restore = !rest.Remove("--no-restore");
+// Started by a question (Fresh.ReadInBackground): reads quietly, without restoring packages, and only if no other read is going on.
+var background = rest.Remove("--background");
+// A repository not trusted: project files and sources are read as text, and MSBuild, which runs the build steps
+// project files define, is never started.
+var noBuild = rest.Remove("--no-build");
+if (noBuild) restore = false;
+if (background) { Console.SetOut(TextWriter.Null); Console.SetError(TextWriter.Null); restore = false; }
 var json = rest.Remove("--json");
 var force = rest.Remove("--force");
 // With --json the summary is the only thing on standard output; what happens on the way goes to standard error.
@@ -103,6 +113,8 @@ if (rest.IndexOf("--pages") is >= 0 and var pagesAt)
 if (rest.FirstOrDefault(a => a.StartsWith('-')) is { } unknown) { Console.Error.WriteLine($"contexus: unknown option {unknown}. {Help.Hint("index")}"); return 1; }
 var root = Path.GetFullPath(rest.FirstOrDefault() ?? ".");
 if (!Directory.Exists(root)) { Console.Error.WriteLine($"contexus: {root} is not a folder"); return 1; }
+using var reading = background ? Fresh.Lock(root) : null;
+if (background && reading == null) return 0;
 
 // Nothing changed since the last read: reading again would give the same context.
 var same = false;
@@ -116,7 +128,7 @@ var watch = Stopwatch.StartNew();
 say.WriteLine($"Reading {root}");
 Env.Prepare();
 IndexResult? result;
-try { result = await Indexer.RunAsync(root, restore, version, say.WriteLine, typePages); }
+try { result = await Indexer.RunAsync(root, restore, version, say.WriteLine, typePages, noBuild); }
 catch (Exception e) when (e is UnauthorizedAccessException or IOException)
 {
     Console.Error.WriteLine($"contexus: could not write the context folder under {root}: {e.Message}");
@@ -174,7 +186,9 @@ if (result.Connections.Outside > 0)
         if (!Outside.Unmatched(root)) Console.WriteLine("  At a terminal, contexus link with nothing after it asks about each one.");
     }
 }
-if (result.ProjectsRead > result.ProjectsFull)
+if (noBuild)
+    Console.WriteLine("\nRead without the build, as asked: project files and sources were read as text, and nothing the repository defines was run.");
+else if (result.ProjectsRead > result.ProjectsFull)
     Console.WriteLine("\nSome projects could not be loaded by the build on this machine and were read from their project file and source files instead (see .ctx/gaps.md).");
 // A project that loaded fully can still produce build warnings (an outdated package, say): not our news to report.
 if (result.Problems.Count > 0 && result.ProjectsRead > result.ProjectsFull)

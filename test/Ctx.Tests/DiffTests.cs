@@ -331,4 +331,52 @@ public class DiffTests : IDisposable
         Assert.Equal("Merge branch 'main'", History.SubjectOf("Merge branch 'main' of github.com:someone/repo"));
         Assert.Equal("Call [masked] about card [masked]", History.SubjectOf("Call +1 (415) 555-0123 about card 4111 1111 1111 1111"));
     }
+
+    [Fact]
+    public async Task A_question_after_a_change_starts_a_read_in_the_background_and_the_next_one_has_it()
+    {
+        Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }));
+        File.AppendAllText(Path.Combine(_root, "Patient.cs"), "public static class Archive { public static void Keep(Patient p) { } }\n");
+        var store = Path.Combine(_root, ".ctx", "store.db");
+        var before = File.GetLastWriteTimeUtc(store);
+        // The program itself, as a person or an agent runs it: `dotnet Ctx.dll find ...`.
+        (string Out, string Err) Ask(params string[] a)
+        {
+            var psi = new ProcessStartInfo("dotnet", [typeof(Query).Assembly.Location, .. a, "--in", _root]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            psi.Environment.Remove("CONTEXUS_NO_BACKGROUND");
+            using var p = Process.Start(psi)!;
+            var (o, e) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
+            p.WaitForExit();
+            return (o.Result, e.Result);
+        }
+        var first = Ask("find", "Keep");
+        Assert.Contains("The code is being read again in the background (the last read took ", first.Err);
+        Assert.DoesNotContain("Archive.Keep", first.Out);
+        // Nothing waited for it: the read ends on its own and writes the store in one step.
+        for (var i = 0; i < 300 && (File.GetLastWriteTimeUtc(store) == before || File.Exists(Path.Combine(_root, ".ctx", "reading.lock"))); i++) await Task.Delay(200);
+        var next = Ask("find", "Keep");
+        Assert.Equal("", next.Err);
+        Assert.Contains("Archive.Keep", next.Out);
+    }
+
+    [Fact]
+    public async Task No_build_reads_a_project_as_text_and_runs_nothing_it_defines()
+    {
+        // A project file whose build step would write a file: what an untrusted repository could hide there.
+        File.WriteAllText(Path.Combine(_root, "Clinic.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+              <Target Name="Planted" BeforeTargets="ResolveAssemblyReferences;CoreCompile;CollectPackageReferences">
+                <WriteLinesToFile File="$(MSBuildProjectDirectory)/ran.txt" Lines="ran" Overwrite="true" />
+              </Target>
+            </Project>
+            """);
+        Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }, noBuild: true));
+        Assert.False(File.Exists(Path.Combine(_root, "ran.txt")));
+        Assert.False(Directory.Exists(Path.Combine(_root, "obj")));
+        var (o, e) = (new StringWriter(), new StringWriter());
+        Assert.Equal(0, Query.Run("find", ["Masker.Mask", "--in", _root], o, e));
+        Assert.Contains("Masker.Mask", o.ToString());
+        Assert.Equal("source", Fresh.Check(_root, "other")?.NoBuild == true ? "source" : "build");
+    }
 }

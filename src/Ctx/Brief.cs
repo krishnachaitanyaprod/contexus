@@ -528,6 +528,15 @@ public static partial class Query
         var softly = writes.Where(w => w.Attr("soft") is not null).Select(w => (Table: net.Name(w.Dst), By: w.Attr("soft"))).Distinct().ToList();
         if (phrases.Count > 0) text.Add($"It {(phrases.Count <= 2 ? string.Join(", and ", phrases) : string.Join(", ", phrases.Take(phrases.Count - 1)) + ", and " + phrases[^1])}.");
         else if (reads.Count > 0) text.Add($"It reads {Tables(reads.Select(l => net.Name(l.Dst)).Distinct())}{(changeWord ? ", and the reader found no table it changes" : "")}.");
+        // A change told only by a repository method's name (DeleteAsync deletes) is said as worked out; a read so known is marked on the table's line.
+        var guessed = writes.Where(w => !writes.Any(o => o.Dst == w.Dst && ByName(o) == null)).ToList();
+        if (guessed.Count > 0)
+        {
+            var methods = guessed.Select(w => ByName(w)!).Distinct().OrderBy(m => m, StringComparer.Ordinal).ToList();
+            var ts = guessed.Select(w => net.Name(w.Dst)).Distinct().ToList();
+            var whole = ts.Count == writes.Select(w => w.Dst).Distinct().Count();
+            text.Add($"{(whole ? (ts.Count == 1 && byOp.Count == 1 ? "That change is" : "Those changes are") : $"The {(ts.Count == 1 ? "change" : "changes")} to {Tables(ts)} {(ts.Count == 1 ? "is" : "are")}")} worked out from the {(methods.Count == 1 ? "name of the repository method" : "names of the repository methods")} it calls ({Some(methods, 3)}).");
+        }
         if (undoWrites.Count > 0)
         {
             var undoOps = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
@@ -593,7 +602,13 @@ public static partial class Query
             var by = reads.Where(l => l.Dst == t && !starts.Contains(l.Src) && depth.ContainsKey(l.Src)).OrderBy(l => depth[l.Src]).ThenBy(l => net.Name(l.Src), StringComparer.Ordinal).Select(l => net.Name(l.Src)).Distinct().ToList();
             return by.Count == 0 ? "" : $" in {List([.. by.Take(2), .. by.Count > 2 ? [$"{by.Count - 2} more"] : Array.Empty<string>()])}";
         }
-        UpTo(tableOps.Keys.OrderBy(t => net.Name(t), StringComparer.Ordinal), "table", t => new Item("table", $"{net.Name(t)}{Mapped(t)}: {string.Join(", ", tableOps[t])}{(tableOps[t].Count == 1 && tableOps[t].Contains("reads") ? ReadBy(t) : "")}", net.Nodes.GetValueOrDefault(t)?.File, net.Nodes.GetValueOrDefault(t)?.Line));
+        // An operation known only from a repository method's name is marked so: deletes (by name).
+        string Marked(string t, string op)
+        {
+            var of = op == "reads" ? reads.Where(l => l.Dst == t).ToList() : writes.Where(w => w.Dst == t && OpShort(OpWord(w.Attr("op"))) == op).ToList();
+            return of.Count > 0 && of.All(l => ByName(l) != null) ? " (by name)" : "";
+        }
+        UpTo(tableOps.Keys.OrderBy(t => net.Name(t), StringComparer.Ordinal), "table", t => new Item("table", $"{net.Name(t)}{Mapped(t)}: {string.Join(", ", tableOps[t].Select(op => op + Marked(t, op)))}{(tableOps[t].Count == 1 && tableOps[t].Contains("reads") ? ReadBy(t) : "")}", net.Nodes.GetValueOrDefault(t)?.File, net.Nodes.GetValueOrDefault(t)?.Line));
 
         // Rows the database deletes with a deleted row (ON DELETE CASCADE), followed down, and links it empties.
         // The table the action is about first (Deleting an order: Orders), then those deleted nearest the handler: their rows come first in a cut list.
@@ -1143,6 +1158,10 @@ public static partial class Query
         _ when Regex.IsMatch(op, "^(create|insert|add)", RegexOptions.IgnoreCase) => "adds rows to",
         _ => "changes rows in",
     };
+
+    /// <summary>The method of a repository call whose name alone gave the table and the operation: DeleteAsync.</summary>
+    static string? ByName(Link l) => l.Provenance == "inferred" && l.Attr("via") is { } via && via.StartsWith("the repository call ", StringComparison.Ordinal)
+        ? via["the repository call ".Length..].Split(' ')[0].Split('.')[^1] : null;
 
     static string Tables(IEnumerable<string> names)
     {

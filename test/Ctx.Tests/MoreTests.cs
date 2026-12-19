@@ -632,6 +632,10 @@ public partial class IndexTests
         Assert.Contains("reads", Ask("show", "Api.Data.Ledgers.Get", "--only", "tables", "--in", repo.Root).Out + Ask("show", "Api.Data.Ledgers.Get", "--in", repo.Root).Out);
         // A repository of something that has no table says nothing about tables.
         Assert.DoesNotContain("repository call", Ask("show", "Api.Data.Ledgers.Keep", "--in", repo.Root).Out);
+        // Only the method's name says it adds: brief says so, and marks the table's line.
+        var brief = System.Text.RegularExpressions.Regex.Replace(Ask("brief", "Api.Data.Ledgers.Post", "--in", repo.Root).Out, @"(?<=\S)\n(?=\S)", " ");
+        Assert.Contains("worked out from the name of the repository method it calls (Add).", brief);
+        Assert.Contains("Invoices: adds (by name)", brief);
     }
 
     [Fact]

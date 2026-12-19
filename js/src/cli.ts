@@ -59,6 +59,8 @@ function ask(command: string, args: string[]): number {
       }
     }
   }
+  // A longer read is not waited for: it goes on in the background, and this answer comes from the last read.
+  if (stale !== null) stale.reading = fresh.readInBackground(folder) ?? undefined;
   return query.run(command, args, say, tell, stale);
 }
 
@@ -69,9 +71,19 @@ function take(args: string[], flag: string): boolean {
   return true;
 }
 
+function background(folder: string): number {
+  const root = resolve(folder);
+  const release = fresh.lock(root);
+  if (release === null) return 0;
+  try { indexer.run(root, version(), () => {}); } catch { /* the next question says the context is out of date */ } finally { release(); }
+  return 0;
+}
+
 function index(args: string[]): number {
   const json = take(args, '--json');
   const force = take(args, '--force');
+  // Started by a question (fresh.readInBackground): reads quietly, and only if no other read is going on.
+  if (take(args, '--background')) return background(args[0] ?? '.');
   const unknown = args.find(a => a.startsWith('-'));
   if (unknown) { tell(`contexus: unknown option ${unknown}. ${help.hint('index')}`); return 1; }
   const root = resolve(args[0] ?? '.');

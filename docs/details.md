@@ -38,13 +38,24 @@ the build does, and writes:
 | `.ctx/services.txt` | The other services of the system, one git address or folder per line, and the places outside it | commit |
 | `.ctx/neighbours.md` | Written by `link`: what this repository calls, who calls it, what each service offers | ignored by default |
 
-The code is compiled in memory and never run. Projects whose packages are not on disk are restored first
-(`dotnet restore`, which writes to `obj/` only); `--no-restore` skips that. Two runs over the same code write
+The program is compiled in memory and never run. To see each project as `dotnet build` does (its references,
+packages and generated code), MSBuild loads it, and that runs the build steps its project file defines, as opening
+it in an IDE does. Projects whose packages are not on disk are restored first (`dotnet restore`, which writes to
+`obj/` only); `--no-restore` skips that. For a repository you do not trust, `--no-build` reads project files and
+sources as text: no MSBuild, no restore, nothing the repository defines is run, at the cost of types that come
+from packages. A read started in the background by a question reads the same way the last one did. Two runs over the same code write
 the same files, so the Markdown diffs cleanly.
 
 Nothing leaves the machine, no database is opened and no data file is read. Names and structure are written,
 values are not: anything that looks like a secret or personal data is written as `[masked]` and listed in
 `gaps.md`, and rows of test data are named, not copied.
+
+Every answer first checks the code against the last read: git names the files that may have changed since the
+commit that was read, and only those are compared. When something changed (a pull, a branch switch, an edit), the
+JavaScript version reads again before answering if the last read took 5 seconds or less. Otherwise the answer comes
+from the last read with a note naming what changed, and a read starts in the background (`index --background`, one
+at a time, without a package restore in .NET); its store replaces the old one in one step, so the next question has
+it. `CONTEXUS_NO_BACKGROUND=1` turns that off.
 
 `brief` ends with when the code it names last changed: the newest commit that touched those lines (lines taken
 out count too; merges are passed over for the commit under them), with its date and subject. It is read from git

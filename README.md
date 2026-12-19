@@ -40,8 +40,9 @@ Every command takes `--json`, so AI tools can use it directly. `contexus --help`
 
 ## Safe by design
 
-The code is compiled in memory and never run. No database is opened, no data file is read, and secrets are
-masked. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
+Your program is never run. No database is opened, no data file is read, and secrets are masked. The .NET version
+loads projects through MSBuild, as `dotnet build` and IDEs do, which runs the build steps their project files
+define; for a repository you do not trust, `contexus index --no-build` reads them as text and runs nothing. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
 
 More: [all commands and what it writes](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/details.md) ·
 [benchmarks](https://github.com/krishnachaitanyaprod/contexus/tree/main/bench)

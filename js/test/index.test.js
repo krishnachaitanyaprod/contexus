@@ -15,7 +15,8 @@ const secret = 'sk_' + 'live_' + '4eC39HqLyjWDarjtT1zdp7dc';
 const envValue = 'not-a-real-value-123';
 
 let work, shop;
-const run = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+// Reads in the background are turned off, so a test sees the store it made; one test turns them on.
+const run = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', CONTEXUS_NO_BACKGROUND: '1' } });
 const ctx = (...p) => join(shop, '.ctx', ...p);
 const boundary = () => JSON.parse(readFileSync(ctx('boundary.json'), 'utf8'));
 const keys = list => list.map(d => d.key).sort();
@@ -433,6 +434,23 @@ test('a long read is not done again: the answer says what changed and which of i
   // Read by another version of the tool.
   setMeta(dir, 'pipeline_version', '0.0.1');
   assert.match(run(dir, 'find', 'request').stderr, /The last read was made by Contexus 0\.0\.1\./);
+});
+
+test('a long read goes on in the background, and the next question has what changed', async () => {
+  const dir = project('fresh-background');
+  setMeta(dir, 'read_seconds', '60.0');
+  appendFileSync(join(dir, 'lib', 'reviews.ts'), added);
+  const store = join(dir, '.ctx', 'store.db');
+  const before = statSync(store).mtimeMs;
+  const ask = (...a) => spawnSync(process.execPath, [bin, ...a], { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  let r = ask('find', 'archiveReview');
+  assert.match(r.stderr, /^Note: .*The code is being read again in the background \(the last read took 60 s\): ask again after that\./s);
+  assert.doesNotMatch(r.stdout, /archiveReview \(/);
+  // Nothing waited for it: the read ends on its own, and writes the store in one step.
+  for (let i = 0; i < 150 && (statSync(store).mtimeMs === before || existsSync(join(dir, '.ctx', 'reading.lock'))); i++) await new Promise(done => setTimeout(done, 200));
+  r = ask('find', 'archiveReview');
+  assert.equal(r.stderr, '');
+  assert.match(r.stdout, /archiveReview \(lib\/reviews\.ts:\d+\)/);
 });
 
 test('a pull, a branch switch, and a read whose commit is gone', () => {
@@ -854,8 +872,9 @@ test('Knex and Kysely: tables from migrations in order (not the down step), casc
   assert.ok(dbBrief('DELETE /labels/{}').has('table', 'labels: deletes'));
   // A base service runs Knex on this.collection; the subclass names the table: super('tasks', options).
   const add = dbBrief('POST /tasks');
-  assert.ok(add.has('table', 'tasks (through TasksService): adds'), JSON.stringify(add.items));
-  assert.match(dbBrief('DELETE /tasks/{}').text, /It deletes rows from the table tasks\. With each deleted row, the database also deletes the rows that belong to it in the table labels\./);
+  // The base service's code names no table: createOne's name is what says it adds to tasks.
+  assert.ok(add.has('table', 'tasks (through TasksService): adds (by name)'), JSON.stringify(add.items));
+  assert.match(dbBrief('DELETE /tasks/{}').text, /It deletes rows from the table tasks\. That change is worked out from the name of the repository method it calls \(deleteOne\)\. With each deleted row, the database also deletes the rows that belong to it in the table labels\./);
 });
 
 test('brief on a table: the routes that change it, rows deleted with it, its triggers and hooks; a model class is its table', () => {
@@ -889,8 +908,9 @@ test('TypeORM: entities, a repository injected or asked for, a relation set to c
   assert.match(b.text, /The model also runs the hook User\.logRemoval on the table accounts\./);
   // A repository class of the application's own: insertAndReturnOne adds. A delete in a catch, and what a helper the catch calls changes, undo a failed step and are said apart.
   const add = dbBrief('POST /posts');
-  assert.match(add.text, /It adds rows to the table blog_post\. If a step fails, it deletes rows from the table blog_post and changes rows in the table accounts\./);
-  assert.ok(add.has('table', 'blog_post (through ScopedRepository): adds, deletes if a step fails') && add.has('table', 'accounts (User): changes if a step fails'), JSON.stringify(add.items));
+  // Its method's name is all that says it adds: said as worked out, and marked on the table's line.
+  assert.match(add.text, /It adds rows to the table blog_post\. That change is worked out from the name of the repository method it calls \(insertAndReturnOne\)\. If a step fails, it deletes rows from the table blog_post and changes rows in the table accounts\./);
+  assert.ok(add.has('table', 'blog_post (through ScopedRepository): adds (by name), deletes if a step fails') && add.has('table', 'accounts (User): changes if a step fails'), JSON.stringify(add.items));
   // An ORM of the application's own, with plain entity classes: the table is the name the repository is asked for by.
   const own = dbBrief('DELETE /members/{}');
   assert.match(own.text, /It deletes rows from the table workspaceMember\./);
@@ -915,7 +935,8 @@ test('Mongoose, Sequelize and Drizzle: models, collections, a row deleted throug
   assert.ok(dbBrief('GET /teams').has('table', 'teams: reads'));
   // A repository class holds its model, given to super(): its methods read and change that collection.
   const r = dbBrief('DELETE /categories/{}');
-  assert.ok(r.has('table', 'categories (through CategoryRepository): deletes'), JSON.stringify(r.items));
+  assert.ok(r.has('table', 'categories (through CategoryRepository): deletes (by name)'), JSON.stringify(r.items));
+  assert.match(r.text, /It deletes rows from the table categories\. That change is worked out from the name of the repository method it calls \(\w+\)\./);
   // Buffer's toString('base64') is a method every object has, not a query.
   assert.ok(!r.items.some(i => /base64/.test(i.name)));
 });

@@ -24,8 +24,10 @@ public static class Help
         Run `contexus help <command>` or `contexus <command> --help` for its options and examples.
         `contexus --version` prints the version.
 
-        Every answer first checks the code against the last read. If files changed, the answer comes with a
-        note naming what changed and which of it the answer uses; `contexus index` reads the code again.
+        Every answer first checks the code against the last read. If files changed (after a pull, say), the
+        answer comes from the last read, with a note naming what changed and which of it the answer uses, and
+        the code is read again in the background for the next question, without restoring packages
+        (CONTEXUS_NO_BACKGROUND=1 turns that off). `contexus index` reads it again at once.
 
         Nothing leaves the machine: the tool sends no data anywhere. It downloads only the packages a normal
         `dotnet restore` would, and `link` fetches from the git addresses you give it. Values that look like
@@ -41,11 +43,13 @@ public static class Help
     static readonly Dictionary<string, string> Pages = new()
     {
         ["index"] = """
-            Usage: contexus index [folder] [--no-restore] [--pages full] [--force] [--json]
+            Usage: contexus index [folder] [--no-restore] [--no-build] [--pages full] [--force] [--json]
 
             Reads every .NET project under the folder (default: this one) and writes what it finds to
             <folder>/.ctx/: Markdown pages you can commit, and store.db (ignored by git) for the questions.
-            The code is compiled in memory and never run. Tables come from Entity Framework, SQL written in
+            The program is compiled in memory and never run. To see the projects as `dotnet build` does, MSBuild
+            loads them, which runs the build steps their project files define (as opening them in an IDE does);
+            for a repository you do not trust, --no-build reads them as text instead. Tables come from Entity Framework, SQL written in
             the code and .sql files (tables, keys, views, stored procedures, triggers). A database is never
             connected to, and database files (.mdf, .sqlite, .db) are never opened.
 
@@ -56,9 +60,14 @@ public static class Help
               # Without restoring packages first: quicker, less exact where packages are missing
               contexus index --no-restore
 
+              # A repository you do not trust: nothing it defines is run
+              contexus index --no-build
+
             Options:
               --no-restore   do not run `dotnet restore` for projects whose packages are not on disk yet
                              (a restore writes to obj/ only)
+              --no-build     read project files and sources as text, without MSBuild or a restore: nothing
+                             the repository defines is run; less exact where types come from packages
               --pages full   also write a page per type; `contexus show` prints the same on request
               --force        read everything again, even when nothing changed since the last read
               --json         print the summary as JSON
@@ -192,7 +201,8 @@ public static class Help
               sends a request to a route that reaches it), through (the main line of the work: the call under
               which most of what it changes happens, one after the other, until the work splits), procedure
               (stored procedures it runs), deletes / adds / changes (the methods that write), sets (methods of
-              a changed row's class that set its values), table, cascade (rows the database deletes with them,
+              a changed row's class that set its values), table (marked "by name" where only a repository
+              method's name says what it does to the table), cascade (rows the database deletes with them,
               from the EF Core model snapshot or .sql files), trigger, setting, publishes, emits and handled
               (a message, or an event raised inside the application, and what handles it), then (the tables a
               handler changes in turn, through what it calls), mail, queue and service (libraries that send

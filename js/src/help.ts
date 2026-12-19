@@ -16,8 +16,10 @@ Commands:
   code      the lines of one function or class
   sql       a read-only query on .ctx/store.db
 
-Every answer first checks the code against the last read. If files changed and that read was quick, the
-code is read again before answering; otherwise the answer comes with a note naming what changed.
+Every answer first checks the code against the last read. If files changed (after a pull, say) and that
+read was quick, the code is read again before answering. Otherwise the answer comes from the last read,
+with a note naming what changed, and the code is read again in the background for the next question
+(CONTEXUS_NO_BACKGROUND=1 turns that off).
 
 Run \`contexus help <command>\` or \`contexus <command> --help\` for its options and examples.
 \`contexus --version\` prints the version.
@@ -164,7 +166,8 @@ Reading the result:
   route reaches, and the guards on it), sender (for a function, code in this repository that sends a
   request to a route that reaches it), through (the main line of the work: the call under which most of
   what it changes happens, one after the other, until the work splits), deletes / adds / changes (the
-  functions that write), tables, cascade (rows the database deletes with them), trigger and hook (code
+  functions that write), tables (marked "by name" where only a repository method's name says what it
+  does to the table), cascade (rows the database deletes with them), trigger and hook (code
   the database or the model runs on a change), reads, setting, emits and handled (an event, also one a
   model hook records for the table, and what listens to it), then (the tables a listener changes in
   turn: for a switch on the event's name, only its case), mail, queue and service (packages that send
