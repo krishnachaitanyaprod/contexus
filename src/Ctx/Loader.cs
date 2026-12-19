@@ -58,7 +58,9 @@ public static class Loader
             result.Skipped.Add((f, "F# projects are not read: the compiler this tool reads with (Roslyn) covers C# and Visual Basic"));
         var projects = all.Where(f => !f.EndsWith(".fsproj", StringComparison.OrdinalIgnoreCase)).ToList();
 
-        if (restore && !sourceOnly) Restore(projects, log, result.Problems);
+        var noSdk = sourceOnly ? new Dictionary<string, string>() : MissingSdk(root, projects, result.Problems);
+        if (restore && !sourceOnly) Restore(projects.Where(p => !noSdk.ContainsKey(p)).ToList(), log, result.Problems);
+        Timing.Mark("restore");
 
         // 1. The real thing: MSBuild evaluates each project, so references, packages, generated code and
         //    conditional compilation are exactly what the build sees.
@@ -73,6 +75,7 @@ public static class Loader
                 ws.RegisterWorkspaceFailedHandler(e => { lock (result.Problems) result.Problems.Add(e.Diagnostic.Message); });
                 foreach (var p in projects)
                 {
+                    if (noSdk.TryGetValue(p, out var missing)) { why[p] = missing; continue; }
                     if (ws.CurrentSolution.Projects.Any(x => Same(x.FilePath, p))) continue;
                     int before;
                     lock (result.Problems) before = result.Problems.Count;
@@ -104,6 +107,7 @@ public static class Loader
             }
         }
 
+        Timing.Mark("msbuild load");
         // 2. Whatever would not load is read from its source files, in dependency order so a project
         //    still sees the types of the projects it references.
         var compiled = new Dictionary<string, Compilation>(StringComparer.OrdinalIgnoreCase);
@@ -263,6 +267,7 @@ public static class Loader
     /// </summary>
     static void Restore(List<string> projects, Action<string> log, List<string> problems)
     {
+        var failed = new List<(string Project, string Reason)>();
         foreach (var p in projects)
         {
             var assets = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(p)!, "obj", "project.assets.json");
@@ -273,8 +278,55 @@ public static class Loader
             log($"  restoring packages for {System.IO.Path.GetFileName(p)}");
             var run = Env.Run(System.IO.Path.GetDirectoryName(p)!, TimeSpan.FromMinutes(5), "restore", p, "-v", "q", "-p:EnableWindowsTargeting=true");
             if (run == null) { problems.Add("could not run `dotnet restore`: no .NET SDK was found on this machine"); return; }
-            if (run.Value.Code != 0)
-                problems.Add($"restore failed for {System.IO.Path.GetFileName(p)}: {FirstLine(run.Value.Output)}");
+            if (run.Value.Code == 0) continue;
+            // "/usr/.../Some.targets(184,5): error NETSDK1045: ..." -> "error NETSDK1045: ..."
+            var error = run.Value.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .FirstOrDefault(l => l.Contains("error", StringComparison.OrdinalIgnoreCase));
+            var at = error?.IndexOf(": error ", StringComparison.OrdinalIgnoreCase) ?? -1;
+            failed.Add((System.IO.Path.GetFileName(p), FirstLine(at >= 0 ? error![(at + 2)..] : error ?? run.Value.Output)));
         }
+        // Projects that fail for the same reason are named together.
+        foreach (var g in failed.GroupBy(f => f.Reason, StringComparer.Ordinal))
+        {
+            var names = g.Select(f => f.Project).ToList();
+            problems.Add($"restore failed for {(names.Count == 1 ? names[0] : $"{names.Count} projects ({string.Join(", ", names.Take(3))}{(names.Count > 3 ? ", …" : "")})")}: {g.Key}");
+        }
+    }
+
+    /// <summary>
+    /// Projects whose global.json asks for a .NET SDK this machine does not have. MSBuild cannot load
+    /// them, so they are named once here instead of failing one by one.
+    /// </summary>
+    static Dictionary<string, string> MissingSdk(string root, List<string> projects, List<string> problems)
+    {
+        var missing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in projects.GroupBy(p => GlobalJsonOf(System.IO.Path.GetDirectoryName(p)!), StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Key == "") continue;
+            var run = Env.Run(System.IO.Path.GetDirectoryName(group.First())!, TimeSpan.FromMinutes(1), "--version");
+            if (run is not { Code: not 0 } r || SdkNotFound(r.Output, Rel(root, group.Key)) is not { } reason) continue;
+            var n = group.Count();
+            problems.Add($"{reason}: install it, or let global.json roll forward (\"rollForward\": \"latestMajor\"); until then {(n == 1 ? "1 project is read from its" : $"{n} projects are read from their")} source files only");
+            foreach (var p in group) missing[p] = reason;
+        }
+        return missing;
+    }
+
+    static string GlobalJsonOf(string dir)
+    {
+        for (var d = dir; d != null; d = System.IO.Path.GetDirectoryName(d))
+            if (File.Exists(System.IO.Path.Combine(d, "global.json"))) return System.IO.Path.Combine(d, "global.json");
+        return "";
+    }
+
+    /// <summary>"global.json asks for .NET SDK 10.0.403, and this machine has 10.0.401", from dotnet's own message.</summary>
+    internal static string? SdkNotFound(string output, string globalJson)
+    {
+        var asked = System.Text.RegularExpressions.Regex.Match(output, @"Requested SDK version:\s*(\S+)");
+        if (!asked.Success) return null;
+        var have = System.Text.RegularExpressions.Regex.Matches(output, @"^\s*(\d+\.\d+\.\d+\S*) \[", System.Text.RegularExpressions.RegexOptions.Multiline)
+            .Select(m => m.Groups[1].Value).Distinct().ToList();
+        return $"{globalJson} asks for .NET SDK {asked.Groups[1].Value}, and this machine has "
+             + (have.Count > 0 ? string.Join(", ", have) : "no .NET SDK");
     }
 }

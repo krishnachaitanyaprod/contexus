@@ -3,73 +3,12 @@ using System.Reflection;
 using System.Text.Json;
 using Ctx;
 
-const string Usage = """
-    usage: contexus index [folder] [--no-restore] [--pages full] [--json]
-           contexus link [address or folder ...] [--open] [--external place ...] [--no-ask] [--in folder] [--json]
-           contexus find <words> [--kind kind] [--limit n]
-           contexus flow <route, name or id> [--steps]
-           contexus callers <name or id> [--up]
-           contexus show <name or id> [--only "part, part"] [--kind kind]
-           contexus code <name or id> [--lines from-to] [--about words] [--limit lines] [--at commit [--vs commit|now]]
-           contexus diff <commit> [<commit>] [--about words] [--all] [--no-build]
-           contexus sql "<select ...>"
-           (every question also takes --in folder and --json; find, flow, callers, show and code
-            also take --project <name, folder or project file>, for a name that is in several projects)
-
-      index   read every .NET project under the folder (default: the current one) and write the context
-              to <folder>/.ctx/: Markdown pages you can commit, and store.db (ignored by git) for queries.
-              The code is compiled in memory and never run. Unless --no-restore is given, projects whose
-              packages are not on disk yet are restored first (`dotnet restore`, which writes to obj/ only).
-              A page per type is written only with --pages full: `show` prints the same on request.
-              Ends with the calls nothing in the repository answers; --json prints the summary as JSON.
-      link    for a system of several repositories: find how this repository connects to the others.
-              Give the git address (https or ssh) or folder of each other service once; they are kept in
-              .ctx/services.txt. From an address, only the .ctx/boundary.json it has committed is fetched,
-              never its code. A folder with no context of its own is read here from its source files and
-              kept in .ctx/cache/; nothing is written into it. Writes .ctx/neighbours.md: what this
-              repository calls, who calls it, what each offers.
-              Given nothing at a terminal, it asks where the service behind each call that nothing here
-              answers is, with suggestions from this machine. --open lists those calls without asking (for
-              an agent to ask its user); --external <host, service, messages or queues> marks one as outside
-              the system (a payment provider, say), so it is not asked about again.
-      find    find things from what they do or what they are called: "place order", "invoice email",
-              OrderService. Looks at names, comments, routes, tables, messages and folders. Ways into the
-              code (routes, message handlers, pages) come first, and each line says what the thing is.
-      flow    what happens when a route, a method or a message runs: the tables written and read, the
-              messages published, the calls to other services, and what in the repository picks those
-              up next. --steps lists every method on the path.
-      callers who calls a method, grouped by project and folder, counting calls made through the
-              interface it implements. --up follows the callers up to the routes, messages and pages
-              they are reached from.
-      show    everything known about one thing: where it is, what it calls, who calls it, its table, its
-              registration, the gaps around it. --only prints just the parts named by a word of their
-              heading: --only "called by, tables" for a method, --only "members, registered" for a class.
-      code    the lines of one method or class, as the file is now: for the conditions and the order inside
-              it, which are not facts in the store. Values that look like secrets are masked.
-              One of several overloads is named with what it takes: Edit(CatalogItem). --at <commit> prints
-              it as it was then; with --vs <commit> (or --vs now) only the lines that went and came.
-              Part of a long one (a whole top-level program): --lines 30-60, or --about "db context" for
-              the lines that have those words.
-      diff    what changed in the code between a commit and the files as they are now (or a second
-              commit): types, members and their attributes, routes, messages, tables, settings,
-              registrations, and what calls what. --about phi keeps the changes that mention a word;
-              --all also lists changes in the tests and in calls into packages.
-              A commit is read once, in a temporary folder, and kept in .ctx/cache/. Both sides are
-              read the same way; --no-build reads both from source only, which is quicker and less exact.
-      sql     run a query on .ctx/store.db (tables entities, edges, gaps, files, meta). Read-only.
-      --version
-
-    Nothing leaves the machine: the tool sends no data anywhere. It downloads only the packages a normal
-    `dotnet restore` would, and `link` fetches from the git addresses you give it. Values that look like
-    secrets or personal data are masked before anything is written.
-    """;
-
 var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
-if (args.Length == 0 || args[0] is "-h" or "--help" or "help") { Console.WriteLine(Usage); return args.Length == 0 ? 1 : 0; }
+if (Help.Run(args, Console.Out, Console.Error) is { } helped) return helped;
 if (args[0] is "-v" or "--version") { Console.WriteLine($"contexus {version}"); return 0; }
 if (args[0] is "find" or "show" or "callers" or "flow" or "code" or "sql") return Query.Run(args[0], args.Skip(1).ToList(), Console.Out, Console.Error);
 if (args[0] == "diff") return await Diff.RunAsync(args.Skip(1).ToList(), version, Console.Out, Console.Error, Console.Error.WriteLine);
-if (args[0] is not ("index" or "link")) { Console.Error.WriteLine($"contexus: unknown command {args[0]}\n\n{Usage}"); return 1; }
+if (args[0] is not ("index" or "link")) { Console.Error.WriteLine($"contexus: unknown command {args[0]}\n\n{Help.Main}"); return 1; }
 
 var rest = args.Skip(1).ToList();
 if (args[0] == "link")
@@ -86,7 +25,7 @@ if (args[0] == "link")
     var asJson = rest.Remove("--json");
     var noAsk = rest.Remove("--no-ask");
     var external = rest.Remove("--external");
-    if (rest.FirstOrDefault(a => a.StartsWith('-')) is { } bad) { Console.Error.WriteLine($"contexus: unknown option {bad}\n\n{Usage}"); return 1; }
+    if (rest.FirstOrDefault(a => a.StartsWith('-')) is { } bad) { Console.Error.WriteLine($"contexus: unknown option {bad}. {Help.Hint("link")}"); return 1; }
     folder = Path.GetFullPath(folder);
     if (!Directory.Exists(folder)) { Console.Error.WriteLine($"contexus: {folder} is not a folder"); return 1; }
     try
@@ -152,7 +91,7 @@ if (rest.IndexOf("--pages") is >= 0 and var pagesAt)
     typePages = rest[pagesAt + 1] == "full";
     rest.RemoveRange(pagesAt, 2);
 }
-if (rest.FirstOrDefault(a => a.StartsWith('-')) is { } unknown) { Console.Error.WriteLine($"contexus: unknown option {unknown}\n\n{Usage}"); return 1; }
+if (rest.FirstOrDefault(a => a.StartsWith('-')) is { } unknown) { Console.Error.WriteLine($"contexus: unknown option {unknown}. {Help.Hint("index")}"); return 1; }
 var root = Path.GetFullPath(rest.FirstOrDefault() ?? ".");
 if (!Directory.Exists(root)) { Console.Error.WriteLine($"contexus: {root} is not a folder"); return 1; }
 

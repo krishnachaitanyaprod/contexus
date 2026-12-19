@@ -13,6 +13,7 @@ export function template(path: string): string {
     let seg = raw;
     if (/^\[\[\.\.\.[^\]]+\]\]$/.test(seg)) seg = `{*${seg.slice(5, -2)}?}`;            // optional catch-all
     else if (/^\[\.\.\.[^\]]+\]$/.test(seg)) seg = `{*${seg.slice(4, -1)}}`;            // catch-all
+    else if (/^\[\[[^\].]+\]\]$/.test(seg)) seg = `{${seg.slice(2, -2)}?}`;              // optional segment: [[lang]]
     else if (/^\[[^\]]+\]$/.test(seg)) seg = `{${seg.slice(1, -1)}}`;                   // dynamic segment
     else if (seg === '*' || seg === '(.*)' || seg.startsWith('*') || /^:\w+\*$/.test(seg) || seg.includes('(.*)')) seg = '{*}';
     else if (/^:\w+\?$/.test(seg)) seg = `{${seg.slice(1, -1)}?}`;
@@ -65,7 +66,8 @@ export function callPath(raw: string): { host: string | null; path: string | nul
   } else if (s.startsWith('{}')) s = s.slice(2);
   const cut = s.search(/[?#]/);
   if (cut >= 0) s = s.slice(0, cut);
-  const segments = s.split('/').filter(x => x.length > 0).map(x => (x.includes('{}') ? '{}' : x.toLowerCase()));
+  // {} is a part known only when the program runs; {id} is how generated clients (NSwag) write one.
+  const segments = s.split('/').filter(x => x.length > 0).map(x => (x.includes('{}') || /\{[\w.-]+\}/.test(x) ? '{}' : x.toLowerCase()));
   if (host !== null && (host.length === 0 || host.includes('{}'))) host = null;
   return segments.some(x => x !== '{}') ? { host, path: '/' + segments.join('/') } : { host, path: null };
 }

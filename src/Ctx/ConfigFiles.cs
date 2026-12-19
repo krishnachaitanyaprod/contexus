@@ -52,6 +52,9 @@ public static class ConfigFiles
     public static ConfigStore Read(string root, Facts facts)
     {
         var store = new ConfigStore();
+        // Values come only from settings files git tracks, and never from .env files: those hold what one machine or
+        // one deployment uses (often real hosts and secrets), which must not reach a context people commit and share.
+        var tracked = facts.Tracked ??= TrackedFiles(root);
         foreach (var path in Loader.FindFiles(root, f => Kind(Path.GetFileName(f)) != null).Order(StringComparer.Ordinal))
         {
             var rel = Path.GetRelativePath(root, path).Replace('\\', '/');
@@ -61,6 +64,8 @@ public static class ConfigFiles
             file.Attrs["format"] = kind;
             var environment = Environment(name);
             if (environment != null) file.Attrs["environment"] = environment;
+            var keepValues = kind != "environment file" && (tracked == null || tracked.Contains(rel));
+            if (!keepValues) file.Attrs["values"] = kind == "environment file" ? "left out: an environment file" : "left out: not tracked by git";
             List<(string Key, string? Value, int Line)> rows;
             try
             {
@@ -68,7 +73,7 @@ public static class ConfigFiles
                 {
                     "appsettings" => Json(File.ReadAllBytes(path), ""),
                     "Azure Functions settings" => Json(File.ReadAllBytes(path), "").Select(r => (r.Key.StartsWith("Values:", StringComparison.OrdinalIgnoreCase) ? r.Key[7..] : r.Key, r.Value, r.Line)).ToList(),
-                    "launch settings" => Launch(File.ReadAllBytes(path), file),
+                    "launch settings" => Launch(File.ReadAllBytes(path), keepValues ? file : new Entity { Id = file.Id, Kind = file.Kind, Name = file.Name }),
                     "environment file" => Env(File.ReadAllLines(path)),
                     _ => Xml(path, file, facts, rel),
                 };
@@ -97,7 +102,7 @@ public static class ConfigFiles
                 var key = rawKey.Replace("__", ":");
                 var edge = facts.Edge(file.Id, "sets", facts.Entity(KeyId(key), "config_key", key).Id, rel, line);
                 if (environment != null) edge.Attrs["environment"] = environment;
-                if (value == null) continue;
+                if (value == null || !keepValues) continue;
                 var safe = Redact.Named(key, value);
                 if (safe.Length > MaxValue) safe = safe[..MaxValue] + "…";
                 edge.Attrs["value"] = safe;
@@ -105,6 +110,13 @@ public static class ConfigFiles
             }
         }
         return store;
+    }
+
+    /// <summary>The files git tracks under the root, or null when the root is not in a git checkout.</summary>
+    internal static HashSet<string>? TrackedFiles(string root)
+    {
+        var list = Indexer.Git(root, "-c", "core.quotepath=off", "ls-files", "-z");
+        return list == null ? null : new HashSet<string>(list.Split('\0', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
     }
 
     static string? Kind(string name)

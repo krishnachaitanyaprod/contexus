@@ -2,13 +2,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { Database, openReadOnly } from './sqlite.js';
 import { ordinal, plural } from './facts.js';
+import { hint } from './help.js';
 import * as routes from './routes.js';
 import * as search from './search.js';
 import * as redact from './redact.js';
+import { brief } from './brief.js';
 
-// find, show, callers, flow, code and sql, answered from .ctx/store.db opened read-only.
-interface Row { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; attrs: string | null; provenance: string }
-interface EdgeRow { src: string; rel: string; dst: string; evidence_file: string | null; evidence_line: number | null; attrs: string | null; provenance: string }
+// find, show, callers, flow, brief, code and sql, answered from .ctx/store.db opened read-only.
+export interface Row { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; attrs: string | null; provenance: string }
+export interface EdgeRow { src: string; rel: string; dst: string; evidence_file: string | null; evidence_line: number | null; attrs: string | null; provenance: string }
 
 type Out = (s: string) => void;
 
@@ -24,7 +26,7 @@ const Words: Record<string, [string, string]> = {
 const CodeKinds = new Set(['function', 'method', 'constructor', 'class', 'object', 'interface', 'type', 'enum', 'property', 'variable', 'module']);
 const Callable = new Set(['function', 'method', 'constructor', 'module', 'class']);
 
-class Ctx {
+export class Ctx {
   project: string | null = null;
   folders: string[] | null = null;
   constructor(readonly db: Database, readonly out: Out, readonly err: Out, readonly json: boolean, readonly root: string) {}
@@ -44,13 +46,13 @@ class Ctx {
   }
 }
 
-function attrs(r: { attrs: string | null }): Record<string, unknown> {
+export function attrs(r: { attrs: string | null }): Record<string, unknown> {
   try { return r.attrs ? (JSON.parse(r.attrs) as Record<string, unknown>) : {}; } catch { return {}; }
 }
 
 const where = (r: Row) => (r.file === null ? '' : ` (${r.file}${r.line_start !== null ? ':' + r.line_start : ''})`);
 const short = (name: string) => { const bare = name.replace(/\(.*$/, ''); return bare.slice(bare.lastIndexOf('.') + 1); };
-const isTest = (r: Row) => !!r.file && (/\.(test|spec|e2e-spec|cy)\.[cm]?[jt]sx?$/i.test(r.file) || /(^|\/)(__tests__|__mocks__|test|tests|e2e|cypress)\//i.test(r.file));
+export const isTest = (r: Row) => !!r.file && (/\.(test|spec|e2e-spec|cy)\.[cm]?[jt]sx?$/i.test(r.file) || /(^|\/)(__tests__|__mocks__|test|tests|e2e|cypress)\//i.test(r.file));
 
 export function run(command: string, args: string[], out: Out, err: Out): number {
   const option = (name: string): string | null => {
@@ -73,7 +75,7 @@ export function run(command: string, args: string[], out: Out, err: Out): number
   const up = remove(args, '--up');
   const steps = remove(args, '--steps');
   const bad = args.find(a => a.startsWith('--'));
-  if (bad) { err(`contexus: unknown option ${bad}`); return 1; }
+  if (bad) { err(`contexus: unknown option ${bad}. ${hint(command)}`); return 1; }
   if ((range || about) && command !== 'code') { err('contexus: --lines and --about go with `code`: part of a long function'); return 1; }
   if (args.length === 0) { err(`contexus: ${command} needs ${command === 'sql' ? 'a query' : 'a name'}`); return 1; }
   const path = join(folder, '.ctx', 'store.db');
@@ -98,6 +100,7 @@ export function run(command: string, args: string[], out: Out, err: Out): number
       case 'callers': { const r = pick(c, term, kind); return typeof r === 'number' ? r : callers(c, r, up); }
       case 'flow': { const r = pick(c, term, kind, 'flow'); return typeof r === 'number' ? r : flow(c, r, steps); }
       case 'code': { const r = pick(c, term, kind, 'code'); return typeof r === 'number' ? r : code(c, r, limit ?? 150, range, about); }
+      case 'brief': { const r = pick(c, term, kind, 'flow'); return typeof r === 'number' ? r : brief(c, r); }
       default: return sql(c, term, limit ?? 200);
     }
   } catch (e) {
@@ -177,6 +180,8 @@ function pick(c: Ctx, term: string, kind: string | null, command = 'show'): Row 
   if (isTest(rows[0]) && own.length > 0) rows = own;
   const best = rank(rows[0], term);
   let tied = rows.filter(r => rank(r, term) === best);
+  const app = tied.filter(r => !isTest(r));
+  if (app.length > 0 && app.length < tied.length) tied = app;
   if (tied.length > 1) {
     // A class and its constructor answer to the same name: the class is what was meant.
     const types = tied.filter(r => search.TypeKinds.has(r.kind));
@@ -322,7 +327,8 @@ function said(e: EdgeRow): Record<string, string | undefined> {
 const CallRels = "('calls', 'references', 'creates', 'renders')";
 
 function callers(c: Ctx, target: Row, up: boolean): number {
-  const calls = c.edges(`dst = ? AND rel IN ${CallRels}`, target.id).filter(e => e.src !== target.id);
+  // A route is called over HTTP: by the pages and code that send the request.
+  const calls = c.edges(`dst = ? AND rel IN ${target.kind === 'http_route' ? "('calls_http')" : CallRels}`, target.id).filter(e => e.src !== target.id);
   const tests = calls.filter(e => { const r = c.row(e.src); return r ? isTest(r) : false; });
   const app = calls.filter(e => !tests.includes(e));
   const projectOf = projectsOf(c);
@@ -360,7 +366,7 @@ function callers(c: Ctx, target: Row, up: boolean): number {
         for (const e of byProject.get(p)!.get(dir)!) (bySrc.get(e.src) ?? bySrc.set(e.src, []).get(e.src)!).push(e);
         for (const src of [...bySrc.keys()].sort((a, b) => ordinal(c.name(a), c.name(b)))) {
           const es = bySrc.get(src)!;
-          const how = [...new Set(es.map(e => e.rel))].filter(r => r !== 'calls').map(r => (r === 'references' ? 'hands it on' : r === 'renders' ? 'shows it' : 'creates it'));
+          const how = [...new Set(es.map(e => e.rel))].filter(r => r !== 'calls' && r !== 'calls_http').map(r => (r === 'references' ? 'hands it on' : r === 'renders' ? 'shows it' : 'creates it'));
           c.out(`  ${c.name(src)}  (${es[0].evidence_file}:${[...new Set(es.map(e => e.evidence_line))].sort((x, y) => (x ?? 0) - (y ?? 0)).join(',')})${how.length > 0 ? `  [${how.join('; ')}]` : ''}`);
         }
       }
@@ -390,7 +396,7 @@ function projectsOf(c: Ctx): (id: string) => string {
   };
 }
 
-function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[] } {
+export function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[] } {
   const paths: string[][] = [];
   const loose = new Set<string>();
   const queue: { id: string; path: string[] }[] = [{ id: target.id, path: [c.name(target.id)] }];
@@ -413,7 +419,7 @@ function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[] } {
   return { paths: [...unique.values()].sort((a, b) => ordinal(a[0], b[0])), loose: [...loose].sort(ordinal) };
 }
 
-interface Step { id: string; depth: number }
+export interface Step { id: string; depth: number }
 
 function flow(c: Ctx, start: Row, steps: boolean): number {
   let starts: { id: string; title: string }[];
@@ -490,7 +496,7 @@ function flow(c: Ctx, start: Row, steps: boolean): number {
   return 0;
 }
 
-function walkCalls(c: Ctx, start: string): Step[] {
+export function walkCalls(c: Ctx, start: string): Step[] {
   const out: Step[] = [];
   const seen = new Set<string>();
   const visit = (id: string, depth: number) => {

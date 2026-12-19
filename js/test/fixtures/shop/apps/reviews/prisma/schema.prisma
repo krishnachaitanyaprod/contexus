@@ -1,0 +1,13 @@
+model Review {
+  id     String       @id
+  shopId String
+  votes  ReviewVote[]
+
+  @@map("review")
+}
+
+model ReviewVote {
+  id       String @id
+  reviewId String
+  review   Review @relation(fields: [reviewId], references: [id])
+}

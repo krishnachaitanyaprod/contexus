@@ -18,6 +18,7 @@ public static class Indexer
         await new CoreReader(root, facts).ReadAsync(load);
 
         var masked = Redact.Apply(facts, root);
+        Timing.Mark("redact");
         var outDir = Path.Combine(root, ".ctx");
         Directory.CreateDirectory(outDir);
         var commit = Git(root, "rev-parse", "HEAD") ?? "";
@@ -29,9 +30,12 @@ public static class Indexer
             ["snapshot"] = commit,
             ["branch"] = Git(root, "rev-parse", "--abbrev-ref", "HEAD") ?? "",
         }, commit);
+        Timing.Mark("store");
         BoundaryFile.Write(outDir, BoundaryFile.From(facts));
         var connections = Connections.Write(outDir, facts);
+        Timing.Mark("boundary and connections");
         var pages = new Specs(facts, outDir, version, typePages).Write() + 2;
+        Timing.Mark("pages");
         return new IndexResult(facts, pages, load.Projects.Count, load.Projects.Count(p => p.Mode == "msbuild"),
                                load.Skipped.Count, load.Problems.Select(p => Redact.Text(p, root)).Distinct().ToList(), outDir, masked, connections);
     }

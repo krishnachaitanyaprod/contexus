@@ -1,0 +1,1 @@
+{ "name": "commerce", "dependencies": { "@medusajs/framework": "^2.0.0" } }

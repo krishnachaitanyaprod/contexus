@@ -27,14 +27,18 @@ public static class Store
           disc TEXT, attrs TEXT, provenance TEXT NOT NULL, origin TEXT, review INT DEFAULT 0,
           evidence_file TEXT, evidence_line INT, commit_sha TEXT NOT NULL, stale INT DEFAULT 0, content_hash TEXT
         );
-        CREATE INDEX edges_src ON edges(src, rel);
-        CREATE INDEX edges_dst ON edges(dst, rel);
-        CREATE INDEX entities_kind ON entities(kind, name);
         CREATE TABLE search (id TEXT PRIMARY KEY, words TEXT NOT NULL, context TEXT NOT NULL, role INT NOT NULL, line TEXT NOT NULL);
         CREATE TABLE gaps (
           id TEXT PRIMARY KEY, entity TEXT, reason TEXT, file TEXT, line INT, commit_sha TEXT,
           stale INT DEFAULT 0, attrs TEXT, content_hash TEXT
         );
+        """;
+
+    // Built once the rows are in: faster than keeping them up to date row by row.
+    const string Indexes = """
+        CREATE INDEX edges_src ON edges(src, rel);
+        CREATE INDEX edges_dst ON edges(dst, rel);
+        CREATE INDEX entities_kind ON entities(kind, name);
         """;
 
     static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -50,6 +54,8 @@ public static class Store
         using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = tmp, Pooling = false }.ToString()))
         {
             db.Open();
+            // A new file, swapped in only when complete: it needs no journal.
+            Run(db, "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;");
             Run(db, Schema);
             using var tx = db.BeginTransaction();
 
@@ -96,6 +102,7 @@ public static class Store
             // What `find` reads: the words of each thing and of what surrounds it (see Search).
             Insert(db, tx, "INSERT INTO search(id, words, context, role, line) VALUES ($a, $b, $c, $d, $e)",
                    Search.Rows(facts).Select(r => new object?[] { r.Id, r.Words, r.Context, r.Role, r.Line }));
+            using (var cmd = db.CreateCommand()) { cmd.Transaction = tx; cmd.CommandText = Indexes; cmd.ExecuteNonQuery(); }
             tx.Commit();
         }
         File.Move(tmp, path, overwrite: true);

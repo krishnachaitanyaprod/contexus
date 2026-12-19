@@ -46,11 +46,11 @@ const Frameworks: [string, string][] = [
   ['express', 'express'], ['@nestjs/core', 'nestjs'], ['next', 'next.js'], ['@angular/core', 'angular'], ['react', 'react'],
   ['vue', 'vue'], ['svelte', 'svelte'], ['fastify', 'fastify'], ['koa', 'koa'], ['@hapi/hapi', 'hapi'], ['react-native', 'react-native'],
   ['electron', 'electron'], ['serverless', 'serverless'], ['axios', 'axios'], ['@remix-run/node', 'remix'], ['nuxt', 'nuxt'],
-  ['@sveltejs/kit', 'sveltekit'], ['hono', 'hono'],
+  ['@sveltejs/kit', 'sveltekit'], ['hono', 'hono'], ['@react-router/dev', 'react-router'],
 ];
 
 /** Frameworks read as ordinary code in this version: their routes and calls are not recorded as such. */
-export const WithoutRules = new Set(['fastify', 'koa', 'hapi', 'react-native', 'electron', 'serverless', 'remix', 'nuxt', 'sveltekit', 'hono']);
+export const WithoutRules = new Set(['hapi', 'react-native', 'electron', 'serverless']);
 
 function readJson(path: string): Record<string, unknown> | null {
   try {
@@ -227,7 +227,7 @@ export function read(root: string): Workspace {
   for (const f of exists.filter(f => /(^|\/)\.env(\.[^/]+)?$/.test(f))) if (!envFiles.some(e => e.file === f)) envFiles.push({ file: f, ignored: false });
   envFiles.sort((a, b) => (a.file < b.file ? -1 : 1));
 
-  const others = exists.filter(f => /(^|\/)(next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json)$/.test(f));
+  const others = exists.filter(f => /(^|\/)(next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json|nswag\.json|openapitools\.json|orval\.config\.(js|mjs|cjs|ts)|[^/]+\.prisma)$/.test(f));
   return { root, sources: sources.sort(), envFiles, others, projects, workspaces, projectOf, ignoredByGit: listed !== null };
 }
 

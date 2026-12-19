@@ -53,6 +53,7 @@ public sealed partial class CoreReader(string root, Facts facts)
             AddFile(path);
         }
         foreach (var p in load.Projects) ReadProjectFile(p);
+        foreach (var p in load.Projects) foreach (var t in p.Compilation.SyntaxTrees) _treeOwners.TryAdd(t, p.Compilation);
         foreach (var p in load.Projects) _routeTables[p.Path] = RouteTables.Read(p.Compilation);
         foreach (var p in load.Projects) Declare(p);
         foreach (var p in load.Projects)
@@ -64,10 +65,14 @@ public sealed partial class CoreReader(string root, Facts facts)
             facts.Gap("C# inside Razor files not read", id, Rel(p.Path), 1,
                       $"{razor.Count} .razor/.cshtml files: the Razor compiler of the installed .NET SDK could not be used by this build of the tool (it is newer than the tool's own compiler). Their routes, models and injections are still read.");
         }
+        Timing.Mark("compile and declare");
         foreach (var p in load.Projects) await ReadBodiesAsync(p);
+        Timing.Mark("read bodies");
         Finish();
+        Timing.Mark("finish");
         Views.Read(_root, facts, ViewCalls, PageRoutes);
         Infra.Read(_root, facts);
+        Timing.Mark("views and infra");
     }
 
     /// <summary>

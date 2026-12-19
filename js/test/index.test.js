@@ -65,6 +65,59 @@ test('finds the routes each framework serves', () => {
   assert.equal(health.file, 'apps/api/src/routes/health.js');
 });
 
+test('finds Koa, Hono and Fastify routes with their prefixes', () => {
+  const serves = boundary().serves;
+  const by = k => serves.find(d => d.key === k);
+  const expect = {
+    'GET /api/products': ['koa', 'products.get(\'/\')'],                 // koa-router prefix inside another router's prefix
+    'GET /api/products/{}': ['koa', 'products.get(\'/:id\')'],           // a named route
+    'DELETE /api/products/{}': ['koa', 'products.del(\'/:id\')'],
+    'GET /v1/books': ['hono', 'books.get(\'/\')'],                       // a chain mounted with route(), under basePath
+    'POST /v1/books': ['hono', 'books.post(\'/\')'],
+    'PURGE /v1/cache': ['hono', 'app.on(\'/cache\')'],
+    'GET /invoices': ['fastify', 'fastify.get(\'/\')'],                  // a plugin registered with a prefix
+    'PUT /invoices/{}': ['fastify', 'updateInvoice'],                     // fastify.route({ method: [...], url, handler })
+    'PATCH /invoices/{}': ['fastify', 'updateInvoice'],
+    'GET /internal/status': ['fastify', 'api.get(\'/status\')'],          // a plugin written in place
+    'GET /jobs': ['fastify', 'fastify.get(\'/jobs\')'],
+    'POST /v2/refunds': ['fastify', 'fastify.post(\'/\')'],              // @fastify/autoload: the folder is the prefix
+    'GET /v1/authors/{}': ['hono', 'authors.openapi(\'/authors/{id}\')'],  // createRoute + openapi(), made by a factory, mounted in a loop
+  };
+  for (const [k, [via, member]] of Object.entries(expect)) {
+    const d = by(k);
+    assert.ok(d, `serves ${k}`);
+    assert.equal(d.via, via, k);
+    assert.equal(d.member, member, k);
+    assert.ok(!d.partial, `${k} has its whole path`);
+  }
+  assert.equal(by('POST /v1/books').line, 5);
+  assert.ok(!by('GET /invoices').middleware, 'route options are not middleware');
+});
+
+test('finds the routes files serve by where they are: SvelteKit, Nuxt, Remix and Medusa', () => {
+  const serves = boundary().serves;
+  const by = k => serves.find(d => d.key === k);
+  const expect = {
+    'GET /api/items/{}': ['sveltekit endpoint', 'GET'],
+    'DELETE /api/items/{}': ['sveltekit endpoint', 'DELETE'],
+    'POST /items': ['sveltekit form action', 'actions'],               // (app) adds nothing to the path
+    'GET /items': ['sveltekit page', 'apps/kit/src/routes/(app)/items/+page.svelte'],
+    'GET /api/cart/{}': ['nuxt server route', 'apps/nuxt-store/server/api/cart/[id].get.ts'],
+    'POST /api/cart': ['nuxt server route', 'apps/nuxt-store/server/api/cart/index.post.ts'],
+    'GET /cart': ['nuxt page', 'apps/nuxt-store/pages/cart.vue'],
+    'GET /notes/{}': ['remix loader', 'loader'],
+    'POST /notes/{}': ['remix action', 'action'],
+    'GET /api/health': ['remix loader', 'loader'],                    // a remix-flat-routes folder: api+/health.ts
+    'GET /store/wishlist/{}': ['medusa api route', 'GET'],
+    'POST /store/wishlist/{}': ['medusa api route', 'POST'],
+  };
+  for (const [k, [via, member]] of Object.entries(expect)) {
+    const d = serves.find(x => x.key === k && x.via === via);
+    assert.ok(d, `serves ${k} via ${via}; got ${(by(k) ?? {}).via}`);
+    assert.equal(d.member, member, k);
+  }
+});
+
 test('follows Express routers mounted in a loop, chained, and handlers wrapped in a helper', () => {
   const serves = boundary().serves;
   const by = k => serves.find(d => d.key === k);
@@ -95,10 +148,72 @@ test('finds the calls made over HTTP: fetch, axios and Angular HttpClient', () =
   assert.equal(by('POST /v1/charges')?.host, 'api.stripe.com');
 });
 
+test('follows addresses through helpers, generated clients and client packages', () => {
+  const calls = boundary().calls;
+  const by = k => calls.find(d => d.key === k);
+  assert.equal(by('GET /api/invoices/{}')?.via, 'HttpClient');      // NSwag Angular: let url_, then url_.replace(...)
+  assert.equal(by('GET /api/invoices')?.member, 'InvoicesClient.search');
+  assert.equal(by('POST /api/tickets/{}/close')?.via, 'fetch');     // NSwag fetch client: this.http.fetch(url_, options_)
+  assert.equal(by('PUT /me')?.member, 'saveProfile');               // api(path, init) helper
+  assert.equal(by('GET /me')?.host, 'api.example.com');
+  assert.equal(by('DELETE /shipments/{}')?.member, 'Shipments.cancel'); // this.request({ path, method })
+  assert.ok(by('GET /shipments/{}/track'));
+  assert.equal(by('POST /api/ping')?.via, 'ky');
+  assert.equal(by('GET /api/stock/{}')?.via, 'superagent');
+  assert.equal(by('GET /api/user-management/{}')?.member, 'UsersApi.get'); // this.apiUrl.buildUrl(path): a method that returns a string
+  assert.ok(by('PUT /api/user-management/{}/lock'));
+  const gaps = readFileSync(ctx('gaps.md'), 'utf8');
+  assert.doesNotMatch(gaps, /lib\/api\.ts/);                       // the fetch inside the helper is not a gap
+});
+
+test('reads jQuery calls, also through a helper that copies its options', () => {
+  const calls = boundary().calls.filter(d => d.file === 'apps/backoffice/src/stock.js');
+  const by = k => calls.find(d => d.key === k);
+  assert.equal(by('GET /stock/levels')?.via, 'jQuery');
+  assert.equal(by('DELETE /stock/{}')?.via, 'jQuery');
+  // request() copies the options and hands them to addRoot first: the start of the address is not known.
+  const reserve = calls.find(d => d.text === 'POST {}/stock/{}/reserve');
+  assert.ok(reserve, `reserve through request(); got ${calls.map(d => d.text).join(', ')}`);
+  assert.equal(reserve.member, 'reserve');
+});
+
+test('reads calls made by generated OpenAPI clients', () => {
+  const calls = boundary().calls.filter(d => d.file.startsWith('apps/console/'));
+  const by = (k, via) => calls.find(d => d.key === k && d.via === via);
+  assert.equal(by('GET /api/tenants/{}', 'openapi client')?.member, 'TenantService.getTenantById');
+  assert.equal(by('DELETE /api/tenants/{}', 'openapi client')?.member, 'TenantService.deleteTenantById');
+  assert.equal(by('GET /audit/{}/events', 'openapi-fetch')?.member, 'auditTrail');
+  assert.equal(by('GET /audit/{}/events', 'openapi-fetch')?.host, 'audit.internal');
+});
+
 test('matches calls to routes inside the repository', () => {
   const text = readFileSync(ctx('connections.md'), 'utf8');
   assert.match(text, /OrdersApi\.list/);
   assert.match(text, /OrderView/);
+});
+
+test('brief: plain sentences from the facts, and where each part is', () => {
+  // The page's call goes through const { del } = useApi() and an address builder the reader cannot follow.
+  let r = run(shop, 'callers', 'DELETE /api/reviews/{}');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /ReviewDeleteButton/);
+  r = run(shop, 'brief', 'DELETE /api/reviews/{}');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^Deleting a review\n/);
+  const said = r.stdout.split('\n\nWhere it happens')[0].replace(/\s+/g, ' ');
+  assert.match(said, /ReviewDeleteButton, on the page \/reviews\/\[reviewId\], sends this request\./);
+  assert.match(said, /It runs the check canDeleteReview\./);
+  assert.match(said, /It deletes rows from ReviewVote and review, and changes rows in the table review\./);
+  assert.match(said, /deleteReview also reads the setting KEEP_DELETED\./);
+  assert.match(said, /deleteReview is also called by closeShop\./);
+  assert.match(r.stdout, /\n  tables +ReviewVote, review +apps\/reviews\/prisma\/schema\.prisma\n/);
+  const j = JSON.parse(run(shop, 'brief', 'deleteReview', '--json').stdout);
+  assert.ok(j.items.some(i => i.what === 'from' && i.name === 'DELETE /api/reviews/[reviewId]'));
+  assert.equal(run(shop, 'brief', 'KEEP_DELETED').status, 1);
+  // A page: what people can send from it.
+  r = run(shop, 'brief', 'GET /reviews/{}');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout.replace(/\s+/g, ' '), /A page people open in the browser\. From it people can send DELETE \/api\/reviews\/\{\}\./);
 });
 
 test('never copies a secret or a .env value', () => {
@@ -160,6 +275,21 @@ test('sql is read-only', () => {
   assert.notEqual(r.status, 0);
   const n = run(shop, 'sql', 'select count(*) from entities');
   assert.ok(Number(n.stdout.trim().split('\n').pop()) > 50);
+});
+
+test('help: one short page, and a page per command with examples', () => {
+  const all = run(shop, '--help');
+  assert.equal(all.status, 0);
+  assert.match(all.stdout, /contexus help <command>/);
+  for (const c of ['index', 'link', 'find', 'brief', 'flow', 'callers', 'show', 'code', 'sql']) {
+    const a = run(shop, 'help', c), b = run(shop, c, '--help');
+    assert.equal(a.status, 0, a.stderr);
+    assert.match(a.stdout, new RegExp(`^Usage: contexus ${c} `));
+    assert.match(a.stdout, /\nExamples:\n/);
+    assert.equal(b.stdout, a.stdout);
+  }
+  assert.equal(run(shop, 'help', 'nope').status, 1);
+  assert.match(run(shop, 'flow', 'x', '--bogus').stderr, /contexus help flow/);
 });
 
 test('link reads a folder without .ctx from its code and leaves it untouched', () => {

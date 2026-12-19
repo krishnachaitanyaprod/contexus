@@ -1,0 +1,1 @@
+{ "name": "reviews", "dependencies": { "next": "^14.0.0", "react": "^18.0.0", "@prisma/client": "^5.0.0" } }

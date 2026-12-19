@@ -1,0 +1,505 @@
+#!/usr/bin/env node
+// Runs Contexus (npm and NuGet) over the public repositories in projects.json and reports what went wrong.
+//   node sandbox/run.mjs setup  [--tools published|local]
+//   node sandbox/run.mjs clone  [--tier S,M] [--only a,b]
+//   node sandbox/run.mjs run    [--tools published|local] [--tier S,M] [--only a,b] [--engine js|dotnet] [--label x] [--jobs n] [--twice]
+//   node sandbox/run.mjs report [--label x] [--compare y]
+// Repositories, tools and results live in $CONTEXUS_SANDBOX (default ~/Downloads/contexus-sandbox), never in this repository.
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const home = resolve(process.env.CONTEXUS_SANDBOX ?? join(homedir(), 'Downloads', 'contexus-sandbox'));
+const reposDir = join(home, 'repos');
+const config = JSON.parse(readFileSync(join(repoRoot, 'sandbox', 'projects.json'), 'utf8'));
+
+const argv = process.argv.slice(2);
+const command = argv[0];
+const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : fallback; };
+const flag = name => argv.includes(`--${name}`);
+const tools = opt('tools', 'published');
+const label = opt('label', `${tools}-${new Date().toISOString().slice(0, 10)}`);
+const resultsDir = join(home, 'results', label);
+const quietEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1', DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1', MSBUILDDISABLENODEREUSE: '1', NO_COLOR: '1' };
+
+function selected() {
+  const only = opt('only', null)?.split(',');
+  const tiers = opt('tier', 'S,M').split(',');
+  const engine = opt('engine', null);
+  return config.projects.filter(p => only ? only.includes(p.name) : tiers.includes(p.tier))
+    .filter(p => !engine || p.lang === engine || p.lang === 'mixed');
+}
+
+function sh(cmd, args, options = {}) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', env: quietEnv, maxBuffer: 1 << 28, ...options });
+  return { status: r.status, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
+}
+
+// ------------------------------------------------------------------ tools
+
+function engines() {
+  const heap = ['--max-old-space-size=12288'];
+  // The launcher would start a second process with more memory; it is started with the memory here instead, so
+  // the size measured is the size of the process that does the work.
+  const jsEnv = { CONTEXUS_HEAP: '12288' };
+  if (tools === 'local') {
+    const dll = ['contexus.dll', 'Ctx.dll'].map(f => join(repoRoot, 'src', 'Ctx', 'bin', 'Release', 'net10.0', f)).find(existsSync);
+    return {
+      js: { cmd: process.execPath, args: [...heap, join(repoRoot, 'js', 'bin', 'contexus.js')], env: jsEnv },
+      dotnet: { cmd: 'dotnet', args: [dll ?? 'missing-run-setup-local'], env: {} },
+    };
+  }
+  return {
+    js: { cmd: process.execPath, args: [...heap, join(home, 'tools', 'npm', 'lib', 'node_modules', 'contexus', 'bin', 'contexus.js')], env: jsEnv },
+    dotnet: { cmd: join(home, 'tools', 'nuget', 'contexus'), args: [], env: {} },
+  };
+}
+
+function setup() {
+  mkdirSync(home, { recursive: true });
+  if (tools === 'local') {
+    console.log('Building js/');
+    const a = sh('npm', ['run', 'build'], { cwd: join(repoRoot, 'js'), stdio: 'inherit' });
+    console.log('Building src/Ctx (net10.0, Release)');
+    const b = sh('dotnet', ['build', join(repoRoot, 'src', 'Ctx', 'Ctx.csproj'), '-c', 'Release', '-f', 'net10.0', '-v', 'q', '-nologo'], { stdio: 'inherit' });
+    if (a.status !== 0 || b.status !== 0) process.exit(1);
+  } else {
+    console.log('Installing contexus from npm');
+    const a = sh('npm', ['install', '-g', 'contexus@latest', '--prefix', join(home, 'tools', 'npm'), '--prefer-online'], { stdio: 'inherit' });
+    console.log('Installing Contexus from NuGet');
+    const toolPath = join(home, 'tools', 'nuget');
+    let b = sh('dotnet', ['tool', 'install', 'Contexus', '--prerelease', '--tool-path', toolPath]);
+    if (b.status !== 0) b = sh('dotnet', ['tool', 'update', 'Contexus', '--prerelease', '--tool-path', toolPath]);
+    console.log(b.out || b.err);
+    if (a.status !== 0 || b.status !== 0) process.exit(1);
+  }
+  for (const [name, e] of Object.entries(engines())) {
+    const v = sh(e.cmd, [...e.args, '--version'], { env: { ...quietEnv, ...e.env } });
+    console.log(`${name}: ${v.out || v.err}`);
+  }
+}
+
+// ------------------------------------------------------------------ clone
+
+async function clone() {
+  mkdirSync(reposDir, { recursive: true });
+  const todo = selected().filter(p => !existsSync(join(reposDir, p.name, '.git')));
+  await pool(todo, 4, async p => {
+    const r = await runProcess('git', ['clone', '--depth', '1', '--single-branch', '--no-tags', '--quiet', p.url, join(reposDir, p.name)], { cwd: home, timeout: 1800 });
+    console.log(`${r.exit === 0 ? 'cloned' : 'FAILED '} ${p.name}${r.exit === 0 ? '' : ': ' + r.err.slice(-300)}`);
+  });
+  for (const p of selected()) {
+    const dir = join(reposDir, p.name);
+    if (!existsSync(dir)) continue;
+    const files = sh('git', ['ls-files'], { cwd: dir }).out.split('\n').length;
+    console.log(`${p.name.padEnd(30)} ${sh('git', ['rev-parse', '--short', 'HEAD'], { cwd: dir }).out}  ${files} files`);
+  }
+}
+
+// ------------------------------------------------------------------ run
+
+const JsExt = /\.(ts|tsx|js|jsx|mjs|cjs|mts|cts|vue|svelte)$/i;
+const NetExt = /\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$/i;
+
+function targetsOf(p) {
+  const dir = join(reposDir, p.name);
+  if (p.lang === 'js') return [{ engine: 'js', dir: '.' }];
+  if (p.lang === 'dotnet') return [{ engine: 'dotnet', dir: '.' }];
+  const js = (p.jsDirs ?? jsFolders(dir)).map(d => ({ engine: 'js', dir: d }));
+  return [...js, { engine: 'dotnet', dir: '.' }, { engine: 'js', dir: '.', guard: true }];
+}
+
+/** The top folders of the JavaScript packages in a repository: at most three, shortest first. */
+function jsFolders(dir) {
+  const pkgs = sh('git', ['ls-files', '*package.json'], { cwd: dir }).out.split('\n').filter(f => f.endsWith('package.json') && !f.includes('node_modules/'))
+    .map(f => dirname(f)).sort((a, b) => a.length - b.length);
+  const top = pkgs.filter((d, i) => !pkgs.slice(0, i).some(o => o === '.' || d.startsWith(o + '/')));
+  if (top.includes('.')) return ['.'];
+  const files = sh('git', ['ls-files'], { cwd: dir }).out.split('\n').filter(f => JsExt.test(f));
+  const size = d => files.filter(f => f.startsWith(d + '/')).length;
+  return top.map(d => [d, size(d)]).filter(([, n]) => n >= 5).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([d]) => d);
+}
+
+async function run() {
+  const list = selected();
+  const eng = engines();
+  mkdirSync(resultsDir, { recursive: true });
+  writeFileSync(join(resultsDir, 'tools.json'), JSON.stringify(Object.fromEntries(Object.entries(eng).map(([k, e]) =>
+    [k, sh(e.cmd, [...e.args, '--version'], { env: { ...quietEnv, ...e.env } }).out])), null, 2));
+  const missing = list.filter(p => !existsSync(join(reposDir, p.name)));
+  if (missing.length) console.log(`Not cloned (run clone first): ${missing.map(p => p.name).join(', ')}`);
+  const present = list.filter(p => existsSync(join(reposDir, p.name)));
+  // Big repositories one at a time: each can take several GB.
+  const small = present.filter(p => p.tier === 'S' || p.tier === 'M'), big = present.filter(p => !small.includes(p));
+  const jobs = Number(opt('jobs', '2'));
+  await pool(small, jobs, p => runProject(p, eng));
+  await pool(big, 1, p => runProject(p, eng));
+  for (const l of config.links) {
+    const from = present.find(p => p.name === l.from), to = present.find(p => p.name === l.to);
+    if (from && to) await runLink(from, to, eng);
+  }
+  report();
+}
+
+/**
+ * A global.json that names an SDK this machine does not have stops MSBuild, and the .NET version then reads
+ * source files only. Users with the right SDK get the full path, so the clones here use the installed SDK
+ * (only in the sandbox copy; --keep-global-json leaves them as they are).
+ */
+function relaxGlobalJson(repo) {
+  if (flag('keep-global-json')) return;
+  for (const f of sh('git', ['ls-files', 'global.json', '*/global.json'], { cwd: repo }).out.split('\n').filter(Boolean)) {
+    const path = join(repo, f);
+    let j;
+    try { j = JSON.parse(readFileSync(path, 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/,(\s*[}\]])/g, '$1')); } catch { continue; }
+    if (!j.sdk?.version && j.sdk?.rollForward === 'latestMajor') continue;
+    j.sdk = { rollForward: 'latestMajor', allowPrerelease: true };
+    writeFileSync(path, JSON.stringify(j, null, 2) + '\n');
+    sh('git', ['update-index', '--assume-unchanged', f], { cwd: repo });
+  }
+}
+
+async function runProject(p, eng) {
+  const repo = join(reposDir, p.name);
+  if (p.lang !== 'js') relaxGlobalJson(repo);
+  const commit = sh('git', ['rev-parse', '--short', 'HEAD'], { cwd: repo }).out;
+  const tracked = sh('git', ['ls-files'], { cwd: repo }).out.split('\n');
+  for (const t of targetsOf(p)) {
+    if (opt('engine', null) && (t.engine !== opt('engine', null) || t.guard)) continue; // a guard needs the .NET run before it
+    const e = eng[t.engine];
+    const dir = resolve(repo, t.dir);
+    const id = `${p.name}__${t.engine}__${t.dir === '.' ? 'root' : t.dir.replace(/[\\/]/g, '_')}${t.guard ? '__guard' : ''}`;
+    const started = Date.now();
+    if (!t.guard) clearCtx(dir);
+    const timeout = p.tier === 'XL' ? 3600 : p.tier === 'L' ? 2400 : 1200;
+    const r = await runProcess('/usr/bin/time', ['-l', e.cmd, ...e.args, 'index', '.', '--json'], { cwd: dir, timeout, env: e.env });
+    const result = {
+      project: p.name, tier: p.tier, lang: p.lang, engine: t.engine, dir: t.dir, guard: !!t.guard, commit, tools,
+      exit: r.exit, timedOut: r.timedOut, seconds: Math.round((Date.now() - started) / 100) / 10,
+      rssMB: rss(r.err), crash: crashOf(r.err + '\n' + r.out), stderrTail: tail(stripTime(r.err), 25), summary: json(r.out),
+    };
+    if (t.guard) {
+      result.guardOk = r.exit === 1 && /written by the \.NET version/.test(r.err) || /no JavaScript or TypeScript code/.test(r.err);
+    } else if (r.exit === 0 && existsSync(join(dir, '.ctx', 'store.db'))) {
+      const inDir = tracked.filter(f => t.dir === '.' || f.startsWith(t.dir + '/'));
+      result.sourceFiles = inDir.filter(f => (t.engine === 'js' ? JsExt : NetExt).test(f) && !/(^|\/)(node_modules|dist|build|vendor)\//.test(f)).length;
+      Object.assign(result, storeStats(join(dir, '.ctx', 'store.db')));
+      result.boundary = boundaryStats(join(dir, '.ctx', 'boundary.json'));
+      result.privacy = privacyScan(join(dir, '.ctx'), repo, inDir);
+      result.queries = await queries(dir, e, join(dir, '.ctx', 'store.db'));
+      if (flag('twice') || p.tier === 'S') result.deterministic = await deterministic(dir, e);
+      // In a mixed repository the routes are expected from the .NET side and the calls from the JavaScript side.
+      const expected = (p.expect ?? []).filter(x => p.lang !== 'mixed' || (x === 'routes') === (t.engine === 'dotnet'));
+      result.expectMissed = expected.filter(x => x === 'routes' ? result.routes.served === 0 : result.httpCalls.total === 0);
+    }
+    writeFileSync(join(resultsDir, `${id}.json`), JSON.stringify(result, null, 2));
+    const status = r.timedOut ? 'TIMEOUT' : result.crash ? 'CRASH' : t.guard ? (result.guardOk ? 'guard ok' : 'GUARD?') : r.exit === 0 ? 'ok' : `exit ${r.exit}`;
+    console.log(`${status.padEnd(8)} ${id.padEnd(60)} ${String(result.seconds).padStart(6)}s ${String(result.rssMB ?? '?').padStart(6)} MB` +
+      (result.entities ? `  ${result.filesRead}/${result.sourceFiles} files, ${result.routes.served} routes, ${result.httpCalls.total} calls, ${result.gapsTotal} gaps` : ''));
+  }
+  if (p.lang === 'mixed' && !opt('engine', null))
+    for (const t of targetsOf(p).filter(t => t.engine === 'js' && !t.guard && t.dir !== '.'))
+      await linkDirs(`${p.name}/${t.dir} -> ${p.name} (.NET)`, join(repo, t.dir), repo, eng.js);
+}
+
+function clearCtx(dir) {
+  const ctx = join(dir, '.ctx');
+  if (!ctx.startsWith(reposDir + sep)) throw new Error(`refusing to delete ${ctx}`);
+  rmSync(ctx, { recursive: true, force: true });
+}
+
+async function runLink(from, to, eng) {
+  await linkDirs(`${from.name} -> ${to.name}`, join(reposDir, from.name), join(reposDir, to.name), eng[from.lang === 'dotnet' ? 'dotnet' : 'js']);
+}
+
+async function linkDirs(name, fromDir, toDir, e) {
+  if (!existsSync(join(fromDir, '.ctx', 'boundary.json')) || !existsSync(join(toDir, '.ctx', 'boundary.json'))) return;
+  const r = await runProcess(e.cmd, [...e.args, 'link', toDir, '--no-ask', '--json'], { cwd: fromDir, timeout: 600, env: e.env });
+  const s = json(r.out);
+  const page = join(fromDir, '.ctx', 'neighbours.md');
+  const text = existsSync(page) ? readFileSync(page, 'utf8') : '';
+  const result = {
+    link: name, exit: r.exit, crash: crashOf(r.err), summary: s,
+    possible: (text.match(/\*\*possible\*\*/g) ?? []).length, stderrTail: tail(r.err, 15),
+  };
+  writeFileSync(join(resultsDir, `link__${name.replace(/[^\w.-]+/g, '_')}.json`), JSON.stringify(result, null, 2));
+  const c = s?.connections;
+  console.log(`link     ${result.link.padEnd(60)} exit ${r.exit}${c ? `  ${c.out_of_this_repository} matched (${result.possible} possible), ${c.calls_with_no_match} unmatched` : ''}`);
+}
+
+// ------------------------------------------------------------------ what the index holds
+
+function storeStats(path) {
+  const { DatabaseSync } = requireSqlite();
+  const db = new DatabaseSync(path, { readOnly: true });
+  const all = (sql, ...a) => db.prepare(sql).all(...a);
+  const one = (sql, ...a) => Object.values(db.prepare(sql).get(...a) ?? {})[0];
+  const group = sql => Object.fromEntries(all(sql).map(r => [r.k, r.n]));
+  const routeNames = all(`SELECT name FROM entities WHERE kind = 'http_route'`).map(r => r.name);
+  const odd = routeNames.filter(n => /\$\{|\/(undefined|null|NaN)(\/|$)|\[object|\s{2,}|\/\/|[<>"'`\\]|\?/.test(n.replace(/^\S+ /, '')) || !/^[A-Z]+ \//.test(n));
+  const files = all(`SELECT file FROM entities WHERE file IS NOT NULL GROUP BY file`).map(r => r.file);
+  const stats = {
+    engineMeta: one(`SELECT value FROM meta WHERE key = 'engine'`), version: one(`SELECT value FROM meta WHERE key = 'pipeline_version'`),
+    filesRead: one('SELECT count(*) FROM files'),
+    entities: group('SELECT kind k, count(*) n FROM entities GROUP BY kind ORDER BY n DESC'),
+    edges: group('SELECT rel k, count(*) n FROM edges GROUP BY rel ORDER BY n DESC'),
+    gapsTotal: one('SELECT count(*) FROM gaps'),
+    gaps: group(`SELECT substr(reason, 1, 70) k, count(*) n FROM gaps GROUP BY k ORDER BY n DESC LIMIT 12`),
+    routes: {
+      total: routeNames.length,
+      served: one(`SELECT count(DISTINCT dst) FROM edges WHERE rel = 'serves_http'`),
+      byHandlerKind: group(`SELECT e.kind k, count(*) n FROM edges g JOIN entities e ON e.id = g.src WHERE g.rel = 'serves_http' GROUP BY e.kind`),
+      byVia: group(`SELECT coalesce(json_extract(attrs, '$.via'), '?') k, count(*) n FROM edges WHERE rel = 'serves_http' GROUP BY k ORDER BY n DESC`),
+      odd: odd.slice(0, 15), oddCount: odd.length,
+    },
+    httpCalls: {
+      total: one(`SELECT count(*) FROM edges WHERE rel = 'calls_http'`),
+      byVia: group(`SELECT coalesce(json_extract(attrs, '$.via'), '?') k, count(*) n FROM edges WHERE rel = 'calls_http' GROUP BY k ORDER BY n DESC`),
+      answeredInside: one(`SELECT count(*) FROM edges c WHERE c.rel = 'calls_http' AND EXISTS (SELECT 1 FROM edges s WHERE s.rel = 'serves_http' AND s.dst = c.dst)`),
+    },
+    configKeys: one(`SELECT count(*) FROM entities WHERE kind = 'config_key'`),
+    badPaths: files.filter(f => /^[\\/]|^[A-Za-z]:|(^|[\\/])\.\.([\\/]|$)|\\/.test(f)).slice(0, 10),
+    unresolvedCallsShare: null,
+  };
+  const calls = one(`SELECT count(*) FROM edges WHERE rel = 'calls'`);
+  const toExternal = one(`SELECT count(*) FROM edges g JOIN entities e ON e.id = g.dst WHERE g.rel = 'calls' AND e.kind = 'external'`);
+  stats.callsTotal = calls;
+  stats.callsIntoPackagesShare = calls ? Math.round(toExternal / calls * 100) : 0;
+  db.close();
+  return stats;
+}
+
+function boundaryStats(path) {
+  if (!existsSync(path)) return { missing: true };
+  try {
+    const b = JSON.parse(readFileSync(path, 'utf8'));
+    const kinds = list => Object.entries((list ?? []).reduce((m, d) => (m[d.kind] = (m[d.kind] ?? 0) + 1, m), {})).map(([k, n]) => `${k} ${n}`).join(', ');
+    return { format: b.format, serves: b.serves?.length ?? 0, calls: b.calls?.length ?? 0, servesKinds: kinds(b.serves), callsKinds: kinds(b.calls) };
+  } catch (e) { return { invalid: e.message }; }
+}
+
+let sqliteModule;
+function requireSqlite() {
+  if (!sqliteModule) {
+    const warn = process.emitWarning; process.emitWarning = () => {};
+    sqliteModule = process.getBuiltinModule('node:sqlite');
+    process.emitWarning = warn;
+  }
+  return sqliteModule;
+}
+
+// ------------------------------------------------------------------ privacy
+
+const Secrets = [
+  ['aws key', /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g],
+  ['github token', /\bgh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}/g],
+  ['slack token', /\bxox[baprs]-[A-Za-z0-9-]{10,}/g],
+  ['stripe live key', /\b[sr]k_live_[A-Za-z0-9]{16,}/g],
+  ['google key', /\bAIza[0-9A-Za-z_-]{35}\b/g],
+  ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/g],
+  ['jwt', /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g],
+  ['password in connection string', /\b(?:user id|uid|username|server|data source|host)=[^;"'\n]*;[^"'\n]*?\b(?:password|pwd)=(?!\[masked\]|[<$%{#])[^;"'\s]{3,}/gi],
+  ['email', /\b[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b/g],
+];
+
+function privacyScan(ctx, repo, tracked) {
+  const texts = [];
+  const walk = d => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (/\.(md|json|txt)$/.test(n)) texts.push([relative(ctx, p), readFileSync(p, 'utf8')]); } };
+  walk(ctx);
+  const { DatabaseSync } = requireSqlite();
+  const db = new DatabaseSync(join(ctx, 'store.db'), { readOnly: true });
+  const col = sql => db.prepare(sql).all().map(r => Object.values(r).join(' ')).join('\n');
+  texts.push(['store.db', [col('SELECT name, attrs FROM entities'), col('SELECT attrs FROM edges'), col('SELECT words, context, line FROM search'), col('SELECT reason, attrs FROM gaps')].join('\n')]);
+  db.close();
+  const hits = [];
+  const add = (kind, file, text, at, len) => hits.push({ kind, file, sample: text.slice(Math.max(0, at - 40), at + len + 40).replace(/\s+/g, ' ') });
+  const me = homedir();
+  for (const [file, text] of texts) {
+    for (let at = text.indexOf(me); at >= 0 && hits.length < 200; at = text.indexOf(me, at + 1)) add('home folder', file, text, at, me.length);
+    for (const [kind, re] of Secrets) for (const m of text.matchAll(re)) {
+      if (kind === 'email' && /@(example|test|domain|email|localhost|mail)\.|noreply|no-reply|@[\w-]+\.(png|jpg|svg|js|ts)$/i.test(m[0])) continue;
+      add(kind, file, text, m.index, m[0].length);
+      if (hits.length > 200) break;
+    }
+  }
+  // The value of a secret-sounding setting must never reach the context; nor any value from a .env file,
+  // where secrets usually are (the rule both versions promise: names only).
+  const values = [];
+  const secretName = /password|passwd|pwd|secret|token|apikey|api_key|private|credential|connectionstring|dsn/i;
+  for (const f of tracked.filter(f => /(^|\/)\.env[\w.-]*$|appsettings[\w.-]*\.json$/i.test(f))) {
+    let text; try { text = readFileSync(join(repo, f), 'utf8'); } catch { continue; }
+    if (f.endsWith('.json')) {
+      for (const m of text.matchAll(/"([\w:.-]+)"\s*:\s*"([^"]{8,})"/g)) if (secretName.test(m[1])) values.push([f, m[1], m[2], 'secret setting value']);
+    } else {
+      for (const m of text.matchAll(/^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*['"]?([^'"\n#]{8,})/gm))
+        values.push([f, m[1], m[2].trim(), secretName.test(m[1]) ? 'secret setting value' : '.env value']);
+    }
+  }
+  // A value that is written in the code as well (http://localhost:3000, development) reaches the context from
+  // the code, which is allowed: only a value found in settings files alone counts.
+  const inCode = new Map();
+  const writtenInCode = v => {
+    if (!inCode.has(v)) {
+      const r = spawnSync('git', ['-C', repo, 'grep', '-F', '-q', '-e', v, '--', '.', ':(exclude)**/.env*', ':(exclude).env*', ':(exclude)**/appsettings*.json', ':(exclude)appsettings*.json'], { encoding: 'utf8' });
+      inCode.set(v, r.status === 0);
+    }
+    return inCode.get(v);
+  };
+  for (const [f, name, v, kind] of values) {
+    if (/^(your|change|xxx|<|\$\{|placeholder|true|false|null|UseDevelopmentStorage=true)/i.test(v) || v.length < 8 || /^[\d.]+$/.test(v)) continue;
+    for (const [file, text] of texts) {
+      const at = text.indexOf(v);
+      if (at < 0) continue;
+      if (!writtenInCode(v)) add(`${kind}: ${name} (${f})`, file, text, at, v.length);
+      break;
+    }
+  }
+  return { hits: hits.slice(0, 100), count: hits.length, settingValuesChecked: values.length };
+}
+
+// ------------------------------------------------------------------ commands on the index
+
+const CrashMarks = /stopped by an error in the tool itself|Unhandled exception|FATAL ERROR|out of memory|Maximum call stack|\n\s+at [^\n]+:\d+:\d+\)?|\n\s+at [\w.`<>+]+\.[\w<>`]+\(/;
+
+async function queries(dir, e, storePath) {
+  const { DatabaseSync } = requireSqlite();
+  const db = new DatabaseSync(storePath, { readOnly: true });
+  const get = sql => db.prepare(sql).get();
+  const route = get(`SELECT e.name FROM entities e WHERE e.kind = 'http_route' AND e.id IN (SELECT dst FROM edges WHERE rel = 'serves_http') ORDER BY e.name LIMIT 1`);
+  const busy = get(`SELECT dst FROM edges g JOIN entities e ON e.id = g.dst WHERE g.rel = 'calls' AND e.kind IN ('function', 'method') GROUP BY dst ORDER BY count(*) DESC LIMIT 1`);
+  const cls = get(`SELECT src FROM edges WHERE rel = 'has_member' GROUP BY src ORDER BY count(*) DESC LIMIT 1`);
+  db.close();
+  const asks = [['find', 'user'], ['find', 'create order', '--json']];
+  if (route) asks.push(['flow', route.name]);
+  if (busy) asks.push(['callers', busy.dst, '--up']);
+  if (cls) asks.push(['show', cls.src]);
+  if (busy) asks.push(['code', busy.dst]);
+  asks.push(['sql', 'SELECT count(*) FROM entities']);
+  const out = [];
+  for (const a of asks) {
+    const t = Date.now();
+    const r = await runProcess(e.cmd, [...e.args, ...a], { cwd: dir, timeout: 180, env: e.env });
+    out.push({ ask: a.join(' ').slice(0, 160), exit: r.exit, ms: Date.now() - t, bytes: r.out.length, crash: crashOf(r.err + r.out), first: r.out.split('\n')[0].slice(0, 200), err: r.exit !== 0 ? tail(r.err, 5) : undefined });
+  }
+  return out;
+}
+
+async function deterministic(dir, e) {
+  const before = hashCtx(join(dir, '.ctx'));
+  const r = await runProcess(e.cmd, [...e.args, 'index', '.', '--json'], { cwd: dir, timeout: 1200, env: e.env });
+  const after = hashCtx(join(dir, '.ctx'));
+  const differ = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(k => before[k] !== after[k]);
+  return { exit: r.exit, same: differ.length === 0, differ: differ.slice(0, 10) };
+}
+
+function hashCtx(ctx) {
+  const out = {};
+  const walk = d => { for (const n of readdirSync(d)) { const p = join(d, n); if (n === 'cache') continue; if (statSync(p).isDirectory()) walk(p); else if (/\.(md|json)$/.test(n)) out[relative(ctx, p)] = createHash('sha1').update(readFileSync(p)).digest('hex'); } };
+  walk(ctx);
+  return out;
+}
+
+// ------------------------------------------------------------------ report
+
+function report() {
+  const dir = resultsDir;
+  if (!existsSync(dir)) { console.log(`No results in ${dir}`); return; }
+  const load = d => readdirSync(d).filter(f => f.endsWith('.json') && f !== 'tools.json').map(f => JSON.parse(readFileSync(join(d, f), 'utf8')));
+  const all = load(dir);
+  const runs = all.filter(r => r.project && !r.guard), guards = all.filter(r => r.guard), links = all.filter(r => r.link);
+  const cmp = opt('compare', null);
+  const before = cmp && existsSync(join(home, 'results', cmp)) ? Object.fromEntries(load(join(home, 'results', cmp)).filter(r => r.project).map(r => [`${r.project}|${r.engine}|${r.dir}|${r.guard}`, r])) : {};
+  const toolsUsed = existsSync(join(dir, 'tools.json')) ? JSON.parse(readFileSync(join(dir, 'tools.json'), 'utf8')) : {};
+  const L = [];
+  L.push(`# Sandbox run: ${label}`, '', `Tools: ${Object.entries(toolsUsed).map(([k, v]) => `${k} \`${v}\``).join(', ')}`, '');
+  const bad = runs.filter(r => r.exit !== 0 || r.crash || r.timedOut);
+  const leaks = runs.filter(r => r.privacy?.count > 0);
+  const nondet = runs.filter(r => r.deterministic && !r.deterministic.same);
+  const qfail = runs.flatMap(r => (r.queries ?? []).filter(q => q.crash || (q.exit !== 0 && q.exit !== 1)).map(q => ({ ...q, project: r.project, engine: r.engine })));
+  const missed = runs.filter(r => r.expectMissed?.length);
+  L.push(`Runs: ${runs.length} (${runs.filter(r => r.engine === 'js').length} js, ${runs.filter(r => r.engine === 'dotnet').length} dotnet). ` +
+    `Failed: ${bad.length}. With privacy hits: ${leaks.length}. Not deterministic: ${nondet.length}. Query failures: ${qfail.length}. ` +
+    `Expected routes or calls missing: ${missed.length}. Guards: ${guards.filter(g => g.guardOk).length}/${guards.length} ok.`, '');
+  L.push('| project | engine | dir | result | s | MB | files read / source | entities | routes served | http calls (inside) | gaps | config | privacy | same twice |');
+  L.push('|---|---|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|---|');
+  for (const r of runs.sort((a, b) => a.project.localeCompare(b.project) || a.engine.localeCompare(b.engine))) {
+    const b = before[`${r.project}|${r.engine}|${r.dir}|${r.guard}`];
+    const d = (now, then) => then === undefined || now === then ? `${now ?? ''}` : `${now} (${now > then ? '+' : ''}${now - then})`;
+    const ents = r.entities ? Object.values(r.entities).reduce((a, n) => a + n, 0) : '';
+    const bEnts = b?.entities ? Object.values(b.entities).reduce((a, n) => a + n, 0) : undefined;
+    const result = r.timedOut ? '**timeout**' : r.crash ? '**crash**' : r.exit === 0 ? 'ok' : `**exit ${r.exit}**`;
+    L.push(`| ${r.project} | ${r.engine} | ${r.dir} | ${result} | ${r.seconds} | ${r.rssMB ?? ''} | ${r.filesRead ?? ''} / ${r.sourceFiles ?? ''} | ${d(ents, bEnts)} | ${d(r.routes?.served, b?.routes?.served)} | ${r.httpCalls ? `${d(r.httpCalls.total, b?.httpCalls?.total)} (${r.httpCalls.answeredInside})` : ''} | ${d(r.gapsTotal, b?.gapsTotal)} | ${r.configKeys ?? ''} | ${r.privacy?.count ?? ''} | ${r.deterministic ? (r.deterministic.same ? 'yes' : '**no**') : ''} |`);
+  }
+  if (bad.length) {
+    L.push('', '## Failed runs', '');
+    for (const r of bad) L.push(`### ${r.project} (${r.engine}, ${r.dir})`, '', '```', (r.stderrTail ?? '').slice(-3000), '```', '');
+  }
+  if (leaks.length) {
+    L.push('', '## Privacy hits', '');
+    for (const r of leaks) { L.push(`### ${r.project} (${r.engine}): ${r.privacy.count}`, ''); for (const h of r.privacy.hits.slice(0, 12)) L.push(`- ${h.kind} in \`${h.file}\`: \`${h.sample.replace(/`/g, "'")}\``); L.push(''); }
+  }
+  if (missed.length) { L.push('', '## Expected but not found', ''); for (const r of missed) L.push(`- ${r.project} (${r.engine}): no ${r.expectMissed.join(', no ')}`); }
+  const oddRuns = runs.filter(r => r.routes?.oddCount || r.badPaths?.length);
+  if (oddRuns.length) {
+    L.push('', '## Odd route keys and paths', '');
+    for (const r of oddRuns) L.push(`- ${r.project} (${r.engine}): ${[...(r.routes?.odd ?? []).map(x => `\`${x}\``), ...(r.badPaths ?? []).map(x => `path \`${x}\``)].join(', ')}`);
+  }
+  if (nondet.length) { L.push('', '## Different on a second run', ''); for (const r of nondet) L.push(`- ${r.project} (${r.engine}): ${r.deterministic.differ.join(', ')}`); }
+  if (qfail.length) { L.push('', '## Commands that failed', ''); for (const q of qfail) L.push(`- ${q.project} (${q.engine}) \`${q.ask}\`: exit ${q.exit}${q.crash ? ', crash' : ''}: ${(q.err ?? q.first ?? '').replace(/\n/g, ' ').slice(0, 300)}`); }
+  if (guards.length) { L.push('', '## Mixed repositories: the JS version at the top after the .NET one', ''); for (const g of guards) L.push(`- ${g.project}: ${g.guardOk ? 'stopped as it should' : `**exit ${g.exit}**: ${(g.stderrTail ?? '').split('\n').slice(-3).join(' ')}`}`); }
+  if (links.length) {
+    L.push('', '## Links', '');
+    for (const l of links) { const c = l.summary?.connections; L.push(`- ${l.link}: ${l.exit === 0 && c ? `${c.out_of_this_repository} matched (${l.possible} only possible), ${c.calls_with_no_match} with no match` : `**exit ${l.exit}** ${(l.stderrTail ?? '').split('\n').slice(-2).join(' ')}`}`); }
+  }
+  const gapTotals = {};
+  for (const r of runs) for (const [k, n] of Object.entries(r.gaps ?? {})) gapTotals[`${r.engine}: ${k}`] = (gapTotals[`${r.engine}: ${k}`] ?? 0) + n;
+  L.push('', '## Gaps across all runs', '');
+  for (const [k, n] of Object.entries(gapTotals).sort((a, b) => b[1] - a[1]).slice(0, 25)) L.push(`- ${n} ${k}`);
+  const slow = runs.flatMap(r => (r.queries ?? []).filter(q => q.ms > 5000).map(q => `${r.project} (${r.engine}) \`${q.ask}\` ${Math.round(q.ms / 100) / 10}s`));
+  if (slow.length) { L.push('', '## Slow commands (over 5 s)', ''); for (const s of slow) L.push(`- ${s}`); }
+  writeFileSync(join(dir, 'report.md'), L.join('\n') + '\n');
+  console.log(`\nReport: ${join(dir, 'report.md')}`);
+}
+
+// ------------------------------------------------------------------ processes
+
+function runProcess(cmd, args, { cwd, timeout, env = {} }) {
+  return new Promise(res => {
+    mkdirSync(join(home, 'tmp'), { recursive: true });
+    const base = join(home, 'tmp', `${process.pid}-${Math.random().toString(36).slice(2)}`);
+    const o = openSync(base + '.out', 'w'), e = openSync(base + '.err', 'w');
+    const child = spawn(cmd, args, { cwd, env: { ...quietEnv, ...env }, stdio: ['ignore', o, e], detached: true });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; try { process.kill(-child.pid, 'SIGKILL'); } catch {} }, timeout * 1000);
+    const done = code => {
+      clearTimeout(timer); closeSync(o); closeSync(e);
+      const read = f => { try { const s = readFileSync(f, 'utf8'); rmSync(f); return s.length > 4e6 ? s.slice(0, 2e6) + '\n…\n' + s.slice(-2e6) : s; } catch { return ''; } };
+      res({ exit: code, timedOut, out: read(base + '.out'), err: read(base + '.err') });
+    };
+    child.on('error', err => { writeFileSync(base + '.err', String(err)); done(127); });
+    child.on('exit', (code, signal) => done(code ?? (signal ? 128 : 1)));
+  });
+}
+
+async function pool(items, n, fn) {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, queue.length)) }, async () => { while (queue.length) await fn(queue.shift()); }));
+}
+
+const rss = err => { const m = /(\d+)\s+maximum resident set size/.exec(err); return m ? Math.round(Number(m[1]) / 1048576) : null; };
+const stripTime = err => err.replace(/\n\s+\d+\.\d+ real[\s\S]*$/, '');
+const tail = (s, n) => s.trim().split('\n').slice(-n).join('\n');
+const json = s => { try { return JSON.parse(s); } catch { return null; } };
+const crashOf = s => { const m = CrashMarks.exec(s); return m ? s.slice(Math.max(0, m.index - 200), m.index + 400) : null; };
+
+// ------------------------------------------------------------------
+
+if (command === 'setup') setup();
+else if (command === 'clone') await clone();
+else if (command === 'run') await run();
+else if (command === 'report') report();
+else { console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 6).map(l => l.replace(/^\/\/ ?/, '')).join('\n')); process.exit(1); }

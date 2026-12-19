@@ -137,7 +137,9 @@ public sealed partial class CoreReader
         }
 
         // ---- an address or a name that a method is given by its callers
-        var textArgs = notes.Where(x => x.N.Kind == "text-arg").ToLookup(x => (IdOf(x.N.A!), x.N.Index));
+        var allTextArgs = notes.Where(x => x.N.Kind == "text-arg").ToLookup(x => (IdOf(x.N.A!), x.N.Index));
+        var textArgs = notes.Where(x => x.N.Kind == "text-arg" && !x.N.Flag).ToLookup(x => (IdOf(x.N.A!), x.N.Index));
+        var methodArgs = notes.Where(x => x.N.Kind == "method-arg").ToLookup(x => (IdOf(x.N.A!), x.N.Index));
         var declaredBy = facts.Edges.Values.Where(e => e.Rel is "implements" or "overrides").ToLookup(e => e.Src, e => e.Dst, StringComparer.Ordinal);
         List<(string Text, Note? At, bool Test)> Expand(string text, Note? at, bool test, int depth)
         {
@@ -150,6 +152,7 @@ public sealed partial class CoreReader
         }
 
         // ---- ways in and out
+        var fastPrefixes = Of("fastendpoints-prefix").Select(x => x.N.Text!.Trim('/')).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         foreach (var (s, test) in _seen.OrderBy(x => x.S.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(x => x.S.Location.SourceSpan.Start)
                      .ThenBy(x => x.S.Rel, StringComparer.Ordinal).ThenBy(x => x.S.Text, StringComparer.Ordinal))
         {
@@ -160,7 +163,28 @@ public sealed partial class CoreReader
                 case "http" when s.Rel == "serves_http":
                     var space = s.Text.IndexOf(' ');
                     var named = s.Handler != null && InRepo(s.Handler);
-                    Serve(named ? DeclareSymbol(s.Handler!) : src, s.Text[..space], s.Text[(space + 1)..], s.Via, file, line, s.Partial,
+                    var (path, partial) = (s.Text[(space + 1)..], s.Partial);
+                    // One prefix for every endpoint; with several apps that set different ones, which applies is not known.
+                    if (s.Via == "FastEndpoints" && fastPrefixes.Count > 0)
+                        (path, partial) = fastPrefixes.Count == 1 ? ("/" + fastPrefixes[0] + "/" + path.TrimStart('/'), partial) : (path, true);
+                    // Mapped by a helper with the pattern its callers give it: the route is served at each caller.
+                    if (Eval.Parameter(path) is var (pStart, pLength, pMethod, pOrdinal) &&
+                        new[] { pMethod }.Concat(declaredBy[pMethod]).SelectMany(m => allTextArgs[(m, pOrdinal)]).Take(200).ToList() is { Count: > 0 } mappers)
+                    {
+                        foreach (var c in mappers)
+                        {
+                            if (Site(c.N.Owner, c.N.Location) is not var (cFile, cLine, caller)) continue;
+                            _inTests = c.Test;
+                            var handler = s.HandlerParam < 0 ? null
+                                : methodArgs[(IdOf(c.N.A!), s.HandlerParam)].FirstOrDefault(m => m.N.Location.Equals(c.N.Location)).N?.B;
+                            var inRepo = handler != null && InRepo(handler);
+                            Serve(inRepo ? DeclareSymbol(handler!) : caller, s.Text[..space], Eval.Plain(path[..pStart] + c.N.Text + path[(pStart + pLength)..])!,
+                                  $"{s.Via}, mapped through {s.Owner.Name}", cFile, cLine, partial, mappedIn: inRepo ? facts.Entities[caller].Name : null);
+                        }
+                        break;
+                    }
+                    path = Eval.Plain(path)!;
+                    Serve(named ? DeclareSymbol(s.Handler!) : src, s.Text[..space], path, s.Via, file, line, partial,
                           mappedIn: named ? facts.Entities[src].Name : null, body: s.Body,
                           // A lambda that only hands the request over: the method it hands it to answers the route.
                           handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version);

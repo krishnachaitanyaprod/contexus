@@ -1581,6 +1581,233 @@ public sealed class LinkTests : IDisposable
     }
 
     [Fact]
+    public async Task Keeps_settings_values_only_from_files_git_tracks_and_never_from_env_files()
+    {
+        var dir = Path.Combine(_root, "settings-values");
+        Write(dir, "Api.csproj", WebProject);
+        Write(dir, "Program.cs", "var app = WebApplication.CreateBuilder(args).Build();\napp.Run();\n");
+        Write(dir, "appsettings.json", """{ "Services": { "Catalog": "http://catalog-api" } }""");
+        Write(dir, ".env", "REGION=eu-west\n");
+        Write(dir, ".env.local", "DB_HOST=prod-db.hospital.example\n");
+        Write(dir, "docker-compose.yml", "services:\n  api:\n    build: .\n    environment:\n      LOG_LEVEL: debug\n");
+        Write(dir, "docker-compose.override.yml", "services:\n  api:\n    environment:\n      DB_HOST: prod-db.hospital.example\n");
+        Write(dir, ".gitignore", ".env.local\ndocker-compose.override.yml\n");
+        static bool Git(string dir, params string[] a)
+        {
+            try
+            {
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", .. a])
+                    { RedirectStandardOutput = true, RedirectStandardError = true })!;
+                p.WaitForExit();
+                return p.ExitCode == 0;
+            }
+            catch (System.ComponentModel.Win32Exception) { return false; }
+        }
+        if (!Git(dir, "init", "-q")) return; // no git on this machine
+        Assert.True(Git(dir, "add", "-A") && Git(dir, "commit", "-q", "-m", "x"));
+
+        var result = (await Indexer.RunAsync(dir, restore: false, "test", _ => { }))!;
+        string? Value(string file, string key) => result.Facts.Edges.Values
+            .Single(e => e.Rel == "sets" && e.File == file && result.Facts.Entities[e.Dst].Name == key).Attrs.GetValueOrDefault("value") as string;
+        Assert.Equal("http://catalog-api", Value("appsettings.json", "Services:Catalog"));
+        Assert.Equal("debug", Value("docker-compose.yml", "LOG_LEVEL"));
+        Assert.Null(Value(".env", "REGION"));                          // an environment file: the name only
+        Assert.Null(Value(".env.local", "DB_HOST"));                    // not tracked: the name only
+        Assert.Null(Value("docker-compose.override.yml", "DB_HOST"));
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(dir, ".ctx"), "*", SearchOption.AllDirectories))
+            Assert.DoesNotContain("hospital", System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(file)));
+    }
+
+    [Fact]
+    public async Task Names_the_sdk_global_json_asks_for_when_it_is_not_installed()
+    {
+        var dir = Path.Combine(_root, "sdk-pin");
+        Write(dir, "global.json", """{ "sdk": { "version": "1.0.100", "rollForward": "disable" } }""");
+        Write(Path.Combine(dir, "Api"), "Api.csproj", WebProject);
+        Write(Path.Combine(dir, "Api"), "Program.cs", "var app = WebApplication.CreateBuilder(args).Build();\napp.MapGet(\"/ping\", () => \"pong\");\napp.Run();\n");
+
+        var result = (await Indexer.RunAsync(dir, restore: true, "test", _ => { }))!;
+        var problem = Assert.Single(result.Problems);
+        Assert.StartsWith("global.json asks for .NET SDK 1.0.100, and this machine has ", problem);
+        Assert.Contains("1 project is read from its source files only", problem);
+        Assert.Contains(result.Facts.Edges.Values, e => e.Rel == "serves_http" && result.Facts.Entities[e.Dst].Name == "GET /ping");
+        Assert.False(Directory.Exists(Path.Combine(dir, "Api", "obj")));    // no restore was tried
+    }
+
+    [Fact]
+    public async Task Reads_fastendpoints_routes_with_their_group_and_global_prefix()
+    {
+        var dir = Path.Combine(_root, "fast-endpoints");
+        Write(dir, "Api.csproj", WebProject);
+        Write(dir, "FastEndpoints.cs", """
+            namespace FastEndpoints;
+
+            public enum Http { GET, POST, PUT, DELETE, PATCH }
+            public abstract class BaseEndpoint
+            {
+                public virtual void Configure() { }
+                protected void Get(params string[] routePatterns) { }
+                protected void Verbs(params Http[] methods) { }
+                protected void Routes(params string[] patterns) { }
+                protected void Group<T>() where T : Group, new() { }
+                protected void AllowAnonymous() { }
+            }
+            public abstract class Endpoint<TRequest, TResponse> : BaseEndpoint
+            {
+                public virtual Task<TResponse> ExecuteAsync(TRequest req, CancellationToken ct) => throw new NotImplementedException();
+            }
+            public abstract class EndpointWithoutRequest : BaseEndpoint
+            {
+                public virtual Task HandleAsync(CancellationToken ct) => Task.CompletedTask;
+            }
+            public abstract class Group { protected void Configure(string routePrefix, Action<object> ep) { } }
+            public class EndpointsConfig { public string? RoutePrefix { get; set; } }
+            public class Config { public EndpointsConfig Endpoints { get; } = new(); }
+            """);
+        Write(dir, "Program.cs", """
+            var config = new FastEndpoints.Config();
+            config.Endpoints.RoutePrefix = "api";
+            """);
+        Write(dir, "Orders.cs", """
+            using FastEndpoints;
+
+            namespace Shop;
+
+            public record GetOrder(int Id);
+
+            public class GetOrderEndpoint : Endpoint<GetOrder, string>
+            {
+                public const string Route = "/orders/{Id:int}";
+                public override void Configure() { Get(Route); AllowAnonymous(); }
+                public override Task<string> ExecuteAsync(GetOrder req, CancellationToken ct) => Task.FromResult("");
+            }
+
+            public class Admin : Group { public Admin() { Configure("admin", ep => { }); } }
+
+            public class Purge : EndpointWithoutRequest
+            {
+                public override void Configure() { Verbs(Http.POST, Http.DELETE); Routes("/cache/{key}"); Group<Admin>(); }
+                public override Task HandleAsync(CancellationToken ct) => Task.CompletedTask;
+            }
+            """);
+
+        var result = (await Indexer.RunAsync(dir, restore: false, "test", _ => { }))!;
+        List<Edge> Served(string member) => result.Facts.Edges.Values.Where(e => e.Rel == "serves_http" && result.Facts.Entities[e.Src].Name == member).ToList();
+        var get = Assert.Single(Served("Shop.GetOrderEndpoint.ExecuteAsync"));
+        Assert.Equal("GET /api/orders/{}", result.Facts.Entities[get.Dst].Name);
+        Assert.Equal("Shop.GetOrderEndpoint.Configure", get.Attrs["mapped_in"]);
+        Assert.Equal(["DELETE /api/admin/cache/{}", "POST /api/admin/cache/{}"],
+                     Served("Shop.Purge.HandleAsync").Select(e => result.Facts.Entities[e.Dst].Name).Order().ToList());
+    }
+
+    [Fact]
+    public async Task Serves_a_route_mapped_by_a_helper_at_each_caller_with_the_handler_it_names()
+    {
+        var dir = Path.Combine(_root, "route-helper");
+        Write(dir, "Api.csproj", WebProject);
+        Write(dir, "Program.cs", """
+            var app = WebApplication.CreateBuilder(args).Build();
+            Shop.Orders.Map(app.MapGroup("/api/orders"));
+            app.Run();
+            """);
+        Write(dir, "Orders.cs", """
+            namespace Shop;
+
+            public static class RouteHelpers
+            {
+                public static RouteHandlerBuilder MapGet(this IEndpointRouteBuilder builder, Delegate handler, string pattern = "") =>
+                    builder.MapGet(pattern, handler).WithName(handler.Method.Name);
+            }
+
+            public static class Orders
+            {
+                public static void Map(RouteGroupBuilder group)
+                {
+                    group.MapGet(List);
+                    group.MapGet(Find, "{id}");
+                }
+
+                static string[] List() => [];
+                static string Find(int id) => "";
+            }
+            """);
+
+        var result = (await Indexer.RunAsync(dir, restore: false, "test", _ => { }))!;
+        var served = result.Facts.Edges.Values.Where(e => e.Rel == "serves_http").ToList();
+        string Route(string member) => result.Facts.Entities[Assert.Single(served, e => result.Facts.Entities[e.Src].Name == member).Dst].Name;
+        Assert.Equal("GET /", Route("Shop.Orders.List"));
+        Assert.Equal("GET /{}", Route("Shop.Orders.Find"));
+        Assert.All(served, e => Assert.Equal("Shop.Orders.Map", e.Attrs["mapped_in"]));
+        Assert.DoesNotContain(served, e => result.Facts.Entities[e.Src].Name.StartsWith("Shop.RouteHelpers", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Reads_routing_attributes_of_the_application_and_actions_inherited_from_base_controllers()
+    {
+        var dir = Path.Combine(_root, "own-attributes");
+        Write(dir, "Api.csproj", WebProject);
+        Write(dir, "Program.cs", "var app = WebApplication.CreateBuilder(args).Build();\napp.MapControllers();\napp.Run();\n");
+        Write(dir, "Routing.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            using Microsoft.AspNetCore.Mvc.Routing;
+
+            namespace Shop;
+
+            public class VersionedApiAttribute : Attribute, IRouteTemplateProvider
+            {
+                public VersionedApiAttribute(int version, string resource = "[controller]") => Template = $"api/v{version}/{resource}";
+                public string Template { get; }
+                public int? Order => 2;
+                public string? Name { get; set; }
+            }
+
+            public class V2ApiAttribute : VersionedApiAttribute { public V2ApiAttribute(string resource = "[controller]") : base(2, resource) { } }
+
+            public class PutByIdAttribute : HttpPutAttribute { public PutByIdAttribute() : base("{id:int}") { } }
+
+            public class GetByIdAttribute : Attribute, IActionHttpMethodProvider, IRouteTemplateProvider
+            {
+                public IEnumerable<string> HttpMethods => new[] { "GET" };
+                public string Template => "{id:int}";
+                public int? Order => 0;
+                public string? Name { get; }
+            }
+
+            public abstract class CrudController<T> : ControllerBase
+            {
+                [GetById]
+                public T? Find(int id) => default;
+
+                [PutById]
+                public T? Update(int id, T item) => item;
+
+                public override OkResult Ok() => base.Ok();
+            }
+
+            public record Order(int Id);
+
+            [V2Api]
+            public class OrdersController : CrudController<Order>
+            {
+                [HttpPost]
+                public Order Create(Order order) => order;
+            }
+
+            [V2Api("stock-items")]
+            public class StockController : CrudController<int> { }
+            """);
+
+        var result = (await Indexer.RunAsync(dir, restore: false, "test", _ => { }))!;
+        List<string> Routes(string member) => result.Facts.Edges.Values.Where(e => e.Rel == "serves_http" && result.Facts.Entities[e.Src].Name == member)
+            .Select(e => result.Facts.Entities[e.Dst].Name).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["POST /api/v2/orders"], Routes("Shop.OrdersController.Create"));
+        // Declared once on the base class, served under each controller that derives from it.
+        Assert.Equal(["GET /api/v2/orders/{}", "GET /api/v2/stock-items/{}"], Routes("Shop.CrudController<T>.Find"));
+        Assert.Equal(["PUT /api/v2/orders/{}", "PUT /api/v2/stock-items/{}"], Routes("Shop.CrudController<T>.Update"));
+        Assert.Empty(Routes("Shop.CrudController<T>.Ok"));
+    }
+
+    [Fact]
     public void Fetches_only_the_boundary_file_from_a_git_repository()
     {
         var repo = Service("remote", Payments);

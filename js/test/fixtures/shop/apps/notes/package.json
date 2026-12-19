@@ -1,0 +1,1 @@
+{ "name": "notes", "dependencies": { "@remix-run/node": "^2.10.0", "@remix-run/react": "^2.10.0" } }

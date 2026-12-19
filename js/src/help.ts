@@ -1,0 +1,241 @@
+// Help: one short page with every command, and a page per command with its options and examples.
+
+export const Main = `Contexus reads the code of a repository and writes what it finds to .ctx/: pages to read, and a
+database the questions below answer from.
+
+Usage: contexus <command> [options]
+
+Commands:
+  index     read the code under a folder and write .ctx/
+  link      connect this repository to the services it calls and that call it
+  find      find things from what they do: "place order", "invoice email"
+  brief     a route or a function in a few plain sentences, and where each part is
+  flow      what happens when a route or a function runs
+  callers   who calls a function, and from which routes and pages
+  show      everything known about one thing
+  code      the lines of one function or class
+  sql       a read-only query on .ctx/store.db
+
+Run \`contexus help <command>\` or \`contexus <command> --help\` for its options and examples.
+\`contexus --version\` prints the version.
+
+Nothing leaves the machine: the tool sends no data anywhere and installs nothing; \`link\` fetches only from
+the git addresses you give it. Values that look like secrets or personal data are masked before anything is
+written, and settings files give only their names, never their values.`;
+
+const Ask = `  --project <name>   only in this package, for a name that is in several
+  --in <folder>      the repository to ask (default: this folder)
+  --json             print the result as JSON`;
+
+const Pages: Record<string, string> = {
+  index: `Usage: contexus index [folder] [--json]
+
+Reads every JavaScript and TypeScript package under the folder (default: this one) and writes what it
+finds to <folder>/.ctx/: Markdown pages you can commit, and store.db (ignored by git) for the questions.
+The code is read by the TypeScript compiler and never run; nothing is installed.
+
+Examples:
+  # Read the repository you are in
+  contexus index
+
+  # Read one folder of a bigger repository
+  contexus index apps/web
+
+Options:
+  --json     print the summary as JSON
+
+Reading the result:
+  The summary says what was read, how many facts were found and where they were written. "Masked"
+  counts values left out because they looked like secrets or personal data. "Outside" lists the calls
+  nothing in this repository answers: \`contexus link\` finds the services behind them.
+  Run it again after the code changes.`,
+
+  link: `Usage: contexus link [address or folder ...] [--open] [--external place ...] [--no-ask] [--in folder] [--json]
+
+Finds how this repository connects to the other services of the system, in JavaScript, TypeScript or
+.NET, and writes .ctx/neighbours.md: what this repository calls, who calls it, what each offers.
+Each service is given once, as a git address or a folder, and kept in .ctx/services.txt.
+
+Examples:
+  # Asks, one call at a time, where the service that answers it is
+  contexus link
+
+  # A front end and its API in another folder
+  contexus link ../shop-api
+
+  # A payment provider is outside the system: do not ask about it again
+  contexus link --external api.stripe.com
+
+Options:
+  --open               list the calls nothing answers yet, without asking (for an AI agent to ask its user)
+  --external <place>   mark hosts, services, messages or queues as outside the system
+  --no-ask             do not ask at the terminal
+  --in <folder>        the repository to link from (default: this folder)
+  --json               print the result as JSON
+
+Reading the result:
+  "Found" counts the connections out of this repository and into it, and the calls with no match.
+  In neighbours.md a match marked "possible" agrees only at the end of the path or by its short name.
+  From a git address only its committed .ctx/boundary.json is fetched, never its code; a folder with
+  no .ctx/ of its own is read here, and nothing is written into it.`,
+
+  find: `Usage: contexus find <words> [--kind kind] [--limit n] [--project name] [--in folder] [--json]
+
+Finds things from what they do or what they are called. Looks at names, comments, routes, settings,
+calls and folders. Ways into the code (routes, pages) come first.
+
+Examples:
+  # Where orders are placed
+  contexus find place order
+
+  # Only routes
+  contexus find invoice --kind route
+
+Options:
+  --kind <kind>      only one kind: route, setting, file, component, function, class, package
+  --limit <n>        how many to show (default: the closest 15)
+${Ask}
+
+Reading the result:
+  Each line is a kind and a name, and under it what the thing is or where it is. Give the name (or the
+  id, when a name fits several things) to flow, callers, show or code to go further.`,
+
+  flow: `Usage: contexus flow <route, name or id> [--steps] [--project name] [--in folder] [--json]
+
+What happens when a route or a function runs: the functions it calls, the calls to other services and
+what in the repository answers them, the settings it reads, the packages it uses.
+
+Examples:
+  # What happens when an order is deleted
+  contexus flow "DELETE /api/orders/{}"
+
+  # Every function on the way, one per line
+  contexus flow deleteOrder --steps
+
+Options:
+  --steps            list every function on the path
+${Ask}
+
+Reading the result:
+  The first line is the route or function and the code that handles it, with file and line. The last
+  line says how many functions were followed. Calls made through values the reader could not resolve
+  (callbacks, untyped objects) are not on the path: .ctx/gaps.md lists them.`,
+
+  brief: `Usage: contexus brief <route, name or id> [--project name] [--in folder] [--json]
+
+A route or a function in a few plain sentences: who sends the request, the checks it runs, the tables
+it changes, the settings it reads, the services it calls and what else does the same work. Under the
+sentences, the list of the things they come from, each with its file and line. The sentences are put
+together from what the index found; nothing is made up and nothing leaves the machine.
+
+Examples:
+  # What deleting an order does
+  contexus brief "DELETE /api/orders/{}"
+
+  # The same for a function
+  contexus brief deleteOrder
+
+Options:
+${Ask}
+
+Reading the result:
+  The first line names the action. "Where it happens" gives one line per part: page (the page that
+  sends the request), route, check, deletes / adds / changes (the functions that write), tables,
+  reads, setting, calls (services outside this repository) and also (other code that does the same
+  work). Code called from many places (request parsing, responses) is not followed: it is not part
+  of this one action. Tables are read from Prisma schemas.`,
+
+  callers: `Usage: contexus callers <name or id> [--up] [--project name] [--in folder] [--json]
+
+Who calls a function, grouped by package and folder, and which tests call it.
+
+Examples:
+  # Who calls deleteOrder
+  contexus callers deleteOrder
+
+  # Follow the callers up to the routes and pages they are reached from
+  contexus callers deleteOrder --up
+
+Options:
+  --up               follow the callers up to the routes and pages
+${Ask}
+
+Reading the result:
+  With --up, "Reached from" gives each way in as a chain: route → handler → … → the function.
+  A call made through a value the reader could not resolve is not counted: .ctx/gaps.md lists them.`,
+
+  show: `Usage: contexus show <name or id> [--only "part, part"] [--kind kind] [--project name] [--in folder] [--json]
+
+Everything known about one thing: where it is, what it calls, who calls it, the routes it serves, the
+settings it reads, the gaps around it.
+
+Examples:
+  contexus show OrderService
+
+  # Only who calls it
+  contexus show deleteOrder --only "called by"
+
+Options:
+  --only "part, part"  print only the parts whose heading has one of these words
+  --kind <kind>        when the name fits several kinds of thing
+${Ask}
+
+Reading the result:
+  One heading per part. When a name fits several things, they are listed with their ids: give the id.`,
+
+  code: `Usage: contexus code <name or id> [--lines from-to] [--about words] [--limit lines] [--project name] [--in folder] [--json]
+
+The lines of one function or class, as the file is now. Values that look like secrets are masked.
+
+Examples:
+  contexus code deleteOrder
+
+  # Only the lines about the cache
+  contexus code deleteOrder --about "cache"
+
+Options:
+  --lines <from-to>  only these lines of the file
+  --about "words"    only the lines that have these words
+  --limit <lines>    at most this many lines (default: 150)
+${Ask}
+
+Reading the result:
+  The first line names the function, its file and its lines; then the lines, numbered as in the file.`,
+
+  sql: `Usage: contexus sql "<select ...>" [--in folder] [--json]
+
+A read-only query on .ctx/store.db, for anything the other commands do not answer.
+
+Examples:
+  # How many things of each kind
+  contexus sql "select kind, count(*) from entities group by kind"
+
+  # Every route and the code that serves it
+  contexus sql "select d.name as route, s.file, s.line_start as line from edges e join entities s on s.id = e.src join entities d on d.id = e.dst where e.rel = 'serves_http'"
+
+Options:
+  --in <folder>      the repository to ask (default: this folder)
+  --json             print the rows as JSON
+
+Reading the result:
+  The tables: entities (id, kind, name, file, line_start), edges (src, rel, dst: calls, imports,
+  serves_http, calls_http, reads_config, …), gaps (what could not be resolved), files and meta.`,
+};
+
+export const page = (command: string): string | null => Pages[command] ?? null;
+export const hint = (command: string): string => `Run \`contexus help ${command}\` for its options and examples.`;
+
+/** Prints the help asked for and returns the exit code, or null when the arguments ask for something else. */
+export function run(argv: string[], out: (s: string) => void, err: (s: string) => void): number | null {
+  if (argv.length === 0) { out(Main); return 1; }
+  if (argv[0] === '-h' || argv[0] === '--help' || (argv[0] === 'help' && argv.length === 1)) { out(Main); return 0; }
+  if (argv[0] === 'help') {
+    const p = page(argv[1]);
+    if (p === null) { err(`contexus: there is no command ${argv[1]}\n\n${Main}`); return 1; }
+    out(p);
+    return 0;
+  }
+  const p = page(argv[0]);
+  if (p !== null && argv.slice(1).some(a => a === '--help' || a === '-h')) { out(p); return 0; }
+  return null;
+}

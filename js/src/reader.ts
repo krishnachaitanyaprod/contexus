@@ -11,16 +11,38 @@ import { Workspace, Project, isTest, WithoutRules } from './workspace.js';
 // package of a monorepo into another is followed to the function it reaches.
 
 const Verbs = ['get', 'post', 'put', 'delete', 'patch', 'options', 'head', 'all'];
+const HttpVerbs = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
+// Packages called as fetch is: (address, { method, ... }).
+const FetchPackages = new Set(['node-fetch', 'cross-fetch', 'isomorphic-fetch', 'isomorphic-unfetch', 'unfetch', 'ofetch', 'ky', 'got', 'undici', 'superagent']);
+const FetchNames = new Set(['fetch', 'ofetch', '$fetch', 'request', 'got', 'ky']);
+// Packages with a method per verb: ky.get(address), got.post(address), superagent.get(address).
+const ClientPackages = new Set(['ky', 'got', 'superagent', 'ofetch']);
 const NestVerbs: Record<string, string> = { Get: 'GET', Post: 'POST', Put: 'PUT', Delete: 'DELETE', Patch: 'PATCH', Options: 'OPTIONS', Head: 'HEAD', All: 'ANY' };
 const NextVerbs = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+// prisma.<model>.<operation>(): the operations of a Prisma model, and whether they change its table.
+const PrismaOps: Record<string, boolean> = {
+  findUnique: false, findUniqueOrThrow: false, findFirst: false, findFirstOrThrow: false, findMany: false, count: false, aggregate: false, groupBy: false,
+  create: true, createMany: true, createManyAndReturn: true, update: true, updateMany: true, updateManyAndReturn: true, upsert: true, delete: true, deleteMany: true,
+};
+// Wrappers that hand back the function they are given: useCallback(fn, deps), debounce(fn, 300).
+const FnWrappers = new Set(['useCallback', 'useEvent', 'useEffectEvent', 'useMemoizedFn', 'useCallbackRef', 'useStableCallback', 'debounce', 'throttle', 'memoize', 'once']);
 const Builtins = new Set(builtinModules);
 const MaxBytes = 1_500_000;
 
 interface Import { spec: string; imported: string }
-interface RouterInfo { id: string; kind: 'app' | 'router'; file: string; line: number; name: string; project: Project }
+interface RouterInfo { id: string; kind: 'app' | 'router'; file: string; line: number; name: string; project: Project; via: string; own: string[] }
 interface PendingRoute { router: string; verb: string; paths: string[]; handler: string; handlerText: string | null; middleware: string[]; file: string; line: number; test: boolean }
 interface Mount { parent: string; prefixes: string[]; child: string; file: string; line: number }
 interface AxiosInstance { base: string | null }
+interface Hints { axios: boolean; angular: boolean; nestConfig: boolean; nuxt: boolean; openapiClient: boolean }
+/** What a parameter stands for at one call: the argument (with the bindings it is read in), all the rest (...args), or nothing passed. */
+interface Binding { expr: ts.Expression | null; env: Env | null; rest?: Arg[]; absent?: boolean }
+type Env = Map<ts.Node, Binding>;
+interface Arg { expr: ts.Expression; env: Env | null }
+/** An HTTP call as written: open when its method may come from somewhere else (a spread, an object not written here). */
+interface Site { via: string; url: Arg | null; method: string | null; open: boolean; base: string | null; prefixUnknown: boolean }
+/** A function that makes HTTP calls with an address built from its parameters: the calls inside it that do. */
+interface Helper { inners: ts.CallExpression[] }
 interface NestRoute { method: string; controllerPrefixes: string[]; paths: string[]; verb: string; file: string; line: number; project: Project; version: string | null }
 
 export interface ReadStats { files: number; skipped: number }
@@ -44,7 +66,13 @@ export class Reader {
   private readonly resolved = new Map<string, string | null>();   // containing file + specifier -> resolved absolute file
   private readonly configFor = new Map<string, ts.CompilerOptions>();
   private readonly componentIds = new Set<string>();
-  private readonly hintCache = new Map<ts.SourceFile, { axios: boolean; angular: boolean; nestConfig: boolean }>();
+  private readonly hintCache = new Map<ts.SourceFile, Hints>();
+  private readonly helpers = new Map<ts.Node, Helper | null>();
+  private readonly httpFiles = new Map<ts.SourceFile, boolean>();
+  private readonly adjusted = new Map<ts.Node, boolean>();
+  private readonly handedOut = new Set<string>();                 // functions a function returns in an object: const { del } = useApi()
+  private readonly prismaModels = new Map<string, { table: string; file: string; line: number }>(); // client name (websiteEvent) -> its table
+  private looseFront = false;                                     // while reading an address: a part the reader cannot work out stands in front of the path
   private checker!: ts.TypeChecker;
   private program!: ts.Program;
   readonly stats: ReadStats = { files: 0, skipped: 0 };
@@ -59,12 +87,47 @@ export class Reader {
     this.program = this.createProgram(roots);
     this.checker = this.program.getTypeChecker();
     const files = roots.map(r => this.program.getSourceFile(r)).filter((s): s is ts.SourceFile => !!s);
+    this.prismaSchema();
     for (const sf of files) this.declare(sf);
     for (const sf of files) this.walk(sf);
     this.finishExpress();
     this.finishNest();
     this.nextRoutes(files);
+    this.fileRoutes(files);
+    this.joinLooseCalls();
     this.envFiles();
+  }
+
+  /** model Website { ... @@map("website") } in the Prisma schema: the name the client uses for it, and its table. */
+  private prismaSchema(): void {
+    // The application's schema before those of examples and tests, when both name a model.
+    const aside = (f: string) => (/(^|\/)(examples?|samples?|tests?|__tests__|fixtures?|e2e|playground|demo)\//i.test(f) ? 1 : 0);
+    for (const file of this.ws.others.filter(f => f.endsWith('.prisma')).sort((x, y) => aside(x) - aside(y) || x.split('/').length - y.split('/').length || (x < y ? -1 : 1))) {
+      let text: string;
+      try { text = readFileSync(join(this.root, file), 'utf8'); } catch { continue; }
+      const re = /^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm;
+      for (let m; (m = re.exec(text)); ) {
+        const map = /@@map\(\s*(?:name\s*:\s*)?"([^"]+)"/.exec(m[2]);
+        const client = m[1][0].toLowerCase() + m[1].slice(1);
+        const line = text.slice(0, m.index + m[0].indexOf('model')).split('\n').length;
+        if (!this.prismaModels.has(client)) this.prismaModels.set(client, { table: map ? map[1] : m[1], file, line });
+      }
+    }
+  }
+
+  /** prisma.website.delete(...), tx.website.deleteMany(...): a read or a write of the model's table. */
+  private prismaCall(callee: ts.PropertyAccessExpression, owner: string, file: string, line: number): boolean {
+    if (this.prismaModels.size === 0 || !(callee.name.text in PrismaOps)) return false;
+    const holder = stripExpr(callee.expression);
+    if (!ts.isPropertyAccessExpression(holder)) return false;
+    const model = this.prismaModels.get(holder.name.text);
+    if (!model) return false;
+    const t = this.facts.entity(`db:table:${model.table.toLowerCase()}`, 'db_table', model.table, model.file, model.line);
+    t.attrs.model = holder.name.text[0].toUpperCase() + holder.name.text.slice(1);
+    const e = this.facts.edge(owner, PrismaOps[callee.name.text] ? 'writes_table' : 'reads_table', t.id, file, line);
+    e.attrs.via = 'Prisma';
+    e.attrs.op = callee.name.text;
+    return true;
   }
 
   private projects(): void {
@@ -238,6 +301,11 @@ export class Reader {
       const r = ts.resolveModuleName(spec, real, options, host).resolvedModule;
       if (r && !r.resolvedFileName.includes('node_modules')) found = r.resolvedFileName;
     }
+    // TypeScript prefers index.d.ts to the index.js beside it: the code is in the .js.
+    if (found && !this.sourceOf.has(found) && /\.d\.[cm]?ts$/.test(found)) {
+      const bare = found.replace(/\.d\.[cm]?ts$/, '');
+      found = ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx'].map(e => bare + e).find(f => this.sourceOf.has(f)) ?? null;
+    }
     if (found && !this.sourceOf.has(found)) found = null;
     this.resolved.set(key, found);
     return found;
@@ -274,6 +342,23 @@ export class Reader {
           const abs = join(dir, t);
           if (this.sourceOf.has(abs)) return abs;
         }
+      }
+    }
+    return null;
+  }
+
+  /** The generator settings file (nswag.json, openapitools.json, orval) that writes the file an import names, when it is not committed. */
+  private generatedBy(file: string, spec: string): string | null {
+    const want = posix.normalize(posix.join(posix.dirname(file), spec)).replace(/\.[cm]?[jt]sx?$/, '');
+    for (const g of this.ws.others) {
+      if (!/(nswag|openapitools)\.json$|orval\.config/.test(g)) continue;
+      const dir = posix.dirname(g);
+      if (dir !== '.' && !want.startsWith(dir + '/')) continue;
+      let text = '';
+      try { text = readFileSync(join(this.root, g), 'utf8'); } catch { continue; }
+      for (const m of text.matchAll(/["']?(?:output|target|outputDirectory)["']?\s*:\s*["']([^"']+)["']/g)) {
+        const out = posix.normalize(posix.join(dir, m[1])).replace(/\.[cm]?[jt]sx?$/, '');
+        if (want === out || want.startsWith(out + '/')) return posix.basename(g);
       }
     }
     return null;
@@ -362,6 +447,14 @@ export class Reader {
     return map;
   }
 
+  /** A name worth looking up: a function or class of the repository, or a name an import gives one (import cancel from './handler'). */
+  private known(sf: ts.SourceFile, nameNode: ts.Node): boolean {
+    const text = (nameNode as ts.Identifier).text;
+    if (this.knownNames.has(text)) return true;
+    const i = ts.isIdentifier(nameNode) && !ts.isPropertyAccessExpression(nameNode.parent) ? this.importsOf(sf).get(text) : undefined;
+    return !!i && (i.imported === 'default' || this.knownNames.has(i.imported));
+  }
+
   private fromPackage(sf: ts.SourceFile, local: string): Import | null {
     const i = this.importsOf(sf).get(local);
     if (!i || i.spec.startsWith('.') || i.spec.startsWith('/')) return null;
@@ -383,6 +476,7 @@ export class Reader {
     this.bodyToId.set(sf, moduleId);
     const imports = this.importsOf(sf);
     const isExpress = (name: string) => imports.get(name)?.spec === 'express';
+    const fastify = project.deps.some(d => d.name === 'fastify') || [...imports.values()].some(i => i.spec === 'fastify');
 
     const exported = (n: ts.Node) => (ts.canHaveModifiers(n) ? ts.getModifiers(n) ?? [] : []).some(m => m.kind === ts.SyntaxKind.ExportKeyword);
     const fnAttrs = (id: string, n: ts.SignatureDeclaration, name: string) => {
@@ -454,14 +548,25 @@ export class Reader {
       return id;
     };
 
-    for (const st of sf.statements) {
+    // namespace HTTP { export function get() {} }: declared as HTTP.get.
+    const nsOf = new Map<ts.Statement, string>();
+    const flat = (list: readonly ts.Statement[], ns: string): ts.Statement[] => list.flatMap(st => {
+      if (!ts.isModuleDeclaration(st) || !ts.isIdentifier(st.name)) { if (ns) nsOf.set(st, ns); return [st]; }
+      let body = st.body;
+      let name = ns + st.name.text + '.';
+      while (body && ts.isModuleDeclaration(body)) { name += body.name.text + '.'; body = body.body; }
+      return body && ts.isModuleBlock(body) ? flat(body.statements, name) : [];
+    });
+    for (const st of flat(sf.statements, '')) {
+      const ns = nsOf.get(st) ?? '';
       if (ts.isFunctionDeclaration(st) && st.body) {
-        const name = st.name?.text ?? 'default';
+        const name = ns + (st.name?.text ?? 'default');
         const id = this.add(sf, 'function', name, st, moduleId, st);
         fnAttrs(id, st, name);
         if (exported(st)) this.facts.entities.get(id)!.attrs.exported = true;
+        for (const h of handedOutNames(st)) this.handedOut.add(h);
       } else if (ts.isClassDeclaration(st)) {
-        declareClass(st, st.name?.text ?? 'default', moduleId, st);
+        declareClass(st, ns + (st.name?.text ?? 'default'), moduleId, st);
       } else if (ts.isInterfaceDeclaration(st)) {
         const id = this.add(sf, 'interface', st.name.text, st, moduleId);
         if (exported(st)) this.facts.entities.get(id)!.attrs.exported = true;
@@ -473,13 +578,14 @@ export class Reader {
       } else if (ts.isVariableStatement(st)) {
         for (const d of st.declarationList.declarations) {
           if (!ts.isIdentifier(d.name)) continue;
-          const name = d.name.text;
+          const name = ns + d.name.text;
           const init = d.initializer && stripExpr(d.initializer);
           if (init && isFunction(init)) {
             const id = this.add(sf, 'function', name, d, moduleId, init);
             fnAttrs(id, init as ts.SignatureDeclaration, name);
             this.declToId.set(init, id);
             if (exported(st)) this.facts.entities.get(id)!.attrs.exported = true;
+            for (const h of handedOutNames(init as ts.SignatureDeclaration)) this.handedOut.add(h);
           } else if (init && wrappedFunction(init)) {
             // const createUser = catchAsync(async (req, res) => ...): the wrapped function is what runs.
             const fn = wrappedFunction(init)!;
@@ -555,19 +661,33 @@ export class Reader {
       }
       if (ts.isParameter(n) && n.type && ts.isIdentifier(n.name) && expressType(n.type.getText(sf), imports))
         this.addRouter(sf, n, n.name.text, expressType(n.type.getText(sf), imports)!, own, project, true);
+      // A Fastify plugin's instance: typed FastifyInstance, named fastify by convention, or given to register() in place.
+      else if (ts.isParameter(n) && ts.isIdentifier(n.name) && fastify && n.parent.parameters[0] === n && ts.isFunctionLike(n.parent) &&
+               (n.type ? /^(\w+\.)?FastifyInstance\b/.test(n.type.getText(sf)) : n.name.text === 'fastify' ||
+                ts.isCallExpression(n.parent.parent) && ts.isPropertyAccessExpression(n.parent.parent.expression) && n.parent.parent.expression.name.text === 'register' && n.parent.parent.arguments[0] === n.parent))
+        this.addRouter(sf, n, n.name.text, 'router', own, project, true);
       if (ts.isReturnStatement(n) && n.expression && ts.isIdentifier(n.expression)) {
         const decl = this.localRouter(n.expression);
         if (decl && own !== moduleId) this.returnsRouter.set(own, decl);
       }
-      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && (Verbs.includes(n.expression.name.text) || n.expression.name.text === 'use' || n.expression.name.text === 'route')) {
-        const first = n.arguments[0];
-        const path = first && (ts.isStringLiteralLike(first) || ts.isTemplateExpression(first)) ? first.getText(sf).slice(1, -1) : null;
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && (Verbs.includes(n.expression.name.text) || ['use', 'route', 'on', 'del', 'openapi'].includes(n.expression.name.text))) {
+        const verb = n.expression.name.text;
+        const text = (a: ts.Expression | undefined) => a && (ts.isStringLiteralLike(a) || ts.isTemplateExpression(a)) ? a.getText(sf).slice(1, -1) : null;
+        // app.on(verbs, '/x', h) in Hono, and router.get('name', '/x', h) in koa-router
+        const at = verb === 'on' || text(n.arguments[0]) !== null && !text(n.arguments[0])!.startsWith('/') && text(n.arguments[1])?.startsWith('/') ? 1 : 0;
+        const cfg = verb === 'openapi' && n.arguments[0] ? this.routeConfig(n.arguments[0], 0) : null;
+        const path = cfg ? text(prop(cfg, 'path')) : verb === 'openapi' ? null : text(n.arguments[at]);
         if (path !== null && (path.startsWith('/') || path === '*' || path === '')) {
-          for (const arg of n.arguments.slice(1)) {
+          // A chain (new Hono().get(...).post(...)) is named after the variable that holds it.
+          let top: ts.Node = n;
+          while (ts.isPropertyAccessExpression(top.parent) && ts.isCallExpression(top.parent.parent) && top.parent.parent.expression === top.parent) top = top.parent.parent;
+          const holder = ts.isVariableDeclaration(top.parent) && ts.isIdentifier(top.parent.name) ? top.parent.name.text : null;
+          const base = stripExpr(n.expression.expression);
+          const callee = ts.isCallExpression(base) || ts.isNewExpression(base) ? (holder ? `${holder}.${verb}` : verb) : n.expression.getText(sf).replace(/\s+/g, '');
+          for (const arg of n.arguments.slice(at + 1)) {
             const fn = handlerFunction(arg);
             if (!fn || this.bodyToId.has(fn)) continue;
-            const callee = n.expression.getText(sf).replace(/\s+/g, '');
-            const id = this.add(sf, 'function', `${callee.length > 60 ? n.expression.name.text : callee}('${path}')`, fn, moduleId, fn, false);
+            const id = this.add(sf, 'function', `${callee.length > 60 ? verb : callee}('${path}')`, fn, moduleId, fn, false);
             this.facts.entities.get(id)!.attrs.anonymous = true;
             this.declToId.set(fn, id);
           }
@@ -593,6 +713,117 @@ export class Reader {
       }
       if (ts.isCallExpression(callee) && requireOf(callee) === 'express' && ts.isCallExpression(e)) return 'app';
     }
+    return this.otherRouter(init)?.kind ?? null;
+  }
+
+  /** Koa apps, koa-router routers, Hono apps and Fastify instances, with the prefix they are made with. */
+  private otherRouter(init: ts.Expression, depth = 0): { kind: 'app' | 'router'; via: string; own: string[] } | null {
+    const top = stripExpr(init);
+    let e: ts.Expression = top;
+    const base: string[][] = [];
+    // new Hono().basePath('/api').get(...): every call in the chain hands the same app on.
+    while (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression)) {
+      if (e.expression.name.text === 'basePath' && e.arguments[0]) base.unshift(this.evalStrings(stripExpr(e.arguments[0])) ?? ['{}']);
+      e = stripExpr(e.expression.expression);
+    }
+    if (!ts.isNewExpression(e) && !ts.isCallExpression(e)) return null;
+    const callee = stripExpr(e.expression);
+    const spec = ts.isIdentifier(callee) ? this.importsOf(e.getSourceFile()).get(callee.text)?.spec
+      : ts.isPropertyAccessExpression(callee) || ts.isCallExpression(callee) ? requireOf(callee) : null;
+    const own = (list: string[][]) => list.reduce((acc, ps) => acc.flatMap(a => ps.map(x => routes.join(a, x))), ['']);
+    // createRouter(), a function of the repository's own that returns a new app: each call makes one.
+    if (ts.isCallExpression(e) && (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee)) && depth < 2 && (!spec || spec.startsWith('.') || spec.startsWith('@/') || spec.startsWith('~/'))) {
+      for (const d of this.declarations(ts.isPropertyAccessExpression(callee) ? callee.name : callee)) {
+        const made = madeInReturn(d);
+        const r = made && this.otherRouter(made, depth + 1);
+        if (r) return { ...r, own: own([r.own, ...base]) };
+      }
+      return null;
+    }
+    if (!spec) return null;
+    const args = e.arguments ?? [];
+    if (spec === 'koa' && ts.isNewExpression(e)) return { kind: 'app', via: 'koa', own: [''] };
+    if (spec === 'koa-router' || spec === '@koa/router') {
+      const opts = args[0] && stripExpr(args[0]);
+      const p = opts && ts.isObjectLiteralExpression(opts) ? prop(opts, 'prefix') : undefined;
+      return { kind: 'router', via: 'koa', own: p ? this.evalStrings(stripExpr(p)) ?? ['{}'] : [''] };
+    }
+    if ((spec === 'hono' || spec.startsWith('hono/') || spec === '@hono/zod-openapi') && ts.isNewExpression(e)) return { kind: 'app', via: 'hono', own: own(base) };
+    if (spec === 'fastify' && ts.isCallExpression(e)) return { kind: 'app', via: 'fastify', own: [''] };
+    return null;
+  }
+
+  /** The object a route is described with: written in place, or made by createRoute({...}) and kept in a variable. */
+  private routeConfig(arg: ts.Expression, depth: number): ts.ObjectLiteralExpression | null {
+    const e = stripExpr(arg);
+    if (ts.isObjectLiteralExpression(e)) return e;
+    if (depth > 3) return null;
+    if (ts.isCallExpression(e) && e.arguments[0]) return this.routeConfig(e.arguments[0], depth + 1);
+    if (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e))
+      for (const d of this.declarations(ts.isPropertyAccessExpression(e) ? e.name : e))
+        if (ts.isVariableDeclaration(d) && d.initializer) return this.routeConfig(d.initializer, depth + 1);
+    return null;
+  }
+
+  /** register(autoload, { dir: join(__dirname, 'routes') }): every plugin a file under that folder exports is
+   *  mounted at the folder's path, as @fastify/autoload does. */
+  private autoload(sf: ts.SourceFile, router: RouterInfo, args: ts.Expression[], file: string, line: number): boolean {
+    const plugin = args[0] && stripExpr(args[0]);
+    const spec = !plugin ? null : ts.isIdentifier(plugin) ? this.importsOf(sf).get(plugin.text)?.spec : requireOf(plugin);
+    if (spec !== '@fastify/autoload' && spec !== 'fastify-autoload') return false;
+    const opts = args[1] && stripExpr(args[1]);
+    const dirArg = opts && ts.isObjectLiteralExpression(opts) ? prop(opts, 'dir') : undefined;
+    const dirCall = dirArg && stripExpr(dirArg);
+    // join(__dirname, 'routes') and resolve(import.meta.dirname, 'routes'): the written parts, from this file's folder
+    const parts = dirCall && ts.isCallExpression(dirCall) ? dirCall.arguments.map(stripExpr).filter(ts.isStringLiteralLike).map(a => a.text) : [];
+    if (parts.length === 0) {
+      this.facts.gap('folder loaded by @fastify/autoload not known: the routes in it are not given their prefix', router.id, file, line);
+      return true;
+    }
+    const dir = posix.normalize(posix.join(posix.dirname(file), ...parts));
+    const inner = opts && ts.isObjectLiteralExpression(opts) ? prop(opts, 'options') : undefined;
+    const innerObj = inner && stripExpr(inner);
+    const prefix = innerObj && ts.isObjectLiteralExpression(innerObj) ? prop(innerObj, 'prefix') : undefined;
+    const pre = prefix ? this.evalStrings(stripExpr(prefix)) ?? ['{}'] : [''];
+    for (const [decl, info] of this.routers) {
+      if (info === router || info.via !== 'fastify' || !ts.isParameter(decl) || !info.file.startsWith(dir + '/')) continue;
+      if (this.exportedPlugin(decl.getSourceFile()) !== decl) continue;
+      const folder = posix.dirname(info.file).slice(dir.length);
+      this.mounts.push({ parent: router.id, prefixes: pre.map(p => routes.join(p, folder)), child: info.id, file, line });
+    }
+    return true;
+  }
+
+  /** The instance a Fastify plugin is given: the first parameter of the function written there or named there. */
+  private pluginParam(arg: ts.Expression, depth = 0): ts.ParameterDeclaration | null {
+    const e = stripExpr(arg);
+    if (ts.isArrowFunction(e) || ts.isFunctionExpression(e) || ts.isFunctionDeclaration(e)) return e.parameters[0] ?? null;
+    if (depth > 3) return null;
+    // fp(plugin) from fastify-plugin, and other wrappers that take the plugin first
+    if (ts.isCallExpression(e) && e.arguments[0] && !requireOf(e)) return this.pluginParam(e.arguments[0], depth + 1);
+    const spec = requireOf(e);
+    if (spec) {
+      const target = this.resolve(spec, e.getSourceFile().fileName);
+      const sf = target ? this.program.getSourceFile(target) : undefined;
+      return sf ? this.exportedPlugin(sf) : null;
+    }
+    if (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e)) {
+      for (const d of this.declarations(ts.isPropertyAccessExpression(e) ? e.name : e)) {
+        if (ts.isFunctionDeclaration(d)) return d.parameters[0] ?? null;
+        if (ts.isVariableDeclaration(d) && d.initializer) return this.pluginParam(d.initializer, depth + 1);
+        if (ts.isExportAssignment(d)) return this.pluginParam(d.expression, depth + 1);
+        if (ts.isSourceFile(d)) return this.exportedPlugin(d);
+      }
+    }
+    return null;
+  }
+
+  private exportedPlugin(sf: ts.SourceFile): ts.ParameterDeclaration | null {
+    for (const st of sf.statements) {
+      if (ts.isExportAssignment(st)) return this.pluginParam(st.expression, 1);
+      if (ts.isFunctionDeclaration(st) && (ts.getModifiers(st) ?? []).some(m => m.kind === ts.SyntaxKind.DefaultKeyword)) return st.parameters[0] ?? null;
+      if (ts.isExpressionStatement(st) && ts.isBinaryExpression(st.expression) && commonJsTarget(st.expression.left) === '') return this.pluginParam(st.expression.right, 1);
+    }
     return null;
   }
 
@@ -615,7 +846,11 @@ export class Reader {
     }
     const e = this.facts.entities.get(id)!;
     e.attrs.express = kind;
-    const info: RouterInfo = { id, kind, file, line: this.line(sf, decl), name, project };
+    const init = ts.isVariableDeclaration(decl) ? decl.initializer : ts.isExportAssignment(decl) ? decl.expression
+      : ts.isExpressionStatement(decl) && ts.isBinaryExpression(decl.expression) ? decl.expression.right : undefined;
+    const other = init ? this.otherRouter(init) : null;
+    const via = other?.via ?? (param && !expressType((decl as ts.ParameterDeclaration).type?.getText(sf) ?? '', this.importsOf(sf)) ? 'fastify' : 'express');
+    const info: RouterInfo = { id, kind, file, line: this.line(sf, decl), name, project, via, own: other?.own ?? [''] };
     this.routers.set(decl, info);
     this.routersById.set(id, info);
   }
@@ -719,8 +954,11 @@ export class Reader {
         const to = this.sourceOf.get(target)!;
         if (to !== file) this.facts.edge(moduleId, 'imports', `js:module:${to}`, file, line);
       } else if (spec.startsWith('.') || spec.startsWith('/')) {
-        if (!/\.(css|scss|sass|less|svg|png|jpe?g|gif|webp|json|html|md|txt|graphql|gql|ico|woff2?|ttf)$/i.test(spec))
-          this.facts.gap('import of a file the reader did not find', moduleId, file, line, spec);
+        if (!/\.(css|scss|sass|less|styl|svg|png|jpe?g|gif|webp|avif|json|html|md|mdx|txt|graphql|gql|ico|woff2?|ttf|otf|mp3|mp4|wasm|yaml|yml)$/i.test(spec.replace(/[?#].*$/, ''))) {
+          const generator = this.generatedBy(file, spec);
+          if (generator) this.facts.gap(`client generated from an OpenAPI document by ${generator}, not in the repository: the calls it makes are not known`, moduleId, file, line, spec);
+          else this.facts.gap('import of a file the reader did not find', moduleId, file, line, spec);
+        }
       } else {
         const pkg = packageName(spec);
         if (!pkg) continue;
@@ -765,8 +1003,9 @@ export class Reader {
 
     if (this.httpCall(sf, n, owner, test, hints)) return;
     if (ts.isPropertyAccessExpression(callee)) {
+      if (this.prismaCall(callee, owner, file, line)) return;
       const name = callee.name.text;
-      if (this.routers.size > 0 && (Verbs.includes(name) || name === 'use' || name === 'route') && this.express(sf, n, callee, name, owner, test)) return;
+      if (this.routers.size > 0 && (Verbs.includes(name) || ['use', 'route', 'register', 'on', 'del', 'openapi'].includes(name)) && this.express(sf, n, callee, name, owner, test)) return;
       if (name === 'setGlobalPrefix') {
         const v = n.arguments[0] ? this.evalString(n.arguments[0]) : null;
         this.nestPrefix.set(project, { prefix: v, partial: v === null, versioning: this.nestPrefix.get(project)?.versioning ?? false });
@@ -787,7 +1026,10 @@ export class Reader {
     if (!nameNode) return;
     const ext = this.external(sf, callee);
     if (ext) { this.facts.edge(owner, 'calls', ext, file, line); return; }
-    if (!this.knownNames.has(nameNode.text)) return;
+    const known = this.known(sf, nameNode);
+    if (!known && !this.handedOut.has(nameNode.text)) return;
+    this.throughHelper(sf, n, nameNode, owner, test);
+    if (!known) return;
     const target = this.entityOf(nameNode);
     if (!target || target === owner) return;
     const kind = this.facts.entities.get(target)?.kind;
@@ -816,7 +1058,7 @@ export class Reader {
     const ext = this.external(sf, callee);
     if (ext) { this.facts.edge(owner, 'creates', ext, file, line); return; }
     const nameNode = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isIdentifier(callee) ? callee : null;
-    if (!nameNode || !this.knownNames.has(nameNode.text)) return;
+    if (!nameNode || !this.known(sf, nameNode)) return;
     const target = this.entityOf(nameNode);
     if (target && target !== owner) this.facts.edge(owner, 'creates', target, file, line);
   }
@@ -847,7 +1089,7 @@ export class Reader {
     const tag = n.tagName;
     const nameNode = ts.isPropertyAccessExpression(tag) ? tag.name : ts.isIdentifier(tag) ? tag : null;
     if (!nameNode || !/^[A-Z]/.test(nameNode.text)) return;
-    const target = (this.knownNames.has(nameNode.text) ? this.entityOf(nameNode) : null) ?? this.external(sf, tag as ts.Expression);
+    const target = (this.known(sf, nameNode) ? this.entityOf(nameNode) : null) ?? this.external(sf, tag as ts.Expression);
     if (target && target !== owner) {
       this.facts.edge(owner, 'renders', target, this.rel(sf), this.line(sf, n));
       const t = this.facts.entities.get(target);
@@ -952,7 +1194,7 @@ export class Reader {
   }
 
   /** Which of the costlier checks can apply in a file: there is no axios call where nothing uses axios. */
-  private hints(sf: ts.SourceFile, project: Project): { axios: boolean; angular: boolean; nestConfig: boolean } {
+  private hints(sf: ts.SourceFile, project: Project): Hints {
     const cached = this.hintCache.get(sf);
     if (cached) return cached;
     const specs = new Set([...this.importsOf(sf).values()].map(i => i.spec));
@@ -961,55 +1203,92 @@ export class Reader {
       axios: specs.has('axios') || this.axiosInstances.size > 0,
       angular: deps.has('@angular/common') || deps.has('@angular/core') || specs.has('@angular/common/http') || specs.has('@angular/core'),
       nestConfig: deps.has('@nestjs/config') || specs.has('@nestjs/config'),
+      nuxt: deps.has('nuxt') || deps.has('nuxt3'),
+      // Clients generated by @hey-api/openapi-ts, and openapi-fetch
+      openapiClient: [...deps].some(d => d.startsWith('@hey-api/') || d === 'openapi-fetch') || sf.text.includes('@hey-api/') || specs.has('openapi-fetch'),
     };
     this.hintCache.set(sf, h);
     return h;
   }
 
-  private httpCall(sf: ts.SourceFile, n: ts.CallExpression, owner: string, test: boolean, hints: { axios: boolean; angular: boolean }): boolean {
-    const callee = stripExpr(n.expression);
-    const args = n.arguments;
-    let via: string | null = null, url: ts.Expression | undefined, method: string | null = null, base: string | null = null;
+  private httpCall(sf: ts.SourceFile, n: ts.CallExpression, owner: string, test: boolean, hints: Hints): boolean {
+    const site = this.httpSite(sf, n, null, hints);
+    if (!site) return false;
+    // In an HTTP helper the address comes from its callers: the calls are recorded where it is called.
+    for (let f = enclosingFunction(n); f; f = enclosingFunction(f)) if (this.helperOf(f)?.inners.includes(n)) return true;
+    this.recordSite(sf, n, owner, test, site, null, null);
+    return true;
+  }
 
-    if ((ts.isIdentifier(callee) && callee.text === 'fetch' && !this.entityOf(callee)) ||
-        (ts.isPropertyAccessExpression(callee) && callee.name.text === 'fetch' && ts.isIdentifier(callee.expression) && ['window', 'globalThis', 'self'].includes(callee.expression.text))) {
-      via = 'fetch';
-      let target: ts.Expression | undefined = args[0] && stripExpr(args[0]);
-      let init: ts.Expression | undefined = args[1] && stripExpr(args[1]);
-      if (target && ts.isNewExpression(target) && ts.isIdentifier(target.expression) && target.expression.text === 'Request') {
-        init = target.arguments?.[1] && stripExpr(target.arguments[1]);
-        target = target.arguments?.[0] && stripExpr(target.arguments[0]);
+  /** An HTTP call made with fetch, axios, Angular's HttpClient or a client package, read with the bindings of one call of the function it is in. */
+  private httpSite(sf: ts.SourceFile, n: ts.CallExpression, env: Env | null, hints: Hints): Site | null {
+    const callee = stripExpr(n.expression);
+    const args = this.expandArgs(n.arguments, env);
+    let via: string | null = null, url: Arg | undefined, method: string | null = null, open = false, base: string | null = null, prefixUnknown = false;
+    const options = (a: Arg | undefined, fallback: string) => {
+      if (!a) return { method: fallback, open: false, obj: null };
+      const o = this.objectOf(a.expr, a.env);
+      if (!o) return { method: fallback, open: true, obj: null };
+      const m = prop(o.obj, 'method');
+      return m ? { method: this.evalString(m, 0, o.env) ?? '{}', open: false, obj: o }
+        : { method: fallback, open: o.obj.properties.some(ts.isSpreadAssignment), obj: o };
+    };
+    const baseOf = (o: { obj: ts.ObjectLiteralExpression; env: Env | null } | null) => {
+      const b = o && (prop(o.obj, 'baseURL') ?? prop(o.obj, 'prefixUrl') ?? prop(o.obj, 'baseUrl'));
+      return b ? this.evalString(b, 0, o!.env) : null;
+    };
+    const client = this.fetchLike(sf, callee, hints);
+    const pkgVerb = !client && ts.isPropertyAccessExpression(callee) && ts.isIdentifier(stripExpr(callee.expression))
+      ? this.fromPackage(sf, (stripExpr(callee.expression) as ts.Identifier).text) : null;
+    if (client) {
+      via = client;
+      let target: Arg | undefined = args[0], init: Arg | undefined = args[1];
+      const t = target && stripExpr(target.expr);
+      if (t && ts.isNewExpression(t) && ts.isIdentifier(t.expression) && t.expression.text === 'Request') {
+        init = t.arguments?.[1] ? { expr: t.arguments[1], env: target!.env } : undefined;
+        target = t.arguments?.[0] ? { expr: t.arguments[0], env: target!.env } : undefined;
       }
+      // superagent('POST', '/x') and undici's request take the method first when it is written as a verb.
+      const first = target && this.evalString(target.expr, 0, target.env);
+      if (first && /^(get|post|put|patch|delete|head|options)$/i.test(first) && args[1]) { method = first.toUpperCase(); target = args[1]; init = args[2]; }
       url = target;
-      const m = init && ts.isObjectLiteralExpression(init) ? prop(init, 'method') : undefined;
-      method = m ? this.evalString(m) ?? '{}' : 'GET';
+      if (method === null) { const o = options(init, 'GET'); method = o.method; open = o.open; base = baseOf(o.obj); }
+      else base = baseOf(options(init, method).obj);
+    } else if (pkgVerb && ClientPackages.has(packageName(pkgVerb.spec) ?? '') && HttpVerbs.includes((callee as ts.PropertyAccessExpression).name.text)) {
+      // ky.get('/x'), got.post('/x'), superagent.get('/x')
+      via = packageName(pkgVerb.spec)!;
+      method = (callee as ts.PropertyAccessExpression).name.text.toUpperCase();
+      url = args[0];
+      base = baseOf(options(args[1], method).obj);
     } else {
       const inst = !hints.axios ? null : ts.isPropertyAccessExpression(callee) ? this.axiosOf(callee.expression, sf) : this.axiosOf(callee, sf);
       if (inst) {
         via = 'axios';
         base = inst.base;
         const verb = ts.isPropertyAccessExpression(callee) ? callee.name.text : null;
-        const cfgAt = (i: number) => { const c = args[i] && stripExpr(args[i]); return c && ts.isObjectLiteralExpression(c) ? c : undefined; };
+        const cfgAt = (i: number) => (args[i] && this.objectOf(args[i].expr, args[i].env)) ?? undefined;
         if (verb === null || verb === 'request') {
           const cfg = cfgAt(0) ?? cfgAt(1);
-          url = verb === null && args[0] && !ts.isObjectLiteralExpression(stripExpr(args[0])) ? args[0] : cfg ? prop(cfg, 'url') : undefined;
-          const m = cfg ? prop(cfg, 'method') : undefined;
-          method = m ? this.evalString(m) ?? '{}' : 'GET';
-          const b = cfg ? prop(cfg, 'baseURL') : undefined;
-          if (b) base = this.evalString(b);
-        } else if (['get', 'delete', 'head', 'options', 'post', 'put', 'patch'].includes(verb)) {
+          url = verb === null && args[0] && !ts.isObjectLiteralExpression(stripExpr(args[0].expr)) ? args[0] : cfg && prop(cfg.obj, 'url') ? { expr: prop(cfg.obj, 'url')!, env: cfg.env } : undefined;
+          const m = cfg ? prop(cfg.obj, 'method') : undefined;
+          method = m ? this.evalString(m, 0, cfg!.env) ?? '{}' : 'GET';
+          open = !m && (!cfg || cfg.obj.properties.some(ts.isSpreadAssignment));
+          const b = cfg ? baseOf(cfg) : null;
+          if (b) base = b;
+        } else if (HttpVerbs.includes(verb)) {
           url = args[0];
           method = verb.toUpperCase();
           const cfg = cfgAt(['post', 'put', 'patch'].includes(verb) ? 2 : 1);
-          const b = cfg ? prop(cfg, 'baseURL') : undefined;
-          if (b) base = this.evalString(b);
-        } else return false;
+          const b = cfg ? baseOf(cfg) : null;
+          if (b) base = b;
+        } else return null;
+        const holder = ts.isPropertyAccessExpression(callee) ? callee.expression : callee;
+        prefixUnknown = base === null && !ts.isIdentifier(stripExpr(holder));
       } else if (hints.angular && ts.isPropertyAccessExpression(callee) && ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'jsonp', 'request'].includes(callee.name.text) &&
                  this.typedAs(callee.expression, 'HttpClient')) {
         via = 'HttpClient';
         if (callee.name.text === 'request') {
-          const m = args[0] && stripExpr(args[0]);
-          method = m && ts.isStringLiteralLike(m) ? m.text : this.evalString(m) ?? '{}';
+          method = args[0] ? this.evalString(args[0].expr, 0, args[0].env) ?? '{}' : '{}';
           url = args[1];
         } else {
           method = callee.name.text === 'jsonp' ? 'GET' : callee.name.text.toUpperCase();
@@ -1017,34 +1296,440 @@ export class Reader {
         }
       }
     }
-    if (via === null) return false;
-    const file = this.rel(sf), line = this.line(sf, n);
-    const all = url ? this.evalVariants(url) : null;
-    const variants = all && all.some(v => v !== '') ? all.filter(v => v !== '') : null;
-    for (const written of variants ?? [null]) this.recordCall(sf, callee, owner, file, line, via, method, base, written, test);
-    return true;
+    // client.get({ url: '/users/{id}', ...options }) in an SDK generated by @hey-api/openapi-ts, and client.GET('/users/{id}') with openapi-fetch
+    if (via === null && hints.openapiClient && ts.isPropertyAccessExpression(callee) && args[0]) {
+      const verb = callee.name.text;
+      const o = HttpVerbs.includes(verb) ? this.objectOf(args[0].expr, args[0].env) : null;
+      const u = o && prop(o.obj, 'url');
+      if (u && ts.isStringLiteralLike(stripExpr(u)) && (stripExpr(u) as ts.StringLiteral).text.startsWith('/')) {
+        via = 'openapi client';
+        method = verb.toUpperCase();
+        url = { expr: u, env: o!.env };
+        prefixUnknown = true;
+      } else if (HttpVerbs.includes(verb.toLowerCase()) && verb === verb.toUpperCase() && ts.isStringLiteralLike(stripExpr(args[0].expr))) {
+        via = 'openapi-fetch';
+        method = verb;
+        url = args[0];
+        // const api = createClient({ baseUrl: 'https://audit.internal' })
+        const holder = stripExpr(callee.expression);
+        const made = ts.isIdentifier(holder) ? this.declarations(holder).find(ts.isVariableDeclaration)?.initializer : undefined;
+        const cfg = made && ts.isCallExpression(stripExpr(made)) ? (stripExpr(made) as ts.CallExpression).arguments[0] : undefined;
+        const o = cfg && this.objectOf(cfg, null);
+        base = o ? baseOf(o) : null;
+        prefixUnknown = base === null;
+      }
+    }
+    // jQuery: $.ajax(url, settings), $.ajax({ url, method }), $.get(url), $.post(url), $.getJSON(url)
+    if (via === null && ts.isPropertyAccessExpression(callee) && ['ajax', 'get', 'post', 'getJSON'].includes(callee.name.text) && this.isJQuery(sf, callee.expression)) {
+      const verb = callee.name.text;
+      via = 'jQuery';
+      const fallback = verb === 'post' ? 'POST' : 'GET';
+      const first = args[0] && this.objectOf(args[0].expr, args[0].env);
+      const settings = first ?? (verb === 'ajax' && args[1] ? this.objectOf(args[1].expr, args[1].env) : null);
+      const u = first ? this.field(first, 'url', 0) : null;
+      url = first ? u?.value ?? undefined : args[0];
+      // ajaxOptions handed to addRootUrl(ajaxOptions) first: something may come in front of the address.
+      prefixUnknown = !!u?.changed;
+      const byMethod = settings ? this.field(settings, 'method', 0) : null;
+      const m = byMethod?.value ? byMethod : settings ? this.field(settings, 'type', 0) : null;
+      method = m?.value ? this.evalString(m.value.expr, 0, m.value.env) ?? '{}' : fallback;
+      open = !m?.value && (settings ? this.field(settings, 'method', 0)?.open ?? true : false);
+    }
+    if (via === null) return null;
+    return { via, url: url ?? null, method, open, base, prefixUnknown };
   }
 
-  private recordCall(sf: ts.SourceFile, callee: ts.Expression, owner: string, file: string, line: number, via: string, method: string | null, base: string | null, written: string | null, test: boolean): void {
+  /** `$` or `jQuery`: imported from jquery, or the global one. */
+  private isJQuery(sf: ts.SourceFile, e: ts.Expression): boolean {
+    const x = stripExpr(e);
+    if (!ts.isIdentifier(x) || (x.text !== '$' && x.text !== 'jQuery')) return false;
+    const i = this.importsOf(sf).get(x.text);
+    if (i) return i.spec === 'jquery';
+    return this.declarations(x).every(d => d.getSourceFile().isDeclarationFile);
+  }
+
+  /** A property of an object literal, looked for in the objects spread into it too. open: a spread that could not be read may hold it. */
+  private field(o: { obj: ts.ObjectLiteralExpression; env: Env | null }, name: string, depth: number): { value: Arg | null; open: boolean; changed?: boolean } | null {
+    let open = false;
+    for (let i = o.obj.properties.length - 1; i >= 0; i--) {
+      const p = o.obj.properties[i];
+      if (ts.isSpreadAssignment(p)) {
+        const inner = depth < 4 ? this.objectOf(p.expression, o.env) : null;
+        const f = inner ? this.field(inner, name, depth + 1) : null;
+        if (f?.value) return { ...f, changed: f.changed || this.handedOn(p.expression) };
+        if (!inner || f?.open) open = true;
+        continue;
+      }
+      if (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === name) {
+        if (ts.isPropertyAssignment(p)) return { value: { expr: p.initializer, env: o.env }, open };
+        if (ts.isShorthandPropertyAssignment(p)) return { value: { expr: p.name, env: o.env }, open };
+      }
+    }
+    return { value: null, open };
+  }
+
+  /** Whether a local object is given to another function in the function it is made in, which may change it. */
+  private handedOn(e: ts.Expression): boolean {
+    const x = stripExpr(e);
+    if (!ts.isIdentifier(x)) return false;
+    const d = this.declarations(x).find(ts.isVariableDeclaration);
+    const scope = d && enclosingFunction(d);
+    if (!d || !scope) return false;
+    let found = false;
+    const visit = (n: ts.Node): void => {
+      if (found) return;
+      if (ts.isCallExpression(n) && n.arguments.some(a => { const y = stripExpr(a); return ts.isIdentifier(y) && this.declarations(y).includes(d); })) { found = true; return; }
+      ts.forEachChild(n, visit);
+    };
+    visit(scope);
+    return found;
+  }
+
+  /** The client a call goes straight to when it takes (address, options): fetch, and packages that work the same way. */
+  private fetchLike(sf: ts.SourceFile, callee: ts.Expression, hints: Hints): string | null {
+    if (ts.isIdentifier(callee)) {
+      const i = this.fromPackage(sf, callee.text);
+      if (i) { const pkg = packageName(i.spec) ?? ''; return FetchPackages.has(pkg) && (i.imported === 'default' || i.imported === '*' || FetchNames.has(i.imported)) ? pkg : null; }
+      if (this.entityOf(callee)) return null;
+      if (callee.text === 'fetch') return 'fetch';
+      if (callee.text === '$fetch' || callee.text === 'ofetch') return '$fetch';
+      if (hints.nuxt && (callee.text === 'useFetch' || callee.text === 'useLazyFetch')) return callee.text;
+      return null;
+    }
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'fetch') {
+      const on = stripExpr(callee.expression);
+      if (ts.isIdentifier(on) && ['window', 'globalThis', 'self'].includes(on.text)) return 'fetch';
+      // An object given the fetch function, typed as such: this.http.fetch(url, init) in NSwag clients.
+      for (const d of this.declarations(callee.name)) {
+        const ps = (d as ts.SignatureDeclaration).parameters;
+        if (ps?.some(p => p.type && /\bRequest(Info|Init)\b/.test(p.type.getText()))) return 'fetch';
+      }
+    }
+    return null;
+  }
+
+  private recordSite(sf: ts.SourceFile, n: ts.CallExpression, owner: string, test: boolean, site: Site, verb: string | null, through: string | null, inner?: ts.CallExpression): void {
+    const file = this.rel(sf), line = this.line(sf, n);
+    let all = site.url ? this.evalVariants(site.url.expr, 0, site.url.env) : null;
+    if (!all && site.url) {
+      this.looseFront = true;
+      try { all = this.evalVariants(site.url.expr, 0, site.url.env); } finally { this.looseFront = false; }
+    }
+    const variants = all && all.some(v => v !== '') ? all.filter(v => v !== '') : null;
+    const method = verb && (site.open || site.method === '{}' || site.method === null) ? verb : site.method;
+    if (!variants && inner) {
+      // Not known through a helper: one gap where the helper makes the call, not one at each caller.
+      const isf = inner.getSourceFile(), fn = enclosingFunction(inner);
+      this.facts.gap('HTTP call whose address is not in the code', (fn && this.bodyToId.get(fn)) ?? null, this.rel(isf), this.line(isf, inner), `${site.via}, with the address its callers pass`);
+      return;
+    }
+    for (const written of variants ?? [null]) this.recordCall(owner, file, line, site.via, method, site.base, written, test, site.prefixUnknown, through);
+  }
+
+  private recordCall(owner: string, file: string, line: number, via: string, method: string | null, base: string | null, written: string | null, test: boolean, prefixUnknown: boolean, through: string | null): void {
     let full = written;
-    if (written !== null && base !== null && !/^[a-z][a-z0-9+.\-]*:\/\//i.test(written)) full = base.replace(/\/+$/, '') + '/' + written.replace(/^\/+/, '');
-    else if (written !== null && base === null && via === 'axios' && !/^[a-z][a-z0-9+.\-]*:\/\//i.test(written) && this.axiosOf(ts.isPropertyAccessExpression(callee) ? callee.expression : callee, sf) !== null
-             && !(ts.isIdentifier(stripExpr(ts.isPropertyAccessExpression(callee) ? callee.expression : callee)))) full = '{}' + (written.startsWith('/') ? '' : '/') + written;
+    const absolute = written !== null && /^[a-z][a-z0-9+.\-]*:\/\//i.test(written);
+    if (written !== null && base !== null && !absolute) full = base.replace(/\/+$/, '') + '/' + written.replace(/^\/+/, '');
+    else if (written !== null && base === null && prefixUnknown && !absolute) full = '{}' + (written.startsWith('/') ? '' : '/') + written;
     const verb = (method ?? 'GET').toUpperCase();
     const where = full !== null ? routes.callPath(full) : { host: null, path: null };
     if (where.path === null) {
-      this.facts.gap('HTTP call whose address is not in the code', owner, file, line, via);
+      this.facts.gap('HTTP call whose address is not in the code', owner, file, line, through ? `${via} through ${through}` : via);
       return;
     }
     const keyVerb = /^[A-Z]+$/.test(verb) ? verb : 'ANY';
     const key = `${keyVerb} ${where.path}`;
-    const route = this.facts.entity(`http:route:${key}`, 'http_route', key);
-    void route;
+    this.facts.entity(`http:route:${key}`, 'http_route', key);
     const edge = this.facts.edge(owner, 'calls_http', `http:route:${key}`, file, line);
     edge.attrs.text = `${keyVerb} ${full}`;
     edge.attrs.via = via;
+    if (through) edge.attrs.through = through;
     if (where.host) edge.attrs.host = where.host;
     if (test) edge.attrs.test = true;
+  }
+
+  /**
+   * A call whose address has an unknown front ({}/websites/{}, from getApiUrl(path)) reaches the route of this repository
+   * that its path ends, when one fits with only fixed parts in front (/api/websites/{}) and fewer than any other.
+   */
+  private joinLooseCalls(): void {
+    // Not a page: code that sends a request is asking an API, and /websites/{} may be both a page and the end of /api/websites/{}.
+    const served = new Map<string, string>();
+    for (const e of this.facts.edges.values())
+      if (e.rel === 'serves_http' && !String(e.attrs.via ?? '').endsWith('page')) { const r = this.facts.entities.get(e.dst); if (r) served.set(r.name, r.id); }
+    if (served.size === 0) return;
+    const moved = new Set<string>();
+    for (const e of [...this.facts.edges.values()]) {
+      if (e.rel !== 'calls_http' || typeof e.attrs.text !== 'string' || !/^\S+ \{\}\//.test(e.attrs.text)) continue;
+      const key = this.facts.entities.get(e.dst)?.name;
+      if (!key || served.has(key)) continue;
+      const call = key.split('/');
+      // The fewest parts in front, then the most parts the same as the call's ({} against {} before {} against charts).
+      const fits = [...served.keys()].map(k => k.split('/')).filter(s => routes.endsWith(key, s.join('/')) && !s.slice(1, s.length - call.length + 1).some(x => x.startsWith('{')))
+        .map(s => ({ k: s.join('/'), front: s.length - call.length, same: call.slice(1).filter((x, i) => x === s[s.length - call.length + 1 + i]).length }));
+      const least = Math.min(...fits.map(f => f.front));
+      const most = Math.max(...fits.filter(f => f.front === least).map(f => f.same));
+      const best = fits.filter(f => f.front === least && f.same === most);
+      if (best.length !== 1) continue;
+      const to = this.facts.edge(e.src, 'calls_http', served.get(best[0].k)!, e.file, e.line, e.provenance, e.origin);
+      Object.assign(to.attrs, e.attrs, { joined: 'by the end of its address' });
+      this.facts.edges.delete(e.id);
+      moved.add(e.dst);
+    }
+    if (moved.size === 0) return;
+    const used = new Set<string>();
+    for (const e of this.facts.edges.values()) { used.add(e.src); used.add(e.dst); }
+    for (const id of moved) if (!used.has(id)) this.facts.entities.delete(id);
+  }
+
+  /** A call of a function that makes HTTP calls with an address from its parameters: those calls, read with these arguments. */
+  private throughHelper(sf: ts.SourceFile, n: ts.CallExpression, nameNode: ts.Node, owner: string, test: boolean): void {
+    const fn = this.fnOf(nameNode);
+    const h = fn && this.helperOf(fn);
+    if (!fn || !h) return;
+    for (const r of this.viaHelper(n, null, fn, h, 0)) this.recordSite(sf, n, owner, test, r.site, r.verb, (nameNode as ts.Identifier).text, r.inner);
+  }
+
+  private viaHelper(call: ts.CallExpression, env: Env | null, fn: ts.SignatureDeclaration, h: Helper, depth: number): { site: Site; verb: string | null; inner: ts.CallExpression }[] {
+    if (depth > 4) return [];
+    const inner = this.bind(fn, this.expandArgs(call.arguments, env));
+    const verb = this.verbAt(call, env);
+    const out: { site: Site; verb: string | null; inner: ts.CallExpression }[] = [];
+    for (const c of h.inners) {
+      const isf = c.getSourceFile();
+      const site = this.httpSite(isf, c, inner, this.hints(isf, this.ws.projectOf(this.rel(isf))));
+      if (site) { out.push({ site, verb, inner: c }); continue; }
+      const nn = nameOf(c.expression);
+      const f2 = nn ? this.fnOf(nn) : null;
+      const h2 = f2 ? this.helperOf(f2) : null;
+      if (f2 && h2) for (const r of this.viaHelper(c, inner, f2, h2, depth + 1)) out.push({ ...r, verb: r.verb ?? verb });
+    }
+    return out;
+  }
+
+  private helperOf(fn: ts.SignatureDeclaration): Helper | null {
+    const known = this.helpers.get(fn);
+    if (known !== undefined) return known;
+    this.helpers.set(fn, null);
+    const body = (fn as ts.FunctionLikeDeclaration).body;
+    if (!body || fn.parameters.length === 0) return null;
+    const sf = fn.getSourceFile();
+    if (!this.mayCallHttp(sf, 0)) return null;
+    const hints = this.hints(sf, this.ws.projectOf(this.rel(sf)));
+    const inners: ts.CallExpression[] = [];
+    const visit = (x: ts.Node): void => {
+      if (ts.isCallExpression(x)) {
+        const site = this.httpSite(sf, x, null, hints);
+        // Only an address with no fixed part of its own: '/users/' + id is a call made here, base + path is not.
+        // Or no address found here, with options that come from the parameters ($.ajax({ ...options })).
+        if (site) { if (site.url ? this.fromParams(fn, site.url.expr, 0) && !this.hasPath(site.url.expr) : x.arguments.some(a => this.fromParams(fn, a, 0))) inners.push(x); }
+        else {
+          const nn = nameOf(x.expression);
+          const f2 = nn && (this.knownNames.has(nn.text) || this.handedOut.has(nn.text)) ? this.fnOf(nn) : null;
+          if (f2 && f2 !== fn && x.arguments.some(a => this.fromParams(fn, a, 0)) && this.helperOf(f2)) inners.push(x);
+        }
+      }
+      ts.forEachChild(x, visit);
+    };
+    visit(body);
+    const h = inners.length > 0 ? { inners } : null;
+    this.helpers.set(fn, h);
+    return h;
+  }
+
+  /** Whether a file can hold an HTTP call, or calls one in a file it imports: a cheap test before a function is looked into. */
+  private mayCallHttp(sf: ts.SourceFile, depth: number): boolean {
+    const known = this.httpFiles.get(sf);
+    if (known !== undefined) return known;
+    this.httpFiles.set(sf, false);
+    let may = /\bfetch\b|\baxios\b|HttpClient|\$fetch|\bky\b|\bgot\b|superagent|undici|useFetch|\$\.(ajax|get|post|getJSON)\b|jQuery\./.test(sf.text);
+    if (!may && depth < 2)
+      for (const { spec } of this.importsOf(sf).values()) {
+        const to = spec.startsWith('.') || spec.startsWith('/') || this.resolve(spec, sf.fileName) ? this.resolve(spec, sf.fileName) : null;
+        const tsf = to ? this.program.getSourceFile(to) : undefined;
+        if (tsf && this.mayCallHttp(tsf, depth + 1)) { may = true; break; }
+      }
+    this.httpFiles.set(sf, may);
+    return may;
+  }
+
+  private hasPath(url: ts.Expression): boolean {
+    const v = this.evalVariants(url);
+    return !!v && v.some(x => routes.callPath(x).path !== null);
+  }
+
+  /** Whether an expression is built from the parameters of a function, directly or through its local constants. */
+  private fromParams(fn: ts.SignatureDeclaration, expr: ts.Node, depth: number): boolean {
+    let found = false;
+    const visit = (x: ts.Node): void => {
+      if (found) return;
+      if (ts.isIdentifier(x)) {
+        for (const d of this.declarations(x)) {
+          if ((ts.isParameter(d) || ts.isBindingElement(d)) && paramOwner(d) === fn) { found = true; return; }
+          if (depth < 3 && ts.isVariableDeclaration(d) && d.initializer && isInside(d, fn) && this.fromParams(fn, d.initializer, depth + 1)) { found = true; return; }
+        }
+      }
+      ts.forEachChild(x, visit);
+    };
+    visit(expr);
+    return found;
+  }
+
+  /** The function a name stands for, when it is written in the repository. */
+  private fnOf(nameNode: ts.Node): ts.SignatureDeclaration | null {
+    const decls = [...this.declarations(nameNode)];
+    // this.api.build(...) when the holder's type is not known to the checker (inject(X) with no packages installed).
+    if (decls.length === 0 && ts.isIdentifier(nameNode) && ts.isPropertyAccessExpression(nameNode.parent) && nameNode.parent.name === nameNode)
+      decls.push(...this.classOf(nameNode.parent.expression).flatMap(c => c.members.filter(m => m.name && ts.isIdentifier(m.name) && m.name.text === nameNode.text)));
+    for (let i = 0; i < decls.length && i < 8; i++) {
+      const d = decls[i];
+      if ((ts.isFunctionDeclaration(d) || ts.isMethodDeclaration(d)) && d.body) return d;
+      // const { del } = useApi(): the property of what useApi returns.
+      if (ts.isBindingElement(d) && ts.isObjectBindingPattern(d.parent) && !d.dotDotDotToken) {
+        const key = d.propertyName ?? d.name;
+        if (ts.isIdentifier(key) || ts.isStringLiteral(key)) {
+          try { decls.push(...(this.checker.getTypeAtLocation(d.parent).getProperty(key.text)?.declarations ?? [])); } catch { /* unresolved */ }
+        }
+        continue;
+      }
+      // return { del }: the local it names.
+      if (ts.isShorthandPropertyAssignment(d)) { decls.push(...(this.checker.getShorthandAssignmentValueSymbol(d)?.declarations ?? [])); continue; }
+      const init = (ts.isVariableDeclaration(d) || ts.isPropertyDeclaration(d) || ts.isPropertyAssignment(d)) && d.initializer ? stripExpr(d.initializer) : null;
+      const f = init && fnIn(init);
+      if (f) return f;
+    }
+    return null;
+  }
+
+  /** The classes of the repository an object is made from: written as its type, new X(...) or inject(X). */
+  private classOf(holder: ts.Expression): ts.ClassDeclaration[] {
+    const e = stripExpr(holder);
+    const nameNode = ts.isPropertyAccessExpression(e) ? e.name : ts.isIdentifier(e) ? e : null;
+    const out: ts.ClassDeclaration[] = [];
+    for (const d of nameNode ? this.declarations(nameNode) : []) {
+      const type = (d as ts.ParameterDeclaration).type;
+      const init = (d as ts.VariableDeclaration).initializer && stripExpr((d as ts.VariableDeclaration).initializer!);
+      const made = type && ts.isTypeReferenceNode(type) ? type.typeName
+        : init && ts.isNewExpression(init) ? init.expression
+        : init && ts.isCallExpression(init) && ts.isIdentifier(init.expression) && init.expression.text === 'inject' && init.arguments[0] ? init.arguments[0] : null;
+      if (made) for (const c of this.declarations(made)) if (ts.isClassDeclaration(c)) out.push(c);
+    }
+    return out;
+  }
+
+  /** The parameters of a function for one call: positional, destructured from an object written at the call, or ...rest. */
+  private bind(fn: ts.SignatureDeclaration, args: Arg[]): Env {
+    const env: Env = new Map();
+    fn.parameters.forEach((p, i) => {
+      if (p.dotDotDotToken) { env.set(p, { expr: null, env: null, rest: args.slice(i) }); return; }
+      const a = args[i];
+      if (!ts.isObjectBindingPattern(p.name)) { env.set(p, a ? { expr: a.expr, env: a.env } : { expr: null, env: null, absent: true }); return; }
+      const o = a ? this.objectOf(a.expr, a.env) : null;
+      for (const el of p.name.elements) {
+        if (el.dotDotDotToken) { env.set(el, o ? { expr: o.obj, env: o.env } : { expr: null, env: null }); continue; }
+        const key = el.propertyName && (ts.isIdentifier(el.propertyName) || ts.isStringLiteral(el.propertyName)) ? el.propertyName.text : ts.isIdentifier(el.name) ? el.name.text : null;
+        const v = o && key ? prop(o.obj, key) : undefined;
+        env.set(el, v ? { expr: v, env: o!.env } : { expr: null, env: null, absent: !a || (!!o && !o.obj.properties.some(ts.isSpreadAssignment)) });
+      }
+    });
+    return env;
+  }
+
+  private expandArgs(args: readonly ts.Expression[], env: Env | null): Arg[] {
+    const out: Arg[] = [];
+    for (const a of args) {
+      if (env && ts.isSpreadElement(a) && ts.isIdentifier(stripExpr(a.expression))) {
+        const rest = this.declarations(stripExpr(a.expression)).map(d => env.get(d)?.rest).find(r => r);
+        if (rest) { out.push(...rest); continue; }
+      }
+      out.push({ expr: a, env });
+    }
+    return out;
+  }
+
+  /** The method a call of a helper names: { method: 'POST' } or a verb given as a string. */
+  private verbAt(call: ts.CallExpression, env: Env | null): string | null {
+    for (const a of this.expandArgs(call.arguments, env)) {
+      const o = this.objectOf(a.expr, a.env);
+      if (o) {
+        const m = prop(o.obj, 'method');
+        const v = m ? this.evalString(m, 0, o.env) : null;
+        if (v && /^[a-z]+$/i.test(v)) return v.toUpperCase();
+        continue;
+      }
+      const s = this.evalString(a.expr, 0, a.env);
+      if (s && /^(get|post|put|patch|delete|head|options)$/i.test(s)) return s.toUpperCase();
+    }
+    return null;
+  }
+
+  /** An object written out in the code that an expression stands for, with the bindings it is read in. */
+  private objectOf(expr: ts.Expression, env: Env | null, depth = 0): { obj: ts.ObjectLiteralExpression; env: Env | null } | null {
+    const e = stripExpr(expr);
+    if (ts.isObjectLiteralExpression(e)) return { obj: e, env };
+    if (depth > 4 || !ts.isIdentifier(e)) return null;
+    const b = this.bound(e, env);
+    if (b) return this.objectOf(b.expr, b.env, depth + 1);
+    if (b === null) return null;
+    for (const d of this.declarations(e))
+      if (ts.isVariableDeclaration(d) && d.initializer && ts.isObjectLiteralExpression(stripExpr(d.initializer)))
+        return { obj: stripExpr(d.initializer) as ts.ObjectLiteralExpression, env };
+    return null;
+  }
+
+  /** What a name means in the bindings of a call: undefined when it is not bound, null when bound to nothing known. */
+  private bound(e: ts.Expression, env: Env | null): { expr: ts.Expression; env: Env | null } | null | undefined {
+    if (!env) return undefined;
+    if (ts.isIdentifier(e)) {
+      for (const d of this.declarations(e)) {
+        const b = env.get(d);
+        if (!b) continue;
+        if (b.expr) return { expr: b.expr, env: b.env };
+        if (b.absent && (ts.isParameter(d) || ts.isBindingElement(d)) && d.initializer) return { expr: d.initializer, env };
+        return null;
+      }
+      return undefined;
+    }
+    if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(stripExpr(e.expression)) && this.bound(stripExpr(e.expression), env) !== undefined) {
+      const o = this.objectOf(e.expression, env);
+      if (!o) return null;
+      const v = prop(o.obj, e.name.text);
+      return v ? { expr: v, env: o.env } : null;
+    }
+    return undefined;
+  }
+
+  /** A name the caller left out, with no default: undefined when the program runs. */
+  private absent(e: ts.Expression, env: Env | null): boolean {
+    const x = stripExpr(e);
+    if (!env || !ts.isIdentifier(x)) return false;
+    for (const d of this.declarations(x)) { const b = env.get(d); if (b) return !!b.absent && !(d as ts.ParameterDeclaration).initializer; }
+    return false;
+  }
+
+  /** A let whose later writes only adjust it (url_ = url_.replace(...), url_ += query): its first value is the address. */
+  private onlyAdjusted(d: ts.VariableDeclaration): boolean {
+    if (!ts.isIdentifier(d.name) || !d.initializer) return false;
+    const known = this.adjusted.get(d);
+    if (known !== undefined) return known;
+    const name = d.name.text;
+    let scope: ts.Node = d;
+    while (scope.parent && !ts.isFunctionLike(scope) && !ts.isSourceFile(scope)) scope = scope.parent;
+    let ok = true;
+    const visit = (x: ts.Node): void => {
+      if (!ok) return;
+      if (ts.isBinaryExpression(x) && ts.isIdentifier(x.left) && x.left.text === name && x.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && x.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+          && this.declarations(x.left).includes(d)) {
+        const r = stripExpr(x.right);
+        const replace = ts.isCallExpression(r) && ts.isPropertyAccessExpression(r.expression) && r.expression.name.text === 'replace'
+          && ts.isIdentifier(stripExpr(r.expression.expression)) && (stripExpr(r.expression.expression) as ts.Identifier).text === name;
+        if (!(x.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken || (x.operatorToken.kind === ts.SyntaxKind.EqualsToken && replace))) ok = false;
+      }
+      ts.forEachChild(x, visit);
+    };
+    visit(scope);
+    this.adjusted.set(d, ok);
+    return ok;
   }
 
   private routerOf(expr: ts.Expression): RouterInfo | null {
@@ -1058,6 +1743,15 @@ export class Reader {
         if (ts.isVariableDeclaration(d) && d.initializer) {
           const req = requireOf(d.initializer);
           if (req) { const r2 = this.routerOfModule(req, d.getSourceFile()); if (r2) return r2; }
+          // const app = createApp(), createApp building the app and returning it
+          const init = stripExpr(d.initializer);
+          if (ts.isCallExpression(init)) {
+            const callee = stripExpr(init.expression);
+            const nameNode = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isIdentifier(callee) ? callee : null;
+            const fn = nameNode && this.entityOf(nameNode);
+            const built = fn ? this.returnsRouter.get(fn) : undefined;
+            if (built) return this.routers.get(built) ?? null;
+          }
         }
         if (ts.isBinaryExpression(d) || ts.isExpressionStatement(d) || ts.isExportAssignment(d) || ts.isPropertyAccessExpression(d)) {
           const x = this.exportsRouter.get(this.rel(d.getSourceFile()));
@@ -1066,9 +1760,12 @@ export class Reader {
       }
       return null;
     }
-    if (ts.isCallExpression(e)) {
-      const req = requireOf(e);
+    if (ts.isNewExpression(e) || ts.isCallExpression(e)) {
+      const req = ts.isCallExpression(e) ? requireOf(e) : null;
       if (req) return this.routerOfModule(req, e.getSourceFile());
+      // app.use(router.routes()) in Koa
+      if (ts.isPropertyAccessExpression(e.expression) && (e.expression.name.text === 'routes' || e.expression.name.text === 'middleware') && (e.arguments?.length ?? 0) === 0)
+        return this.routerOf(e.expression.expression);
       // Router().use(a).use(b): the router the whole chain is assigned to or exported as.
       let top: ts.Node = e;
       while (ts.isPropertyAccessExpression(top.parent) && top.parent.expression === top && ts.isCallExpression(top.parent.parent) && top.parent.parent.expression === top.parent) top = top.parent.parent;
@@ -1108,7 +1805,8 @@ export class Reader {
     const viaRoute = pathArg !== undefined;
     const router = this.routerOf(routerExpr);
     if (!router) return false;
-    const file = this.rel(sf), line = this.line(sf, n);
+    // In a chain (new Hono().get(...).post(...)) each route is on the line of its own call.
+    const file = this.rel(sf), line = this.line(sf, callee.name);
     if (name === 'use') {
       // routes.forEach(r => router.use(r.path, r.route)), routes a list written in the code: one mount for each item.
       const loop = this.loopObjects(n);
@@ -1127,15 +1825,51 @@ export class Reader {
         }
         return true;
       }
-      this.mount(router, rest, file, line);
+      this.mount(router, rest, file, line, n);
       return true;
     }
-    if (name === 'route') return true;
-    if (!Verbs.includes(name)) return false;
-    if (!viaRoute) {
-      if (name === 'get' && rest.length === 1) return true; // app.get('setting'): a setting, not a route
-      pathArg = rest[0];
+    let verbs = [name];
+    if (router.via === 'hono' && name === 'route' && rest.length >= 2) { this.mount(router, rest, file, line, n); return true; }
+    if (router.via === 'fastify' && name === 'register' && this.autoload(sf, router, rest, file, line)) return true;
+    if (router.via === 'fastify' && name === 'register') {
+      const child = rest[0] && this.pluginParam(rest[0]);
+      const info = child && this.routers.get(child);
+      const opts = rest[1] && stripExpr(rest[1]);
+      const prefix = opts && ts.isObjectLiteralExpression(opts) ? prop(opts, 'prefix') : undefined;
+      if (info && info !== router) this.mounts.push({ parent: router.id, prefixes: prefix ? this.evalStrings(stripExpr(prefix)) ?? ['{}'] : [''], child: info.id, file, line });
+      return true;
+    }
+    // fastify.route({ method: 'GET', url: '/orders', handler })
+    if (router.via === 'fastify' && name === 'route' && rest[0] && ts.isObjectLiteralExpression(stripExpr(rest[0]))) {
+      const o = stripExpr(rest[0]) as ts.ObjectLiteralExpression;
+      const method = prop(o, 'method'), url = prop(o, 'url') ?? prop(o, 'path'), h = prop(o, 'handler');
+      if (!method || !url) return true;
+      verbs = (this.evalStrings(stripExpr(method)) ?? ['all']).map(v => v.toLowerCase());
+      pathArg = url;
+      rest = h ? [h] : [];
+    } else if (router.via === 'hono' && name === 'openapi' && rest.length >= 2) {
+      // app.openapi(createRoute({ method: 'get', path: '/tasks/{id}' }), handler), @hono/zod-openapi
+      const cfg = this.routeConfig(rest[0], 0);
+      const method = cfg && prop(cfg, 'method'), url = cfg && prop(cfg, 'path');
+      if (!method || !url) { this.facts.gap('route path worked out when the program runs', owner, file, line); return true; }
+      verbs = (this.evalStrings(stripExpr(method)) ?? ['all']).map(v => v.toLowerCase());
+      pathArg = url;
       rest = rest.slice(1);
+    } else if (router.via === 'hono' && name === 'on' && rest.length >= 3) {
+      // app.on('PURGE', '/cache', h) and app.on(['GET', 'POST'], '/x', h)
+      verbs = (this.evalStrings(stripExpr(rest[0])) ?? ['all']).map(v => v.toLowerCase());
+      pathArg = rest[1];
+      rest = rest.slice(2);
+    } else {
+      if (name === 'route' || name === 'on' || name === 'register' || name === 'openapi') return true;
+      if (!Verbs.includes(name) && !(name === 'del' && router.via === 'koa')) return false;
+      if (!viaRoute) {
+        if (name === 'get' && rest.length === 1) return true; // app.get('setting'): a setting, not a route
+        // router.get('user', '/users/:id', h): a koa-router route with a name
+        const named = router.via === 'koa' && rest.length >= 3 && (ts.isStringLiteralLike(stripExpr(rest[1])) || ts.isTemplateExpression(stripExpr(rest[1])));
+        pathArg = rest[named ? 1 : 0];
+        rest = rest.slice(named ? 2 : 1);
+      }
     }
     if (!pathArg) return true;
     paths = this.evalStrings(stripExpr(pathArg));
@@ -1154,12 +1888,13 @@ export class Reader {
       else if (named) handler = named;
       else handlerText = last.getText(sf).slice(0, 80);
     }
-    const middleware = handlers.slice(0, -1).map(h => stripExpr(h).getText(sf).replace(/\s+/g, ' ').slice(0, 60));
-    this.pending.push({ router: router.id, verb: name, paths, handler, handlerText, middleware, file, line, test });
+    // Fastify takes route options before the handler: they are not middleware.
+    const middleware = handlers.slice(0, -1).filter(h => !ts.isObjectLiteralExpression(stripExpr(h))).map(h => stripExpr(h).getText(sf).replace(/\s+/g, ' ').slice(0, 60));
+    for (const verb of verbs) this.pending.push({ router: router.id, verb, paths, handler, handlerText, middleware, file, line, test });
     return true;
   }
 
-  private mount(router: RouterInfo, args: ts.Expression[], file: string, line: number): void {
+  private mount(router: RouterInfo, args: ts.Expression[], file: string, line: number, at?: ts.Node): void {
     let prefixes = [''];
     let rest = args;
     if (rest[0] && !this.routerOf(rest[0]) && !handlerFunction(rest[0])) {
@@ -1168,8 +1903,13 @@ export class Reader {
       else if (ts.isStringLiteralLike(rest[0]) || ts.isTemplateExpression(rest[0])) { prefixes = ['{}']; rest = rest.slice(1); }
     }
     for (const a of rest) {
-      const child = this.routerOf(a);
-      if (child && child !== router) this.mounts.push({ parent: router.id, prefixes, child: child.id, file, line });
+      // for (const r of routers) app.route('/', r), routers a list written in the code: each one is mounted.
+      const x = stripExpr(a);
+      const loop = at && ts.isIdentifier(x) ? this.loopItems(at) : null;
+      for (const c of loop && loop.param === (x as ts.Identifier).text ? loop.items : [a]) {
+        const child = this.routerOf(c);
+        if (child && child !== router) this.mounts.push({ parent: router.id, prefixes, child: child.id, file, line });
+      }
     }
   }
 
@@ -1238,12 +1978,14 @@ export class Reader {
     const info = this.routersById.get(router);
     if (seen.has(router)) return [{ path: '', exact: false, viaInferred: true }];
     seen.add(router);
+    const own = info?.own ?? [''];
     const parents = this.mounts.filter(m => m.child === router);
-    if (parents.length === 0) return [{ path: '', exact: info?.kind === 'app', viaInferred: false }];
+    if (parents.length === 0) return own.map(o => ({ path: o, exact: info?.kind === 'app' && !o.includes('{}'), viaInferred: false }));
     const out: { path: string; exact: boolean; viaInferred: boolean }[] = [];
     for (const m of parents)
       for (const p of this.prefixes(m.parent, new Set(seen)))
-        for (const x of m.prefixes) out.push({ path: routes.join(p.path, x), exact: p.exact && x !== '{}', viaInferred: p.viaInferred });
+        for (const x of m.prefixes)
+          for (const o of own) out.push({ path: routes.join(p.path, x, o), exact: p.exact && x !== '{}' && !o.includes('{}'), viaInferred: p.viaInferred });
     return out;
   }
 
@@ -1254,7 +1996,8 @@ export class Reader {
         if (!pre.exact) unmounted.add(r.router);
         for (const p of r.paths) {
           const path = routes.join(pre.path, p);
-          const edge = this.serve(r.handler, r.verb === 'all' ? 'ANY' : r.verb.toUpperCase(), path, r.file, r.line, 'express', !pre.exact, r.test);
+          const verb = r.verb === 'all' ? 'ANY' : r.verb === 'del' ? 'DELETE' : r.verb.toUpperCase();
+          const edge = this.serve(r.handler, verb, path, r.file, r.line, this.routersById.get(r.router)?.via ?? 'express', !pre.exact, r.test);
           if (edge && r.middleware.length > 0) edge.attrs.middleware = r.middleware;
           if (edge && r.handlerText) edge.attrs.handler_text = r.handlerText;
         }
@@ -1300,6 +2043,79 @@ export class Reader {
         else if (pages) this.pagesRoute(sf, file, file.slice(pages.length + 1), basePath);
       }
     }
+  }
+
+  /** Routes that files serve by where they are: SvelteKit, Nuxt server routes and pages, Remix and React Router, Medusa. */
+  private fileRoutes(files: ts.SourceFile[]): void {
+    for (const sf of files) {
+      const file = this.rel(sf);
+      const p = this.ws.projectOf(file);
+      const at = (d: string) => (p.dir ? `${p.dir}/${d}` : d) + '/';
+      const under = (d: string) => file.startsWith(at(d)) ? file.slice(at(d).length) : null;
+      const deps = new Set(p.deps.map(d => d.name));
+      let inside: string | null;
+      if (p.frameworks.includes('sveltekit') && (inside = under('src/routes')) !== null) this.svelteKitRoute(sf, file, inside);
+      else if (p.frameworks.includes('nuxt') && (inside = under('server/api')) !== null) this.nuxtRoute(sf, file, inside, '/api');
+      else if (p.frameworks.includes('nuxt') && (inside = under('server/routes')) !== null) this.nuxtRoute(sf, file, inside, '');
+      else if (p.frameworks.includes('nuxt') && (inside = under('pages') ?? under('app/pages')) !== null) {
+        const path = nuxtPath(inside.replace(/\.vue$/, ''));
+        if (path !== null && /\.vue$/.test(file)) this.serve(`js:module:${file}`, 'GET', path, file, 1, 'nuxt page', false, false);
+      } else if ((p.frameworks.includes('remix') || p.frameworks.includes('react-router')) && (inside = under('app/routes')) !== null) this.remixRoute(sf, file, inside);
+      else if ((deps.has('@medusajs/framework') || deps.has('@medusajs/medusa') || p.name === '@medusajs/medusa') && (inside = under('src/api')) !== null) {
+        const parts = inside.split('/');
+        if (!/^route\.[cm]?[jt]s$/.test(parts.pop()!)) continue;
+        const exports = this.moduleExports(sf);
+        for (const verb of NextVerbs) {
+          const id = exports.get(verb);
+          if (id !== undefined) this.serve(id ?? `js:module:${file}`, verb, routes.join(...parts), file, this.exportLine(sf, verb), 'medusa api route', false, false);
+        }
+      }
+    }
+  }
+
+  private svelteKitRoute(sf: ts.SourceFile, file: string, inside: string): void {
+    const parts = inside.split('/');
+    const name = parts.pop()!;
+    // (group) folders add nothing to the path; [id=integer] is [id] with a matcher.
+    const path = routes.join(...parts.filter(s => !/^\(.*\)$/.test(s)).map(s => s.replace(/=[\w-]+\]/, ']')));
+    if (/^\+server\.[jt]s$/.test(name)) {
+      const exports = this.moduleExports(sf);
+      for (const verb of [...NextVerbs, 'fallback']) {
+        const id = exports.get(verb);
+        if (id !== undefined) this.serve(id ?? `js:module:${file}`, verb === 'fallback' ? 'ANY' : verb, path, file, this.exportLine(sf, verb), 'sveltekit endpoint', false, false);
+      }
+    } else if (/^\+page\.server\.[jt]s$/.test(name)) {
+      const exports = this.moduleExports(sf);
+      // Form actions answer a POST to the page.
+      if (exports.has('actions')) this.serve(exports.get('actions') ?? `js:module:${file}`, 'POST', path, file, this.exportLine(sf, 'actions'), 'sveltekit form action', false, false);
+    } else if (name === '+page.svelte') {
+      const e = this.facts.entities.get(`js:module:${file}`);
+      if (e) e.attrs.page = path;
+      this.serve(`js:module:${file}`, 'GET', path, file, 1, 'sveltekit page', false, false);
+    }
+  }
+
+  private nuxtRoute(sf: ts.SourceFile, file: string, inside: string, prefix: string): void {
+    // users/[id].get.ts answers GET /api/users/{id}; index.ts answers its folder.
+    const bare = inside.replace(/\.[cm]?[jt]s$/, '');
+    const m = /\.(get|post|put|patch|delete|head|options)$/.exec(bare);
+    const path = nuxtPath(m ? bare.slice(0, -m[0].length) : bare);
+    if (path === null) return;
+    const id = this.moduleExports(sf).get('default') ?? `js:module:${file}`;
+    this.serve(id, m ? m[1].toUpperCase() : 'ANY', routes.join(prefix, path), file, this.exportLine(sf, 'default'), 'nuxt server route', false, false);
+  }
+
+  private remixRoute(sf: ts.SourceFile, file: string, inside: string): void {
+    const path = remixPath(inside);
+    if (path === null) return;
+    const exports = this.moduleExports(sf);
+    const has = (n: string) => exports.has(n);
+    // loader answers GET, action the other verbs (a form posts); a module with neither is a page only.
+    if (has('loader') || has('default')) {
+      const id = exports.get('loader') ?? exports.get('default') ?? `js:module:${file}`;
+      this.serve(id, 'GET', path, file, this.exportLine(sf, has('loader') ? 'loader' : 'default'), has('loader') ? 'remix loader' : 'remix page', false, false);
+    }
+    if (has('action')) this.serve(exports.get('action') ?? `js:module:${file}`, 'POST', path, file, this.exportLine(sf, 'action'), 'remix action', false, false);
   }
 
   private nextBasePath(p: Project): string {
@@ -1394,84 +2210,107 @@ export class Reader {
   }
 
   /** The text of a string the code builds, as far as the code itself says it: {} for a part known only when it runs. */
-  evalString(n: ts.Expression | undefined, depth = 0): string | null {
+  evalString(n: ts.Expression | undefined, depth = 0, env: Env | null = null): string | null {
     if (!n || depth > 8) return null;
     const e = stripExpr(n);
     if (ts.isStringLiteralLike(e)) return e.text;
     if (ts.isTemplateExpression(e)) {
       let s = e.head.text;
-      for (const span of e.templateSpans) s += (this.evalString(span.expression, depth + 1) ?? '{}') + span.literal.text;
+      for (const span of e.templateSpans) s += (this.evalString(span.expression, depth + 1, env) ?? '{}') + span.literal.text;
       return s;
     }
     if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      const l = this.evalString(e.left, depth + 1), r = this.evalString(e.right, depth + 1);
+      const l = this.evalString(e.left, depth + 1, env), r = this.evalString(e.right, depth + 1, env);
       if (l === null && r === null) return null;
       return (l ?? '{}') + (r ?? '{}');
+    }
+    if (ts.isBinaryExpression(e) && (e.operatorToken.kind === ts.SyntaxKind.BarBarToken || e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) {
+      // base || this.baseUrl: the second when the caller left the first out.
+      if (this.absent(e.left, env)) return this.evalString(e.right, depth + 1, env);
+      const l = this.evalString(e.left, depth + 1, env);
+      return l === '' && e.operatorToken.kind === ts.SyntaxKind.BarBarToken ? this.evalString(e.right, depth + 1, env) : l;
     }
     if (ts.isNumericLiteral(e)) return e.text;
     if (isProcessEnv(e) || isImportMetaEnv(e)) return null;
     if (ts.isPropertyAccessExpression(e) && (isProcessEnv(stripExpr(e.expression)) || isImportMetaEnv(stripExpr(e.expression)))) return null;
     if (ts.isIdentifier(e) || ts.isPropertyAccessExpression(e)) {
+      const b = this.bound(e, env);
+      if (b !== undefined) return b === null ? null : this.evalString(b.expr, depth + 1, b.env);
       for (const d of this.declarations(ts.isPropertyAccessExpression(e) ? e.name : e)) {
         if ((ts.isVariableDeclaration(d) || ts.isPropertyAssignment(d) || ts.isPropertyDeclaration(d) || ts.isEnumMember(d)) && d.initializer) {
-          if (ts.isVariableDeclaration(d) && !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) && !ts.isStringLiteralLike(stripExpr(d.initializer))) continue;
-          return this.evalString(d.initializer, depth + 1);
+          if (ts.isVariableDeclaration(d) && !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) && !ts.isStringLiteralLike(stripExpr(d.initializer)) && !this.onlyAdjusted(d)) continue;
+          return this.evalString(d.initializer, depth + 1, env);
         }
         if (ts.isShorthandPropertyAssignment(d)) {
           const v = this.checker.getShorthandAssignmentValueSymbol(d)?.declarations?.[0];
-          if (v && ts.isVariableDeclaration(v) && v.initializer) return this.evalString(v.initializer, depth + 1);
+          if (v && ts.isVariableDeclaration(v) && v.initializer) return this.evalString(v.initializer, depth + 1, env);
         }
       }
       return null;
     }
     if (ts.isCallExpression(e)) {
       const c = stripExpr(e.expression);
-      if (ts.isPropertyAccessExpression(c) && ['toString', 'trim', 'toLowerCase'].includes(c.name.text)) return this.evalString(c.expression, depth + 1);
-      if (ts.isIdentifier(c) && c.text === 'String' && e.arguments[0]) return this.evalString(e.arguments[0], depth + 1);
+      if (ts.isPropertyAccessExpression(c) && ['toString', 'trim', 'toLowerCase'].includes(c.name.text)) return this.evalString(c.expression, depth + 1, env);
+      if (ts.isIdentifier(c) && c.text === 'String' && e.arguments[0]) return this.evalString(e.arguments[0], depth + 1, env);
       if (ts.isPropertyAccessExpression(c) && c.name.text === 'join' && ts.isArrayLiteralExpression(stripExpr(c.expression))) {
-        const sep = e.arguments[0] ? this.evalString(e.arguments[0], depth + 1) : ',';
-        return (stripExpr(c.expression) as ts.ArrayLiteralExpression).elements.map(x => this.evalString(x, depth + 1) ?? '{}').join(sep ?? ',');
+        const sep = e.arguments[0] ? this.evalString(e.arguments[0], depth + 1, env) : ',';
+        return (stripExpr(c.expression) as ts.ArrayLiteralExpression).elements.map(x => this.evalString(x, depth + 1, env) ?? '{}').join(sep ?? ',');
+      }
+      // A function of the repository that returns one string: read with the call's arguments.
+      const fn = depth < 6 && (ts.isIdentifier(c) || ts.isPropertyAccessExpression(c)) ? this.fnOf(ts.isPropertyAccessExpression(c) ? c.name : c) : null;
+      const ret = fn ? returned(fn) : null;
+      const v = ret && fn ? this.evalString(ret, depth + 1, this.bind(fn, this.expandArgs(e.arguments, env))) : null;
+      if (v !== null || !fn || !this.looseFront) return v;
+      // getApiUrl(path), a function the reader cannot follow: the path it is given, with an unknown part in front.
+      for (let i = 0; i < e.arguments.length && i < fn.parameters.length; i++) {
+        const s = this.evalString(e.arguments[i], depth + 1, env);
+        if (s !== null && /^(\{\})?\/[^/]/.test(s) && returnsParam(fn, fn.parameters[i])) return s.startsWith('{}') ? s : '{}' + s;
       }
       return null;
     }
     if (ts.isNewExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'URL' && e.arguments?.length) {
-      const path = this.evalString(e.arguments[0], depth + 1);
+      const path = this.evalString(e.arguments[0], depth + 1, env);
       if (path && /^[a-z][a-z0-9+.\-]*:\/\//i.test(path)) return path;
-      const baseUrl = e.arguments[1] ? this.evalString(e.arguments[1], depth + 1) ?? '{}' : '{}';
+      const baseUrl = e.arguments[1] ? this.evalString(e.arguments[1], depth + 1, env) ?? '{}' : '{}';
       return path === null ? null : baseUrl.replace(/\/+$/, '') + '/' + path.replace(/^\/+/, '');
     }
     if (ts.isConditionalExpression(e)) {
-      const a = this.evalString(e.whenTrue, depth + 1), b = this.evalString(e.whenFalse, depth + 1);
-      return a !== null && a === b ? a : null;
+      const a = this.evalString(e.whenTrue, depth + 1, env), b = this.evalString(e.whenFalse, depth + 1, env);
+      if (a !== null && a === b) return a;
+      // query ? `${path}?${query}` : path: the same address either way.
+      const bare = (s: string) => s.replace(/[?#].*$/s, '');
+      return this.looseFront && a !== null && b !== null && bare(a) === bare(b) ? bare(a) : null;
     }
     return null;
   }
 
   /** The strings an address can be when the code picks between written parts ('/articles' + (feed ? '/feed' : '')): at most 8. */
-  evalVariants(n: ts.Expression | undefined, depth = 0): string[] | null {
+  evalVariants(n: ts.Expression | undefined, depth = 0, env: Env | null = null): string[] | null {
     if (!n || depth > 8) return null;
     const e = stripExpr(n);
     const cross = (a: string[], b: string[]) => a.flatMap(x => b.map(y => x + y)).slice(0, 8);
     if (ts.isConditionalExpression(e)) {
-      const a = this.evalVariants(e.whenTrue, depth + 1), b = this.evalVariants(e.whenFalse, depth + 1);
+      const a = this.evalVariants(e.whenTrue, depth + 1, env), b = this.evalVariants(e.whenFalse, depth + 1, env);
       if (a === null && b === null) return null;
       return [...new Set([...(a ?? ['{}']), ...(b ?? ['{}'])])].slice(0, 8);
     }
     if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      const l = this.evalVariants(e.left, depth + 1), r = this.evalVariants(e.right, depth + 1);
+      const l = this.evalVariants(e.left, depth + 1, env), r = this.evalVariants(e.right, depth + 1, env);
       if (l === null && r === null) return null;
       return cross(l ?? ['{}'], r ?? ['{}']);
     }
     if (ts.isTemplateExpression(e)) {
       let out = [e.head.text];
-      for (const span of e.templateSpans) out = cross(cross(out, this.evalVariants(span.expression, depth + 1) ?? ['{}']), [span.literal.text]);
+      for (const span of e.templateSpans) out = cross(cross(out, this.evalVariants(span.expression, depth + 1, env) ?? ['{}']), [span.literal.text]);
       return out;
     }
     if (ts.isIdentifier(e)) {
+      const b = this.bound(e, env);
+      if (b !== undefined) return b === null ? null : this.evalVariants(b.expr, depth + 1, b.env);
       for (const d of this.declarations(e))
-        if (ts.isVariableDeclaration(d) && d.initializer && ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) return this.evalVariants(d.initializer, depth + 1);
+        if (ts.isVariableDeclaration(d) && d.initializer && (ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const || this.onlyAdjusted(d))) return this.evalVariants(d.initializer, depth + 1, env);
     }
-    const one = this.evalString(e, depth);
+    const one = this.evalString(e, depth, env);
     return one === null ? null : [one];
   }
 
@@ -1512,8 +2351,81 @@ function stripExpr(e: ts.Expression): ts.Expression {
   }
 }
 
+/** The one expression a function returns, when it has a single return. */
+function returned(fn: ts.SignatureDeclaration): ts.Expression | null {
+  const body = (fn as ts.FunctionLikeDeclaration).body;
+  if (!body) return null;
+  if (!ts.isBlock(body)) return body;
+  const found: (ts.Expression | undefined)[] = [];
+  const visit = (x: ts.Node): void => {
+    if (ts.isFunctionLike(x)) return;
+    if (ts.isReturnStatement(x)) found.push(x.expression);
+    else ts.forEachChild(x, visit);
+  };
+  ts.forEachChild(body, visit);
+  return found.length === 1 ? found[0] ?? null : null;
+}
+
+function enclosingFunction(n: ts.Node): ts.SignatureDeclaration | null {
+  for (let p = n.parent; p; p = p.parent) if (ts.isFunctionLike(p) && (p as ts.FunctionLikeDeclaration).body) return p as ts.SignatureDeclaration;
+  return null;
+}
+
+function nameOf(e: ts.Expression): ts.Identifier | null {
+  const x = stripExpr(e);
+  return ts.isPropertyAccessExpression(x) && ts.isIdentifier(x.name) ? x.name : ts.isIdentifier(x) ? x : null;
+}
+
+/** The function a parameter, or a name destructured in one, belongs to. */
+function paramOwner(d: ts.ParameterDeclaration | ts.BindingElement): ts.Node | null {
+  let p: ts.Node = d;
+  while (p && !ts.isParameter(p)) p = p.parent;
+  return p ? p.parent : null;
+}
+
+function isInside(n: ts.Node, outer: ts.Node): boolean {
+  for (let p: ts.Node | undefined = n; p; p = p.parent) if (p === outer) return true;
+  return false;
+}
+
 function isFunction(e: ts.Node | undefined): boolean {
   return !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e));
+}
+
+/** The function a value is: written in place, or given to a wrapper that hands it back (useCallback(fn, deps)). */
+function fnIn(e: ts.Expression): ts.FunctionLikeDeclaration | null {
+  if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) return e;
+  if (!ts.isCallExpression(e) || !e.arguments[0]) return null;
+  const c = stripExpr(e.expression);
+  const name = ts.isIdentifier(c) ? c.text : ts.isPropertyAccessExpression(c) ? c.name.text : null;
+  const a = stripExpr(e.arguments[0]);
+  return name && FnWrappers.has(name) && (ts.isArrowFunction(a) || ts.isFunctionExpression(a)) ? a : null;
+}
+
+/** Whether what a function returns is built from one of its parameters. */
+function returnsParam(fn: ts.SignatureDeclaration, p: ts.ParameterDeclaration): boolean {
+  const body = (fn as ts.FunctionLikeDeclaration).body;
+  if (!body || !ts.isIdentifier(p.name)) return false;
+  const name = p.name.text;
+  const outs: ts.Node[] = [];
+  if (!ts.isBlock(body)) outs.push(body);
+  else {
+    const visit = (x: ts.Node): void => { if (ts.isFunctionLike(x)) return; if (ts.isReturnStatement(x) && x.expression) outs.push(x.expression); else ts.forEachChild(x, visit); };
+    ts.forEachChild(body, visit);
+  }
+  let found = false;
+  const look = (x: ts.Node): void => { if (found) return; if (ts.isIdentifier(x) && x.text === name) { found = true; return; } ts.forEachChild(x, look); };
+  outs.forEach(look);
+  return found;
+}
+
+/** The names of the functions a function returns in an object literal: return { get, del: useCallback(...) }. */
+function handedOutNames(fn: ts.SignatureDeclaration): string[] {
+  const r = returned(fn);
+  const o = r && stripExpr(r);
+  if (!o || !ts.isObjectLiteralExpression(o)) return [];
+  return o.properties.filter(p => ts.isMethodDeclaration(p) || ts.isShorthandPropertyAssignment(p) || (ts.isPropertyAssignment(p) && fnIn(stripExpr(p.initializer))))
+    .map(p => p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : '').filter(n => n !== '');
 }
 
 /** What a chain of Router().use(a).get('/x', h) calls starts from: Router(). */
@@ -1526,11 +2438,64 @@ function chainBase(e: ts.Expression): ts.Expression {
   return e;
 }
 
+/** pages/users/[id].vue, server/api/users/index.ts: the path of a Nuxt file, null for one that is not a route. */
+function nuxtPath(bare: string): string | null {
+  const segs = bare.split('/');
+  if (segs[segs.length - 1] === 'index') segs.pop();
+  if (segs.some(s => s.startsWith('_') || s.startsWith('.'))) return null;
+  return routes.join(...segs.filter(s => !/^\(.*\)$/.test(s)));
+}
+
+/**
+ * The path of a Remix or React Router route module, from where it is under app/routes: notes.$noteId.tsx,
+ * notes._index.tsx, a folder with route.tsx, and remix-flat-routes folders ending in + (_auth+/settings+/profile.tsx).
+ * Null for a file that is not a route.
+ */
+function remixPath(inside: string): string | null {
+  const parts = inside.replace(/\.(md|mdx|[cm]?[jt]sx?)$/, '').split('/');
+  const last = parts.pop()!;
+  const names: string[] = [];
+  for (const folder of parts) {
+    if (folder.endsWith('+')) names.push(folder.slice(0, -1));
+    else if (parts[parts.length - 1] === folder && ['route', 'index', '_index', '_layout', 'layout', 'page'].includes(last)) names.push(folder);
+    else return null; // a module kept next to a folder route, not a route itself
+  }
+  if (!['route', 'index', '_layout', 'layout', 'page'].includes(last)) names.push(last);
+  else if (last === 'index' && parts.length > 0 && parts[parts.length - 1].endsWith('+')) names.push('_index');
+  const segs: string[] = [];
+  for (const raw of names.join('.').replace(/\[\.\]/g, '\u0000').split('.')) {
+    const seg = raw.replace(/\u0000/g, '.').replace(/^\[(.*)\]$/, '$1');
+    if (seg === '' || seg === '_index' || seg === 'route' || (seg.startsWith('_') && !seg.startsWith('__'))) continue;
+    const s2 = seg.endsWith('_') ? seg.slice(0, -1) : seg;
+    if (s2 === '$') segs.push('[...splat]');
+    else if (/^\(\$\w+\)$/.test(s2)) segs.push(`[[${s2.slice(2, -1)}]]`);
+    else if (s2.startsWith('$')) segs.push(`[${s2.slice(1)}]`);
+    else if (/^\(.*\)$/.test(s2)) segs.push(s2.slice(1, -1));
+    else segs.push(s2);
+  }
+  return routes.join(...segs);
+}
+
+/** What a function returns when it is one new object: `() => new Hono()`, `function f() { return new Hono() }`. */
+function madeInReturn(d: ts.Node): ts.Expression | null {
+  let fn: ts.Node | undefined = d;
+  if (ts.isVariableDeclaration(d) && d.initializer) fn = stripExpr(d.initializer);
+  if (!fn || !(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.body) return null;
+  if (!ts.isBlock(fn.body)) return stripExpr(fn.body);
+  const last = fn.body.statements[fn.body.statements.length - 1];
+  if (fn.body.statements.length !== 1 || !last || !ts.isReturnStatement(last) || !last.expression) return null;
+  const e = stripExpr(last.expression);
+  return ts.isNewExpression(e) || ts.isCallExpression(e) ? e : null;
+}
+
 /** The function in wrapper(fn) or wrapper(options, fn), when the call's last argument is one written in place. */
 function wrappedFunction(e: ts.Expression): ts.FunctionLikeDeclaration | null {
   if (!ts.isCallExpression(e) || e.arguments.length === 0) return null;
   const callee = stripExpr(e.expression);
   if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return null;
+  // router.get('/x', fn) registers fn as a route handler: the result is the router, not a wrapped fn.
+  if (ts.isPropertyAccessExpression(callee) && (Verbs.includes(callee.name.text) || ['use', 'route', 'on', 'del'].includes(callee.name.text)) && ts.isStringLiteralLike(stripExpr(e.arguments[0]))) return null;
+  if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'openapi') return null;
   const last = stripExpr(e.arguments[e.arguments.length - 1]);
   return ts.isArrowFunction(last) || ts.isFunctionExpression(last) ? last : null;
 }

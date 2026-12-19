@@ -62,7 +62,7 @@ The core layer, which every .NET project has: solutions, projects, target framew
 references; types and members with inheritance, interface implementations and attributes; who calls, creates,
 reads and writes what, as the compiler resolved it. C# and Visual Basic.
 
-The boundary: routes served (ASP.NET controllers, minimal APIs, Azure Functions) and called (HttpClient, Refit,
+The boundary: routes served (ASP.NET controllers, minimal APIs, FastEndpoints, Azure Functions) and called (HttpClient, Refit,
 RestSharp), messages (MassTransit, NServiceBus, Rebus, Wolverine, an event bus of your own), queues and topics
 (Azure Service Bus, RabbitMQ, Kafka, CAP), gRPC, WCF. An address or name taken from settings is filled in from
 the settings files; a message sent through a helper or an outbox is followed. What is still unknown is a gap.

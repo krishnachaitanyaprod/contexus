@@ -166,13 +166,14 @@ public sealed partial class Specs
         var sb = new StringBuilder();
         sb.AppendLine("# User interface files").AppendLine();
         sb.AppendLine("Razor pages and views, Blazor components and Web Forms files, with what ties each to the code: its route, its model, the services it asks for, the files it includes, the actions it links to, the action that shows it. C# written inside these files (a Blazor `@code` block, Razor expressions) is read too: what it calls in this repository is listed as `calls`. The exception is a `.cshtml` file of an old ASP.NET MVC 5 project, which is read for its model and links only.").AppendLine();
+        var servedIn = facts.Edges.Values.Where(e => e.Rel == "serves_http" && e.File != null).ToLookup(e => e.File!, StringComparer.Ordinal);
         foreach (var g in views.GroupBy(v => Text(v, "type") ?? "view").OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             sb.AppendLine($"## {g.Key} ({g.Count()})").AppendLine();
             foreach (var v in g)
             {
                 var parts = new List<string>();
-                var routes = facts.Edges.Values.Where(e => e.Rel == "serves_http" && e.File == v.Name).Select(e => e.Attrs.GetValueOrDefault("text") as string).Where(t => t != null).Distinct().Order(StringComparer.Ordinal).ToList();
+                var routes = servedIn[v.Name].Select(e => e.Attrs.GetValueOrDefault("text") as string).Where(t => t != null).Distinct().Order(StringComparer.Ordinal).ToList();
                 if (routes.Count > 0) parts.Add("route " + string.Join(", ", routes.Select(r => $"`{r}`")));
                 void Add(string label, string rel, bool incoming = false, bool own = false)
                 {

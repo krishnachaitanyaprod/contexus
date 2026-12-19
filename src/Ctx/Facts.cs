@@ -52,6 +52,8 @@ public sealed class Facts
     public Dictionary<string, Entity> Entities { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, Edge> Edges { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, Gap> Gaps { get; } = new(StringComparer.Ordinal);
+    /// <summary>The files git tracks, or null when the root is not in a git checkout: settings values come only from these.</summary>
+    public HashSet<string>? Tracked { get; set; }
     /// <summary>Files a tool wrote (marked auto-generated, or named like a designer or a service reference file).</summary>
     public HashSet<string> Generated { get; } = new(StringComparer.Ordinal);
     /// <summary>Indexed files: repo-relative path to content hash.</summary>

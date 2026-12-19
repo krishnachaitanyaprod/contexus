@@ -4,53 +4,12 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { plural } from './facts.js';
 import * as boundary from './boundary.js';
+import * as help from './help.js';
 import * as indexer from './indexer.js';
 import * as linker from './linker.js';
 import * as outside from './outside.js';
 import * as query from './query.js';
 import * as redact from './redact.js';
-
-const Usage = `usage: contexus index [folder] [--json]
-       contexus link [address or folder ...] [--open] [--external place ...] [--no-ask] [--in folder] [--json]
-       contexus find <words> [--kind kind] [--limit n]
-       contexus flow <route, name or id> [--steps]
-       contexus callers <name or id> [--up]
-       contexus show <name or id> [--only "part, part"] [--kind kind]
-       contexus code <name or id> [--lines from-to] [--about words] [--limit lines]
-       contexus sql "<select ...>"
-       (every question also takes --in folder and --json; find, flow, callers, show and code
-        also take --project <package name or folder>, for a name that is in several packages)
-
-  index   read every JavaScript and TypeScript package under the folder (default: the current one) and write
-          the context to <folder>/.ctx/: Markdown pages you can commit, and store.db (ignored by git) for
-          queries. The code is read by the TypeScript compiler in memory and never run; nothing is installed.
-          Ends with the calls nothing in the repository answers; --json prints the summary as JSON.
-  link    for a system of several repositories: find how this repository connects to the others, in
-          JavaScript, TypeScript or .NET. Give the git address (https or ssh) or folder of each other service
-          once; they are kept in .ctx/services.txt. From an address, only the .ctx/boundary.json it has
-          committed is fetched, never its code. A folder with no context of its own is read here from its
-          source files and kept in .ctx/cache/; nothing is written into it. Writes .ctx/neighbours.md.
-          Given nothing at a terminal, it asks where the service behind each call that nothing here answers
-          is, with suggestions from this machine. --open lists those calls without asking (for an agent to
-          ask its user); --external <host, service, messages or queues> marks one as outside the system.
-  find    find things from what they do or what they are called: "place order", "invoice email",
-          OrderService. Looks at names, comments, routes, settings, calls and folders. Ways into the code
-          (routes, pages) come first, and each line says what the thing is.
-  flow    what happens when a route or a function runs: the functions it calls, the calls to other services
-          and what in the repository answers them, the settings read, the packages used. --steps lists every
-          function on the path.
-  callers who calls a function, grouped by package and folder. --up follows the callers up to the routes and
-          pages they are reached from.
-  show    everything known about one thing: where it is, what it calls, who calls it, the routes it serves,
-          the gaps around it. --only prints just the parts named by a word of their heading.
-  code    the lines of one function or class, as the file is now. Values that look like secrets are masked.
-          Part of a long one: --lines 30-60, or --about "words" for the lines that have those words.
-  sql     run a query on .ctx/store.db (tables entities, edges, gaps, files, meta). Read-only.
-  --version
-
-Nothing leaves the machine: the tool sends no data anywhere and installs nothing; \`link\` fetches only from
-the git addresses you give it. Values that look like secrets or personal data are masked before anything is
-written, and settings files give only their names, never their values.`;
 
 function version(): string {
   try {
@@ -65,13 +24,14 @@ const tell = (s: string) => process.stderr.write(s + '\n');
 linker.useFolderReader(async (folder, log) => indexer.boundaryOf(folder, log));
 
 export async function main(argv: string[]): Promise<number> {
-  if (argv.length === 0 || ['-h', '--help', 'help'].includes(argv[0])) { say(Usage); return argv.length === 0 ? 1 : 0; }
+  const asked = help.run(argv, say, tell);
+  if (asked !== null) return asked;
   if (argv[0] === '-v' || argv[0] === '--version') { say(`contexus ${version()} (JavaScript and TypeScript)`); return 0; }
   const command = argv[0];
   const rest = argv.slice(1);
-  if (['find', 'show', 'callers', 'flow', 'code', 'sql'].includes(command)) return query.run(command, rest, say, tell);
+  if (['find', 'show', 'callers', 'flow', 'brief', 'code', 'sql'].includes(command)) return query.run(command, rest, say, tell);
   if (command === 'link') return link(rest);
-  if (command !== 'index') { tell(`contexus: unknown command ${command}\n\n${Usage}`); return 1; }
+  if (command !== 'index') { tell(`contexus: unknown command ${command}\n\n${help.Main}`); return 1; }
   return index(rest);
 }
 
@@ -85,7 +45,7 @@ function take(args: string[], flag: string): boolean {
 function index(args: string[]): number {
   const json = take(args, '--json');
   const unknown = args.find(a => a.startsWith('-'));
-  if (unknown) { tell(`contexus: unknown option ${unknown}\n\n${Usage}`); return 1; }
+  if (unknown) { tell(`contexus: unknown option ${unknown}. ${help.hint('index')}`); return 1; }
   const root = resolve(args[0] ?? '.');
   if (!existsSync(root) || !statSync(root).isDirectory()) { tell(`contexus: ${root} is not a folder`); return 1; }
   const held = indexer.heldByDotnet(root);
@@ -153,7 +113,7 @@ async function link(args: string[]): Promise<number> {
   }
   const listOpen = take(args, '--open'), asJson = take(args, '--json'), noAsk = take(args, '--no-ask'), external = take(args, '--external');
   const bad = args.find(a => a.startsWith('-'));
-  if (bad) { tell(`contexus: unknown option ${bad}\n\n${Usage}`); return 1; }
+  if (bad) { tell(`contexus: unknown option ${bad}. ${help.hint('link')}`); return 1; }
   folder = resolve(folder);
   if (!existsSync(folder) || !statSync(folder).isDirectory()) { tell(`contexus: ${folder} is not a folder`); return 1; }
   try {

@@ -91,7 +91,7 @@ public static class Diff
         var sourceOnly = args.Remove("--no-build");
         var everything = args.Remove("--all");
         var restore = !args.Remove("--no-restore");
-        if (args.FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal)) is { } bad) { error.WriteLine($"contexus: unknown option {bad}"); return 1; }
+        if (args.FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal)) is { } bad) { error.WriteLine($"contexus: unknown option {bad}. {Help.Hint("diff")}"); return 1; }
         if (args.Count is 0 or > 2) { error.WriteLine("contexus: diff needs the commit to compare from, and takes a second one to compare to (default: the files as they are now)"); return 1; }
         if (!Directory.Exists(root)) { error.WriteLine($"contexus: {root} is not a folder"); return 1; }
         log ??= _ => { };

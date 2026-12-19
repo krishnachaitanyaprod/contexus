@@ -67,3 +67,19 @@ public static class Env
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { return null; }
     }
 }
+
+/// <summary>How long each phase of a run takes, written to stderr when CONTEXUS_TIMING=1.</summary>
+public static class Timing
+{
+    static readonly bool On = Environment.GetEnvironmentVariable("CONTEXUS_TIMING") == "1";
+    static readonly Stopwatch Watch = Stopwatch.StartNew();
+    static TimeSpan _last;
+
+    public static void Mark(string phase)
+    {
+        if (!On) return;
+        var now = Watch.Elapsed;
+        Console.Error.WriteLine($"[timing] {phase}: {(now - _last).TotalSeconds:F1}s (at {now.TotalSeconds:F1}s, {Environment.WorkingSet / 1048576} MB)");
+        _last = now;
+    }
+}

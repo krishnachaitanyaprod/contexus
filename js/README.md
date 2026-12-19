@@ -20,6 +20,7 @@ Needs Node.js 22.13 or later. Or run it once without installing: `npx contexus i
 contexus index            # read the repository and write .ctx/
 contexus link             # connect it to the other services of the system
 contexus find <words>     # find code by what it does: "place order"
+contexus brief <route>    # a route or function in a few plain sentences, and where each part is
 contexus flow <route>     # what happens when a route or function runs
 contexus callers <name>   # who calls a function (--up: back to the routes)
 contexus show <name>      # everything known about one thing
@@ -30,9 +31,12 @@ Every command takes `--json`, so AI tools can use it directly. `contexus --help`
 ## What it understands
 
 - TypeScript and JavaScript, ES modules and CommonJS, JSX, and the script blocks of Vue and Svelte files
-- Routes served by Express, NestJS and Next.js (app and pages routers, route handlers, API routes)
-- HTTP calls made with fetch, axios and Angular's HttpClient, matched to the routes that answer them,
+- Routes served by Express, Koa (koa-router), Hono, Fastify, NestJS, Next.js, SvelteKit, Nuxt, Remix,
+  React Router and Medusa
+- HTTP calls made with fetch, axios, Angular's HttpClient, jQuery, ky, got, superagent and ofetch, also through
+  your own helpers and generated API clients, matched to the routes that answer them,
   in this repository and across repositories
+- Tables read and changed through Prisma
 - Settings read from `process.env`, `import.meta.env` and NestJS `ConfigService`, and set in `.env` files
 - Monorepos: npm, yarn and pnpm workspaces, Nx, Turborepo and Lerna
 

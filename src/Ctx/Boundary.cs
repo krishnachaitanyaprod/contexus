@@ -15,7 +15,8 @@ namespace Ctx;
 
 /// <summary>One way in or out of the repository, seen in a method body.</summary>
 sealed record Seen(ISymbol Owner, string Rel, string Kind, string Key, ITypeSymbol? Type, Location Location,
-                   string Text, string Via, string? Host = null, bool Partial = false, ISymbol? Handler = null, string? Body = null, ISymbol? HandsTo = null, string? Version = null);
+                   string Text, string Via, string? Host = null, bool Partial = false, ISymbol? Handler = null, string? Body = null, ISymbol? HandsTo = null, string? Version = null,
+                   int HandlerParam = -1);
 
 /// <summary>Finds the ways in and out that are written as calls: `http.GetAsync("/orders")`, `app.MapGet(...)`,
 /// `bus.Publish(message)`. Runs inside the same pass over the code as the core reader.</summary>
@@ -36,7 +37,7 @@ static class BodyDoors
     }
 
     static readonly string[] Prefixes =
-        ["Get", "Post", "Put", "Delete", "Patch", "Download", "Upload", "Create", "Map", "Publish", "Send", "Produce", "Subscribe", "Basic", "QueueBind", "AddGrpcClient"];
+        ["Get", "Post", "Put", "Delete", "Patch", "Download", "Upload", "Create", "Map", "Publish", "Send", "Produce", "Subscribe", "Basic", "QueueBind", "AddGrpcClient", "Routes"];
 
     static string? VerbOf(string method) =>
         method.StartsWith("Get", StringComparison.Ordinal) ? "GET"
@@ -68,8 +69,8 @@ static class BodyDoors
     {
         var loc = op.Syntax.GetLocation();
         void Miss(string reason) => missed.Add((loc, reason, owner));
-        void Add(string rel, string kind, string key, string text, string via, ITypeSymbol? type = null, string? host = null, bool partial = false, ISymbol? handler = null, string? body = null, ISymbol? handsTo = null, string? version = null) =>
-            seen.Add(new Seen(owner, rel, kind, key, type, loc, text, via, host, partial, handler, body, handsTo, version));
+        void Add(string rel, string kind, string key, string text, string via, ITypeSymbol? type = null, string? host = null, bool partial = false, ISymbol? handler = null, string? body = null, ISymbol? handsTo = null, string? version = null, int handlerParam = -1) =>
+            seen.Add(new Seen(owner, rel, kind, key, type, loc, text, via, host, partial, handler, body, handsTo, version, handlerParam));
         void HttpCall(string verb, IOperation? address, string via)
         {
             // Parts that come from configuration are filled in once every project has been read (CoreReader.Finish).
@@ -153,7 +154,8 @@ static class BodyDoors
             if (Argument("pattern") is not { } patternArg) return;
             // Map(RoutePattern, RequestDelegate) and friends take a string in every overload we care about.
             if (patternArg.Type?.SpecialType != SpecialType.System_String && Eval.Strip(patternArg)?.Type?.SpecialType != SpecialType.System_String) return;
-            var pattern = Eval.Plain(Eval.Text(patternArg)) is { } route ? Redact.Value(route) : null;
+            // A pattern a helper is given keeps its parameter, to be filled in from the callers (see Finish).
+            var pattern = Eval.Text(patternArg) is not { } route ? null : Eval.Parameter(route) != null ? route : Redact.Value(Eval.Plain(route)!);
             if (pattern == null) { Miss(NoPattern); return; }
             var verbs = name switch
             {
@@ -169,11 +171,35 @@ static class BodyDoors
             // from those of the routes mapped next to it.
             var answer = Eval.Strip(Argument("handler", "requestDelegate"));
             var named = answer is IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: { MethodKind: MethodKind.Ordinary } method } } ? method : null;
+            // A helper of the application's own (`MapGet(this IEndpointRouteBuilder b, Delegate handler, string pattern)`):
+            // its callers name the handler, and the route is worked out at each of them (see Finish).
+            var handlerParam = answer is IParameterReferenceOperation { Parameter: { } hp } && SymbolEqualityComparer.Default.Equals(hp.ContainingSymbol, owner) ? hp.Ordinal : -1;
             var lines = named == null && answer != null && answer.Syntax.GetLocation().GetLineSpan() is var span
                 ? $"{span.StartLinePosition.Line + 1}-{span.EndLinePosition.Line + 1}" : null;
             // The API version the route belongs to: its group's HasApiVersion(1.0), or MapToApiVersion on the route itself.
             var version = ApiVersion(i.Parent, 0, upward: true) ?? ApiVersion(Receiver(i), 0);
-            foreach (var verb in verbs) Add("serves_http", "http", "", $"{verb} {template}", "minimal API", partial: partial, handler: named, body: lines, handsTo: CoreReader.HandsTo(answer), version: version);
+            foreach (var verb in verbs) Add("serves_http", "http", "", $"{verb} {template}", "minimal API", partial: partial, handler: named, body: lines, handsTo: CoreReader.HandsTo(answer), version: version, handlerParam: handlerParam);
+            return;
+        }
+        // ---- FastEndpoints: Get("/orders/{id}") in an endpoint's Configure(); its HandleAsync answers the route.
+        if (ns == "FastEndpoints" && name is "Get" or "Post" or "Put" or "Delete" or "Patch" or "Routes" &&
+            owner is IMethodSymbol { Name: "Configure", ContainingType: { } endpoint })
+        {
+            var patterns = Each(i.Arguments.Select(a => a.Value)).Select(v => Eval.Plain(Eval.Text(v))).ToList();
+            if (patterns.Count == 0 || patterns.Any(p => p == null)) { Miss(NoPattern); return; }
+            var verbs = name == "Routes" ? FastVerbs(i) : [name.ToUpperInvariant()];
+            var (group, partial) = FastGroup(i);
+            for (var t = endpoint; t != null && t.ContainingNamespace?.ToDisplayString() != "FastEndpoints"; t = t.BaseType)
+                if (t.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(m => m is { Name: "HandleAsync" or "ExecuteAsync", IsOverride: true }) is { } handler)
+                {
+                    foreach (var pattern in patterns)
+                        foreach (var verb in verbs)
+                            Add("serves_http", "http", "", $"{verb} {group}/{Redact.Value(pattern!).TrimStart('/')}", "FastEndpoints", partial: partial, handler: handler);
+                    return;
+                }
+            foreach (var pattern in patterns)
+                foreach (var verb in verbs)
+                    Add("serves_http", "http", "", $"{verb} {group}/{Redact.Value(pattern!).TrimStart('/')}", "FastEndpoints", partial: partial);
             return;
         }
         if (name == "AddGrpcClient" && i.TargetMethod.TypeArguments.Length == 1 && GrpcClientOf(i.TargetMethod.TypeArguments[0]) is { } grpc)
@@ -333,6 +359,46 @@ static class BodyDoors
         };
     }
 
+    /// <summary>The values of a params argument, one by one.</summary>
+    static IEnumerable<IOperation> Each(IEnumerable<IOperation> values) =>
+        values.SelectMany(v => Eval.Strip(v) is IArrayCreationOperation { Initializer: { } all } ? all.ElementValues : [v]);
+
+    static IOperation Root(IOperation op)
+    {
+        while (op.Parent != null) op = op.Parent;
+        return op;
+    }
+
+    static bool Fast(IMethodSymbol m) => m.ContainingNamespace?.ToDisplayString() == "FastEndpoints";
+
+    /// <summary>The verbs of `Verbs(Http.GET, Http.POST)` next to `Routes(...)`.</summary>
+    static List<string> FastVerbs(IOperation at)
+    {
+        var verbs = Root(at).Descendants().OfType<IInvocationOperation>().Where(v => v.TargetMethod.Name == "Verbs" && Fast(v.TargetMethod))
+            .SelectMany(v => Each(v.Arguments.Select(a => a.Value)))
+            .Select(v => Eval.Strip(v) is IFieldReferenceOperation f ? f.Field.Name : Eval.Constant(v))
+            .Where(v => v != null).Select(v => v!.ToUpperInvariant()).Distinct().ToList();
+        return verbs.Count > 0 ? verbs : ["ANY"];
+    }
+
+    /// <summary>The prefix of `Group&lt;Admin&gt;()`: the one Admin's constructor passes to Configure("admin", ...).</summary>
+    static (string Prefix, bool Partial) FastGroup(IOperation at)
+    {
+        var group = Root(at).Descendants().OfType<IInvocationOperation>()
+            .FirstOrDefault(g => g.TargetMethod is { Name: "Group", TypeArguments: [INamedTypeSymbol] } && Fast(g.TargetMethod));
+        if (group == null) return ("", false);
+        var compilation = at.SemanticModel?.Compilation;
+        foreach (var ctor in ((INamedTypeSymbol)group.TargetMethod.TypeArguments[0]).InstanceConstructors)
+            foreach (var r in ctor.DeclaringSyntaxReferences)
+            {
+                if (compilation == null || !compilation.ContainsSyntaxTree(r.SyntaxTree)) continue;
+                var configure = compilation.GetSemanticModel(r.SyntaxTree).GetOperation(r.GetSyntax())?.Descendants().OfType<IInvocationOperation>()
+                    .FirstOrDefault(c => c.TargetMethod.Name == "Configure" && Fast(c.TargetMethod));
+                if (Eval.Plain(Eval.Text(configure?.Arguments.FirstOrDefault()?.Value)) is { } prefix) return ("/" + prefix.Trim('/'), false);
+            }
+        return ("", true);
+    }
+
     static (string Prefix, bool Partial) Prefix(IOperation? receiver, int depth)
     {
         receiver = Eval.Strip(receiver);
@@ -385,6 +451,104 @@ public sealed partial class CoreReader
     Dictionary<string, string>? _protoServices;
 
     // ---------------------------------------------------------------- small helpers
+
+    /// <summary>The compilation each syntax tree belongs to, for attributes declared in another project.</summary>
+    readonly Dictionary<SyntaxTree, Compilation> _treeOwners = [];
+
+    /// <summary>
+    /// What an attribute of the application's own, built on ASP.NET's routing attributes, says
+    /// (`class RestPutById : HttpPutAttribute { RestPutById() : base("{id:int?}") }`): the verb of the
+    /// Http*Attribute it derives from, and the template it ends up with, worked out from its constructors.
+    /// </summary>
+    (string? Verb, string? Template) OwnRouting(AttributeData a)
+    {
+        if (a.AttributeClass is not { } cls || !InRepo(cls)) return (null, null);
+        string? verb = null;
+        for (var b = cls.BaseType; b != null && verb == null; b = b.BaseType)
+            if (!InRepo(b)) HttpVerbAttributes.TryGetValue(b.Name.EndsWith("Attribute", StringComparison.Ordinal) ? b.Name[..^9] : b.Name, out verb);
+        if (verb == null && cls.AllInterfaces.Any(i => i.Name == "IActionHttpMethodProvider"))
+            verb = Evaluated(a, "HttpMethods")?.Split('\u0003').FirstOrDefault()?.ToUpperInvariant();
+        var routes = verb != null || cls.AllInterfaces.Any(i => i.Name == "IRouteTemplateProvider");
+        return (verb, routes ? Evaluated(a, "Template") : null);
+    }
+
+    /// <summary>A property of an attribute as its constructors set it, with the arguments it was given.</summary>
+    string? Evaluated(AttributeData a, string property)
+    {
+        if (a.NamedArguments.FirstOrDefault(n => n.Key == property).Value.Value is string named) return named;
+        if (a.AttributeConstructor is not { } ctor || ctor.Parameters.Length != a.ConstructorArguments.Length) return null;
+        var bound = new Dictionary<int, string?>();
+        for (var i = 0; i < ctor.Parameters.Length; i++)
+            bound[i] = a.ConstructorArguments[i] is { Kind: TypedConstantKind.Primitive, Value: { } v } ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : null;
+        return Evaluated(ctor, property, bound, 0);
+    }
+
+    string? Evaluated(IMethodSymbol ctor, string property, Dictionary<int, string?> bound, int depth)
+    {
+        if (depth > 4) return null;
+        // A template the framework's own attribute is given: HttpGetAttribute(string template).
+        if (!InRepo(ctor))
+            return property == "Template" && ctor.Parameters.FirstOrDefault(p => p.Name == "template") is { } t ? bound.GetValueOrDefault(t.Ordinal) : null;
+        string? Fill(IOperation? value)
+        {
+            value = Eval.Strip(value);
+            if (value?.ConstantValue is { HasValue: true, Value: { } constant }) return Convert.ToString(constant, System.Globalization.CultureInfo.InvariantCulture);
+            if (value is IParameterReferenceOperation given) return bound.GetValueOrDefault(given.Parameter.Ordinal);
+            if (value is IInterpolatedStringOperation interpolated)
+            {
+                var sb = new System.Text.StringBuilder();
+                foreach (var part in interpolated.Parts)
+                    if ((part is IInterpolationOperation hole ? Fill(hole.Expression) : Fill((part as IInterpolatedStringTextOperation)?.Text)) is { } piece) sb.Append(piece);
+                    else return null;
+                return sb.ToString();
+            }
+            if (value is IBinaryOperation { OperatorKind: BinaryOperatorKind.Add } sum)
+                return Fill(sum.LeftOperand) is { } left && Fill(sum.RightOperand) is { } right ? left + right : null;
+            var text = Eval.Text(value);
+            if (text == null) return null;
+            while (Eval.Parameter(text) is var (start, length, _, ordinal))
+            {
+                if (bound.GetValueOrDefault(ordinal) is not { } v) return null;
+                text = text[..start] + v + text[(start + length)..];
+            }
+            return Eval.Plain(text);
+        }
+        // A getter that says it: `public string Template => "{id:int}"`, `HttpMethods => new[] { "GET" }`.
+        for (var t = ctor.ContainingType; t != null && InRepo(t); t = t.BaseType)
+            if (t.GetMembers(property).OfType<IPropertySymbol>().FirstOrDefault() is { } prop && Body(prop) is { } getter)
+                return getter is IArrayCreationOperation { Initializer: { } items } ? string.Join('\u0003', items.ElementValues.Select(Fill)) : Fill(getter);
+        if (Operation(ctor) is not IConstructorBodyOperation body) return null;
+        // Set in the constructor: `Template = $"api/v{version}/{resource}"`.
+        var set = body.Descendants().OfType<ISimpleAssignmentOperation>()
+            .FirstOrDefault(x => x.Target is IPropertyReferenceOperation p && p.Property.Name == property);
+        if (set != null) return Fill(set.Value);
+        // Handed to the base constructor: `: base(3, resource)`.
+        if (body.Initializer?.Descendants().OfType<IInvocationOperation>().FirstOrDefault() is { TargetMethod.MethodKind: MethodKind.Constructor } chained)
+        {
+            var next = new Dictionary<int, string?>();
+            foreach (var arg in chained.Arguments.Where(x => x.Parameter != null)) next[arg.Parameter!.Ordinal] = Fill(arg.Value);
+            return Evaluated(chained.TargetMethod, property, next, depth + 1);
+        }
+        return null;
+    }
+
+    IOperation? Operation(ISymbol symbol)
+    {
+        var r = symbol.DeclaringSyntaxReferences.FirstOrDefault();
+        return r != null && _treeOwners.TryGetValue(r.SyntaxTree, out var c) ? c.GetSemanticModel(r.SyntaxTree).GetOperation(r.GetSyntax()) : null;
+    }
+
+    /// <summary>What a getter returns when it is one expression.</summary>
+    IOperation? Body(IPropertySymbol p)
+    {
+        var syntax = p.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+        if (syntax is not Microsoft.CodeAnalysis.CSharp.Syntax.PropertyDeclarationSyntax decl || !_treeOwners.TryGetValue(decl.SyntaxTree, out var c)) return null;
+        var model = c.GetSemanticModel(decl.SyntaxTree);
+        var expr = decl.ExpressionBody?.Expression
+                   ?? decl.AccessorList?.Accessors.FirstOrDefault(x => x.Keyword.Text == "get")?.ExpressionBody?.Expression
+                   ?? (decl.AccessorList?.Accessors.FirstOrDefault(x => x.Keyword.Text == "get")?.Body?.Statements is [Microsoft.CodeAnalysis.CSharp.Syntax.ReturnStatementSyntax { Expression: { } returned }] ? returned : null);
+        return expr == null ? null : Eval.Strip(model.GetOperation(expr));
+    }
 
     static string AttrName(AttributeData a)
     {
@@ -581,12 +745,27 @@ public sealed partial class CoreReader
         if (type.TypeKind is not (TypeKind.Class or TypeKind.Interface)) return;
         var isClass = type.TypeKind == TypeKind.Class;
         if (isClass) { Consumers(type); GrpcService(type); ReadHandlers(type); }
+        // An abstract or open generic class is not a controller: its actions are served by the classes that derive from it.
         var controller = isClass ? ControllerOf(type) : null;
+        if (controller != null && (type.IsAbstract || type.TypeParameters.Length > 0)) controller = controller with { Style = "base" };
         foreach (var m in type.GetMembers().OfType<IMethodSymbol>())
         {
             if (m.IsImplicitlyDeclared || !InRepo(m)) continue;
             if (m.MethodKind == MethodKind.Constructor) GrpcClients(m);
-            else if (m.MethodKind == MethodKind.Ordinary) MethodDoors(m, controller);
+            else if (m.MethodKind == MethodKind.Ordinary) MethodDoors(m, controller is { Style: "base" } ? null : controller);
+        }
+        // The public actions it inherits from base classes of the repository, under its own route.
+        if (controller is { Style: "mvc" or "webapi" })
+        {
+            var overridden = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+            for (var t = type; t != null && InRepo(t); t = t.BaseType)
+                foreach (var m in t.GetMembers().OfType<IMethodSymbol>())
+                {
+                    if (!SymbolEqualityComparer.Default.Equals(t, type) && m is { MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public, IsStatic: false, IsAbstract: false, IsImplicitlyDeclared: false } &&
+                        !overridden.Contains(m.OriginalDefinition) && InRepo(m))
+                        MethodDoors(m.OriginalDefinition, controller);
+                    for (var o = m.OverriddenMethod; o != null; o = o.OverriddenMethod) overridden.Add(o.OriginalDefinition);
+                }
         }
     }
 
@@ -666,6 +845,10 @@ public sealed partial class CoreReader
             if (prefixes.Count == 0)
                 prefixes.AddRange(b.GetAttributes().Where(a => a.AttributeClass != null && AttrName(a) is "Route" or "RoutePrefix")
                     .Select(a => AttrArg(a)).Where(t => t != null)!);
+            // [V3ApiController], an attribute of the application's own that gives the route template
+            if (prefixes.Count == 0)
+                prefixes.AddRange(b.GetAttributes().Where(a => a.AttributeClass != null && AttrName(a) is not ("Route" or "RoutePrefix"))
+                    .Select(OwnRouting).Where(x => x.Verb == null && x.Template != null).Select(x => x.Template!));
             if (style != "none" || InRepo(b)) continue;
             if (b.Name == "ApiController") style = "webapi";
             else if (b.Name == "Controller") { style = "mvc"; views = true; }
@@ -698,6 +881,7 @@ public sealed partial class CoreReader
             }
             else if (name == "CapSubscribe") Queue(e.Id, "consumes", AttrArg(a), "CAP", file, line);
             else if (HttpVerbAttributes.TryGetValue(name, out var verb)) http.Add((verb, AttrArg(a), a));
+            else if (OwnRouting(a) is { Verb: { } ownVerb } own) http.Add((ownVerb, own.Template, a));
             else if (name == "AcceptVerbs")
             {
                 var template = a.NamedArguments.FirstOrDefault(n => n.Key == "Route").Value.Value as string;
@@ -743,8 +927,11 @@ public sealed partial class CoreReader
             if (template.StartsWith('/') || template.StartsWith("~/", StringComparison.Ordinal)) return template.TrimStart('~');
             return prefix.Length > 0 ? prefix.TrimEnd('/') + "/" + template : template;
         }
+        // An override of the framework's own (OnActionExecuting, Dispose) is not an action: those are [NonAction] there.
+        var root = m;
+        while (root.OverriddenMethod is { } up) root = up;
         var isAction = controller.Style != "none" && m.DeclaredAccessibility == Accessibility.Public && !m.IsStatic && !m.IsGenericMethod &&
-                       !attrs.Any(a => AttrName(a) == "NonAction");
+                       !attrs.Any(a => AttrName(a) == "NonAction") && InRepo(root);
 
         void Convention(string? verb, AttributeData? at)
         {

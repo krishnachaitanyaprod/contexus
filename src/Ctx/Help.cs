@@ -1,0 +1,290 @@
+namespace Ctx;
+
+/// <summary>Help: one short page with every command, and a page per command with its options and examples.</summary>
+public static class Help
+{
+    public const string Main = """
+        Contexus reads the code of a repository and writes what it finds to .ctx/: pages to read, and a
+        database the questions below answer from.
+
+        Usage: contexus <command> [options]
+
+        Commands:
+          index     read the .NET code under a folder and write .ctx/
+          link      connect this repository to the services it calls and that call it
+          find      find things from what they do: "place order", "invoice email"
+          flow      what happens when a route, a method or a message runs
+          callers   who calls a method, and from which routes, messages and pages
+          show      everything known about one thing
+          code      the lines of one method or class, now or at a commit
+          diff      what changed in the code since a commit
+          sql       a read-only query on .ctx/store.db
+
+        Run `contexus help <command>` or `contexus <command> --help` for its options and examples.
+        `contexus --version` prints the version.
+
+        Nothing leaves the machine: the tool sends no data anywhere. It downloads only the packages a normal
+        `dotnet restore` would, and `link` fetches from the git addresses you give it. Values that look like
+        secrets or personal data are masked before anything is written.
+        """;
+
+    const string Ask = """
+          --project <name>   only in this project (name, folder or project file), for a name in several
+          --in <folder>      the repository to ask (default: this folder)
+          --json             print the result as JSON
+        """;
+
+    static readonly Dictionary<string, string> Pages = new()
+    {
+        ["index"] = """
+            Usage: contexus index [folder] [--no-restore] [--pages full] [--json]
+
+            Reads every .NET project under the folder (default: this one) and writes what it finds to
+            <folder>/.ctx/: Markdown pages you can commit, and store.db (ignored by git) for the questions.
+            The code is compiled in memory and never run.
+
+            Examples:
+              # Read the repository you are in
+              contexus index
+
+              # Without restoring packages first: quicker, less exact where packages are missing
+              contexus index --no-restore
+
+            Options:
+              --no-restore   do not run `dotnet restore` for projects whose packages are not on disk yet
+                             (a restore writes to obj/ only)
+              --pages full   also write a page per type; `contexus show` prints the same on request
+              --json         print the summary as JSON
+
+            Reading the result:
+              The summary says what was read, how many facts were found and where they were written. "Masked"
+              counts values left out because they looked like secrets or personal data. "Outside" lists the
+              calls nothing in this repository answers: `contexus link` finds the services behind them.
+              Run it again after the code changes.
+            """,
+
+        ["link"] = """
+            Usage: contexus link [address or folder ...] [--open] [--external place ...] [--no-ask] [--in folder] [--json]
+
+            Finds how this repository connects to the other services of the system and writes
+            .ctx/neighbours.md: what this repository calls, who calls it, what each offers. Each service is
+            given once, as a git address or a folder, and kept in .ctx/services.txt.
+
+            Examples:
+              # Asks, one call at a time, where the service that answers it is
+              contexus link
+
+              # The API another team keeps in its own repository
+              contexus link https://github.com/example/orders-api.git
+
+              # A payment provider is outside the system: do not ask about it again
+              contexus link --external api.stripe.com
+
+            Options:
+              --open               list the calls nothing answers yet, without asking (for an AI agent to ask its user)
+              --external <place>   mark hosts, gRPC or WCF services, messages or queues as outside the system
+              --no-ask             do not ask at the terminal
+              --in <folder>        the repository to link from (default: this folder)
+              --json               print the result as JSON
+
+            Reading the result:
+              "Found" counts the connections out of this repository and into it, and the calls with no match.
+              In neighbours.md a match marked "possible" agrees only at the end of the path or by its short name.
+              From a git address only its committed .ctx/boundary.json is fetched, never its code; a folder
+              with no .ctx/ of its own is read here, and nothing is written into it.
+            """,
+
+        ["find"] = $$"""
+            Usage: contexus find <words> [--kind kind] [--limit n] [--project name] [--in folder] [--json]
+
+            Finds things from what they do or what they are called. Looks at names, comments, routes, tables,
+            messages and folders. Ways into the code (routes, message handlers, pages) come first.
+
+            Examples:
+              # Where orders are placed
+              contexus find place order
+
+              # Only tables
+              contexus find basket --kind table
+
+            Options:
+              --kind <kind>      only one kind: route, table, page, setting, message, package, class, method
+              --limit <n>        how many to show (default: the closest 15)
+            {{Ask}}
+
+            Reading the result:
+              Each line is a kind and a name with its file, and under it what the thing is: "stored in the
+              table Baskets", "is a Mvc.ViewComponent". Give the name (or the id, when a name fits several
+              things) to flow, callers, show or code to go further.
+            """,
+
+        ["flow"] = $$"""
+            Usage: contexus flow <route, name or id> [--steps] [--project name] [--in folder] [--json]
+
+            What happens when a route, a method or a message runs: the tables written and read, the messages
+            published, the calls to other services, the exceptions thrown, and what in the repository picks
+            those up next.
+
+            Examples:
+              # What happens at checkout
+              contexus flow "POST /basket/checkout"
+
+              # Every method on the way, one per line
+              contexus flow OrderService.CreateOrderAsync --steps
+
+            Options:
+              --steps            list every method on the path, and how each step was worked out
+            {{Ask}}
+
+            Reading the result:
+              The first line is the route or method and the code that serves it, with file and line. Each
+              line after it is one effect (writes the table Orders, publishes OrderCreated) and the methods
+              that cause it. The last line says how many methods were followed, and how many steps were worked
+              out (through an interface, a mediator, a registration) rather than read as a direct call.
+            """,
+
+        ["callers"] = $$"""
+            Usage: contexus callers <name or id> [--up] [--project name] [--in folder] [--json]
+
+            Who calls a method, grouped by project and folder, counting calls made through the interface it
+            implements, and which tests call it.
+
+            Examples:
+              # Who calls AddItemToBasket
+              contexus callers AddItemToBasket
+
+              # Follow the callers up to the routes, messages and pages they are reached from
+              contexus callers AddItemToBasket --up
+
+            Options:
+              --up               follow the callers up to the routes, messages and pages
+            {{Ask}}
+
+            Reading the result:
+              With --up, "Reached from" gives each way in as a chain: route → page or handler → … → the method.
+              A call through an interface is shown with the interface's name.
+            """,
+
+        ["show"] = $$"""
+            Usage: contexus show <name or id> [--only "part, part"] [--kind kind] [--project name] [--in folder] [--json]
+
+            Everything known about one thing: where it is, what it calls, who calls it, its table, its
+            registration, the settings it reads, the gaps around it.
+
+            Examples:
+              contexus show BasketService
+
+              # Only who calls it and the tables it uses
+              contexus show OrderService.CreateOrderAsync --only "called by, tables"
+
+              # Only the members of a class and how it is registered
+              contexus show BasketService --only "members, registered"
+
+            Options:
+              --only "part, part"  print only the parts whose heading has one of these words
+              --kind <kind>        when the name fits several kinds of thing
+            {{Ask}}
+
+            Reading the result:
+              One heading per part. When a name fits several things, they are listed with their ids: give the id.
+            """,
+
+        ["code"] = $$"""
+            Usage: contexus code <name or id> [--lines from-to] [--about words] [--limit lines] [--at commit [--vs commit|now]] [--project name] [--in folder] [--json]
+
+            The lines of one method or class, as the file is now or as it was at a commit: for the conditions
+            and the order inside it, which are not facts in the store. Values that look like secrets are masked.
+
+            Examples:
+              contexus code BasketService.AddItemToBasket
+
+              # One of several overloads, named with what it takes
+              contexus code "CatalogItemService.Edit(CatalogItem)"
+
+              # Only the lines about the basket
+              contexus code OrderService.CreateOrderAsync --about "basket"
+
+              # Only the lines that changed since a commit
+              contexus code BasketService.AddItemToBasket --at HEAD~5 --vs now
+
+            Options:
+              --lines <from-to>  only these lines of the file
+              --about "words"    only the lines that have these words
+              --limit <lines>    at most this many lines (default: 150)
+              --at <commit>      as it was at that commit
+              --vs <commit|now>  with --at: only the lines that went and came
+            {{Ask}}
+
+            Reading the result:
+              The first line names the method, its file and its lines; then the lines, numbered as in the file.
+            """,
+
+        ["diff"] = """
+            Usage: contexus diff <commit> [<commit>] [--about words] [--all] [--no-build] [--no-restore] [--in folder] [--json]
+
+            What changed in the code between a commit and the files as they are now (or a second commit):
+            types, members and their attributes, routes, messages, tables, settings, registrations, and what
+            calls what.
+
+            Examples:
+              # What changed since a release
+              contexus diff v2.3.0
+
+              # Between two commits, only the changes that mention patient data
+              contexus diff a1b2c3d e4f5a6b --about phi
+
+            Options:
+              --about "words"    keep the changes that mention these words
+              --all              also list changes in the tests and in calls into packages
+              --no-build         read both sides from source only: quicker, less exact
+              --no-restore       do not restore packages before reading a commit
+              --in <folder>      the repository (default: this folder)
+              --json             print the result as JSON
+
+            Reading the result:
+              One line per change, grouped by kind. A commit is read once, in a temporary folder, and kept in
+              .ctx/cache/; both sides are read the same way, so a change is in the code, not in the reading.
+            """,
+
+        ["sql"] = """
+            Usage: contexus sql "<select ...>" [--in folder] [--json]
+
+            A read-only query on .ctx/store.db, for anything the other commands do not answer.
+
+            Examples:
+              # How many things of each kind
+              contexus sql "select kind, count(*) from entities group by kind"
+
+              # Every route and the code that serves it
+              contexus sql "select d.name as route, s.file, s.line_start as line from edges e join entities s on s.id = e.src join entities d on d.id = e.dst where e.rel = 'serves_http'"
+
+            Options:
+              --in <folder>      the repository to ask (default: this folder)
+              --json             print the rows as JSON
+
+            Reading the result:
+              The tables: entities (id, kind, name, file, line_start), edges (src, rel, dst: calls, serves_http,
+              calls_http, reads_table, writes_table, publishes, reads_config, …), gaps (what could not be
+              resolved), files and meta.
+            """,
+    };
+
+    public static string? Page(string command) => Pages.GetValueOrDefault(command);
+
+    public static string Hint(string command) => $"Run `contexus help {command}` for its options and examples.";
+
+    /// <summary>Prints the help asked for and returns the exit code, or null when the arguments ask for something else.</summary>
+    public static int? Run(IReadOnlyList<string> args, TextWriter output, TextWriter error)
+    {
+        if (args.Count == 0) { output.WriteLine(Main); return 1; }
+        if (args[0] is "-h" or "--help" || args is ["help"]) { output.WriteLine(Main); return 0; }
+        if (args[0] == "help")
+        {
+            if (Page(args[1]) is { } asked) { output.WriteLine(asked); return 0; }
+            error.WriteLine($"contexus: there is no command {args[1]}\n\n{Main}");
+            return 1;
+        }
+        if (Page(args[0]) is { } page && args.Skip(1).Any(a => a is "--help" or "-h")) { output.WriteLine(page); return 0; }
+        return null;
+    }
+}

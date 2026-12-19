@@ -662,8 +662,17 @@ static partial class BodyNotes
         var declared = target?.OriginalDefinition;
         if (declared == null || declared.DeclaringSyntaxReferences.Length == 0) return;
         foreach (var a in arguments)
-            if (a.ArgumentKind == ArgumentKind.Explicit && a.Parameter is { Type.SpecialType: SpecialType.System_String } parameter && Eval.Text(a.Value) is { Length: > 0 } text)
+        {
+            if (a.Parameter is not { } parameter) continue;
+            if (a.ArgumentKind == ArgumentKind.Explicit && parameter.Type.SpecialType == SpecialType.System_String && Eval.Text(a.Value) is { Length: > 0 } text)
                 notes.Add(new Note("text-arg", owner, loc, declared, Text: text, Index: parameter.Ordinal));
+            // A left-out route pattern is the empty one: Flag marks a value that comes from the parameter's default.
+            else if (a.ArgumentKind == ArgumentKind.DefaultValue && parameter.Type.SpecialType == SpecialType.System_String && Eval.Text(a.Value) is { } fallback)
+                notes.Add(new Note("text-arg", owner, loc, declared, Text: fallback, Flag: true, Index: parameter.Ordinal));
+            // A method handed over as a delegate: the handler of a route mapped by a helper.
+            else if (Eval.Strip(a.Value) is IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: { MethodKind: MethodKind.Ordinary } method } })
+                notes.Add(new Note("method-arg", owner, loc, declared, method.OriginalDefinition, Index: parameter.Ordinal));
+        }
     }
 
     // ---------------------------------------------------------------- creations, properties, assignments
@@ -844,6 +853,10 @@ static partial class BodyNotes
     static void Assignment(ISimpleAssignmentOperation a, ISymbol owner, ConcurrentBag<Note> notes, ConcurrentBag<(Location Location, string Reason, ISymbol? Owner)> missed)
     {
         RowChange(a.Target, owner, notes);
+        // FastEndpoints puts this in front of every endpoint: `c.Endpoints.RoutePrefix = "api"`.
+        if (a.Target is IPropertyReferenceOperation { Property: { Name: "RoutePrefix" } prefix } && prefix.ContainingNamespace?.ToDisplayString() == "FastEndpoints" &&
+            Eval.Plain(Eval.Text(a.Value)) is { } text)
+            notes.Add(new Note("fastendpoints-prefix", owner, a.Syntax.GetLocation(), Text: text));
         if (a.Target is IPropertyReferenceOperation { Property.Name: "CommandText" } p && Derives(p.Property.ContainingType, "DbCommand", "IDbCommand"))
             SqlText(a.Value, "SQL command", owner, a.Syntax.GetLocation(), notes, missed);
     }

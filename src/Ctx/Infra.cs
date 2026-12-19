@@ -15,6 +15,7 @@ public static partial class Infra
 {
     public static void Read(string root, Facts facts)
     {
+        facts.Tracked ??= ConfigFiles.TrackedFiles(root);
         BuildFiles(root, facts);
         var dockerfiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); // repo path -> entity id
         var files = Loader.FindFiles(root, f => Kind(root, f) != null).Order(StringComparer.Ordinal).ToList();
@@ -179,13 +180,14 @@ public static partial class Infra
         return read;
     }
 
-    /// <summary>A setting given to a container: the name always, the value when it is not a secret.</summary>
+    /// <summary>A setting given to a container: the name always, the value when it is not a secret and the file is
+    /// tracked by git (an untracked override holds what one machine uses).</summary>
     static void Setting(Facts facts, string src, string name, string? value, string rel, int line, string? from = null)
     {
         var key = name.Replace("__", ":");
         var edge = facts.Edge(src, "sets", facts.Entity(ConfigFiles.KeyId(key), "config_key", key).Id, rel, line);
         if (from != null) edge.Attrs["from"] = from;
-        else if (value != null)
+        else if (value != null && (facts.Tracked == null || facts.Tracked.Contains(rel)))
         {
             var safe = Redact.Named(key, value);
             edge.Attrs["value"] = safe.Length > 200 ? safe[..200] + "…" : safe;

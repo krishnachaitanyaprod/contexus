@@ -119,7 +119,7 @@ public static partial class Query
         var json = _json = args.Remove("--json");
         var up = args.Remove("--up");
         var steps = args.Remove("--steps");
-        if (args.FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal)) is { } bad) { error.WriteLine($"contexus: unknown option {bad}"); return 1; }
+        if (args.FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal)) is { } bad) { error.WriteLine($"contexus: unknown option {bad}. {Help.Hint(command)}"); return 1; }
         if (args.Count == 0) { error.WriteLine($"contexus: {command} needs {(command == "sql" ? "a query" : "a name")}"); return 1; }
         var path = Path.Combine(folder, ".ctx", "store.db");
         // A member as it was at a commit: looked up in the facts of that commit, read from git.
