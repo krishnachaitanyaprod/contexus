@@ -153,6 +153,13 @@ public sealed partial class LinkTests
         Assert.Matches(@"cascade\s+Comments: deleted with Posts\s+Blogs/Model\.cs:24", blog);
         // SetNull empties the key instead.
         Assert.Matches(@"set null\s+Posts\.CategoryId: emptied when deleting Categories", Ask("brief", "DELETE /api/categories/3"));
+        // A table: what deletes its rows and what the database deletes with them. With no name, the repository as a whole.
+        var table = Ask("brief", "Blogs");
+        Assert.Contains("The table Blogs (the model Blog) Its columns are Id and Locked. With each deleted row, the database also deletes the rows that belong to it in Comments and Posts. Rows are deleted by DELETE /api/blogs/{id}.", table);
+        Assert.Matches(@"deletes\s+BlogsController\.Delete, from DELETE /api/blogs/\{id\}\s+Blogs/Model\.cs:36", table);
+        var all = Ask("brief");
+        Assert.Contains("The repository blogs It is one project, Blogs, built with ASP.NET Core: controllers. It keeps its data in 4 tables; the ones most of the code works with are Blogs, Categories, Comments and Posts.", all);
+        Assert.Contains("table Comments: used by 1 method", all);
     }
 
     [Fact]

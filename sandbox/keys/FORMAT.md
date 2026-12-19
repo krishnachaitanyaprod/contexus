@@ -39,3 +39,22 @@ One file per project: `sandbox/keys/<project>.json`.
   the table name if they differ.
 - `file`, `line`: where the code proves the fact, relative to the project folder.
 - `mustNot`: things the code does not support, or that are only decided when the app runs and so must not be stated as known.
+
+## Other kinds of question
+
+A question may have a `type`; left out, it is `route`, as above. Keys of the other types go in `<project>.scenarios.json`, so the
+route numbers stay comparable from run to run.
+
+- `table`: "What adds, changes and deletes rows in `orders`, and from where?" `ask` is the table as the code names it (the model
+  name or the table name). Facts: `route` (a route whose handling changes the table: its `VERB /path` key only), `sender` (a page
+  or a job that leads to that change), `work` (the function that writes the rows), `reader` (a function or route that reads
+  them), `cascade` (a table whose rows the database deletes with these, or that deletes these), `relation` (a table it points
+  to by a key).
+- `change`: "If `X` changes, what else is affected?" `ask` is a function or method name, as declared. Facts: `caller` (code
+  that calls it directly), `route` (a route whose handling reaches it), `sender` (a page, job, event or schedule that leads to
+  it), `table` (a table it changes, with `op`). `mustNot`: same-named code elsewhere that does not reach it.
+- `overview`: "What is this application, and what are its main parts?" `ask` is `""`: `contexus brief` with no name. Facts:
+  `framework` (the web framework, as named in the code or package file: `Next.js`, `NestJS`, `ASP.NET Core`), `database` (the
+  database library or engine: `Prisma`, `PostgreSQL`), `area` (a main part of the app, named by its route prefix such as
+  `/api/websites`), `table` (one of the tables most of the app works with), `outside` (a service outside the repository it
+  calls), `setting` (a setting it cannot start without).

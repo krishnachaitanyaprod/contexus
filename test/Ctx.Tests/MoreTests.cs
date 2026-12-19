@@ -582,8 +582,10 @@ public partial class IndexTests
         var json = System.Text.Json.JsonDocument.Parse(Ask("brief", "POST /api/invoices", "--json", "--in", repo.Root).Out).RootElement;
         Assert.Equal("Creating an invoice", json.GetProperty("title").GetString());
         Assert.Contains(json.GetProperty("items").EnumerateArray(), i => i.GetProperty("what").GetString() == "publishes");
-        // Not a route or a method: said so, with what to ask instead.
-        Assert.Equal(1, Ask("brief", "customers", "--kind", "db_table", "--in", repo.Root).Code);
+        // A table is told about as a table: what changes it and from where.
+        var table = Ask("brief", "customers", "--kind", "db_table", "--in", repo.Root);
+        Assert.Equal(0, table.Code);
+        Assert.StartsWith("The table ", table.Out);
     }
 
     [Fact]

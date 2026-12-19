@@ -1,0 +1,94 @@
+{
+  "project": "rallly",
+  "commit": "33774bc",
+  "set": "held-out",
+  "questions": [
+    {
+      "type": "table",
+      "id": "rallly-s1",
+      "question": "What adds, changes and deletes rows in participants (a poll's responses), and from where?",
+      "ask": "Participant",
+      "must": [
+        { "about": "work", "op": "adds", "fact": "addParticipant creates the participant row, with its votes, inside a transaction that locks the poll", "names": ["addParticipant"], "file": "apps/web/src/features/poll/participant/mutations.ts", "line": 179 },
+        { "about": "route", "fact": "the server action addParticipantAction calls addParticipant", "names": ["addParticipantAction", "add_participant"], "file": "apps/web/src/features/poll/participant/actions.ts", "line": 242 },
+        { "about": "sender", "fact": "the ballot on the invite page (AccessibleBallot) submits a new response through addParticipantAction", "names": ["AccessibleBallot", "accessible-ballot.tsx"], "file": "apps/web/src/features/poll/invite/components/accessible-ballot.tsx", "line": 804 },
+        { "about": "work", "op": "changes", "fact": "updateParticipantVotes (and renameParticipant) update the participant row: votes replaced and updatedAt bumped, or the name changed", "names": ["updateParticipantVotes", "renameParticipant", "updateParticipantVotesAction", "renameParticipantAction"], "file": "apps/web/src/features/poll/participant/mutations.ts", "line": 315 },
+        { "about": "work", "op": "deletes", "fact": "deleteParticipant hard-deletes the participant row, reached from deleteParticipantAction", "names": ["deleteParticipant", "deleteParticipantAction"], "file": "apps/web/src/features/poll/participant/mutations.ts", "line": 444 },
+        { "about": "cascade", "fact": "the participant's Vote rows are deleted with it (onDelete: Cascade)", "names": ["Vote", "votes"], "file": "packages/database/prisma/models/poll.prisma", "line": 198 },
+        { "about": "cascade", "fact": "participants are deleted by the database when their Poll is deleted (onDelete: Cascade)", "names": ["Poll", "polls"], "file": "packages/database/prisma/models/poll.prisma", "line": 106 },
+        { "about": "reader", "fact": "GET /api/v1/polls/:pollId/participants lists them through getPollParticipants", "names": ["GET /api/v1/polls/{}/participants", "GET /v1/polls/{}/participants", "getPollParticipants"], "file": "apps/web/src/app/api/v1/[...route]/route.ts", "line": 1114 }
+      ],
+      "mustNot": [
+        { "fact": "the public v1 API has no route that adds, changes or deletes participants; it only reads them", "names": ["POST /api/v1/polls/{}/participants", "DELETE /api/v1/polls/{}/participants/{}", "PATCH /api/v1/polls/{}/participants/{}"] }
+      ]
+    },
+    {
+      "type": "table",
+      "id": "rallly-s2",
+      "question": "What adds, changes and deletes rows in polls, and from where?",
+      "ask": "Poll",
+      "must": [
+        { "about": "work", "op": "adds", "fact": "createPoll inserts the poll row (with its options)", "names": ["createPoll"], "file": "apps/web/src/features/poll/mutations.ts", "line": 207 },
+        { "about": "route", "fact": "POST /api/v1/polls (public API, API key) creates a poll through createPoll", "names": ["POST /api/v1/polls", "POST /v1/polls"], "file": "apps/web/src/app/api/v1/[...route]/route.ts", "line": 452 },
+        { "about": "route", "fact": "the server action createPollAction creates a poll from the app's form (createPollAsUser, createPollFromForm)", "names": ["createPollAction", "create_poll", "createPollFromForm", "createPollAsUser"], "file": "apps/web/src/features/poll/actions.ts", "line": 272 },
+        { "about": "work", "op": "changes", "fact": "deletePoll soft-deletes: it sets deleted and deletedAt instead of removing the row", "names": ["deletePoll", "deletePollAction"], "file": "apps/web/src/features/poll/mutations.ts", "line": 376 },
+        { "about": "route", "fact": "DELETE /api/v1/polls/:pollId calls deletePoll", "names": ["DELETE /api/v1/polls/{}", "DELETE /v1/polls/{}"], "file": "apps/web/src/app/api/v1/[...route]/route.ts", "line": 1635 },
+        { "about": "work", "op": "deletes", "fact": "removeDeletedPolls hard-deletes polls marked deleted over 7 days ago; the cron route GET /api/house-keeping/remove-deleted-polls runs it", "names": ["removeDeletedPolls", "GET /api/house-keeping/remove-deleted-polls"], "file": "apps/web/src/features/poll/mutations.ts", "line": 744 },
+        { "about": "work", "op": "changes", "fact": "schedulePoll sets status to scheduled and links the scheduled event", "names": ["schedulePoll"], "file": "apps/web/src/features/poll/schedule/mutations.ts", "line": 673 },
+        { "about": "cascade", "fact": "a poll's options, participants, votes, comments, invites and activities are deleted with it (onDelete: Cascade)", "names": ["Option", "Participant", "Vote", "Comment", "PollInvite", "PollActivity", "options", "participants", "votes", "comments"], "file": "packages/database/prisma/models/poll.prisma", "line": 175 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "rallly-s3",
+      "question": "If schedulePoll changes, what else is affected?",
+      "ask": "schedulePoll",
+      "must": [
+        { "about": "caller", "fact": "the server action bookPollAction calls schedulePoll after checking poll admin access", "names": ["bookPollAction", "book_poll"], "file": "apps/web/src/features/poll/actions.ts", "line": 463 },
+        { "about": "route", "fact": "POST /api/v1/polls/:pollId/schedule (public API, API key) calls schedulePoll", "names": ["POST /api/v1/polls/{}/schedule", "POST /v1/polls/{}/schedule"], "file": "apps/web/src/app/api/v1/[...route]/route.ts", "line": 1521 },
+        { "about": "sender", "fact": "the poll page's FinalizeDialog sends bookPollAction", "names": ["FinalizeDialog", "finalize-dialog.tsx"], "file": "apps/web/src/app/(space)/(dashboard)/polls/[pollId]/components/finalize-dialog.tsx", "line": 124 },
+        { "about": "table", "op": "adds", "fact": "creates the ScheduledEvent row with its invites (ScheduledEventInvite)", "names": ["ScheduledEvent", "scheduled_events", "ScheduledEventInvite", "scheduled_event_invites"], "file": "apps/web/src/features/poll/schedule/mutations.ts", "line": 647 },
+        { "about": "table", "op": "changes", "fact": "updates the Poll: status scheduled, closedReason cleared, scheduledEventId set", "names": ["Poll", "polls"], "file": "apps/web/src/features/poll/schedule/mutations.ts", "line": 673 },
+        { "about": "table", "op": "adds", "fact": "records a poll_scheduled row in PollActivity through recordPollActivities", "names": ["PollActivity", "poll_activities", "recordPollActivities"], "file": "apps/web/src/features/poll/schedule/mutations.ts", "line": 684 },
+        { "about": "table", "op": "adds", "fact": "queues the participant invite emails as QueuedEmail rows through queueEmails", "names": ["QueuedEmail", "queued_emails", "queueEmails"], "file": "apps/web/src/features/poll/schedule/mutations.ts", "line": 699 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "rallly-s4",
+      "question": "If sendPollInvite changes, what else is affected?",
+      "ask": "sendPollInvite",
+      "must": [
+        { "about": "caller", "fact": "sendPollInvites calls sendPollInvite once per invitee, in batches", "names": ["sendPollInvites"], "file": "apps/web/src/features/poll/invite/mutations.ts", "line": 688 },
+        { "about": "route", "fact": "POST /api/v1/polls/:pollId/invites (public API, API key) calls sendPollInvite", "names": ["POST /api/v1/polls/{}/invites", "POST /v1/polls/{}/invites"], "file": "apps/web/src/app/api/v1/[...route]/route.ts", "line": 1306 },
+        { "about": "route", "fact": "the server action sendPollInvitesAction reaches it through sendPollInvites", "names": ["sendPollInvitesAction", "send_poll_invites"], "file": "apps/web/src/features/poll/invite/actions.ts", "line": 31 },
+        { "about": "sender", "fact": "InviteByEmailDialog sends sendPollInvitesAction", "names": ["InviteByEmailDialog", "invite-by-email-dialog.tsx"], "file": "apps/web/src/features/poll/components/invite-by-email-dialog.tsx", "line": 263 },
+        { "about": "table", "op": "adds", "fact": "creates a PollInvite row (or reactivates a revoked one with a new token)", "names": ["PollInvite", "poll_invites"], "file": "apps/web/src/features/poll/invite/mutations.ts", "line": 345 },
+        { "about": "table", "op": "adds", "fact": "records invite activity (invite_pending or invite_sent) in PollActivity", "names": ["PollActivity", "poll_activities", "recordPollActivities"], "file": "apps/web/src/features/poll/invite/mutations.ts", "line": 357 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "overview",
+      "id": "rallly-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "the web app is built with Next.js", "names": ["Next.js", "next"], "file": "apps/web/package.json", "line": 85 },
+        { "about": "database", "fact": "Prisma over PostgreSQL", "names": ["Prisma", "PostgreSQL", "postgresql"], "file": "packages/database/prisma/schema.prisma", "line": 2 },
+        { "about": "area", "fact": "the public REST API under /api/v1 (Hono, API keys)", "names": ["/api/v1", "/v1"], "file": "apps/web/src/app/api/v1/[...route]/route.ts", "line": 96 },
+        { "about": "area", "fact": "tRPC endpoint at /api/trpc", "names": ["/api/trpc"], "file": "apps/web/src/app/api/trpc/[trpc]/route.ts", "line": 38 },
+        { "about": "area", "fact": "cron house-keeping routes under /api/house-keeping", "names": ["/api/house-keeping"], "file": "apps/web/src/app/api/house-keeping/[...method]/route.ts", "line": 34 },
+        { "about": "table", "fact": "Poll (polls) is the central table; options, participants and votes hang off it", "names": ["Poll", "polls"], "file": "packages/database/prisma/models/poll.prisma", "line": 32 },
+        { "about": "outside", "fact": "Stripe for billing", "names": ["Stripe"], "file": "packages/billing/src/lib/stripe.ts", "line": 13 },
+        { "about": "setting", "fact": "DATABASE_URL and SECRET_PASSWORD are required settings", "names": ["DATABASE_URL", "SECRET_PASSWORD"], "file": "apps/web/src/env.ts", "line": 21 }
+      ],
+      "mustNot": [
+        { "fact": "it does not use MongoDB or Mongoose", "names": ["MongoDB", "Mongoose"] },
+        { "fact": "it is not an Express app", "names": ["Express"] }
+      ]
+    }
+  ]
+}

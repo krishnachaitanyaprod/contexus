@@ -291,4 +291,44 @@ public class DiffTests : IDisposable
         Assert.Contains("+ Store is registered for IStore (scoped)  (Desk.cs:", text);
         Assert.Contains("~ GetDetails implements IRequest<T>: type arguments `Summary` → `Detail`  (Desk.cs:6)", text);
     }
+
+    [Fact]
+    public async Task Brief_says_when_the_code_last_changed_with_the_commit_and_its_subject_with_people_masked_never_who_made_it()
+    {
+        var file = Path.Combine(_root, "Patient.cs");
+        string[] planted = ["-c", "user.name=Planted Person", "-c", "user.email=planted.person@example.com"];
+        File.WriteAllText(file, Before.Replace("public static string Stamp() => \"\";", "public static string Stamp() => string.Empty;"));
+        Git([.. planted, "commit", "-q", "-am", "Merge pull request #12 from plantedlogin/fix-stamp"]);
+        File.WriteAllText(file, File.ReadAllText(file).Replace("var ssn = Masker.Mask(p.Ssn);", "var ssn = Masker.Mask(p.Ssn);\n            // masked first"));
+        Git([.. planted, "commit", "-q", "-am", "Mask first for jane.planted@example.com, thanks @plantedhandle"]);
+        var sha = Head()[..7];
+        Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }));
+        string Brief(string ask)
+        {
+            var (o, e) = (new StringWriter(), new StringWriter());
+            Assert.True(Query.Run("brief", [ask, "--in", _root], o, e) == 0, e.ToString());
+            return o.ToString();
+        }
+        var text = Brief("PatientExport.Write");
+        Assert.Contains($"in commit {sha} (\"Mask first for [masked], thanks @[masked]\"), which changed PatientExport.Write.", text.Replace("\n", " "));
+        Assert.Matches(@"changed  \d{4}-\d\d-\d\d [0-9a-f]{7} Merge pull request #12 ", text);
+        Assert.DoesNotContain("planted", text, StringComparison.OrdinalIgnoreCase);
+
+        // A commit that only takes a line out is a change too; so is one found under the name the file had before a move.
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\n            // masked first", ""));
+        Commit("Drop the note (CLN-7)");
+        var dropped = Head()[..7];
+        Git("mv", "Patient.cs", "Clinic.cs");
+        Commit("Move the clinic code");
+        Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }));
+        var moved = Brief("PatientExport.Write").Replace("\n", " ");
+        Assert.Contains($"in commit {dropped} (\"Drop the note (CLN-7)\"), which changed PatientExport.Write.", moved);
+
+        // Not committed yet: said, and nothing about the person.
+        file = Path.Combine(_root, "Clinic.cs");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("+ p.Email +", "+ p.Email + \"\" +"));
+        Assert.Contains("PatientExport.Write has changes not committed yet.", Brief("PatientExport.Write").Replace("\n", " "));
+        Assert.Equal("Merge branch 'main'", History.SubjectOf("Merge branch 'main' of github.com:someone/repo"));
+        Assert.Equal("Call [masked] about card [masked]", History.SubjectOf("Call +1 (415) 555-0123 about card 4111 1111 1111 1111"));
+    }
 }

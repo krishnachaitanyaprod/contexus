@@ -106,7 +106,8 @@ public static partial class SqlFiles
     /// <summary>The SQL with every string, comment and COPY data block turned into spaces; lines and offsets stay.</summary>
     public static string Blank(string text)
     {
-        var mysql = MySqlLike().IsMatch(text);
+        // Looked for outside comments: a Prisma warning that names `team_website` is not MySQL.
+        var mysql = text.Contains("mysqldump", StringComparison.OrdinalIgnoreCase) || MySqlLike().IsMatch(SqlComments().Replace(text, " "));
         var o = text.ToCharArray();
         void Wipe(int from, int to) { for (var k = from; k < to && k < o.Length; k++) if (o[k] is not ('\n' or '\r')) o[k] = ' '; }
         int i = 0, n = text.Length;
@@ -532,8 +533,10 @@ public static partial class SqlFiles
 
     [GeneratedRegex(@"(^|[/._-])(down|rollback|revert|undo)([/._-][^/]*)?\.sql$|(^|/)down/", RegexOptions.IgnoreCase)]
     private static partial Regex DownFile();
-    [GeneratedRegex(@"`\w+`|\bENGINE\s*=|\bAUTO_INCREMENT\b|mysqldump", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"`\w+`|\bENGINE\s*=|\bAUTO_INCREMENT\b", RegexOptions.IgnoreCase)]
     private static partial Regex MySqlLike();
+    [GeneratedRegex(@"/\*[\s\S]*?\*/|--[^\n]*")]
+    private static partial Regex SqlComments();
     [GeneratedRegex(@"^copy\s+[^;]*?\bfrom\s+stdin[^;]*;", RegexOptions.IgnoreCase)]
     private static partial Regex CopyHead();
     [GeneratedRegex(@"\bon\s+delete\s+(cascade|set\s+null|set\s+default|restrict|no\s+action)", RegexOptions.IgnoreCase)]

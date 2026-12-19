@@ -1,0 +1,100 @@
+{
+  "project": "node-express-boilerplate",
+  "commit": "179ae84",
+  "set": "held-out",
+  "questions": [
+    {
+      "type": "table",
+      "id": "node-express-boilerplate-s1",
+      "question": "What adds, changes and deletes rows in User, and from where?",
+      "ask": "User",
+      "must": [
+        { "about": "route", "fact": "POST /v1/auth/register creates a User through userService.createUser", "names": ["POST /v1/auth/register"], "file": "src/routes/v1/auth.route.js", "line": 9, "op": "adds" },
+        { "about": "route", "fact": "POST /v1/users lets a caller with the manageUsers right create a User", "names": ["POST /v1/users"], "file": "src/routes/v1/user.route.js", "line": 11, "op": "adds" },
+        { "about": "route", "fact": "PATCH /v1/users/:userId updates a User through updateUserById", "names": ["PATCH /v1/users/{}"], "file": "src/routes/v1/user.route.js", "line": 17, "op": "changes" },
+        { "about": "route", "fact": "DELETE /v1/users/:userId removes a User through deleteUserById", "names": ["DELETE /v1/users/{}"], "file": "src/routes/v1/user.route.js", "line": 18, "op": "deletes" },
+        { "about": "route", "fact": "POST /v1/auth/reset-password writes the new password onto the User (authService.resetPassword calls updateUserById)", "names": ["POST /v1/auth/reset-password"], "file": "src/routes/v1/auth.route.js", "line": 14, "op": "changes" },
+        { "about": "route", "fact": "POST /v1/auth/verify-email sets isEmailVerified on the User (authService.verifyEmail calls updateUserById)", "names": ["POST /v1/auth/verify-email"], "file": "src/routes/v1/auth.route.js", "line": 16, "op": "changes" },
+        { "about": "work", "fact": "updateUserById copies the changes onto the document and saves it; the pre-save hook hashes a changed password", "names": ["updateUserById"], "file": "src/services/user.service.js", "line": 64 },
+        { "about": "reader", "fact": "jwtVerify loads the User named in the access token on every authenticated request", "names": ["jwtVerify"], "file": "src/config/passport.js", "line": 16 }
+      ],
+      "mustNot": [
+        { "fact": "deleting a User does not delete its Token documents; nothing cascades", "names": ["Token"] }
+      ]
+    },
+    {
+      "type": "table",
+      "id": "node-express-boilerplate-s2",
+      "question": "What adds, changes and deletes rows in Token, and from where?",
+      "ask": "Token",
+      "must": [
+        { "about": "work", "fact": "saveToken creates every Token document", "names": ["saveToken"], "file": "src/services/token.service.js", "line": 38 },
+        { "about": "route", "fact": "POST /v1/auth/login saves a refresh token through generateAuthTokens", "names": ["POST /v1/auth/login"], "file": "src/routes/v1/auth.route.js", "line": 10, "op": "adds" },
+        { "about": "route", "fact": "POST /v1/auth/logout removes the refresh token document", "names": ["POST /v1/auth/logout"], "file": "src/routes/v1/auth.route.js", "line": 11, "op": "deletes" },
+        { "about": "route", "fact": "POST /v1/auth/refresh-tokens removes the old refresh token and saves a new one", "names": ["POST /v1/auth/refresh-tokens"], "file": "src/routes/v1/auth.route.js", "line": 12, "op": "deletes" },
+        { "about": "route", "fact": "POST /v1/auth/forgot-password saves a resetPassword token", "names": ["POST /v1/auth/forgot-password"], "file": "src/routes/v1/auth.route.js", "line": 13, "op": "adds" },
+        { "about": "route", "fact": "POST /v1/auth/reset-password deletes the user's resetPassword tokens", "names": ["POST /v1/auth/reset-password"], "file": "src/routes/v1/auth.route.js", "line": 14, "op": "deletes" },
+        { "about": "reader", "fact": "verifyToken looks up a non-blacklisted Token by token, type and user", "names": ["verifyToken"], "file": "src/services/token.service.js", "line": 56 },
+        { "about": "relation", "fact": "Token.user points to User", "names": ["User"], "file": "src/models/token.model.js", "line": 14 }
+      ],
+      "mustNot": [
+        { "fact": "access tokens are never stored as Token documents; only refresh, resetPassword and verifyEmail tokens are", "names": ["tokenTypes.ACCESS", "ACCESS"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "node-express-boilerplate-s3",
+      "question": "If updateUserById changes, what else is affected?",
+      "ask": "updateUserById",
+      "must": [
+        { "about": "caller", "fact": "the user controller's updateUser calls it", "names": ["updateUser"], "file": "src/controllers/user.controller.js", "line": 28 },
+        { "about": "caller", "fact": "authService.resetPassword calls it to set the new password", "names": ["resetPassword"], "file": "src/services/auth.service.js", "line": 67 },
+        { "about": "caller", "fact": "authService.verifyEmail calls it to set isEmailVerified", "names": ["verifyEmail"], "file": "src/services/auth.service.js", "line": 87 },
+        { "about": "route", "fact": "PATCH /v1/users/:userId reaches it", "names": ["PATCH /v1/users/{}"], "file": "src/routes/v1/user.route.js", "line": 17 },
+        { "about": "route", "fact": "POST /v1/auth/reset-password reaches it", "names": ["POST /v1/auth/reset-password"], "file": "src/routes/v1/auth.route.js", "line": 14 },
+        { "about": "route", "fact": "POST /v1/auth/verify-email reaches it", "names": ["POST /v1/auth/verify-email"], "file": "src/routes/v1/auth.route.js", "line": 16 },
+        { "about": "table", "fact": "saves the User document", "names": ["User"], "file": "src/services/user.service.js", "line": 64, "op": "changes" }
+      ],
+      "mustNot": [
+        { "fact": "POST /v1/auth/register does not reach it; registration uses createUser", "names": ["POST /v1/auth/register"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "node-express-boilerplate-s4",
+      "question": "If generateAuthTokens changes, what else is affected?",
+      "ask": "generateAuthTokens",
+      "must": [
+        { "about": "caller", "fact": "the auth controller's register calls it after creating the user", "names": ["register"], "file": "src/controllers/auth.controller.js", "line": 7 },
+        { "about": "caller", "fact": "the auth controller's login calls it after checking the password", "names": ["login"], "file": "src/controllers/auth.controller.js", "line": 14 },
+        { "about": "caller", "fact": "authService.refreshAuth calls it after removing the old refresh token", "names": ["refreshAuth"], "file": "src/services/auth.service.js", "line": 48 },
+        { "about": "route", "fact": "POST /v1/auth/register reaches it", "names": ["POST /v1/auth/register"], "file": "src/routes/v1/auth.route.js", "line": 9 },
+        { "about": "route", "fact": "POST /v1/auth/login reaches it", "names": ["POST /v1/auth/login"], "file": "src/routes/v1/auth.route.js", "line": 10 },
+        { "about": "route", "fact": "POST /v1/auth/refresh-tokens reaches it", "names": ["POST /v1/auth/refresh-tokens"], "file": "src/routes/v1/auth.route.js", "line": 12 },
+        { "about": "table", "fact": "saves the refresh token as a Token document through saveToken", "names": ["Token"], "file": "src/services/token.service.js", "line": 74, "op": "adds" }
+      ],
+      "mustNot": [
+        { "fact": "POST /v1/auth/forgot-password does not reach it; it uses generateResetPasswordToken", "names": ["POST /v1/auth/forgot-password"] }
+      ]
+    },
+    {
+      "type": "overview",
+      "id": "node-express-boilerplate-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "an Express REST API", "names": ["Express", "express"], "file": "src/app.js", "line": 17 },
+        { "about": "database", "fact": "MongoDB through Mongoose", "names": ["Mongoose", "mongoose", "MongoDB"], "file": "src/index.js", "line": 7 },
+        { "about": "area", "fact": "authentication routes under /v1/auth", "names": ["/v1/auth"], "file": "src/routes/v1/index.js", "line": 11 },
+        { "about": "area", "fact": "user management routes under /v1/users", "names": ["/v1/users"], "file": "src/routes/v1/index.js", "line": 15 },
+        { "about": "table", "fact": "the User model holds the accounts", "names": ["User"], "file": "src/models/user.model.js", "line": 89 },
+        { "about": "outside", "fact": "sends reset-password and verification emails through an SMTP server with nodemailer", "names": ["nodemailer", "SMTP"], "file": "src/services/email.service.js", "line": 5 },
+        { "about": "setting", "fact": "MONGODB_URL is required", "names": ["MONGODB_URL"], "file": "src/config/config.js", "line": 11 },
+        { "about": "setting", "fact": "JWT_SECRET is required", "names": ["JWT_SECRET"], "file": "src/config/config.js", "line": 12 }
+      ],
+      "mustNot": [
+        { "fact": "it does not use a SQL database or a SQL ORM", "names": ["PostgreSQL", "MySQL", "Sequelize", "Prisma"] }
+      ]
+    }
+  ]
+}

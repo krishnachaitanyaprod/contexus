@@ -1,0 +1,98 @@
+{
+  "project": "umami",
+  "commit": "71b7be5",
+  "set": "tuning",
+  "questions": [
+    {
+      "type": "table",
+      "id": "umami-s1",
+      "question": "What adds, changes and deletes rows in Website, and from where?",
+      "ask": "Website",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "POST /api/websites adds a website with createWebsite", "names": ["POST /api/websites"], "file": "src/app/api/websites/route.ts", "line": 80 },
+        { "about": "route", "op": "changes", "fact": "POST /api/websites/{websiteId} changes name, domain and replay settings with updateWebsite", "names": ["POST /api/websites/{}"], "file": "src/app/api/websites/[websiteId]/route.ts", "line": 72 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /api/websites/{websiteId} deletes the website with deleteWebsite", "names": ["DELETE /api/websites/{}"], "file": "src/app/api/websites/[websiteId]/route.ts", "line": 125 },
+        { "about": "route", "op": "changes", "fact": "POST /api/websites/{websiteId}/reset calls resetWebsite, which sets resetAt and deletes the website's collected data", "names": ["POST /api/websites/{}/reset"], "file": "src/app/api/websites/[websiteId]/reset/route.ts", "line": 22 },
+        { "about": "route", "op": "changes", "fact": "POST /api/websites/{websiteId}/transfer moves the website to another user or team with transferWebsite", "names": ["POST /api/websites/{}/transfer"], "file": "src/app/api/websites/[websiteId]/transfer/route.ts", "line": 30 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /api/teams/{teamId} runs deleteTeam, which calls deleteWebsite for every website of the team", "names": ["DELETE /api/teams/{}", "deleteTeam"], "file": "src/queries/prisma/team.ts", "line": 190 },
+        { "about": "sender", "fact": "WebsiteAddForm sends the new website to POST /websites", "names": ["WebsiteAddForm"], "file": "src/app/(main)/websites/WebsiteAddForm.tsx", "line": 17 },
+        { "about": "work", "fact": "deleteWebsite removes the website's reports, segments, annotations and shares, then deletes the row (or sets deletedAt when CLOUD_MODE is set)", "names": ["deleteWebsite"], "file": "src/queries/prisma/website.ts", "line": 292 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "table",
+      "id": "umami-s2",
+      "question": "What adds, changes and deletes rows in TeamUser (team members), and from where?",
+      "ask": "TeamUser",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "POST /api/teams calls createTeam, which adds the creator as the team owner in TeamUser", "names": ["POST /api/teams"], "file": "src/app/api/teams/route.ts", "line": 69 },
+        { "about": "route", "op": "adds", "fact": "POST /api/teams/join adds the signed-in user as a team member with createTeamUser", "names": ["POST /api/teams/join"], "file": "src/app/api/teams/join/route.ts", "line": 37 },
+        { "about": "route", "op": "adds", "fact": "POST /api/teams/{teamId}/users adds a member with a role with createTeamUser", "names": ["POST /api/teams/{}/users"], "file": "src/app/api/teams/[teamId]/users/route.ts", "line": 80 },
+        { "about": "route", "op": "changes", "fact": "POST /api/teams/{teamId}/users/{userId} changes a member's role with updateTeamUser", "names": ["POST /api/teams/{}/users/{}"], "file": "src/app/api/teams/[teamId]/users/[userId]/route.ts", "line": 67 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /api/teams/{teamId}/users/{userId} removes a member with deleteTeamUser", "names": ["DELETE /api/teams/{}/users/{}"], "file": "src/app/api/teams/[teamId]/users/[userId]/route.ts", "line": 109 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /api/teams/{teamId} runs deleteTeam, which deletes all TeamUser rows of the team", "names": ["DELETE /api/teams/{}", "deleteTeam"], "file": "src/queries/prisma/team.ts", "line": 247 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /api/users/{userId} runs deleteUser, which deletes the user's memberships and the members of teams the user owns", "names": ["DELETE /api/users/{}", "deleteUser"], "file": "src/queries/prisma/user.ts", "line": 222 },
+        { "about": "sender", "fact": "TeamJoinForm sends the access code to POST /teams/join", "names": ["TeamJoinForm"], "file": "src/app/(main)/teams/TeamJoinForm.tsx", "line": 13 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "umami-s3",
+      "question": "If saveEvent changes, what else is affected?",
+      "ask": "saveEvent",
+      "must": [
+        { "about": "route", "fact": "POST /api/send calls saveEvent for page views, custom events and performance data", "names": ["POST /api/send"], "file": "src/app/api/send/route.ts", "line": 207 },
+        { "about": "route", "fact": "POST /api/batch passes each item to the POST handler of /api/send", "names": ["POST /api/batch"], "file": "src/app/api/batch/route.ts", "line": 36 },
+        { "about": "route", "fact": "GET /p/{slug} (tracking pixel) passes the hit to the POST handler of /api/send", "names": ["GET /p/{}"], "file": "src/app/(collect)/p/[slug]/route.ts", "line": 62 },
+        { "about": "route", "fact": "GET /q/{slug} (short link) passes the hit to the POST handler of /api/send before redirecting", "names": ["GET /q/{}"], "file": "src/app/(collect)/q/[slug]/route.ts", "line": 66 },
+        { "about": "sender", "fact": "the tracker script posts each event to the collect endpoint (/api/send by default)", "names": ["src/tracker/index.ts", "tracker"], "file": "src/tracker/index.ts", "line": 511 },
+        { "about": "table", "op": "adds", "fact": "adds a row to WebsiteEvent (website_event)", "names": ["WebsiteEvent", "website_event"], "file": "src/queries/sql/events/saveEvent.ts", "line": 141 },
+        { "about": "table", "op": "adds", "fact": "adds EventData (event_data) rows through saveEventData when the event has data", "names": ["EventData", "event_data", "saveEventData"], "file": "src/queries/sql/events/saveEvent.ts", "line": 144 },
+        { "about": "table", "op": "adds", "fact": "adds a Revenue (revenue) row through saveRevenue when the event data has a revenue and currency", "names": ["Revenue", "revenue", "saveRevenue"], "file": "src/queries/sql/events/saveEvent.ts", "line": 164 }
+      ],
+      "mustNot": [
+        { "fact": "POST /api/record does not call saveEvent; it saves replays and heatmap events with saveRecording and saveHeatmapEvents", "names": ["POST /api/record"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "umami-s4",
+      "question": "If createShare changes, what else is affected?",
+      "ask": "createShare",
+      "must": [
+        { "about": "route", "fact": "POST /api/websites calls createShare when a share id is given with the new website", "names": ["POST /api/websites"], "file": "src/app/api/websites/route.ts", "line": 83 },
+        { "about": "route", "fact": "POST /api/websites/{websiteId} calls createShare when a share id is given", "names": ["POST /api/websites/{}"], "file": "src/app/api/websites/[websiteId]/route.ts", "line": 86 },
+        { "about": "route", "fact": "POST /api/websites/{websiteId}/shares calls createShare", "names": ["POST /api/websites/{}/shares"], "file": "src/app/api/websites/[websiteId]/shares/route.ts", "line": 67 },
+        { "about": "route", "fact": "POST /api/links/{linkId}/shares calls createShare", "names": ["POST /api/links/{}/shares"], "file": "src/app/api/links/[linkId]/shares/route.ts", "line": 61 },
+        { "about": "route", "fact": "POST /api/boards/{boardId}/shares calls createShare", "names": ["POST /api/boards/{}/shares"], "file": "src/app/api/boards/[boardId]/shares/route.ts", "line": 61 },
+        { "about": "route", "fact": "POST /api/share calls createShare for any entity the user can update", "names": ["POST /api/share"], "file": "src/app/api/share/route.ts", "line": 33 },
+        { "about": "sender", "fact": "ShareEditForm posts a new website share to /websites/{websiteId}/shares", "names": ["ShareEditForm"], "file": "src/app/(main)/websites/[websiteId]/settings/ShareEditForm.tsx", "line": 84 },
+        { "about": "table", "op": "adds", "fact": "adds a row to Share (share)", "names": ["Share", "share"], "file": "src/queries/prisma/share.ts", "line": 59 }
+      ],
+      "mustNot": [
+        { "fact": "POST /api/share/id/{shareId} edits a share with updateShare and does not call createShare", "names": ["POST /api/share/id/{}"] }
+      ]
+    },
+    {
+      "type": "overview",
+      "id": "umami-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "a Next.js app (App Router route handlers under src/app/api)", "names": ["Next.js", "next"], "file": "package.json", "line": 115 },
+        { "about": "database", "fact": "Prisma over PostgreSQL", "names": ["Prisma", "PostgreSQL", "postgresql"], "file": "prisma/schema.prisma", "line": 8 },
+        { "about": "area", "fact": "/api/send collects page views and events from the tracker", "names": ["/api/send"], "file": "src/app/api/send/route.ts", "line": 23 },
+        { "about": "area", "fact": "/api/websites manages websites and their reports", "names": ["/api/websites"], "file": "src/app/api/websites/route.ts", "line": 31 },
+        { "about": "area", "fact": "/api/teams manages teams and members", "names": ["/api/teams"], "file": "src/app/api/teams/route.ts", "line": 32 },
+        { "about": "table", "fact": "Website (website) is the table most of the app hangs off", "names": ["Website", "website"], "file": "prisma/schema.prisma", "line": 98 },
+        { "about": "table", "fact": "WebsiteEvent (website_event) holds the collected events", "names": ["WebsiteEvent", "website_event"], "file": "prisma/schema.prisma", "line": 133 },
+        { "about": "setting", "fact": "DATABASE_URL is required; the Prisma client throws without it", "names": ["DATABASE_URL"], "file": "src/lib/prisma.ts", "line": 881 }
+      ],
+      "mustNot": [
+        { "fact": "it does not support MySQL; the Prisma datasource is postgresql only", "names": ["MySQL"] }
+      ]
+    }
+  ]
+}

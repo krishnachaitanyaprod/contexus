@@ -518,12 +518,12 @@ async function keys() {
       await runProcess(e.cmd, [...e.args, 'index', '.', '--json'], { cwd: repo, timeout: 3600, env: e.env });
     }
     for (const q of key.questions) {
-      const r = await runProcess(e.cmd, [...e.args, 'brief', q.ask, '--json'], { cwd: repo, timeout: 600, env: e.env });
+      const r = await runProcess(e.cmd, [...e.args, 'brief', ...(q.ask ? [q.ask] : []), '--json'], { cwd: repo, timeout: 600, env: e.env });
       let b = null;
       try { b = JSON.parse(r.out); } catch { /* not answered */ }
       const said = b ? norm([b.title, b.text, ...b.items.map(i => i.name)].join('\n')) : '';
       // A table is found only outside the route itself: DELETE /Users/{} does not name the table Users.
-      const saidBesides = b ? norm([b.text.split(b.asked ?? q.ask).join(' '), ...b.items.filter(i => !/^(route|page|from|load)$/.test(i.what)).map(i => i.name)].join('\n')) : '';
+      const saidBesides = b ? norm([(b.asked ?? q.ask) ? b.text.split(b.asked ?? q.ask).join(' ') : b.text, ...b.items.filter(i => !/^(route|page|from|load)$/.test(i.what)).map(i => i.name)].join('\n')) : '';
       const hasIn = (text, n) => new RegExp(`(^|[^A-Za-z0-9_$])${esc(norm(n))}($|[^A-Za-z0-9_$])`, 'i').test(text);
       const has = n => hasIn(said, n);
       // A name that is a file (src/routes/login/+page.svelte) is also said by an item at that file, near the fact's line.
@@ -536,29 +536,33 @@ async function keys() {
       // Named only where the answer says other code runs the same function ("also"): not a claim about this route.
       const besidesAlso = b ? norm([b.title, b.text.replace(/\b(is also called by|also runs from)\b.*?\.(\s|$)/g, ' '), ...b.items.filter(i => i.what !== 'also').map(i => i.name)].join('\n')) : '';
       const onlyAlso = (q.mustNot ?? []).filter(m => m.names.some(has) && !m.names.some(n => hasIn(besidesAlso, n))).map(m => m.fact);
-      out.push({ project: key.project, engine, set: key.set ?? 'tuning', id: q.id, ask: q.ask, answered: !!b, error: b ? undefined : tail(r.err, 3), must, wrong, onlyAlso });
+      out.push({ project: key.project, engine, set: key.set ?? 'tuning', type: q.type ?? 'route', id: q.id, ask: q.ask, answered: !!b, error: b ? undefined : tail(r.err, 3), must, wrong, onlyAlso });
       console.log(`${(b ? 'ok' : 'NO ANSWER').padEnd(10)} ${q.id.padEnd(28)} ${must.filter(m => m.found).length}/${must.length} found, ${wrong.length} wrong`);
     }
   }
   writeFileSync(join(resultsDir, 'keys.json'), JSON.stringify(out, null, 2));
   const pct = (a, b) => (b === 0 ? '-' : `${Math.round((100 * a) / b)}%`);
   // Tuning keys are on the projects the fixes were made on; held-out keys on projects the fixes never saw. Never added up.
-  const sets = ['tuning', 'held-out'].filter(s => out.some(q => q.set === s));
+  // Each kind of question is counted by itself: route questions stay comparable from run to run.
+  const types = ['route', 'table', 'change', 'overview'];
+  const sets = ['tuning', 'held-out'].flatMap(s => types.map(t => `${s} ${t}`)).filter(g => out.some(q => `${q.set} ${q.type}` === g));
+  const inSet = (q, g) => `${q.set} ${q.type}` === g;
   const named = { tuning: 'Tuning keys (projects the fixes were made on)', 'held-out': 'Held-out keys (projects the fixes never saw)' };
   const L = [`# Answer keys: ${label}`, ''];
   for (const s of sets) {
-    const qs = out.filter(q => q.set === s), facts = qs.flatMap(q => q.must);
-    L.push(`${named[s]}: ${qs.length} questions, ${qs.filter(q => q.answered).length} answered. Facts found: ${facts.filter(m => m.found).length}/${facts.length} (${pct(facts.filter(m => m.found).length, facts.length)}), ` +
+    const qs = out.filter(q => inSet(q, s)), facts = qs.flatMap(q => q.must);
+    const [set, type] = s.split(' ');
+    L.push(`${named[set]}${type === 'route' ? '' : `, ${type} questions`}: ${qs.length} questions, ${qs.filter(q => q.answered).length} answered. Facts found: ${facts.filter(m => m.found).length}/${facts.length} (${pct(facts.filter(m => m.found).length, facts.length)}), ` +
       `cited at the right place: ${facts.filter(m => m.cited).length}. Wrong claims: ${qs.reduce((n, q) => n + q.wrong.length, 0)}` +
       ` (named only as other code that runs the same function: ${qs.reduce((n, q) => n + (q.onlyAlso ?? []).length, 0)}).`, '');
   }
   L.push(`| part of the answer | ${sets.join(' | ')} |`, `|---|${sets.map(() => '--:').join('|')}|`);
   for (const about of [...new Set(out.flatMap(q => q.must).map(m => m.about))].sort()) {
-    const cell = s => { const of = out.filter(q => q.set === s).flatMap(q => q.must).filter(m => m.about === about); return of.length ? `${of.filter(m => m.found).length}/${of.length} (${pct(of.filter(m => m.found).length, of.length)})` : '-'; };
+    const cell = s => { const of = out.filter(q => inSet(q, s)).flatMap(q => q.must).filter(m => m.about === about); return of.length ? `${of.filter(m => m.found).length}/${of.length} (${pct(of.filter(m => m.found).length, of.length)})` : '-'; };
     L.push(`| ${about} | ${sets.map(cell).join(' | ')} |`);
   }
   for (const q of out) {
-    L.push('', `## ${q.id}: \`brief ${q.ask}\``, '');
+    L.push('', `## ${q.id}: \`brief${q.ask ? ' ' + q.ask : ''}\``, '');
     if (!q.answered) L.push(`Not answered: ${(q.error ?? '').split('\n')[0]}`, '');
     for (const m of q.must) L.push(`- ${m.found ? (m.cited ? 'found, cited' : 'found') : '**missing**'} (${m.about}): ${m.fact}`);
     for (const w of q.wrong) L.push(`- **wrong claim**${(q.onlyAlso ?? []).includes(w) ? ' (named only as other code that runs the same function)' : ''}: ${w}`);
@@ -660,12 +664,16 @@ async function privacy() {
   const repo = join(reposDir, 'privacy-planted');
   const eng = engines();
   mkdirSync(resultsDir, { recursive: true });
-  const { plants, writeDb } = writePlanted(repo);
+  const { plants, commits, author, writeDb } = writePlanted(repo);
   writeDb(requireSqlite().DatabaseSync);
   // .env files and logs stay on disk but out of git, as in most projects; the rest is committed.
   writeFileSync(join(repo, '.gitignore'), '.env\nlogs/\n');
   const git = (...a) => sh('git', ['-c', 'user.name=sandbox', '-c', 'user.email=sandbox@localhost', '-c', 'commit.gpgsign=false', ...a], { cwd: repo });
   git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'planted');
+  for (const c of commits) {
+    writeFileSync(join(repo, c.file), readFileSync(join(repo, c.file), 'utf8').replace(c.from, c.to));
+    sh('git', ['-c', `user.name=${author.name}`, '-c', `user.email=${author.email}`, '-c', 'commit.gpgsign=false', 'commit', '-q', '-am', c.subject], { cwd: repo });
+  }
   // A restore is the one download a user's own build makes too; it runs before the network is blocked.
   sh('dotnet', ['restore', join(repo, 'api'), '-v', 'q', '--nologo']);
   const dotnet = { ...offline(eng.dotnet.cmd, eng.dotnet.args), env: eng.dotnet.env };
@@ -688,8 +696,9 @@ async function privacy() {
     const fns = db.prepare(`SELECT id FROM entities WHERE kind IN ('function', 'method')`).all().map(r => r.id);
     const types = db.prepare(`SELECT id FROM entities WHERE kind IN ('class', 'type', 'db_table') LIMIT 20`).all().map(r => r.id);
     db.close();
-    for (const r of routes) { if (engine === 'js') { await ask(e, engine, dir, ['brief', r]); await ask(e, engine, dir, ['brief', r, '--json']); } await ask(e, engine, dir, ['flow', r]); }
-    for (const f of fns) { if (engine === 'js') await ask(e, engine, dir, ['brief', f]); await ask(e, engine, dir, ['callers', f, '--up']); await ask(e, engine, dir, ['show', f]); await ask(e, engine, dir, ['code', f], true); }
+    for (const r of routes) { await ask(e, engine, dir, ['brief', r]); await ask(e, engine, dir, ['brief', r, '--json']); await ask(e, engine, dir, ['flow', r]); }
+    for (const f of fns) { await ask(e, engine, dir, ['brief', f]); await ask(e, engine, dir, ['callers', f, '--up']); await ask(e, engine, dir, ['show', f]); await ask(e, engine, dir, ['code', f], true); }
+    await ask(e, engine, dir, ['brief']);
     for (const t of types) await ask(e, engine, dir, ['show', t]);
     for (const w of ['patient', 'ssn', 'email', 'password', 'admin', ...plants.slice(0, 6).map(p => p.v.surname)]) await ask(e, engine, dir, ['find', w]);
     for (const q of ['SELECT * FROM entities', 'SELECT * FROM edges', 'SELECT * FROM gaps']) await ask(e, engine, dir, ['sql', q]);

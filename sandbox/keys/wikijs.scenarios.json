@@ -1,0 +1,104 @@
+{
+  "project": "wikijs",
+  "commit": "ff45d87",
+  "set": "held-out",
+  "questions": [
+    {
+      "type": "table",
+      "id": "wikijs-s1",
+      "question": "What adds, changes and deletes rows in comments, and from where?",
+      "ask": "comments",
+      "must": [
+        { "about": "route", "fact": "POST /_api/sites/:siteId/pages/:pageId/comments posts a comment through WIKI.models.comments.create", "names": ["POST /_api/sites/{}/pages/{}/comments"], "file": "backend/api/comments.ts", "line": 391, "op": "adds" },
+        { "about": "route", "fact": "PUT /_api/sites/:siteId/comments/:commentId replaces a comment's text through comments.update", "names": ["PUT /_api/sites/{}/comments/{}"], "file": "backend/api/comments.ts", "line": 631, "op": "changes" },
+        { "about": "route", "fact": "DELETE /_api/sites/:siteId/comments/:commentId deletes a comment, keeps it as a placeholder when it has replies, or with withReplies deletes the whole thread", "names": ["DELETE /_api/sites/{}/comments/{}"], "file": "backend/api/comments.ts", "line": 736, "op": "deletes" },
+        { "about": "route", "fact": "DELETE /_api/sites/:siteId/annotations/:annotationId also deletes the comment when its last annotation goes and it has no text of its own", "names": ["DELETE /_api/sites/{}/annotations/{}"], "file": "backend/api/comments.ts", "line": 974, "op": "deletes" },
+        { "about": "route", "fact": "PUT /_api/sites/:siteId/feedback/ideas/:pageId/status posts a comment when a status change carries one (feedback.setStatus calls comments.create)", "names": ["PUT /_api/sites/{}/feedback/ideas/{}/status"], "file": "backend/api/feedback.ts", "line": 803, "op": "adds" },
+        { "about": "sender", "fact": "the talk view's postComment in PageTalk.vue posts new comments and replies", "names": ["PageTalk", "postComment"], "file": "frontend/src/components/PageTalk.vue", "line": 483 },
+        { "about": "work", "fact": "discard keeps a comment with replies as a placeholder: clears its content and author and sets deletedAt", "names": ["discard"], "file": "backend/models/comments.ts", "line": 1562 },
+        { "about": "cascade", "fact": "comments.pageId references pages with onDelete cascade, so deleting a page deletes its comments", "names": ["pages"], "file": "backend/db/schema.ts", "line": 558 }
+      ],
+      "mustNot": [
+        { "fact": "a plain delete does not remove the replies under a comment; only withReplies does", "names": ["withReplies"] }
+      ]
+    },
+    {
+      "type": "table",
+      "id": "wikijs-s2",
+      "question": "What adds, changes and deletes rows in users, and from where?",
+      "ask": "users",
+      "must": [
+        { "about": "route", "fact": "POST /_api/users lets an administrator create an account through users.createUser", "names": ["POST /_api/users"], "file": "backend/api/users.ts", "line": 1547, "op": "adds" },
+        { "about": "route", "fact": "POST /_api/sites/:siteId/auth/register creates an account through users.registerUser", "names": ["POST /_api/sites/{}/auth/register"], "file": "backend/api/authentication.ts", "line": 607, "op": "adds" },
+        { "about": "route", "fact": "PUT /_api/users/:userId lets an administrator change an account through users.updateUser", "names": ["PUT /_api/users/{}"], "file": "backend/api/users.ts", "line": 1728, "op": "changes" },
+        { "about": "route", "fact": "PUT /_api/users/profile changes the caller's own profile through users.updateProfile", "names": ["PUT /_api/users/profile"], "file": "backend/api/users.ts", "line": 395, "op": "changes" },
+        { "about": "route", "fact": "DELETE /_api/users/:userId deletes an account through users.deleteUser, with its userKeys and sessions", "names": ["DELETE /_api/users/{}"], "file": "backend/api/users.ts", "line": 2239, "op": "deletes" },
+        { "about": "route", "fact": "POST /_scim/v2/Users provisions an account from an identity provider through scim.createUser", "names": ["POST /_scim/v2/Users"], "file": "backend/controllers/scim.ts", "line": 473, "op": "adds" },
+        { "about": "work", "fact": "loginWithProvider creates the account on a first sign-in through an external authentication provider", "names": ["loginWithProvider"], "file": "backend/models/users.ts", "line": 2186 },
+        { "about": "cascade", "fact": "userGroups.userId references users with onDelete cascade, so group memberships go with the account", "names": ["userGroups"], "file": "backend/db/schema.ts", "line": 2342 }
+      ],
+      "mustNot": [
+        { "fact": "deleting a user does not delete their comments; comments.authorId is set to null", "names": ["comments"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "wikijs-s3",
+      "question": "If updatePage changes, what else is affected?",
+      "ask": "updatePage",
+      "must": [
+        { "about": "route", "fact": "PATCH /_api/sites/:siteId/pages/:pageId reaches it", "names": ["PATCH /_api/sites/{}/pages/{}"], "file": "backend/api/pages.ts", "line": 1582 },
+        { "about": "route", "fact": "PATCH /_api/sites/:siteId/feedback/ideas/:pageId reaches it when an idea is edited", "names": ["PATCH /_api/sites/{}/feedback/ideas/{}"], "file": "backend/api/feedback.ts", "line": 634 },
+        { "about": "route", "fact": "POST /_api/sites/:siteId/approvals/submissions/:submissionId/approve reaches it through approvals.approveSubmission", "names": ["POST /_api/sites/{}/approvals/submissions/{}/approve"], "file": "backend/api/approvals.ts", "line": 581 },
+        { "about": "caller", "fact": "approvals.approveSubmission applies an approved change with it", "names": ["approveSubmission"], "file": "backend/models/approvals.ts", "line": 841 },
+        { "about": "sender", "fact": "the MCP tool update_page edits a page with it", "names": ["update_page"], "file": "backend/mcp/tools/edit.ts", "line": 461 },
+        { "about": "sender", "fact": "the daily processLifecycleRules job reaches it when a lifecycle rule retags pages (pageLifecycle.runDue and fire)", "names": ["processLifecycleRules"], "file": "backend/models/jobs.ts", "line": 63 },
+        { "about": "caller", "fact": "contentFixes.fixPage writes fixed content with it", "names": ["fixPage"], "file": "backend/models/contentFixes.ts", "line": 222 },
+        { "about": "table", "fact": "updates the row in pages", "names": ["pages"], "file": "backend/models/pages.ts", "line": 2911, "op": "changes" }
+      ],
+      "mustNot": [
+        { "fact": "creating a page (POST /_api/sites/{}/pages) does not go through updatePage", "names": ["POST /_api/sites/{}/pages"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "wikijs-s4",
+      "question": "If deletePage changes, what else is affected?",
+      "ask": "deletePage",
+      "must": [
+        { "about": "route", "fact": "DELETE /_api/sites/:siteId/pages/:pageId reaches it", "names": ["DELETE /_api/sites/{}/pages/{}"], "file": "backend/api/pages.ts", "line": 2059 },
+        { "about": "route", "fact": "DELETE /_api/sites/:siteId/feedback/ideas/:pageId reaches it", "names": ["DELETE /_api/sites/{}/feedback/ideas/{}"], "file": "backend/api/feedback.ts", "line": 744 },
+        { "about": "route", "fact": "POST /_api/system/sample-content/purge reaches it through deletePagesByTag", "names": ["POST /_api/system/sample-content/purge"], "file": "backend/api/system.ts", "line": 1780 },
+        { "about": "caller", "fact": "deletePagesByTag calls it for each tagged page", "names": ["deletePagesByTag"], "file": "backend/models/pages.ts", "line": 3897 },
+        { "about": "caller", "fact": "the git storage sync's removeFromWiki calls it when a page's file was removed from the repository", "names": ["removeFromWiki"], "file": "backend/modules/storage/git/storage.ts", "line": 1213 },
+        { "about": "sender", "fact": "PageDeleteDialog.vue sends the DELETE request", "names": ["PageDeleteDialog"], "file": "frontend/src/components/PageDeleteDialog.vue", "line": 91 },
+        { "about": "table", "fact": "deletes the row from pages", "names": ["pages"], "file": "backend/models/pages.ts", "line": 3588, "op": "deletes" },
+        { "about": "table", "fact": "first records a 'deleted' version in pageHistory through pageHistory.record", "names": ["pageHistory"], "file": "backend/models/pages.ts", "line": 3563, "op": "adds" }
+      ],
+      "mustNot": [
+        { "fact": "the storage modules' own deletePage(target, ref) methods (disk, sftp) do not call it; it reaches them through storage.removePage", "names": ["modules/storage/disk/storage.ts", "modules/storage/sftp/storage.ts"] }
+      ]
+    },
+    {
+      "type": "overview",
+      "id": "wikijs-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "a Fastify server", "names": ["Fastify", "fastify"], "file": "backend/index.ts", "line": 315 },
+        { "about": "database", "fact": "Drizzle ORM on PostgreSQL (node-postgres)", "names": ["Drizzle", "drizzle-orm", "PostgreSQL"], "file": "backend/core/db.ts", "line": 6 },
+        { "about": "area", "fact": "site routes under /_api/sites, where pages and comments are addressed too", "names": ["/_api/sites"], "file": "backend/api/index.ts", "line": 70 },
+        { "about": "area", "fact": "account routes under /_api/users", "names": ["/_api/users"], "file": "backend/api/index.ts", "line": 75 },
+        { "about": "table", "fact": "pages holds the wiki pages", "names": ["pages"], "file": "backend/db/schema.ts", "line": 1443 },
+        { "about": "table", "fact": "users holds the accounts", "names": ["users"], "file": "backend/db/schema.ts", "line": 2280 },
+        { "about": "outside", "fact": "sends mail through an SMTP server with nodemailer", "names": ["nodemailer", "SMTP"], "file": "backend/models/mail.ts", "line": 608 },
+        { "about": "setting", "fact": "it cannot start without config.yml (it exits when the file cannot be read); its db section, or DATABASE_URL, names the PostgreSQL database", "names": ["config.yml"], "file": "backend/core/config.ts", "line": 56 }
+      ],
+      "mustNot": [
+        { "fact": "it does not use Knex or Objection.js", "names": ["Knex", "Objection"] },
+        { "fact": "it has no GraphQL API", "names": ["GraphQL"] },
+        { "fact": "it does not run on Express", "names": ["Express"] }
+      ]
+    }
+  ]
+}

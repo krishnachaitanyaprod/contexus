@@ -285,6 +285,14 @@ export class Reader {
     const aside = (f: string) => (/(^|\/)(examples?|samples?|tests?|__tests__|fixtures?|e2e|playground|demo)\//i.test(f) ? 1 : 0);
     const relations: { child: string; parent: string; field: string; onDelete: string | null; file: string; line: number }[] = [];
     const bodies = new Map<string, string>();
+    // The database the schema is for: datasource db { provider = "postgresql" }, in any .prisma file of the folder.
+    const engines = new Map<string, string>();
+    for (const file of this.ws.others.filter(f => f.endsWith('.prisma'))) {
+      let text = '';
+      try { text = readFileSync(join(this.root, file), 'utf8'); } catch { /* unreadable */ }
+      const p = /^\s*datasource\s+\w+\s*\{[^}]*?\bprovider\s*=\s*"(\w+)"/m.exec(text);
+      if (p) engines.set(posix.dirname(file), p[1]);
+    }
     for (const file of this.ws.others.filter(f => f.endsWith('.prisma')).sort((x, y) => aside(x) - aside(y) || x.split('/').length - y.split('/').length || (x < y ? -1 : 1))) {
       let text: string;
       try { text = readFileSync(join(this.root, file), 'utf8'); } catch { continue; }
@@ -310,6 +318,8 @@ export class Reader {
       const model = this.prismaModels.get(client)!;
       const t = this.facts.entity(`db:table:${model.table.toLowerCase()}`, 'db_table', model.table, model.file, model.line);
       t.attrs.model = client[0].toUpperCase() + client.slice(1);
+      const engine = engines.get(posix.dirname(model.file)) ?? engines.get(posix.dirname(posix.dirname(model.file)));
+      if (engine) t.attrs.engine = engine;
       return t.id;
     };
     for (const client of this.prismaModels.keys()) table(client);

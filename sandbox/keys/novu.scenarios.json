@@ -1,0 +1,99 @@
+{
+  "project": "novu",
+  "commit": "539f372",
+  "set": "tuning",
+  "questions": [
+    {
+      "type": "table",
+      "id": "novu-s1",
+      "question": "What adds, changes and deletes rows in Subscriber, and from where?",
+      "ask": "Subscriber",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "POST /v1/subscribers creates (or updates) a subscriber with CreateOrUpdateSubscriberUseCase", "names": ["POST /v1/subscribers"], "file": "apps/api/src/app/subscribers/subscribersV1.controller.ts", "line": 218 },
+        { "about": "route", "op": "adds", "fact": "POST /v2/subscribers creates a subscriber with CreateOrUpdateSubscriberUseCase", "names": ["POST /v2/subscribers"], "file": "apps/api/src/app/subscribers-v2/subscribers.controller.ts", "line": 228 },
+        { "about": "route", "op": "adds", "fact": "POST /v1/subscribers/bulk adds many subscribers with BulkCreateSubscribers", "names": ["POST /v1/subscribers/bulk"], "file": "apps/api/src/app/subscribers/subscribersV1.controller.ts", "line": 251 },
+        { "about": "route", "op": "changes", "fact": "PUT /v1/subscribers/{subscriberId} changes a subscriber with UpdateSubscriber", "names": ["PUT /v1/subscribers/{}"], "file": "apps/api/src/app/subscribers/subscribersV1.controller.ts", "line": 278 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /v2/subscribers/{subscriberId} deletes the subscriber with RemoveSubscriber, together with its topic subscriptions, preferences and messages", "names": ["DELETE /v2/subscribers/{}"], "file": "apps/api/src/app/subscribers-v2/subscribers.controller.ts", "line": 297 },
+        { "about": "route", "op": "adds", "fact": "POST /v1/inbox/session (the Inbox sign-in) creates the subscriber if missing through the Session usecase", "names": ["POST /v1/inbox/session"], "file": "apps/api/src/app/inbox/usecases/session/session.usecase.ts", "line": 193 },
+        { "about": "sender", "fact": "the worker job SubscriberJobBound creates or updates the subscriber named in a triggered workflow", "names": ["SubscriberJobBound"], "file": "apps/worker/src/app/workflow/usecases/subscriber-job-bound/subscriber-job-bound.usecase.ts", "line": 143 },
+        { "about": "work", "fact": "CreateOrUpdateSubscriberUseCase writes the new row with subscriberRepository.create", "names": ["CreateOrUpdateSubscriberUseCase"], "file": "libs/application-generic/src/usecases/create-or-update-subscriber/create-or-update-subscriber.usecase.ts", "line": 125 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "table",
+      "id": "novu-s2",
+      "question": "What adds, changes and deletes rows in Integration (provider integrations), and from where?",
+      "ask": "Integration",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "POST /v1/integrations adds an integration with CreateIntegration", "names": ["POST /v1/integrations"], "file": "apps/api/src/app/integrations/integrations.controller.ts", "line": 327 },
+        { "about": "route", "op": "changes", "fact": "PUT /v1/integrations/{integrationId} changes an integration with UpdateIntegration", "names": ["PUT /v1/integrations/{}"], "file": "apps/api/src/app/integrations/integrations.controller.ts", "line": 380 },
+        { "about": "route", "op": "changes", "fact": "POST /v1/integrations/{integrationId}/set-primary marks one integration primary with SetIntegrationAsPrimary", "names": ["POST /v1/integrations/{}/set-primary"], "file": "apps/api/src/app/integrations/integrations.controller.ts", "line": 473 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /v1/integrations/{integrationId} removes an integration with RemoveIntegration", "names": ["DELETE /v1/integrations/{}"], "file": "apps/api/src/app/integrations/integrations.controller.ts", "line": 502 },
+        { "about": "route", "op": "adds", "fact": "POST /v1/environments runs CreateEnvironment, which adds Novu's default integrations through CreateNovuIntegrations", "names": ["POST /v1/environments", "CreateNovuIntegrations"], "file": "apps/api/src/app/environments-v1/usecases/create-environment/create-environment.usecase.ts", "line": 164 },
+        { "about": "sender", "fact": "the dashboard's createIntegration posts to /integrations", "names": ["createIntegration"], "file": "apps/dashboard/src/api/integrations.ts", "line": 114 },
+        { "about": "work", "fact": "CreateIntegration writes the row with integrationRepository.create", "names": ["CreateIntegration"], "file": "apps/api/src/app/integrations/usecases/create-integration/create-integration.usecase.ts", "line": 342 },
+        { "about": "relation", "fact": "each integration points to an Environment (and an Organization)", "names": ["Environment"], "file": "libs/dal/src/repositories/integration/integration.schema.ts", "line": 13 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "novu-s3",
+      "question": "If createSubscriptions changes, what else is affected?",
+      "ask": "createSubscriptions",
+      "must": [
+        { "about": "caller", "fact": "CreateSubscriptionsUsecase calls topicSubscribersRepository.createSubscriptions", "names": ["CreateSubscriptionsUsecase"], "file": "apps/api/src/app/subscriptions/usecases/create-subscriptions/create-subscriptions.usecase.ts", "line": 189 },
+        { "about": "caller", "fact": "AddSubscribersUseCase calls topicSubscribersRepository.createSubscriptions", "names": ["AddSubscribersUseCase"], "file": "apps/api/src/app/topics-v1/use-cases/add-subscribers/add-subscribers.use-case.ts", "line": 39 },
+        { "about": "route", "fact": "POST /v2/topics/{topicKey}/subscriptions reaches it through CreateSubscriptionsUsecase", "names": ["POST /v2/topics/{}/subscriptions"], "file": "apps/api/src/app/topics-v2/topics.controller.ts", "line": 294 },
+        { "about": "route", "fact": "POST /v1/topics/{topicKey}/subscribers reaches it through AddSubscribersUseCase", "names": ["POST /v1/topics/{}/subscribers"], "file": "apps/api/src/app/topics-v1/topics-v1.controller.ts", "line": 103 },
+        { "about": "route", "fact": "POST /v1/inbox/topics/{topicKey}/subscriptions reaches it through SubscribeToTopicUsecase and CreateSubscriptionsUsecase", "names": ["POST /v1/inbox/topics/{}/subscriptions"], "file": "apps/api/src/app/inbox/inbox.topic.controller.ts", "line": 110 },
+        { "about": "sender", "fact": "the dashboard's addSubscribersToTopic posts (postV2) to /topics/{topicKey}/subscriptions", "names": ["addSubscribersToTopic"], "file": "apps/dashboard/src/api/topics.ts", "line": 119 },
+        { "about": "sender", "fact": "InboxService.createSubscription in the @novu/js package posts to /inbox/topics/{topicKey}/subscriptions", "names": ["InboxService", "createSubscription"], "file": "packages/js/src/api/inbox-service.ts", "line": 519 },
+        { "about": "table", "op": "adds", "fact": "upserts rows in TopicSubscribers with a bulk write", "names": ["TopicSubscribers", "topicsubscribers"], "file": "libs/dal/src/repositories/topic/topic-subscribers.repository.ts", "line": 85 }
+      ],
+      "mustNot": [
+        { "fact": "PATCH /v2/topics/{topicKey}/subscriptions/{identifier} uses UpdateSubscriptionUsecase, which updates the row and does not call createSubscriptions", "names": ["PATCH /v2/topics/{}/subscriptions/{}"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "novu-s4",
+      "question": "If updateMessagesStatusByIds changes, what else is affected?",
+      "ask": "updateMessagesStatusByIds",
+      "must": [
+        { "about": "caller", "fact": "MarkManyNotificationsAs calls messageRepository.updateMessagesStatusByIds", "names": ["MarkManyNotificationsAs"], "file": "apps/api/src/app/inbox/usecases/mark-many-notifications-as/mark-many-notifications-as.usecase.ts", "line": 47 },
+        { "about": "caller", "fact": "MarkNotificationsAsSeen calls messageRepository.updateMessagesStatusByIds in batches of 50", "names": ["MarkNotificationsAsSeen"], "file": "apps/api/src/app/inbox/usecases/mark-notifications-as-seen/mark-notifications-as-seen.usecase.ts", "line": 129 },
+        { "about": "route", "fact": "PATCH /v1/inbox/notifications/{id}/read reaches it through MarkNotificationAs and MarkManyNotificationsAs", "names": ["PATCH /v1/inbox/notifications/{}/read"], "file": "apps/api/src/app/inbox/inbox.controller.ts", "line": 292 },
+        { "about": "route", "fact": "PATCH /v1/inbox/notifications/{id}/archive reaches it through MarkNotificationAs and MarkManyNotificationsAs", "names": ["PATCH /v1/inbox/notifications/{}/archive"], "file": "apps/api/src/app/inbox/inbox.controller.ts", "line": 328 },
+        { "about": "route", "fact": "POST /v1/inbox/notifications/seen reaches it through MarkNotificationsAsSeen", "names": ["POST /v1/inbox/notifications/seen"], "file": "apps/api/src/app/inbox/inbox.controller.ts", "line": 575 },
+        { "about": "route", "fact": "PATCH /v2/subscribers/{subscriberId}/notifications/{notificationId}/read reaches it through MarkNotificationAs", "names": ["PATCH /v2/subscribers/{}/notifications/{}/read"], "file": "apps/api/src/app/subscribers-v2/subscribers.controller.ts", "line": 592 },
+        { "about": "sender", "fact": "InboxService in the @novu/js package sends PATCH /inbox/notifications/{id}/read (read) and POST /inbox/notifications/seen (markAsSeen)", "names": ["InboxService"], "file": "packages/js/src/api/inbox-service.ts", "line": 296 },
+        { "about": "table", "op": "changes", "fact": "changes seen, read, archived and snoozedUntil on Message rows", "names": ["Message", "messages"], "file": "libs/dal/src/repositories/message/message.repository.ts", "line": 991 }
+      ],
+      "mustNot": [
+        { "fact": "POST /v1/inbox/notifications/read (mark all as read) uses UpdateAllNotifications and updateMessagesFromToStatus, not updateMessagesStatusByIds", "names": ["POST /v1/inbox/notifications/read"] },
+        { "fact": "POST /v1/subscribers/{subscriberId}/messages/mark-as uses MarkMessageAsByMark and changeMessagesStatus, not updateMessagesStatusByIds", "names": ["POST /v1/subscribers/{}/messages/mark-as"] }
+      ]
+    },
+    {
+      "type": "overview",
+      "id": "novu-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "the API is a NestJS app", "names": ["NestJS", "@nestjs/core"], "file": "apps/api/package.json", "line": 63 },
+        { "about": "database", "fact": "MongoDB through Mongoose", "names": ["MongoDB", "Mongoose", "mongoose"], "file": "libs/dal/src/dal.service.ts", "line": 25 },
+        { "about": "area", "fact": "/v1/events triggers workflows (POST /v1/events/trigger)", "names": ["/v1/events"], "file": "apps/api/src/app/events/events.controller.ts", "line": 64 },
+        { "about": "area", "fact": "/v1/inbox serves the in-app Inbox for subscribers", "names": ["/v1/inbox"], "file": "apps/api/src/app/inbox/inbox.controller.ts", "line": 136 },
+        { "about": "area", "fact": "/v2/workflows manages workflows", "names": ["/v2/workflows"], "file": "apps/api/src/app/workflows-v2/workflow.controller.ts", "line": 82 },
+        { "about": "table", "fact": "Subscriber holds the people notifications are sent to", "names": ["Subscriber", "subscribers"], "file": "libs/dal/src/repositories/subscriber/subscriber.schema.ts", "line": 228 },
+        { "about": "outside", "fact": "work is passed to the worker through BullMQ queues on Redis", "names": ["BullMQ", "bullmq", "Redis"], "file": "libs/application-generic/src/services/bull-mq/bull-mq.service.ts", "line": 106 },
+        { "about": "setting", "fact": "MONGO_URL is required by the API's environment check", "names": ["MONGO_URL"], "file": "apps/api/src/config/env.validators.ts", "line": 130 }
+      ],
+      "mustNot": [
+        { "fact": "it does not use PostgreSQL or Prisma", "names": ["PostgreSQL", "Prisma"] }
+      ]
+    }
+  ]
+}

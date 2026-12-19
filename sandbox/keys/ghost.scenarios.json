@@ -1,0 +1,97 @@
+{
+  "project": "ghost",
+  "commit": "0ca1339",
+  "set": "tuning",
+  "questions": [
+    {
+      "type": "table",
+      "id": "ghost-s1",
+      "question": "What adds, changes and deletes rows in members, and from where?",
+      "ask": "members",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "POST /ghost/api/admin/members adds a member through memberBREADService.add", "names": ["POST /ghost/api/admin/members"], "file": "ghost/core/server/api/endpoints/members.js", "line": 149 },
+        { "about": "route", "op": "changes", "fact": "PUT /ghost/api/admin/members/{id} changes a member through memberBREADService.edit", "names": ["PUT /ghost/api/admin/members/{}"], "file": "ghost/core/server/api/endpoints/members.js", "line": 173 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /ghost/api/admin/members/{id} deletes a member through the member repository's destroy", "names": ["DELETE /ghost/api/admin/members/{}"], "file": "ghost/core/server/api/endpoints/members.js", "line": 322 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /ghost/api/admin/members deletes every member matching a filter through bulkDestroy", "names": ["DELETE /ghost/api/admin/members"], "file": "ghost/core/server/api/endpoints/members.js", "line": 346 },
+        { "about": "route", "op": "adds", "fact": "POST /members/webhooks/stripe creates the paid member when a subscription checkout completes (createPaidMember)", "names": ["POST /members/webhooks/stripe", "createPaidMember"], "file": "ghost/core/server/services/stripe/services/webhook/subscription-checkout.ts", "line": 283 },
+        { "about": "work", "op": "adds", "fact": "getMemberDataFromMagicLinkToken creates the member on a sign-up magic link, run by the createSessionFromMagicLink middleware of the /members app", "names": ["getMemberDataFromMagicLinkToken", "createSessionFromMagicLink"], "file": "ghost/core/server/services/members/members-api/members-api.js", "line": 389 },
+        { "about": "sender", "fact": "useEditMember in the admin client sends PUT /members/{id}/", "names": ["useEditMember"], "file": "clients/admin-x-framework/src/api/members.ts", "line": 775 },
+        { "about": "cascade", "fact": "members_newsletters rows are deleted by the database with their member (cascadeDelete)", "names": ["members_newsletters"], "file": "ghost/core/server/data/schema/schema.ts", "line": 2128 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "table",
+      "id": "ghost-s2",
+      "question": "What adds, changes and deletes rows in posts, and from where?",
+      "ask": "posts",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "POST /ghost/api/admin/posts adds a post with models.Post.add", "names": ["POST /ghost/api/admin/posts"], "file": "ghost/core/server/api/endpoints/posts.js", "line": 186 },
+        { "about": "route", "op": "changes", "fact": "PUT /ghost/api/admin/posts/{id} changes a post through postsService.editPost", "names": ["PUT /ghost/api/admin/posts/{}"], "file": "ghost/core/server/api/endpoints/posts.js", "line": 232 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /ghost/api/admin/posts/{id} deletes a post with models.Post.destroy", "names": ["DELETE /ghost/api/admin/posts/{}"], "file": "ghost/core/server/api/endpoints/posts.js", "line": 329 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /ghost/api/admin/posts deletes every post matching a filter through postsService.bulkDestroy", "names": ["DELETE /ghost/api/admin/posts"], "file": "ghost/core/server/api/endpoints/posts.js", "line": 288 },
+        { "about": "route", "op": "adds", "fact": "POST /ghost/api/admin/pages adds a page, which is a row in posts", "names": ["POST /ghost/api/admin/pages"], "file": "ghost/core/server/api/endpoints/pages.js", "line": 127 },
+        { "about": "route", "op": "changes", "fact": "PUT /ghost/api/admin/schedules/{resource}/{id} publishes a scheduled post by calling the posts (or pages) edit endpoint", "names": ["PUT /ghost/api/admin/schedules/{}/{}"], "file": "ghost/core/server/services/posts/post-scheduling.js", "line": 98 },
+        { "about": "sender", "fact": "useEditPost in the admin client sends PUT /posts/{id}/", "names": ["useEditPost"], "file": "clients/admin-x-framework/src/api/posts.ts", "line": 150 },
+        { "about": "relation", "fact": "posts.newsletter_id points to newsletters", "names": ["newsletters"], "file": "ghost/core/server/data/schema/schema.ts", "line": 204 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "ghost-s3",
+      "question": "If linkSubscription changes, what else is affected?",
+      "ask": "linkSubscription",
+      "must": [
+        { "about": "caller", "fact": "linkOrConflict, used by the Stripe webhook commands, calls members.linkSubscription", "names": ["linkOrConflict"], "file": "ghost/core/server/services/stripe/services/webhook/link-subscription.ts", "line": 34 },
+        { "about": "route", "fact": "POST /members/webhooks/stripe reaches it when a subscription checkout completes (completeSubscriptionCheckout) or a subscription changes (saveSubscriptionChange)", "names": ["POST /members/webhooks/stripe"], "file": "ghost/core/server/services/stripe/services/webhook/subscription-checkout.ts", "line": 321 },
+        { "about": "route", "fact": "POST /ghost/api/admin/members/{id}/subscriptions reaches it through the member repository's createSubscription", "names": ["POST /ghost/api/admin/members/{}/subscriptions"], "file": "ghost/core/server/api/endpoints/members.js", "line": 287 },
+        { "about": "route", "fact": "PUT /ghost/api/admin/members/{id}/subscriptions/{subscription_id} reaches it through cancelSubscription or updateSubscription", "names": ["PUT /ghost/api/admin/members/{}/subscriptions/{}"], "file": "ghost/core/server/api/endpoints/members.js", "line": 242 },
+        { "about": "route", "fact": "PUT /members/api/subscriptions/{id} (a member changing their own plan) reaches it through MemberController.updateSubscription and the repository's updateSubscription", "names": ["PUT /members/api/subscriptions/{}"], "file": "ghost/core/server/services/members/members-api/controllers/member-controller.js", "line": 219 },
+        { "about": "route", "fact": "PUT /ghost/api/admin/members/{id} with complimentary tiers reaches it through setComplimentarySubscription", "names": ["PUT /ghost/api/admin/members/{}", "setComplimentarySubscription"], "file": "ghost/core/server/services/members/members-api/services/member-bread-service.js", "line": 712 },
+        { "about": "table", "op": "adds", "fact": "adds (or edits) the subscription in members_stripe_customers_subscriptions", "names": ["members_stripe_customers_subscriptions", "StripeCustomerSubscription"], "file": "ghost/core/server/services/members/members-api/repositories/member-repository.js", "line": 1824 },
+        { "about": "table", "op": "adds", "fact": "adds a row to members_paid_subscription_events", "names": ["members_paid_subscription_events", "MemberPaidSubscriptionEvent"], "file": "ghost/core/server/services/members/members-api/repositories/member-repository.js", "line": 1836 }
+      ],
+      "mustNot": [
+        { "fact": "POST /members/api/create-stripe-checkout-session only opens a Stripe Checkout session and does not call linkSubscription", "names": ["POST /members/api/create-stripe-checkout-session"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "ghost-s4",
+      "question": "If editPost changes, what else is affected?",
+      "ask": "editPost",
+      "must": [
+        { "about": "caller", "fact": "the edit controller of the posts endpoint calls postsService.editPost", "names": ["api/endpoints/posts.js", "posts.edit"], "file": "ghost/core/server/api/endpoints/posts.js", "line": 232 },
+        { "about": "route", "fact": "PUT /ghost/api/admin/posts/{id} runs the posts edit controller", "names": ["PUT /ghost/api/admin/posts/{}"], "file": "ghost/core/server/web/api/endpoints/admin/routes.js", "line": 56 },
+        { "about": "route", "fact": "PUT /ghost/api/admin/schedules/{resource}/{id} publishes a scheduled post through the posts edit endpoint", "names": ["PUT /ghost/api/admin/schedules/{}/{}"], "file": "ghost/core/server/services/posts/post-scheduling.js", "line": 98 },
+        { "about": "sender", "fact": "useEditPost in the admin client sends PUT /posts/{id}/", "names": ["useEditPost"], "file": "clients/admin-x-framework/src/api/posts.ts", "line": 150 },
+        { "about": "table", "op": "changes", "fact": "changes the post row with models.Post.edit", "names": ["posts", "Post"], "file": "ghost/core/server/services/posts/posts-service.js", "line": 211 },
+        { "about": "table", "op": "adds", "fact": "adds an emails row through postEmailHandler.createOrRetryEmail and EmailService.createEmail when the save sends the post as a newsletter", "names": ["emails", "Email", "createOrRetryEmail"], "file": "ghost/core/server/services/email-service/email-service.js", "line": 195 }
+      ],
+      "mustNot": [
+        { "fact": "PUT /ghost/api/admin/pages/{id} uses postsService.editPage, not editPost", "names": ["PUT /ghost/api/admin/pages/{}"] },
+        { "fact": "POST /ghost/api/admin/posts adds the post with models.Post.add and does not call editPost", "names": ["POST /ghost/api/admin/posts"] }
+      ]
+    },
+    {
+      "type": "overview",
+      "id": "ghost-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "an Express app", "names": ["Express", "express"], "file": "ghost/package.json", "line": 177 },
+        { "about": "database", "fact": "Bookshelf models on Knex", "names": ["Knex", "knex", "Bookshelf", "bookshelf"], "file": "ghost/core/server/data/db/connection.ts", "line": 11 },
+        { "about": "database", "fact": "MySQL in production", "names": ["MySQL", "mysql"], "file": "ghost/core/shared/config/env/config.production.json", "line": 3 },
+        { "about": "area", "fact": "/ghost/api/admin is the Admin API", "names": ["/ghost/api/admin"], "file": "ghost/core/server/web/api/app.js", "line": 22 },
+        { "about": "area", "fact": "/ghost/api/content is the public Content API", "names": ["/ghost/api/content"], "file": "ghost/core/server/web/api/app.js", "line": 21 },
+        { "about": "area", "fact": "/members serves member sign-in, accounts and the Stripe webhook", "names": ["/members"], "file": "ghost/core/server/web/parent/frontend.js", "line": 20 },
+        { "about": "table", "fact": "posts holds posts and pages", "names": ["posts"], "file": "ghost/core/server/models/post.js", "line": 95 },
+        { "about": "outside", "fact": "Stripe for paid memberships", "names": ["Stripe", "stripe"], "file": "ghost/core/server/services/stripe/stripe-api.js", "line": 4 }
+      ],
+      "mustNot": [
+        { "fact": "it does not use PostgreSQL or MongoDB", "names": ["PostgreSQL", "MongoDB"] }
+      ]
+    }
+  ]
+}

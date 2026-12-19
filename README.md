@@ -21,6 +21,8 @@ contexus index            # read the repository and write .ctx/
 contexus link             # connect it to the other services of the system
 contexus find <words>     # find code by what it does: "place order"
 contexus brief <route>    # a route or method in a few plain sentences, and where each part is
+contexus brief <table>    # what adds, changes and deletes its rows, and from which routes and pages
+contexus brief            # the whole repository: projects, database, main parts, services, settings
 contexus flow <route>     # what happens when a route, method or message runs
 contexus callers <name>   # who calls a method (--up: back to the routes)
 contexus diff <commit>    # what changed in the code since a commit

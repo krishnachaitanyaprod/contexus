@@ -1,0 +1,100 @@
+{
+  "project": "eshoponweb",
+  "commit": "4da8212",
+  "engine": "dotnet",
+  "set": "tuning",
+  "questions": [
+    {
+      "type": "table",
+      "id": "eshoponweb-s1",
+      "question": "What adds, changes and deletes rows in the catalog items table (CatalogItem, table Catalog), and from where?",
+      "ask": "CatalogItem",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "POST /api/catalog-items (PublicApi, admins only) adds a catalog item", "names": ["POST /api/catalog-items"], "file": "src/PublicApi/CatalogItemEndpoints/CreateCatalogItemEndpoint.cs", "line": 29 },
+        { "about": "route", "op": "changes", "fact": "PUT /api/catalog-items (PublicApi, admins only) changes name, description, price, brand and type", "names": ["PUT /api/catalog-items"], "file": "src/PublicApi/CatalogItemEndpoints/UpdateCatalogItemEndpoint.cs", "line": 27 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /api/catalog-items/{catalogItemId} (PublicApi, admins only) deletes a catalog item", "names": ["DELETE /api/catalog-items/{}"], "file": "src/PublicApi/CatalogItemEndpoints/DeleteCatalogItemEndpoint.cs", "line": 20 },
+        { "about": "route", "op": "changes", "fact": "the Web admin page POST /Admin/EditCatalogItem changes name and price through CatalogItemViewModelService.UpdateCatalogItem", "names": ["POST /Admin/EditCatalogItem", "EditCatalogItemModel", "UpdateCatalogItem"], "file": "src/Web/Pages/Admin/EditCatalogItem.cshtml.cs", "line": 33 },
+        { "about": "sender", "fact": "the Blazor admin (/admin) Create, Edit and Delete dialogs send these API requests through CatalogItemService", "names": ["CatalogItemService", "Create.razor", "CreateClick", "/admin"], "file": "src/BlazorAdmin/Pages/CatalogItemPage/Create.razor", "line": 127 },
+        { "about": "reader", "fact": "the home page catalog list reads the items in CatalogViewModelService.GetCatalogItems", "names": ["GetCatalogItems", "CatalogViewModelService"], "file": "src/Web/Services/CatalogViewModelService.cs", "line": 49 },
+        { "about": "relation", "fact": "each catalog item points to a CatalogBrand by CatalogBrandId", "names": ["CatalogBrand", "CatalogBrands"], "file": "src/Infrastructure/Data/Config/CatalogItemConfiguration.cs", "line": 28 },
+        { "about": "relation", "fact": "each catalog item points to a CatalogType by CatalogTypeId", "names": ["CatalogType", "CatalogTypes"], "file": "src/Infrastructure/Data/Config/CatalogItemConfiguration.cs", "line": 32 }
+      ],
+      "mustNot": [
+        { "fact": "BasketItem.CatalogItemId has no foreign key, so the database does not delete basket items with a catalog item", "names": ["BasketItem", "BasketItems"] }
+      ]
+    },
+    {
+      "type": "table",
+      "id": "eshoponweb-s2",
+      "question": "What adds, changes and deletes rows in Baskets, and from where?",
+      "ask": "Baskets",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "POST /Basket (Basket IndexModel.OnPost, add to basket) creates the basket if there is none and adds the item via AddItemToBasket", "names": ["POST /Basket", "POST /Basket/{}"], "file": "src/Web/Pages/Basket/Index.cshtml.cs", "line": 33 },
+        { "about": "route", "op": "adds", "fact": "GET /Basket creates an empty basket for the user or cookie id when none exists (GetOrCreateBasketForUser)", "names": ["GET /Basket", "GET /Basket/{}"], "file": "src/Web/Pages/Basket/Index.cshtml.cs", "line": 30 },
+        { "about": "route", "op": "changes", "fact": "POST /Basket/Update (OnPostUpdate) changes item quantities via SetQuantities", "names": ["POST /Basket/Update", "POST /Basket/{}", "OnPostUpdate"], "file": "src/Web/Pages/Basket/Index.cshtml.cs", "line": 55 },
+        { "about": "route", "op": "deletes", "fact": "POST /Basket/Checkout places the order and then deletes the basket (DeleteBasketAsync)", "names": ["POST /Basket/Checkout"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 58 },
+        { "about": "route", "op": "changes", "fact": "signing in (POST /Identity/Account/Login) moves the anonymous basket to the user's basket and deletes the anonymous one (TransferBasketAsync)", "names": ["POST /Identity/Account/Login", "TransferBasketAsync", "TransferAnonymousBasketToUserAsync"], "file": "src/Web/Areas/Identity/Pages/Account/Login.cshtml.cs", "line": 83 },
+        { "about": "sender", "fact": "the ADD TO BASKET form on each product (_product.cshtml) posts to the basket page", "names": ["_product.cshtml", "Pages/Shared/_product.cshtml"], "file": "src/Web/Pages/Shared/_product.cshtml", "line": 3 },
+        { "about": "cascade", "fact": "BasketItems rows are deleted by the database with their basket", "names": ["BasketItem", "BasketItems"], "file": "src/Infrastructure/Data/Migrations/CatalogContextModelSnapshot.cs", "line": 202 },
+        { "about": "reader", "fact": "BasketQueryService.CountTotalBasketItems reads Baskets for the header item count", "names": ["CountTotalBasketItems", "BasketQueryService"], "file": "src/Infrastructure/Data/Queries/BasketQueryService.cs", "line": 24 }
+      ],
+      "mustNot": [
+        { "fact": "logging out does not delete or change the basket", "names": ["POST /Identity/Account/Logout"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "eshoponweb-s3",
+      "question": "If BasketService.SetQuantities changes, what else is affected?",
+      "ask": "SetQuantities",
+      "must": [
+        { "about": "caller", "fact": "CheckoutModel.OnPost calls it before creating the order", "names": ["CheckoutModel.OnPost", "CheckoutModel"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 56 },
+        { "about": "caller", "fact": "the basket page's OnPostUpdate calls it", "names": ["OnPostUpdate", "IndexModel.OnPostUpdate"], "file": "src/Web/Pages/Basket/Index.cshtml.cs", "line": 64 },
+        { "about": "route", "fact": "POST /Basket/Checkout reaches it", "names": ["POST /Basket/Checkout"], "file": "src/Web/Pages/Basket/Checkout.cshtml.cs", "line": 44 },
+        { "about": "route", "fact": "POST /Basket/Update (the Update handler of the basket page) reaches it", "names": ["POST /Basket/Update", "POST /Basket/{}"], "file": "src/Web/Pages/Basket/Index.cshtml.cs", "line": 55 },
+        { "about": "sender", "fact": "the Update button on the basket page posts to the Update handler", "names": ["Pages/Basket/Index.cshtml", "Basket/Index.cshtml"], "file": "src/Web/Pages/Basket/Index.cshtml", "line": 71 },
+        { "about": "sender", "fact": "the Pay Now form on the checkout page posts to Checkout", "names": ["Pages/Basket/Checkout.cshtml", "Basket/Checkout.cshtml"], "file": "src/Web/Pages/Basket/Checkout.cshtml", "line": 16 },
+        { "about": "table", "op": "changes", "fact": "it saves new quantities on the basket's items", "names": ["BasketItem", "BasketItems", "Basket", "Baskets"], "file": "src/ApplicationCore/Services/BasketService.cs", "line": 62 },
+        { "about": "table", "op": "deletes", "fact": "items set to quantity 0 are removed from the basket (RemoveEmptyItems), deleting their BasketItem rows", "names": ["BasketItem", "BasketItems", "RemoveEmptyItems"], "file": "src/ApplicationCore/Entities/BasketAggregate/Basket.cs", "line": 35 }
+      ],
+      "mustNot": [
+        { "fact": "adding an item to the basket (AddItemToBasket) does not call SetQuantities", "names": ["AddItemToBasket"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "eshoponweb-s4",
+      "question": "If IdentityTokenClaimService.GetTokenAsync changes, what else is affected?",
+      "ask": "GetTokenAsync",
+      "must": [
+        { "about": "caller", "fact": "UserController.CreateUserInfo calls it to put a JWT in the user info", "names": ["CreateUserInfo", "UserController.CreateUserInfo", "UserController"], "file": "src/Web/Controllers/UserController.cs", "line": 100 },
+        { "about": "caller", "fact": "the PublicApi AuthenticateEndpoint calls it after a successful password sign-in", "names": ["AuthenticateEndpoint", "AuthenticateEndpoint.HandleAsync"], "file": "src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs", "line": 54 },
+        { "about": "route", "fact": "GET /user (UserController.GetCurrentUser in the Web app) reaches it", "names": ["GET /user", "GET /User"], "file": "src/Web/Controllers/UserController.cs", "line": 38 },
+        { "about": "route", "fact": "POST /api/authenticate (PublicApi) reaches it", "names": ["POST /api/authenticate"], "file": "src/PublicApi/AuthEndpoints/AuthenticateEndpoint.cs", "line": 29 },
+        { "about": "sender", "fact": "the Blazor admin's CustomAuthStateProvider.FetchUser requests User to get the token", "names": ["CustomAuthStateProvider", "FetchUser"], "file": "src/BlazorAdmin/CustomAuthStateProvider.cs", "line": 57 }
+      ],
+      "mustNot": [
+        { "fact": "logging out (POST /user/logout) does not reach it", "names": ["POST /user/logout", "POST /User/Logout"] }
+      ]
+    },
+    {
+      "type": "overview",
+      "id": "eshoponweb-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "an ASP.NET Core web app (Razor Pages and MVC) with a separate ASP.NET Core PublicApi", "names": ["ASP.NET Core"], "file": "src/Web/Web.csproj", "line": 1 },
+        { "about": "database", "fact": "Entity Framework Core on SQL Server (CatalogContext and AppIdentityDbContext)", "names": ["SQL Server", "Entity Framework Core", "EF Core", "UseSqlServer"], "file": "src/Infrastructure/Dependencies.cs", "line": 33 },
+        { "about": "area", "fact": "the PublicApi catalog endpoints under /api/catalog-items", "names": ["/api/catalog-items", "/api"], "file": "src/PublicApi/CatalogItemEndpoints/CatalogItemListPagedEndpoint.cs", "line": 31 },
+        { "about": "area", "fact": "the basket and checkout pages under /Basket", "names": ["/Basket", "/Basket/Checkout"], "file": "src/Web/Pages/Basket/Index.cshtml", "line": 1 },
+        { "about": "area", "fact": "the Blazor WebAssembly admin at /admin", "names": ["/admin", "BlazorAdmin"], "file": "src/BlazorAdmin/Pages/CatalogItemPage/List.razor", "line": 1 },
+        { "about": "table", "fact": "the catalog items table Catalog (CatalogItem)", "names": ["Catalog", "CatalogItem"], "file": "src/Infrastructure/Data/Config/CatalogItemConfiguration.cs", "line": 11 },
+        { "about": "outside", "fact": "outside Development and Docker it loads configuration from Azure Key Vault", "names": ["Azure Key Vault", "AddAzureKeyVault", "AZURE_KEY_VAULT_ENDPOINT"], "file": "src/Web/Program.cs", "line": 32 },
+        { "about": "setting", "fact": "the baseUrls section (apiBase, webBase) is required at start-up", "names": ["baseUrls", "BaseUrlConfiguration"], "file": "src/Web/Program.cs", "line": 97 }
+      ],
+      "mustNot": [
+        { "fact": "it does not send email through an outside service; EmailSender.SendEmailAsync does nothing", "names": ["SendGrid", "SMTP"] }
+      ]
+    }
+  ]
+}

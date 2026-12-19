@@ -9,7 +9,7 @@ Commands:
   index     read the code under a folder and write .ctx/
   link      connect this repository to the services it calls and that call it
   find      find things from what they do: "place order", "invoice email"
-  brief     a route or a function in a few plain sentences, and where each part is
+  brief     a route, a function, a table or the whole repository in a few plain sentences, and where each part is
   flow      what happens when a route or a function runs
   callers   who calls a function, and from which routes and pages
   show      everything known about one thing
@@ -125,12 +125,17 @@ Reading the result:
   line says how many functions were followed. Calls made through values the reader could not resolve
   (callbacks, untyped objects) are not on the path: .ctx/gaps.md lists them.`,
 
-  brief: `Usage: contexus brief <route, name or id> [--project name] [--in folder] [--json]
+  brief: `Usage: contexus brief [<route, name, table or id>] [--project name] [--in folder] [--json]
 
 A route or a function in a few plain sentences: who sends the request, the checks it runs, the tables
-it changes, the settings it reads, the services it calls and what else does the same work. Under the
-sentences, the list of the things they come from, each with its file and line. The sentences are put
-together from what the index found; nothing is made up and nothing leaves the machine.
+it changes, the settings it reads, the services it calls and what else does the same work. A table (or
+its model): the routes, jobs and scripts that add, change and delete its rows, the pages that send
+those requests, the rows the database deletes with it, and what reads it. With no name: the whole
+repository, its projects, database, main parts, outside services and settings. The last sentence says
+when the code it names last changed and in which commit, read from git when asked: the commit's subject
+with addresses, numbers and keys masked, never who made it. Under the sentences, the list of the things
+they come from, each with its file and line. The sentences are put together from what the index found
+and from git; nothing is made up and nothing leaves the machine.
 
 Examples:
   # What deleting an order does
@@ -138,6 +143,12 @@ Examples:
 
   # The same for a function
   contexus brief deleteOrder
+
+  # Everything that changes the orders table, and from where
+  contexus brief orders
+
+  # The repository as a whole
+  contexus brief
 
 Options:
 ${Ask}

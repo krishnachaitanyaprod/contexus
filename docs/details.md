@@ -9,6 +9,8 @@ contexus index            # in the repository; or: contexus index path/to/repo
 contexus link [address]   # several repositories: how this one connects to the others (asks where each is)
 contexus find <words>     # find code by what it does: "place order"; also show <name>, sql "<select>"
 contexus brief <route>    # a route or method in a few plain sentences, then every part with its file and line
+contexus brief <table>    # what adds, changes and deletes a table's rows, from which routes, and what goes with them
+contexus brief            # the whole repository in a few sentences
 contexus flow <route>     # what happens when a route, method or message runs
 contexus callers <name>   # who calls a method; --up follows them to the routes and pages
 contexus code <name>      # the lines of one method, secrets masked; --lines from-to or --about <words>: part of it; --at <commit>: as it was then; --vs: what changed in it
@@ -43,6 +45,11 @@ the same files, so the Markdown diffs cleanly.
 Nothing leaves the machine, no database is opened and no data file is read. Names and structure are written,
 values are not: anything that looks like a secret or personal data is written as `[masked]` and listed in
 `gaps.md`, and rows of test data are named, not copied.
+
+`brief` ends with when the code it names last changed: the newest commit that touched those lines (lines taken
+out count too; merges are passed over for the commit under them), with its date and subject. It is read from git
+each time it is asked and never stored. The subject is masked like a value in code (addresses, phone and card
+numbers, keys, `@names`, the branch owner of a merged pull request); who made the commit is never read out.
 
 ## Several repositories
 
@@ -112,7 +119,7 @@ dotnet tool install -g Contexus --prerelease --add-source ./nupkg
 | `src/Ctx/ConfigFiles.cs`, `Views.cs`, `Infra.cs` | Settings files, pages and views, deployment files |
 | `src/Ctx/Redact.cs` | Masking of secrets and personal data |
 | `src/Ctx/Dispatch.cs` | Mediator: who handles what is sent |
-| `src/Ctx/Search.cs`, `Query.cs`, `Ask.cs`, `Brief.cs` | The search table; `find`, `show`, `sql`; `callers`, `flow`; `brief` |
+| `src/Ctx/Search.cs`, `Query.cs`, `Ask.cs`, `Brief.cs`, `BriefTable.cs`, `History.cs` | The search table; `find`, `show`, `sql`; `callers`, `flow`; `brief` and when its code last changed |
 | `src/Ctx/Fresh.cs`, `Outside.cs`, `Help.cs` | Whether `.ctx/` still matches the code; where the service that answers a call may be; the help pages |
 | `src/Ctx/NullChecks.cs`, `SqlFiles.cs` | Null checks a repository method makes needless; tables and seed data in `.sql` files (names only) |
 | `src/Ctx/Diff.cs` | `diff`: two commits compared |

@@ -1,0 +1,97 @@
+{
+  "project": "btcpayserver",
+  "commit": "d77917c",
+  "engine": "dotnet",
+  "set": "held-out",
+  "questions": [
+    {
+      "type": "table",
+      "id": "btcpayserver-s1",
+      "question": "What adds, changes and deletes rows in PaymentRequests, and from where?",
+      "ask": "PaymentRequests",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "the store UI form POST /stores/{storeId}/payment-requests/new creates a payment request (UIPaymentRequestController.EditPaymentRequest)", "names": ["POST /stores/{}/payment-requests/new"], "file": "BTCPayServer/Controllers/UIPaymentRequestController.cs", "line": 240 },
+        { "about": "route", "op": "changes", "fact": "POST /payment-requests/{payReqId}/edit updates an existing payment request", "names": ["POST /payment-requests/{}/edit"], "file": "BTCPayServer/Controllers/UIPaymentRequestController.cs", "line": 239 },
+        { "about": "route", "op": "adds", "fact": "the Greenfield API POST /api/v1/stores/{storeId}/payment-requests creates one (PUT on the same resource updates it)", "names": ["POST /api/v1/stores/{}/payment-requests", "PUT /api/v1/payment-requests/{}"], "file": "BTCPayServer/Controllers/GreenField/GreenfieldPaymentRequestsController.cs", "line": 148 },
+        { "about": "route", "op": "changes", "fact": "DELETE /api/v1/payment-requests/{paymentRequestId} only archives the payment request (sets Archived); the row stays", "names": ["DELETE /api/v1/payment-requests/{}", "DELETE /api/v1/stores/{}/payment-requests/{}"], "file": "BTCPayServer/Controllers/GreenField/GreenfieldPaymentRequestsController.cs", "line": 137 },
+        { "about": "sender", "fact": "the PaymentRequestStreamer hosted service updates the status when invoice events arrive or the expiry passes (UpdatePaymentRequestStateIfNeeded)", "names": ["PaymentRequestStreamer", "UpdatePaymentRequestStateIfNeeded"], "file": "BTCPayServer/PaymentRequest/PaymentRequestHub.cs", "line": 182 },
+        { "about": "work", "fact": "PaymentRequestRepository.CreateOrUpdatePaymentRequest adds a new row or saves changes to an existing one", "names": ["CreateOrUpdatePaymentRequest", "PaymentRequestRepository.CreateOrUpdatePaymentRequest"], "file": "BTCPayServer/Services/PaymentRequests/PaymentRequestRepository.cs", "line": 46 },
+        { "about": "work", "fact": "PaymentRequestRepository.UpdatePaymentRequestStatus changes Status with a raw SQL UPDATE \"PaymentRequests\"", "names": ["UpdatePaymentRequestStatus", "PaymentRequestRepository.UpdatePaymentRequestStatus"], "file": "BTCPayServer/Services/PaymentRequests/PaymentRequestRepository.cs", "line": 106 },
+        { "about": "cascade", "fact": "deleting a store deletes its payment requests (cascade on StoreData)", "names": ["StoreData", "Stores"], "file": "BTCPayServer.Data/Data/PaymentRequestData.cs", "line": 42 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "table",
+      "id": "btcpayserver-s2",
+      "question": "What adds, changes and deletes rows in Stores, and from where?",
+      "ask": "Stores",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "the UI form POST /stores/create creates a store (UIUserStoresController.CreateStore)", "names": ["POST /stores/create"], "file": "BTCPayServer/Controllers/UIUserStoresController.cs", "line": 186 },
+        { "about": "route", "op": "adds", "fact": "the Greenfield API POST /api/v1/stores creates a store", "names": ["POST /api/v1/stores"], "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoresController.cs", "line": 91 },
+        { "about": "route", "op": "changes", "fact": "PUT /api/v1/stores/{storeId} updates the store through StoreRepository.UpdateStore", "names": ["PUT /api/v1/stores/{}"], "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoresController.cs", "line": 129 },
+        { "about": "route", "op": "deletes", "fact": "POST /stores/{storeId}/delete deletes the store (StoreRepository.DeleteStore, which also removes its webhooks)", "names": ["POST /stores/{}/delete"], "file": "BTCPayServer/Controllers/UIStoresController.Settings.cs", "line": 226 },
+        { "about": "route", "op": "changes", "fact": "DELETE /api/v1/stores/{storeId} does not delete the store: RemoveStore removes the caller's UserStore link and only flags noActiveUser in the store's StoreBlob", "names": ["DELETE /api/v1/stores/{}", "RemoveStore"], "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoresController.cs", "line": 84 },
+        { "about": "work", "fact": "StoreRepository.CreateStore inserts the row with raw SQL (INSERT INTO \"Stores\") only when the user's store quota allows", "names": ["CreateStore", "StoreRepository.CreateStore"], "file": "BTCPayServer/Services/Stores/StoreRepository.cs", "line": 520 },
+        { "about": "cascade", "fact": "the database deletes a store's invoices with it", "names": ["InvoiceData", "Invoices"], "file": "BTCPayServer.Data/Data/InvoiceData.cs", "line": 48 },
+        { "about": "cascade", "fact": "the database deletes a store's apps with it", "names": ["AppData", "Apps"], "file": "BTCPayServer.Data/Data/AppData.cs", "line": 27 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "btcpayserver-s3",
+      "question": "If AppService.UpdateOrCreateApp changes, what else is affected?",
+      "ask": "UpdateOrCreateApp",
+      "must": [
+        { "about": "caller", "fact": "UIAppsController.CreateApp calls it to create a new app", "names": ["UIAppsController.CreateApp", "CreateApp"], "file": "BTCPayServer/Controllers/UIAppsController.cs", "line": 164 },
+        { "about": "caller", "fact": "UIPointOfSaleController.UpdatePointOfSale calls it to save point of sale settings", "names": ["UpdatePointOfSale", "UIPointOfSaleController.UpdatePointOfSale"], "file": "BTCPayServer/Plugins/PointOfSale/Controllers/UIPointOfSaleController.cs", "line": 785 },
+        { "about": "caller", "fact": "UICrowdfundController.UpdateCrowdfund calls it to save crowdfund settings", "names": ["UpdateCrowdfund", "UICrowdfundController.UpdateCrowdfund"], "file": "BTCPayServer/Plugins/Crowdfund/Controllers/UICrowdfundController.cs", "line": 580 },
+        { "about": "caller", "fact": "the subscriptions plugin's CreateOffering calls it twice to create a subscriptions app", "names": ["CreateOffering", "AppServiceSubscriptionsExtensions"], "file": "BTCPayServer/Plugins/Subscriptions/AppServiceSubscriptionsExtensions.cs", "line": 20 },
+        { "about": "route", "fact": "POST /stores/{storeId}/apps/create/{appType?} reaches it", "names": ["POST /stores/{}/apps/create/{}", "POST /stores/{}/apps/create"], "file": "BTCPayServer/Controllers/UIAppsController.cs", "line": 123 },
+        { "about": "route", "fact": "the Greenfield API POST /api/v1/stores/{storeId}/apps/pos reaches it (as do the crowdfund create and the PUT /api/v1/apps/pos|crowdfund/{appId} updates)", "names": ["POST /api/v1/stores/{}/apps/pos", "POST /api/v1/stores/{}/apps/crowdfund", "PUT /api/v1/apps/pos/{}", "PUT /api/v1/apps/crowdfund/{}"], "file": "BTCPayServer/Controllers/GreenField/GreenfieldAppsController.cs", "line": 90 },
+        { "about": "table", "op": "adds", "fact": "it adds a row to Apps when the app has no Id", "names": ["AppData", "Apps"], "file": "BTCPayServer/Services/Apps/AppService.cs", "line": 460 },
+        { "about": "table", "op": "changes", "fact": "otherwise it saves the app's changes, keeping Created, Id and AppType", "names": ["AppData", "Apps"], "file": "BTCPayServer/Services/Apps/AppService.cs", "line": 464 }
+      ],
+      "mustNot": [
+        { "fact": "deleting an app (DELETE /api/v1/apps/{appId}, POST /apps/{appId}/delete) goes through AppService.DeleteApp and does not reach UpdateOrCreateApp", "names": ["DELETE /api/v1/apps/{}", "POST /apps/{}/delete"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "btcpayserver-s4",
+      "question": "If InvoiceRepository.MarkInvoiceStatus changes, what else is affected?",
+      "ask": "MarkInvoiceStatus",
+      "must": [
+        { "about": "caller", "fact": "UIInvoiceController.ChangeInvoiceState calls it to mark an invoice invalid or settled", "names": ["ChangeInvoiceState", "UIInvoiceController.ChangeInvoiceState"], "file": "BTCPayServer/Controllers/UIInvoiceController.UI.cs", "line": 1305 },
+        { "about": "caller", "fact": "the same-named Greenfield action GreenfieldInvoiceController.MarkInvoiceStatus calls it", "names": ["GreenfieldInvoiceController.MarkInvoiceStatus", "GreenfieldInvoiceController"], "file": "BTCPayServer/Controllers/GreenField/GreenfieldInvoiceController.cs", "line": 258 },
+        { "about": "caller", "fact": "UIPaymentRequestController.CancelUnpaidPendingInvoice calls it to mark unpaid payment request invoices invalid", "names": ["CancelUnpaidPendingInvoice", "UIPaymentRequestController.CancelUnpaidPendingInvoice"], "file": "BTCPayServer/Controllers/UIPaymentRequestController.cs", "line": 528 },
+        { "about": "route", "fact": "POST /invoices/{invoiceId}/changestate/{newState} (also under /stores/{storeId}) reaches it", "names": ["POST /invoices/{}/changestate/{}", "POST /stores/{}/invoices/{}/changestate/{}"], "file": "BTCPayServer/Controllers/UIInvoiceController.UI.cs", "line": 1287 },
+        { "about": "route", "fact": "the Greenfield API POST /api/v1/invoices/{invoiceId}/status reaches it", "names": ["POST /api/v1/invoices/{}/status", "POST /api/v1/stores/{}/invoices/{}/status"], "file": "BTCPayServer/Controllers/GreenField/GreenfieldInvoiceController.cs", "line": 250 },
+        { "about": "route", "fact": "the anonymous GET /payment-requests/{payReqId}/cancel reaches it", "names": ["GET /payment-requests/{}/cancel"], "file": "BTCPayServer/Controllers/UIPaymentRequestController.cs", "line": 501 },
+        { "about": "sender", "fact": "the SignalR PaymentRequestHub.CancelUnpaidPendingInvoice calls the controller action", "names": ["PaymentRequestHub", "PaymentRequestHub.CancelUnpaidPendingInvoice"], "file": "BTCPayServer/PaymentRequest/PaymentRequestHub.cs", "line": 101 },
+        { "about": "table", "op": "changes", "fact": "it changes the invoice's Status and ExceptionStatus (Marked)", "names": ["InvoiceData", "Invoices"], "file": "BTCPayServer/Services/Invoices/InvoiceRepository.cs", "line": 668 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "overview",
+      "id": "btcpayserver-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "an ASP.NET Core web app", "names": ["ASP.NET Core"], "file": "BTCPayServer/BTCPayServer.csproj", "line": 1 },
+        { "about": "database", "fact": "PostgreSQL through Entity Framework Core (Npgsql)", "names": ["PostgreSQL", "Postgres", "Npgsql", "UseNpgsql"], "file": "BTCPayServer.Abstractions/Extensions/DbContextOptionsBuilderExtensions.cs", "line": 28 },
+        { "about": "area", "fact": "the Greenfield API under /api/v1", "names": ["/api/v1"], "file": "BTCPayServer/Controllers/GreenField/GreenfieldStoresController.cs", "line": 66 },
+        { "about": "area", "fact": "the store management UI under /stores", "names": ["/stores"], "file": "BTCPayServer/Controllers/UIStoresController.cs", "line": 34 },
+        { "about": "area", "fact": "the apps (point of sale, crowdfund) under /apps", "names": ["/apps"], "file": "BTCPayServer/Controllers/UIAppsController.cs", "line": 25 },
+        { "about": "table", "fact": "Invoices (InvoiceData) is the central table", "names": ["Invoices", "InvoiceData"], "file": "BTCPayServer.Data/ApplicationDbContext.cs", "line": 31 },
+        { "about": "outside", "fact": "it talks to NBXplorer for each crypto network", "names": ["NBXplorer", "ExplorerClient"], "file": "BTCPayServer/Hosting/BTCPayServerServices.cs", "line": 203 },
+        { "about": "setting", "fact": "it cannot start without the postgres connection string (BTCPAY_POSTGRES)", "names": ["postgres", "BTCPAY_POSTGRES"], "file": "BTCPayServer/Hosting/BTCPayServerServices.cs", "line": 193 }
+      ],
+      "mustNot": [
+        { "fact": "it does not run on SQLite or MySQL; both are refused as out of support", "names": ["SQLite", "MySQL"] }
+      ]
+    }
+  ]
+}

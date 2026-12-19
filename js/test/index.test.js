@@ -832,6 +832,19 @@ const dbBrief = (...q) => {
   return { ...j, has: (what, name) => j.items.some(i => i.what === what && (name instanceof RegExp ? name.test(i.name) : i.name === name)) };
 };
 
+test('A Postgres migration whose comment names a `table` is not read as MySQL: its quoted names stay', () => {
+  const dir = join(work, 'pgquote');
+  mkdirSync(join(dir, 'prisma', 'migrations', '04_team'), { recursive: true });
+  writeFileSync(join(dir, 'package.json'), '{"name":"pgquote","dependencies":{"prisma":"5"}}');
+  writeFileSync(join(dir, 'index.js'), 'module.exports = {};\n');
+  writeFileSync(join(dir, 'prisma', 'migrations', '04_team', 'migration.sql'), '/*\n  Warnings:\n  - You are about to drop the `team_website` table.\n*/\n-- AlterTable\nALTER TABLE "team" ADD COLUMN     "deleted_at" TIMESTAMPTZ(6);\n');
+  const r = run(dir, 'index', '.');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const q = run(dir, 'sql', "SELECT name, attrs FROM entities WHERE kind = 'db_table'");
+  assert.match(q.stdout, /\bteam\b/, q.stdout);
+  assert.match(q.stdout, /deleted_at TIMESTAMPTZ/, q.stdout);
+});
+
 test('Knex and Kysely: tables from migrations in order (not the down step), cascades two levels down, and a trigger in SQL', () => {
   const b = dbBrief('DELETE /projects/{}');
   assert.match(b.text, /It deletes rows from the table projects\. With each deleted row, the database also deletes the rows that belong to it in labels and tasks\./);
@@ -843,6 +856,28 @@ test('Knex and Kysely: tables from migrations in order (not the down step), casc
   const add = dbBrief('POST /tasks');
   assert.ok(add.has('table', 'tasks (through TasksService): adds'), JSON.stringify(add.items));
   assert.match(dbBrief('DELETE /tasks/{}').text, /It deletes rows from the table tasks\. With each deleted row, the database also deletes the rows that belong to it in the table labels\./);
+});
+
+test('brief on a table: the routes that change it, rows deleted with it, its triggers and hooks; a model class is its table', () => {
+  const p = dbBrief('projects');
+  assert.equal(p.title, 'The table projects');
+  assert.match(p.text, /With each deleted row, the database also deletes the rows that belong to it in labels and tasks\. Rows are deleted by DELETE \/projects\/:id\./);
+  const l = dbBrief('labels');
+  assert.match(l.text, /The database deletes a row when the row it points to in tasks is deleted\./);
+  assert.match(l.text, /The database runs the trigger labels_audit \(on delete\) on it, which changes the table audit_log\./);
+  const u = dbBrief('User');
+  assert.equal(u.title, 'The table accounts (the model User)');
+  assert.match(u.text, /Rows are deleted by DELETE \/users\/:id\./);
+  assert.ok(u.has('deletes', 'UsersService.remove, from DELETE /users/:id') && u.has('hook', 'User.logRemoval'), JSON.stringify(u.items));
+});
+
+test('brief with no name: the repository, its projects, its database, the main parts it serves and its settings', () => {
+  const b = dbBrief();
+  assert.equal(b.title, 'The repository dbs');
+  assert.match(b.text, /^It holds 8 projects; the main ones are knex-app \(Express\)/);
+  assert.match(b.text, /It keeps its data through TypeORM, Sequelize, Mongoose, Drizzle, Knex, Kysely and Bookshelf in PostgreSQL and MongoDB, in 23 tables/);
+  assert.match(b.text, /Its one setting is DATABASE_URL\.$/);
+  assert.ok(b.has('database', 'Knex (knex)') && b.has('area', '/tasks: 3 routes'), JSON.stringify(b.items));
 });
 
 test('TypeORM: entities, a repository injected or asked for, a relation set to cascade, SQL in a migration and an entity hook', () => {
@@ -979,4 +1014,42 @@ test('a paranoid Sequelize model only marks rows as deleted', () => {
   const s = dbBrief('POST /stars.delete');
   assert.ok(s.has('table', 'stars: marks deleted'), JSON.stringify(s.items));
   assert.match(s.text, /a delete only marks them as deleted \(a paranoid Sequelize model\)/);
+});
+
+test('brief says when the code it names last changed: the commit and its subject with people masked, never who made it', () => {
+  const dir = project('history');
+  const as = (name, mail) => (...a) => spawnSync('git', ['-C', dir, '-c', `user.name=${name}`, '-c', `user.email=${mail}`, ...a], { encoding: 'utf8' });
+  const file = join(dir, 'lib', 'reviews.ts');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('return prisma.review.delete(', 'return await prisma.review.delete('));
+  as('Planted Person', 'planted.person@example.com')('commit', '-q', '-am', 'Merge pull request #12 from plantedlogin/fix-delete');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('deleteMany({ where: { reviewId } });', 'deleteMany({ where: { reviewId } }); // votes go first'));
+  as('Planted Person', 'planted.person@example.com')('commit', '-q', '-am', 'Keep votes for jane.planted@example.com, thanks @plantedhandle');
+  const sha = as('t', 't@example.com')('rev-parse', '--short=7', 'HEAD').stdout.trim();
+  const r = run(dir, 'brief', 'deleteReview', '--json');
+  assert.equal(r.status, 0, r.stderr);
+  const b = JSON.parse(r.stdout);
+  assert.match(b.text, new RegExp(`last changed on \\d{4}-\\d\\d-\\d\\d, in commit ${sha} \\("Keep votes for \\[masked\\], thanks @\\[masked\\]"\\), which changed deleteReview\\.`));
+  assert.ok(b.items.some(i => i.what === 'changed' && /^\d{4}-\d\d-\d\d [0-9a-f]{7} Merge pull request #12$/.test(i.name) && i.file === 'lib/reviews.ts'), JSON.stringify(b.items));
+  assert.doesNotMatch(r.stdout, /planted|Planted/);
+
+  // A commit that only takes a line out is a change too; so is one found under the name the file had before a move.
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/\n  if \(process\.env\.KEEP_DELETED\)[^\n]*/, ''));
+  as('t', 't@example.com')('commit', '-q', '-am', 'Drop the keep switch (REV-42)');
+  const dropped = as('t', 't@example.com')('rev-parse', '--short=7', 'HEAD').stdout.trim();
+  as('t', 't@example.com')('mv', 'lib/reviews.ts', 'lib/review-store.ts');
+  as('t', 't@example.com')('commit', '-q', '-m', 'Move the review store');
+  const moved = JSON.parse(run(dir, 'brief', 'deleteReview', '--json').stdout);
+  assert.match(moved.text, new RegExp(`in commit ${dropped} \\("Drop the keep switch \\(REV-42\\)"\\), which changed deleteReview\\.`), moved.text);
+  assert.ok(moved.items.some(i => i.what === 'changed' && i.file === 'lib/review-store.ts'), JSON.stringify(moved.items));
+  const file2 = join(dir, 'lib', 'review-store.ts');
+
+  // Not committed yet: said, and nothing about the person.
+  writeFileSync(file2, readFileSync(file2, 'utf8').replace('// votes go first', '// votes go first, always'));
+  assert.match(JSON.parse(run(dir, 'brief', 'deleteReview', '--json').stdout).text, /deleteReview has changes not committed yet\./);
+
+  // A clone with one commit has no history to read: nothing is said.
+  const shallow = join(work, 'history-shallow');
+  spawnSync('git', ['clone', '-q', '--depth', '1', `file://${dir}`, shallow]);
+  assert.equal(run(shallow, 'index', '.').status, 0);
+  assert.doesNotMatch(JSON.parse(run(shallow, 'brief', 'deleteReview', '--json').stdout).text, /last changed/);
 });

@@ -14,7 +14,7 @@ public static class Help
           link      connect this repository to the services it calls and that call it
           find      find things from what they do: "place order", "invoice email"
           flow      what happens when a route, a method or a message runs
-          brief     a route or a method in a few plain sentences, and where each part is
+          brief     a route, a method, a table or the whole repository in a few plain sentences, and where each part is
           callers   who calls a method, and from which routes, messages and pages
           show      everything known about one thing
           code      the lines of one method or class, now or at a commit
@@ -151,13 +151,18 @@ public static class Help
             """,
 
         ["brief"] = $$"""
-            Usage: contexus brief <route, name or id> [--project name] [--in folder] [--json]
+            Usage: contexus brief [<route, name, table or id>] [--project name] [--in folder] [--json]
 
             A route or a method in a few plain sentences: who sends the request, who may send it, the checks
             it runs, what it refuses with, the tables it changes, the messages it publishes and who handles
-            them, the settings it reads and the services it calls. Under the sentences, the list of the things
+            them, the settings it reads and the services it calls. A table (or its entity class): the routes,
+            jobs and messages that add, change and delete its rows, the code that sends those requests, the
+            rows the database deletes with it, and what reads it. With no name: the whole repository, its
+            projects, database, main parts, outside services and settings. The last sentence says when the code
+            it names last changed and in which commit, read from git when asked: the commit's subject with
+            addresses, numbers and keys masked, never who made it. Under the sentences, the list of the things
             they come from, each with its file and line. The sentences are put together from what the index
-            found; nothing is made up and nothing leaves the machine.
+            found and from git; nothing is made up and nothing leaves the machine.
 
             Examples:
               # What creating an order does
@@ -165,6 +170,12 @@ public static class Help
 
               # The same for a method
               contexus brief OrderService.CreateOrderAsync
+
+              # Everything that changes the Orders table, and from where
+              contexus brief Orders
+
+              # The repository as a whole
+              contexus brief
 
             Options:
             {{Ask}}

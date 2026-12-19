@@ -1,0 +1,99 @@
+{
+  "project": "jellyfin",
+  "commit": "4ed6ac1",
+  "engine": "dotnet",
+  "set": "held-out",
+  "questions": [
+    {
+      "type": "table",
+      "id": "jellyfin-s1",
+      "question": "What adds, changes and deletes rows in Users, and from where?",
+      "ask": "Users",
+      "must": [
+        { "about": "route", "op": "adds", "fact": "POST /Users/New (UserController.CreateUserByName, elevated only) creates a user through UserManager.CreateUserAsync", "names": ["POST /Users/New"], "file": "Jellyfin.Api/Controllers/UserController.cs", "line": 441 },
+        { "about": "route", "op": "deletes", "fact": "DELETE /Users/{userId} deletes a user (UserManager.DeleteUserAsync refuses the last user and the last admin)", "names": ["DELETE /Users/{}"], "file": "Jellyfin.Api/Controllers/UserController.cs", "line": 151 },
+        { "about": "route", "op": "changes", "fact": "POST /Users/{userId}/Policy changes the user's policy and permissions (UpdatePolicyAsync)", "names": ["POST /Users/{}/Policy"], "file": "Jellyfin.Api/Controllers/UserController.cs", "line": 336 },
+        { "about": "work", "op": "changes", "fact": "UserManager.AuthenticateUser, reached by signing in (POST /Users/AuthenticateByName), updates LastLoginDate, LastActivityDate and InvalidLoginAttemptCount", "names": ["AuthenticateUser", "UserManager.AuthenticateUser", "POST /Users/AuthenticateByName"], "file": "Jellyfin.Server.Implementations/Users/UserManager.cs", "line": 659 },
+        { "about": "route", "op": "adds", "fact": "the startup wizard's GET /Startup/User creates a first admin user when none exists (UserManager.InitializeAsync)", "names": ["GET /Startup/User", "GET /Startup/FirstUser", "InitializeAsync"], "file": "Jellyfin.Api/Controllers/StartupController.cs", "line": 109 },
+        { "about": "route", "op": "changes", "fact": "the startup wizard's POST /Startup/User sets the first user's name and password", "names": ["POST /Startup/User"], "file": "Jellyfin.Api/Controllers/StartupController.cs", "line": 133 },
+        { "about": "cascade", "fact": "a user's Permissions rows are deleted with the user", "names": ["Permission", "Permissions"], "file": "src/Jellyfin.Database/Jellyfin.Database.Implementations/ModelConfiguration/UserConfiguration.cs", "line": 27 },
+        { "about": "cascade", "fact": "a user's UserData rows (played state, favorites, positions) are deleted with the user", "names": ["UserData"], "file": "src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs", "line": 1733 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "table",
+      "id": "jellyfin-s2",
+      "question": "What adds, changes and deletes rows in UserData (played state, favorites, playback position), and from where?",
+      "ask": "UserData",
+      "must": [
+        { "about": "route", "op": "changes", "fact": "POST /UserPlayedItems/{itemId} marks an item played (DELETE on the same path marks it unplayed)", "names": ["POST /UserPlayedItems/{}", "POST /Users/{}/PlayedItems/{}", "DELETE /UserPlayedItems/{}"], "file": "Jellyfin.Api/Controllers/PlaystateController.cs", "line": 72 },
+        { "about": "route", "op": "changes", "fact": "POST /UserFavoriteItems/{itemId} marks an item favorite", "names": ["POST /UserFavoriteItems/{}", "POST /Users/{}/FavoriteItems/{}"], "file": "Jellyfin.Api/Controllers/UserLibraryController.cs", "line": 206 },
+        { "about": "route", "op": "changes", "fact": "playback reports (POST /Sessions/Playing/Stopped, /Progress) save the position, play count and played flag", "names": ["POST /Sessions/Playing/Stopped", "POST /Sessions/Playing/Progress"], "file": "Jellyfin.Api/Controllers/PlaystateController.cs", "line": 247 },
+        { "about": "route", "op": "changes", "fact": "POST /UserItems/{itemId}/UserData writes the user data sent by the client", "names": ["POST /UserItems/{}/UserData"], "file": "Jellyfin.Api/Controllers/ItemsController.cs", "line": 1110 },
+        { "about": "work", "fact": "UserDataManager.SaveUserData adds or updates one row per user data key of the item", "names": ["SaveUserData", "UserDataManager.SaveUserData"], "file": "Emby.Server.Implementations/Library/UserDataManager.cs", "line": 73 },
+        { "about": "work", "fact": "deleting a library item does not delete its user data: ItemPersistenceService.DeleteItem moves the rows to the placeholder item with a RetentionDate", "names": ["ItemPersistenceService.DeleteItem", "ItemPersistenceService", "PlaceholderId"], "file": "Jellyfin.Server.Implementations/Item/ItemPersistenceService.cs", "line": 130 },
+        { "about": "sender", "fact": "the CleanupUserDataTask scheduled task deletes detached rows older than 90 days", "names": ["CleanupUserDataTask"], "file": "Emby.Server.Implementations/ScheduledTasks/Tasks/CleanupUserDataTask.cs", "line": 66 },
+        { "about": "cascade", "fact": "the database deletes a user's UserData rows with the user", "names": ["User", "Users"], "file": "src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/Migrations/JellyfinDbModelSnapshot.cs", "line": 1733 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "jellyfin-s3",
+      "question": "If UserManager.ChangePassword changes, what else is affected?",
+      "ask": "ChangePassword",
+      "must": [
+        { "about": "caller", "fact": "UserController.UpdateUserPassword calls it after checking the current password", "names": ["UpdateUserPassword", "UserController.UpdateUserPassword"], "file": "Jellyfin.Api/Controllers/UserController.cs", "line": 277 },
+        { "about": "caller", "fact": "UserController.CreateUserByName calls it to set the new user's password", "names": ["CreateUserByName", "UserController.CreateUserByName"], "file": "Jellyfin.Api/Controllers/UserController.cs", "line": 451 },
+        { "about": "caller", "fact": "StartupController.UpdateStartupUser calls it to set the first user's password", "names": ["UpdateStartupUser", "StartupController.UpdateStartupUser"], "file": "Jellyfin.Api/Controllers/StartupController.cs", "line": 164 },
+        { "about": "caller", "fact": "DefaultPasswordResetProvider.RedeemPasswordResetPin calls it to set the password to the reset pin", "names": ["RedeemPasswordResetPin", "DefaultPasswordResetProvider"], "file": "Jellyfin.Server.Implementations/Users/DefaultPasswordResetProvider.cs", "line": 77 },
+        { "about": "route", "fact": "POST /Users/Password reaches it", "names": ["POST /Users/Password"], "file": "Jellyfin.Api/Controllers/UserController.cs", "line": 236 },
+        { "about": "route", "fact": "POST /Startup/User reaches it", "names": ["POST /Startup/User"], "file": "Jellyfin.Api/Controllers/StartupController.cs", "line": 133 },
+        { "about": "route", "fact": "POST /Users/ForgotPassword/Pin reaches it through UserManager.RedeemPasswordResetPin", "names": ["POST /Users/ForgotPassword/Pin"], "file": "Jellyfin.Api/Controllers/UserController.cs", "line": 490 },
+        { "about": "table", "op": "changes", "fact": "it saves the new password hash on the user", "names": ["User", "Users"], "file": "Jellyfin.Server.Implementations/Users/UserManager.cs", "line": 444 }
+      ],
+      "mustNot": [
+        { "fact": "updating a user's policy (POST /Users/{userId}/Policy) does not reach it", "names": ["POST /Users/{}/Policy"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "jellyfin-s4",
+      "question": "If LibraryManager.DeleteItem changes, what else is affected?",
+      "ask": "DeleteItem",
+      "must": [
+        { "about": "caller", "fact": "the same-named API action LibraryController.DeleteItem calls it", "names": ["LibraryController.DeleteItem", "LibraryController"], "file": "Jellyfin.Api/Controllers/LibraryController.cs", "line": 391 },
+        { "about": "caller", "fact": "LiveTvController.DeleteRecording calls it", "names": ["DeleteRecording", "LiveTvController.DeleteRecording"], "file": "Jellyfin.Api/Controllers/LiveTvController.cs", "line": 731 },
+        { "about": "sender", "fact": "the CleanDatabaseScheduledTask post-scan task calls it for dead items whose files are gone", "names": ["CleanDatabaseScheduledTask", "CleanDeadItems"], "file": "Emby.Server.Implementations/Data/CleanDatabaseScheduledTask.cs", "line": 97 },
+        { "about": "route", "fact": "DELETE /Items/{itemId} reaches it", "names": ["DELETE /Items/{}"], "file": "Jellyfin.Api/Controllers/LibraryController.cs", "line": 362 },
+        { "about": "route", "fact": "DELETE /Items (several ids) reaches it", "names": ["DELETE /Items"], "file": "Jellyfin.Api/Controllers/LibraryController.cs", "line": 406 },
+        { "about": "route", "fact": "DELETE /LiveTv/Recordings/{recordingId} reaches it", "names": ["DELETE /LiveTv/Recordings/{}"], "file": "Jellyfin.Api/Controllers/LiveTvController.cs", "line": 719 },
+        { "about": "table", "op": "deletes", "fact": "through ItemPersistenceService.DeleteItem it deletes the item and its descendants from BaseItems (and their chapters, streams, images and other item rows)", "names": ["BaseItems", "BaseItemEntity"], "file": "Jellyfin.Server.Implementations/Item/ItemPersistenceService.cs", "line": 148 },
+        { "about": "table", "op": "changes", "fact": "the items' UserData rows are kept and moved to the placeholder item", "names": ["UserData"], "file": "Jellyfin.Server.Implementations/Item/ItemPersistenceService.cs", "line": 130 }
+      ],
+      "mustNot": [
+        { "fact": "the database migration routines delete through DeleteItemsUnsafeFast and ItemPersistenceService.DeleteItem, not through LibraryManager.DeleteItem", "names": ["DeleteItemsUnsafeFast", "FixIncorrectOwnerIdRelationships", "MergeDuplicatePeople", "MergeDuplicateMusicArtists"] }
+      ]
+    },
+    {
+      "type": "overview",
+      "id": "jellyfin-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "an ASP.NET Core server (Jellyfin.Server)", "names": ["ASP.NET Core"], "file": "Jellyfin.Server/Jellyfin.Server.csproj", "line": 1 },
+        { "about": "database", "fact": "SQLite through Entity Framework Core (JellyfinDbContext)", "names": ["SQLite", "UseSqlite", "Entity Framework Core"], "file": "src/Jellyfin.Database/Jellyfin.Database.Providers.Sqlite/SqliteDatabaseProvider.cs", "line": 82 },
+        { "about": "area", "fact": "the library items API under /Items", "names": ["/Items"], "file": "Jellyfin.Api/Controllers/ItemsController.cs", "line": 171 },
+        { "about": "area", "fact": "users and sign-in under /Users", "names": ["/Users"], "file": "Jellyfin.Api/Controllers/UserController.cs", "line": 37 },
+        { "about": "area", "fact": "video streaming under /Videos", "names": ["/Videos"], "file": "Jellyfin.Api/Controllers/VideosController.cs", "line": 314 },
+        { "about": "table", "fact": "BaseItems (BaseItemEntity) holds the library items", "names": ["BaseItems", "BaseItemEntity"], "file": "src/Jellyfin.Database/Jellyfin.Database.Implementations/JellyfinDbContext.cs", "line": 114 },
+        { "about": "outside", "fact": "it fetches metadata from TMDb (TMDbClient)", "names": ["TMDb", "TMDbClient", "themoviedb"], "file": "MediaBrowser.Providers/Plugins/Tmdb/TmdbClientManager.cs", "line": 53 },
+        { "about": "setting", "fact": "it will not start without a valid FFmpeg (the ffmpeg setting or --ffmpeg option, else found on PATH)", "names": ["ffmpeg", "FFmpeg", "FfmpegPathKey"], "file": "Emby.Server.Implementations/ApplicationHost.cs", "line": 433 }
+      ],
+      "mustNot": [
+        { "fact": "it has no PostgreSQL or SQL Server provider; SQLite is the only database provider", "names": ["PostgreSQL", "SQL Server"] }
+      ]
+    }
+  ]
+}

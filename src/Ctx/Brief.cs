@@ -81,7 +81,7 @@ public static partial class Query
 
     static bool IsCheckName(string name) { var s = Short(name); return s.Length > 0 && BriefCheckName().IsMatch(char.ToLowerInvariant(s[0]) + s[1..]); }
 
-    static int Brief(SqliteConnection db, Row target, bool json, TextWriter output, TextWriter error)
+    static int Brief(SqliteConnection db, Row target, string folder, bool json, TextWriter output, TextWriter error)
     {
         var net = Net.Load(db);
         var walker = new Walker(net);
@@ -102,6 +102,10 @@ public static partial class Query
         string Where(string id) => net.Project(id) is var p && p != "(no project)" ? $"{Show(id)} in {p}" : Show(id);
         int CallerCount(string id) => net.Callers(id).Select(c => c.Call.Src).Distinct().Count();
 
+        // A table, and an entity class stored in one table, are told about as the table.
+        if (target.Kind is "db_table" or "db_view") return TableBrief(db, folder, net, target, json, output);
+        if (target.Kind is "class" or "record" && net.From(target.Id, "maps_to").Select(l => l.Dst).Distinct().ToList() is [var stored] && net.Nodes.TryGetValue(stored, out var storedRow))
+            return TableBrief(db, folder, net, storedRow, json, output);
         // A class that does one thing (a use case, a command handler): what its Execute or Handle, or its only method, does.
         if (target.Kind is "class" or "record")
         {
@@ -160,7 +164,7 @@ public static partial class Query
             if (serving.Count == 0)
             {
                 text.Add("Nothing in this repository answers it: the service that does is elsewhere (contexus link finds it).");
-                return PrintBrief(target, title, text, items, json, output);
+                return PrintBrief(db, folder, target, title, text, items, json, output);
             }
             // Forms and links in the views that point at the handler: `<form asp-page="Checkout" method="post">`, `asp-action`.
             var posting = !route.Name.StartsWith("GET ", StringComparison.Ordinal);
@@ -225,6 +229,8 @@ public static partial class Query
             if (arriving.Count > 0) when.Add($"the message{(arriving.Count == 1 ? "" : "s")} {Some(arriving, 3)} {(arriving.Count == 1 ? "arrives" : "arrive")}");
             if (raised.Count > 0) when.Add($"the event{(raised.Count == 1 ? "" : "s")} {Some(raised, 3)} {(raised.Count == 1 ? "is" : "are")} raised");
             if (when.Count > 0) text.Add($"It runs when {string.Join(", and when ", when)}.");
+            // Every route that leads here, not only those the sentence names.
+            foreach (var d in called) items.Add(new Item("route", d, null, null));
             // The code here that sends those requests: what people use to start this work.
             var doorRoutes = doorLinks.Where(l => net.Nodes.ContainsKey(l.Dst)).DistinctBy(l => l.Dst).ToList();
             var sentFrom = doorRoutes.Count == 0 ? [] : net.Nodes.Values.Where(n => n.Kind == "http_route").SelectMany(n => net.To(n.Id, "calls_http"))
@@ -234,6 +240,14 @@ public static partial class Query
             {
                 text.Add($"In this repository, {Some(sentFrom.Select(l => Where(l.Src)).Distinct(), 3)} {(sentFrom.Count == 1 ? "sends" : "send")} {(doors.Count == 1 ? "that request" : "those requests")}.");
                 UpTo(sentFrom, "sender", l => new Item("sender", Where(l.Src), l.File, l.Line));
+            }
+            // The forms in the views that post to those handlers: <form asp-page-handler="Update" method="post">.
+            var postedBy = doorLinks.Select(Net.Handler).Distinct().SelectMany(h => net.To(h, "links_to"))
+                .Where(l => (l.Attr("via") ?? "").StartsWith("posts to", StringComparison.Ordinal) && !net.InTests(l.Src)).DistinctBy(l => l.Src).OrderBy(l => net.Name(l.Src), StringComparer.Ordinal).ToList();
+            if (postedBy.Count > 0)
+            {
+                text.Add(postedBy.Count == 1 ? $"The form in {Where(postedBy[0].Src)} posts to it." : $"Forms in {Some(postedBy.Select(l => Where(l.Src)), 3)} post to it.");
+                UpTo(postedBy, "sender", l => new Item("sender", $"{Where(l.Src)} (form)", l.File, l.Line));
             }
             var jobs = background.DistinctBy(b => b.Said).OrderBy(b => b.Said.StartsWith("the job ", StringComparison.Ordinal) ? 0 : 1).ThenBy(b => b.Said, StringComparer.Ordinal).ToList();
             if (jobs.Count > 0)
@@ -247,7 +261,9 @@ public static partial class Query
             if (queuers.Count > 0)
                 text.Add($"It runs later, when {Some(queuers.Select(c => Show(c.Call.Src)), 3)} {(queuers.Count == 1 ? "queues" : "queue")} the command {Some(queuers.Select(c => c.Call.Attr("queued")!).Distinct(), 2)}.");
             var direct = net.Callers(target.Id).Where(c => !net.InTests(c.Call.Src)).DistinctBy(c => c.Call.Src).ToList();
-            UpTo(direct, "from", c => new Item("from", Show(c.Call.Src), c.Call.File, c.Call.Line));
+            // A caller that serves a route is named with it: CheckoutModel.OnPost (POST /Basket/Checkout).
+            string CalledFrom(string id) => net.From(id, "serves_http").FirstOrDefault() is { } r ? $"{Said(net, id)} ({r.Attr("text") ?? net.Name(r.Dst)})" : Show(id);
+            UpTo(direct, "from", c => new Item("from", CalledFrom(c.Call.Src), c.Call.File, c.Call.Line));
             if (doorLinks.Count > 0) Guarded(db, net, doorLinks.DistinctBy(l => (l.Src, l.Dst)).ToList(), true, text, items, quiet: true);
         }
 
@@ -828,6 +844,8 @@ public static partial class Query
         var alsoCalls = new List<Link>();
         foreach (var w in writers.Concat(ids.Where(id => depth[id] == 1)).Distinct().Where(w => w != target.Id && !procs.ContainsKey(w)))
         {
+            // Logging is not work two places share: IAppLogger<T>.LogInformation.
+            if (Regex.IsMatch(Bare(net.Name(w)), @"Logger(<[^>]*>)?\.\w+$|\.Log(Information|Warning|Error|Debug|Trace|Critical)?$")) continue;
             // Called, not named: the method that maps routes names its handlers without running them.
             var callers = net.Callers(w).Select(c => c.Call).Where(call => call.Rel == "calls" && !depth.ContainsKey(call.Src) && !net.InTests(call.Src) && net.Nodes.TryGetValue(call.Src, out var by) && by.Kind is "method" or "constructor").ToList();
             if (callers.Select(l => l.Src).Distinct().Count() > AlsoMost) continue;
@@ -841,7 +859,7 @@ public static partial class Query
         }
         UpTo(alsoCalls, "also", l => new Item("also", $"{Show(l.Src)}: runs {Bare(net.Name(l.Dst))}", l.File, l.Line));
 
-        return PrintBrief(target, title, text, items, json, output);
+        return PrintBrief(db, folder, target, title, text, items, json, output);
     }
 
     /// <summary>
@@ -1040,8 +1058,9 @@ public static partial class Query
         return list;
     }
 
-    static int PrintBrief(Row target, string title, List<string> text, List<Item> items, bool json, TextWriter output)
+    static int PrintBrief(SqliteConnection db, string folder, Row target, string title, List<string> text, List<Item> items, bool json, TextWriter output)
     {
+        if (target.Kind != "repository") Changed(db, folder, target, text, items);
         if (json)
         {
             output.WriteLine(JsonSerializer.Serialize(new { asked = target.Name, title, text = string.Join(' ', text), items = items.Select(i => new { what = i.Label, name = i.Name, file = i.File, line = i.Line }) }, Pretty));
@@ -1062,6 +1081,46 @@ public static partial class Query
         }
         return 0;
     }
+
+    const string Spans = "kind IN ('method', 'constructor', 'property', 'class', 'record', 'struct', 'interface', 'view', 'db_table', 'db_view')";
+
+    /// <summary>When the code named here last changed, from git: the newest commit with its date and masked subject, never who made it.</summary>
+    static void Changed(SqliteConnection db, string folder, Row target, List<string> text, List<Item> items)
+    {
+        (long Start, long End, string Name)? Around(string file, long line, string? id)
+        {
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = id != null
+                ? "SELECT line_start, line_end, name, kind FROM entities WHERE id = $id AND line_start IS NOT NULL AND line_end IS NOT NULL"
+                : $"SELECT line_start, line_end, name, kind FROM entities WHERE file = $f AND line_start <= $l AND line_end >= $l AND {Spans} ORDER BY line_end - line_start LIMIT 1";
+            if (id != null) cmd.Parameters.AddWithValue("$id", id);
+            else { cmd.Parameters.AddWithValue("$f", file); cmd.Parameters.AddWithValue("$l", line); }
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) return null;
+            // A member with its type (PatientExport.Write), anything else by its own name.
+            var parts = r.GetString(2).Split('(')[0].Split('.');
+            return (r.GetInt64(0), r.GetInt64(1), r.GetString(3) is "method" or "constructor" or "property" && parts.Length > 1 ? $"{parts[^2]}.{parts[^1]}" : parts[^1]);
+        }
+        var ranges = new List<History.Range>();
+        void Add(History.Range r) { if (!ranges.Any(x => x.File == r.File && x.Start == r.Start)) ranges.Add(r); }
+        if (target.File != null && target.Kind != "http_route" && Around(target.File, 0, target.Id) is { } own) Add(new(target.File, own.Start, own.End, own.Name));
+        foreach (var i in items)
+        {
+            if (i.File == null || i.Line is not { } line || PlusMore().IsMatch(i.Name)) continue;
+            Add(Around(i.File, line, null) is { } s ? new(i.File, s.Start, s.End, s.Name) : new(i.File, line, line, i.Name));
+        }
+        if (History.Read(folder, ranges) is not var (changes, uncommitted)) return;
+        if (uncommitted.Count > 0) text.Add($"{Some(uncommitted, 3)} {(uncommitted.Count == 1 ? "has" : "have")} changes not committed yet.");
+        if (changes.Count == 0) return;
+        var last = changes[0];
+        // Named by what the changed line is in: the method, not the class around it.
+        var names = last.Places.Select(p => Around(p.File, p.Line, null)?.Name ?? p.Name).Distinct().ToList();
+        text.Add($"The code named here last changed on {History.Day(last.Time)}, in commit {last.Sha[..7]} (\"{last.Subject}\"){(names.Count > 0 ? $", which changed {Some(names, 3)}" : "")}.");
+        foreach (var x in changes.Take(3))
+            items.Add(new Item("changed", $"{History.Day(x.Time)} {x.Sha[..7]} {(x.Subject.Length > 60 ? x.Subject[..57].TrimEnd() + "..." : x.Subject)}", x.Places.FirstOrDefault()?.File, x.Places.FirstOrDefault()?.Line));
+    }
+
+    [GeneratedRegex(@"^\+ \d+ more$")] private static partial Regex PlusMore();
 
     static IEnumerable<string> Wrap(string s, int width)
     {

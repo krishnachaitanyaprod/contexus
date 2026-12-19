@@ -144,8 +144,17 @@ export function writePlanted(repo) {
   symlinkSync(join(outside, 'Notes.cs'), join(repo, 'api/Notes.cs'));
   symlinkSync(outside, join(repo, 'web/shared'));
   symlinkSync(outside, join(repo, 'api/Shared'));
+  // ---- git history: commits after the first, made by a planted person. Who made them must never show. What a subject
+  // holds that a mask can find (addresses, numbers, keys) must not show either; its plain words show as written, as in
+  // code, so no name is planted there.
+  const author = at('git commit author'), said = plant('git commit subject', false);
+  plants.push({ where: said.where, code: false, v: Object.fromEntries(['email', 'ssn', 'phone', 'apiKey', 'awsKey'].map(k => [k, said.v[k]])) });
+  const commits = [
+    { file: 'web/src/routes/patients.ts', from: 'res.status(204).end();', to: 'res.status(204).end(); // done', subject: `Fix delete for ${said.v.email}, call ${said.v.phone} (#12)` },
+    { file: 'api/Controllers/PatientsController.cs', from: 'return NoContent();', to: 'return NoContent(); // done', subject: `Check SSN ${said.v.ssn} with ${said.v.apiKey} and ${said.v.awsKey}` },
+  ];
   // Real database files with rows in them.
-  return { plants, sqlite: h, writeDb: DatabaseSync => {
+  return { plants, commits, author, sqlite: h, writeDb: DatabaseSync => {
     for (const name of ['web/data/clinic.sqlite', 'web/data/clinic.db']) {
       mkdirSync(dirname(join(repo, name)), { recursive: true });
       const db = new DatabaseSync(join(repo, name));

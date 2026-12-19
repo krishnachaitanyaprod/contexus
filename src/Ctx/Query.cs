@@ -146,7 +146,7 @@ public static partial class Query
         var up = args.Remove("--up");
         var steps = args.Remove("--steps");
         if (args.FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal)) is { } bad) { error.WriteLine($"contexus: unknown option {bad}. {Help.Hint(command)}"); return 1; }
-        if (args.Count == 0) { error.WriteLine($"contexus: {command} needs {(command == "sql" ? "a query" : "a name")}"); return 1; }
+        if (args.Count == 0 && command != "brief") { error.WriteLine($"contexus: {command} needs {(command == "sql" ? "a query" : "a name")}"); return 1; }
         var path = Path.Combine(folder, ".ctx", "store.db");
         // A member as it was at a commit: looked up in the facts of that commit, read from git.
         string? commit = null, prefix = null;
@@ -185,7 +185,8 @@ public static partial class Query
                 "show" => Pick(db, term, kind, error, out var code, command, output) is { } shown ? Show(db, shown, limit ?? int.MaxValue, only, json, output) : code,
                 "callers" => Pick(db, term, kind, error, out var code, command) is { } called ? Callers(db, called, up, json, output, folder) : code,
                 "flow" => Pick(db, term, kind, error, out var code, command) is { } start ? Flow(db, start, steps, json, output, error) : code,
-                "brief" => Pick(db, term, kind, error, out var code, command) is { } told ? Brief(db, told, json, output, error) : code,
+                "brief" when term.Length == 0 => Overview(db, folder, json, output),
+                "brief" => Pick(db, term, kind, error, out var code, command) is { } told ? Brief(db, told, folder, json, output, error) : code,
                 "code" when vs != null => Pick(db, term, kind, error, out var code, command) is { } read ? CodeVs(db, read, term, kind, folder, vs, json, output, error, commit!, prefix) : code,
                 "code" => Pick(db, term, kind, error, out var code, command) is { } read ? Code(db, read, folder, limit ?? 150, json, output, error, commit, prefix) : code,
                 _ => Sql(db, term, limit ?? 200, json, output),
@@ -688,7 +689,8 @@ public static partial class Query
             {
                 var ids = tied.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
                 var tops = tied.Where(t => tied.All(o => o.Id == t.Id || Entities(db, "id = $o AND id IN (SELECT src FROM edges WHERE rel = 'implements' AND dst = $t)", ("$o", o.Id), ("$t", t.Id)).Count > 0)).ToList();
-                if (tops is [var top] && command != "code") tied = [top];
+                // brief and code want the work, which only the implementation has; its callers through the interface count.
+                if (tops is [var top] && command is not ("code" or "brief")) tied = [top];
                 else if (tops is [var above] && tied.Count == 2) tied = [tied.First(r => r.Id != above.Id)];
                 settled = tied.Count == 1;
             }
@@ -725,6 +727,12 @@ public static partial class Query
                 }
             }
         }
+        // For brief, the one table the name fits before an entity class of the same name.
+        if (command == "brief" && tied.Count > 1 && tied.Where(r => r.Kind is "db_table" or "db_view").ToList() is [var table]
+            && tied.All(r => r.Kind is not ("method" or "http_route"))) { tied = [table]; settled = true; }
+        // For brief, the one entity class stored in a table, before a model of the same name that is not.
+        if (command == "brief" && tied.Count > 1 && tied.All(r => r.Kind != "method")
+            && tied.Where(r => TypeKinds.Contains(r.Kind) && Entities(db, "id = $c AND id IN (SELECT src FROM edges WHERE rel = 'maps_to')", ("$c", r.Id)).Count > 0).ToList() is [var entity]) { tied = [entity]; settled = true; }
         // A name alone is enough when one thing answers to it; a partial match has to be the only one.
         // A class and its constructor answer to the same name: the class is what was meant.
         if (tied.Count > 1 && best < 6 && tied.Where(r => TypeKinds.Contains(r.Kind)).ToList() is [var type]) tied = [type];

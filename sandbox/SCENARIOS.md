@@ -17,6 +17,7 @@ A case counts as handled only when a sandbox run shows it on real projects.
 | 6 | `brief` for .NET | built; answer keys written for 6 .NET projects |
 | 7 | Smaller reader gaps | built from the answer-key misses: helper chains, events, settings, NestJS versions, `brief` on a class |
 | 8 | What the keys and sandbox runs still missed | built: changes made to undo a failed step, a project's own repositories and ORM, middleware that refuses, server actions, GraphQL senders, base-class API clients, solution-relative .NET references, app-wide middleware, template forms and links, value checks, own events and jobs; keys g22: tuning 80%, held-out 67% |
+| 9 | Scenario round: questions asked from a table, from a change and about the whole repository; when the code last changed | built; keys g24 (below); history checked on four full histories |
 
 Each group ends with a sandbox run and a commit. A problem a run finds is fixed inside the group that caused it.
 Group 6 came before 5: it needs no new reading, so it could be built while the group 4 run went on.
@@ -105,6 +106,8 @@ Every gap goes the same way: a sandbox check that fails first, then the fix, the
 | `index` run again with nothing changed | the tests, both tools | ok: it says the context is up to date and reads nothing; `--force` reads anyway | 5 |
 | Re-reading only what changed gives exactly what a full read gives | replay the last 50 commits of 10 projects | not built: timing on novu shows building the program and the store take about 15 of the 30 s whatever changed, so a partial read saves half at best | 5 |
 | A huge change (an old release, a package upgrade) | same replay, falls back to a full read | not built | 5 |
+| When the code an answer names last changed, and in which commit | full-history clones of umami, eShopOnWeb, Ghost and nopCommerce (825 to 57,668 commits), the asks of their keys, against `git log -L` run range by range | ok (both): 31 of 31 the same commit and the same functions, in 0.2 to 0.8 s (2.5 s once, for a file moved since). `git blame` came first and was dropped: 2.5 to 7.6 s on the large histories, wrong when cut short, and blind to lines taken out | 9 |
+| Lines taken out, merges (the commit under the merge is named), files moved since, commits made in the same second, shallow clones (nothing said), changes not committed yet | the tests | ok (both) | 9 |
 
 ## Databases
 
@@ -142,6 +145,7 @@ Of the 70 sandbox projects, 53 use a database.
 | Planted fake patient data and secrets (in `.env`, settings, `.sql` inserts and dumps, a `.db` file, JSON and CSV fixtures, comments, constants in code) never reach `.ctx` or an answer | plant marked values, search for them | ok: 0 of 325 values in the group 4 run. The runs and tests found real leaks in the .NET tool, now fixed: it kept a setting's value, a phone or ID number written only in digits, and the value of a constant in code | 4 |
 | Nothing goes over the network while indexing or answering | every privacy-run command runs with the network blocked (a try ends the process) | ok: 0 of 91 commands tried | 4 |
 | A link in the repository that points outside it (to `~/.ssh`, say), a very large file, a file named like a secrets file | plant them in the privacy project | built. The run found the .NET tool following a linked file out of the repository and keeping a value from it; now neither tool follows a link that leaves the repository, and `gaps.md` says so. Re-run pending | 4 |
+| Who made a commit, and personal data in its subject, in `brief`'s "last changed" sentence | the privacy project gets commits made by a planted person, with planted addresses, phone and social security numbers and keys in the subjects; both tools are asked `brief` on every route and function, and with no name, with the network blocked | ok: 0 planted values found in 100 commands; the subjects show with those values masked, the author never. A name typed in a subject shows as written, as names in code do in `code` | 9 |
 
 ## Answers people read (`brief`)
 
@@ -153,7 +157,7 @@ Of the 70 sandbox projects, 53 use a database.
 | A fact the reader inferred (a call matched only by the end of its address) reads as a guess, not as a certainty | the tests; answer keys | ok: "likely sends this request", with the reason | 2 |
 | A list that is cut says how many there are in all ("15 of 40") | the tests | ok: the sentence names a few and says how many more; the list is whole, except tables and cascades past 12 | 3 |
 | A function, an ambiguous name, a name that is not there | same | ok, ok, not checked | 2 |
-| Background jobs, queues, scheduled jobs, incoming webhooks | same | not checked | 7 |
+| Background jobs, queues, scheduled jobs, incoming webhooks | answer keys (immich, novu, bitwarden, nopcommerce); the tests | ok, see the rows on queued jobs, schedules, hosted services and listeners of every event below; a function a scheduler package runs is still a gap (JS); an incoming webhook is a route like any other, with no check of its own | 7, 8 |
 | tRPC and ts-rest routes | answer keys | ok: all 3 answered, with their checks and senders | 3 |
 | What a request is refused with, and when | answer keys | ok: throws, fp-ts `left`, SvelteKit `error`/`fail`, error answers; checks 70% (was 9%) | 3 |
 | Rows the database deletes with a deleted row | answer keys | ok for Prisma; other libraries in group 4 | 3 |
@@ -161,7 +165,7 @@ Of the 70 sandbox projects, 53 use a database.
 | Global NestJS guards (`APP_GUARD`, `useGlobalGuards`) | answer keys | ok (JS): see "NestJS guards and interceptors for every route" below | 7 |
 | Sequelize hooks, event processors, CanCan-style `authorize(user, "delete", doc)` (outline) | answer keys | ok (JS): `authorize(...)` checks and processors (rows below); Sequelize hooks on outline's "Deleting a collection": "The model also runs the hooks Collection.deleteDocuments, Collection.checkLastCollection, ParanoidModel.setDeletedBy and 1 more on the table collections" | 4, 7 |
 | A request sent through a store whose address is built in steps (outline) | answer keys | **gap** | 7 |
-| Next.js server actions, GraphQL | same | not checked | 7 |
+| Next.js server actions, GraphQL | commerce, novu, hoppscotch, twenty | ok (JS), see the server action and GraphQL rows below | 7, 8 |
 | Forms in Pug, EJS or Handlebars templates | same | ok (JS): see "Forms in server templates send requests" below | 7 |
 | A route with no noun in its path ("Cancel") | same | better: `POST /orders/{id}/cancel` is "Cancelling an order"; `POST /api/cancel` still a bare title | 7 |
 | A title in plain words for every route ("Deleting a customer", "Signing in", "Unfollowing a profile", "The home page") | the tests; 17,132 route addresses from the sandbox through both tools | ok: both tools give the same title for all 17,132 | 3, 6 |
@@ -310,6 +314,13 @@ Of the 70 sandbox projects, 53 use a database.
 | A generic message from shared code (nopCommerce `EntityDeletedEvent<T>`, handled for 20 entity types) | nopcommerce | ok (.NET): said only with the handlers for the rows the work changes, else left out | 7 |
 | The grader: text in brackets (`[Authorize(...)]`) was taken for a route parameter and erased | answer keys | fixed in the grader: only `/[id]` and `@[id]` are parameters; earlier runs undercount .NET attribute checks | 7 |
 | The sandbox repositories have no dependencies installed (no `node_modules`), unlike a developer's checkout | every JS run | watch: types that come through a library are lost, so the sandbox undercounts what a real checkout gets | 7 |
+| A table asked by name (`brief orders`, or its model class): what adds, changes and deletes its rows, from which routes and pages, what the database deletes with it, its triggers and hooks | table questions in the answer keys (12 projects, written from source) | better: tuning 80% of facts in g24 (51 of 64; 59% in g23, the first run: before it `brief` refused a table), held-out 41% (53 of 128; 34%), 1 wrong claim (held-out) | 9 |
+| What changing a function touches: who calls it and from which routes, what it sends and writes | change questions in the answer keys | better: tuning 76% in g24 (45 of 59; 61% in g23), held-out 44% (54 of 122; 41%); held-out wrong claims went from 0 to 3, not looked at (held-out) | 9 |
+| The repository as a whole (`brief` with no name): projects and frameworks, database, main areas, outside services, settings | overview questions in the answer keys | ok: tuning 100% in g24 (32 of 32; 88% in g23, which said novu keeps data in PostgreSQL from a test fixture's package), held-out 78% (50 of 64) | 9 |
+| Questions left unanswered | the same keys | better: 9 in g24, all held-out (8 change, 1 table); 12 in g23 | 9 |
+| A Postgres migration whose comment names a `backticked` table was read as MySQL, which blanked its "quoted" names | umami (`04_team_redesign`); the tests | fixed (both) | 9 |
+| A trigger the key says the route does not run: formbricks' `survey_invite_delete_on_response_delete` deletes SurveyInvite rows when responses are deleted | formbricks-5 | disputed: the claim is true in the migration, the key's "must not say" is too broad; still counted as wrong | 9 |
+| Ghost's own endpoint framework (controllers as objects with `query`), senders in another package of the same repository (novu's front-end client), a worker job named through a constant, EF change tracking deleting child rows (eShopOnWeb `RemoveEmptyItems`) | table and change keys | gap | 9 |
 
 ## Projects and setup
 

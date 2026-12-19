@@ -27,6 +27,14 @@ public class SqlTests : IDisposable
         f.Edges.Values.Select(e => (f.Entities[e.Src].Name, e.Rel, f.Entities[e.Dst].Name, e));
 
     [Fact]
+    public void A_Postgres_migration_whose_comment_names_a_backticked_table_keeps_its_quoted_names()
+    {
+        var f = Read(("prisma/migrations/04_team/migration.sql", "/*\n  Warnings:\n  - You are about to drop the `team_website` table.\n*/\n-- AlterTable\nALTER TABLE \"team\" ADD COLUMN     \"deleted_at\" TIMESTAMPTZ(6);\n"));
+        Assert.Contains(f.Entities.Values, e => e.Kind == "db_table" && e.Name == "team");
+        Assert.DoesNotContain(f.Entities.Values, e => e.Kind == "db_table" && string.IsNullOrWhiteSpace(e.Name));
+    }
+
+    [Fact]
     public void Tables_relations_and_procedures_come_from_SQL_Server_scripts()
     {
         var f = Read(

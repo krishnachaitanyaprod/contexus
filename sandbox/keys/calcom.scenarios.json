@@ -1,0 +1,93 @@
+{
+  "project": "calcom",
+  "commit": "ae027bb",
+  "set": "held-out",
+  "questions": [
+    {
+      "type": "table",
+      "id": "calcom-s1",
+      "question": "What adds, changes and deletes rows in Booking, and from where?",
+      "ask": "Booking",
+      "must": [
+        { "about": "work", "op": "adds", "fact": "createBooking inserts the booking row in a transaction (RegularBookingService runs it)", "names": ["createBooking", "RegularBookingService"], "file": "packages/features/bookings/lib/handleNewBooking/createBooking.ts", "line": 144 },
+        { "about": "route", "fact": "/api/book/event (web booker) creates a booking through regularBookingService.createBooking", "names": ["POST /api/book/event", "/api/book/event"], "file": "apps/web/pages/api/book/event.ts", "line": 50 },
+        { "about": "route", "fact": "API v2 POST /v2/bookings creates bookings through the same RegularBookingService", "names": ["POST /v2/bookings"], "file": "apps/api/v2/src/platform/bookings/2024-08-13/controllers/bookings.controller.ts", "line": 105 },
+        { "about": "sender", "fact": "the booker's useBookings hook posts to /api/book/event through createBooking", "names": ["useBookings"], "file": "apps/web/modules/bookings/hooks/useBookings.ts", "line": 137 },
+        { "about": "work", "op": "changes", "fact": "handleCancelBooking sets status CANCELLED with the reason; /api/cancel (POST and DELETE) runs it", "names": ["handleCancelBooking", "POST /api/cancel", "DELETE /api/cancel"], "file": "packages/features/bookings/lib/handleCancelBooking.ts", "line": 394 },
+        { "about": "sender", "fact": "the CancelBooking component posts to /api/cancel", "names": ["CancelBooking"], "file": "apps/web/components/booking/CancelBooking.tsx", "line": 286 },
+        { "about": "work", "op": "changes", "fact": "handleConfirmation sets a pending booking to ACCEPTED (reached from the bookings.confirm tRPC procedure and payment success)", "names": ["handleConfirmation", "confirmHandler"], "file": "packages/features/bookings/lib/handleConfirmation.ts", "line": 248 },
+        { "about": "cascade", "fact": "Attendee, BookingReference and Payment rows are deleted with their booking (onDelete: Cascade)", "names": ["Attendee", "BookingReference", "Payment"], "file": "packages/prisma/schema.prisma", "line": 833 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "table",
+      "id": "calcom-s2",
+      "question": "What adds, changes and deletes rows in Schedule (availability schedules), and from where?",
+      "ask": "Schedule",
+      "must": [
+        { "about": "work", "op": "adds", "fact": "createHandler of the tRPC procedure viewer.availability.schedule.create inserts the schedule", "names": ["createHandler", "viewer.availability.schedule.create", "availability.schedule.create"], "file": "packages/trpc/server/routers/viewer/availability/schedule/create.handler.ts", "line": 61 },
+        { "about": "sender", "fact": "NewScheduleButton sends the schedule.create mutation", "names": ["NewScheduleButton"], "file": "apps/web/modules/schedules/components/NewScheduleButton.tsx", "line": 31 },
+        { "about": "work", "op": "changes", "fact": "ScheduleService.update (through updateSchedule, from viewer.availability.schedule.update) updates name and time zone and replaces the availability rows", "names": ["ScheduleService", "updateSchedule", "viewer.availability.schedule.update", "availability.schedule.update"], "file": "packages/features/schedules/services/ScheduleService.ts", "line": 114 },
+        { "about": "work", "op": "deletes", "fact": "deleteHandler of viewer.availability.schedule.delete deletes the schedule", "names": ["deleteHandler", "viewer.availability.schedule.delete", "availability.schedule.delete"], "file": "packages/trpc/server/routers/viewer/availability/schedule/delete.handler.ts", "line": 64 },
+        { "about": "work", "op": "adds", "fact": "duplicateHandler of viewer.availability.schedule.duplicate creates a copy", "names": ["duplicateHandler", "viewer.availability.schedule.duplicate", "availability.schedule.duplicate"], "file": "packages/trpc/server/routers/viewer/availability/schedule/duplicate.handler.ts", "line": 63 },
+        { "about": "route", "fact": "API v2 creates, updates and deletes schedules: POST /v2/schedules, PATCH /v2/schedules/:scheduleId, DELETE /v2/schedules/:scheduleId", "names": ["POST /v2/schedules", "PATCH /v2/schedules/{}", "DELETE /v2/schedules/{}"], "file": "apps/api/v2/src/platform/schedules/schedules_2024_06_11/controllers/schedules.controller.ts", "line": 54 },
+        { "about": "route", "fact": "the cron route POST /api/cron/changeTimeZone updates the time zone of users' default schedules from travel schedules", "names": ["POST /api/cron/changeTimeZone"], "file": "apps/web/app/api/cron/changeTimeZone/route.ts", "line": 58 },
+        { "about": "cascade", "fact": "a user's schedules are deleted with the User (onDelete: Cascade)", "names": ["User", "users"], "file": "packages/prisma/schema.prisma", "line": 947 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "calcom-s3",
+      "question": "If handleConfirmation changes, what else is affected?",
+      "ask": "handleConfirmation",
+      "must": [
+        { "about": "caller", "fact": "confirmHandler calls it when a host confirms a pending booking", "names": ["confirmHandler"], "file": "packages/trpc/server/routers/viewer/bookings/confirm.handler.ts", "line": 364 },
+        { "about": "route", "fact": "the tRPC procedure viewer.bookings.confirm runs confirmHandler", "names": ["viewer.bookings.confirm", "bookings.confirm"], "file": "packages/trpc/server/routers/viewer/bookings/_router.tsx", "line": 62 },
+        { "about": "route", "fact": "GET /api/link (the confirm link in emails) runs confirmHandler", "names": ["GET /api/link"], "file": "apps/web/app/api/link/route.ts", "line": 68 },
+        { "about": "route", "fact": "API v2 POST /v2/bookings/:bookingUid/confirm runs the same confirm handler", "names": ["POST /v2/bookings/{}/confirm"], "file": "apps/api/v2/src/platform/bookings/2024-08-13/controllers/bookings.controller.ts", "line": 470 },
+        { "about": "caller", "fact": "handlePaymentSuccess calls it once a payment app's webhook reports a paid booking", "names": ["handlePaymentSuccess"], "file": "packages/app-store/_utils/payments/handlePaymentSuccess.ts", "line": 193 },
+        { "about": "sender", "fact": "the useBookingConfirmation hook sends the bookings.confirm mutation", "names": ["useBookingConfirmation"], "file": "apps/web/components/booking/hooks/useBookingConfirmation.tsx", "line": 28 },
+        { "about": "table", "op": "changes", "fact": "updates the Booking to status ACCEPTED", "names": ["Booking"], "file": "packages/features/bookings/lib/handleConfirmation.ts", "line": 248 },
+        { "about": "table", "op": "adds", "fact": "creates BookingReference rows for the calendar and video events it made", "names": ["BookingReference"], "file": "packages/features/bookings/lib/handleConfirmation.ts", "line": 255 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "calcom-s4",
+      "question": "If handleMarkNoShow changes, what else is affected?",
+      "ask": "handleMarkNoShow",
+      "must": [
+        { "about": "caller", "fact": "handleMarkAttendeesAndHostNoShow calls it", "names": ["handleMarkAttendeesAndHostNoShow"], "file": "packages/features/handleMarkNoShow.ts", "line": 327 },
+        { "about": "route", "fact": "the tRPC procedure markNoShow (loggedInViewerRouter) reaches it through handleMarkAttendeesAndHostNoShow", "names": ["markNoShow", "loggedInViewerRouter.markNoShow", "viewer.loggedInViewerRouter.markNoShow"], "file": "packages/trpc/server/routers/loggedInViewer/_router.tsx", "line": 63 },
+        { "about": "route", "fact": "the public tRPC procedure markHostAsNoShow reaches it through handleMarkHostNoShow", "names": ["markHostAsNoShow", "viewer.public.markHostAsNoShow", "handleMarkHostNoShow"], "file": "packages/trpc/server/routers/publicViewer/_router.tsx", "line": 18 },
+        { "about": "route", "fact": "API v2 reaches it at POST /v2/bookings/:bookingUid/mark-absent and POST /v2/bookings/:bookingUid/mark-no-show", "names": ["POST /v2/bookings/{}/mark-absent", "POST /v2/bookings/{}/mark-no-show"], "file": "apps/api/v2/src/platform/bookings/2024-08-13/controllers/bookings.controller.ts", "line": 390 },
+        { "about": "sender", "fact": "the bookings list (BookingActionsDropdown, BookingListItem) sends the markNoShow mutation", "names": ["BookingActionsDropdown", "BookingListItem"], "file": "apps/web/components/booking/actions/BookingActionsDropdown.tsx", "line": 138 },
+        { "about": "table", "op": "changes", "fact": "sets noShow on Attendee rows (AttendeeRepository.updateNoShow)", "names": ["Attendee"], "file": "packages/features/bookings/repositories/AttendeeRepository.ts", "line": 87 },
+        { "about": "table", "op": "changes", "fact": "sets noShowHost on the Booking (BookingRepository.updateNoShowHost)", "names": ["Booking"], "file": "packages/features/bookings/repositories/BookingRepository.ts", "line": 1571 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "overview",
+      "id": "calcom-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "the web app is Next.js", "names": ["Next.js", "next"], "file": "apps/web/package.json", "line": 110 },
+        { "about": "framework", "fact": "the public API v2 is a NestJS app", "names": ["NestJS", "@nestjs/core"], "file": "apps/api/v2/package.json", "line": 55 },
+        { "about": "database", "fact": "Prisma over PostgreSQL", "names": ["Prisma", "PostgreSQL", "postgresql"], "file": "packages/prisma/schema.prisma", "line": 5 },
+        { "about": "area", "fact": "tRPC endpoints under /api/trpc serve the web app", "names": ["/api/trpc"], "file": "apps/web/pages/api/trpc/bookings/[trpc].ts", "line": 4 },
+        { "about": "area", "fact": "API v2 bookings under /v2/bookings", "names": ["/v2/bookings", "/v2"], "file": "apps/api/v2/src/platform/bookings/2024-08-13/controllers/bookings.controller.ts", "line": 81 },
+        { "about": "table", "fact": "Booking and EventType are the central tables", "names": ["Booking", "EventType"], "file": "packages/prisma/schema.prisma", "line": 851 },
+        { "about": "outside", "fact": "Stripe for payments", "names": ["Stripe"], "file": "packages/app-store/_utils/stripe.ts", "line": 70 },
+        { "about": "setting", "fact": "DATABASE_URL is the database connection setting", "names": ["DATABASE_URL"], "file": "packages/prisma/schema.prisma", "line": 6 }
+      ],
+      "mustNot": [
+        { "fact": "it does not use MongoDB or Mongoose", "names": ["MongoDB", "Mongoose"] }
+      ]
+    }
+  ]
+}

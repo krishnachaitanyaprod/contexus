@@ -3,6 +3,7 @@
 import { posix } from 'node:path';
 import { ordinal } from './facts.js';
 import { Ctx, Row, EdgeRow, attrs, isTest, waysIn } from './query.js';
+import { history, day, Range } from './history.js';
 
 interface Item { label: string; name: string; file: string | null; line: number | null }
 
@@ -52,6 +53,10 @@ function beforeIt(c: Ctx, handlers: EdgeRow[], items: Item[]): { names: string[]
 }
 
 export function brief(c: Ctx, target: Row): number {
+  if (target.kind === 'db_table' || target.kind === 'db_view') return tableBrief(c, target);
+  // A model class (a TypeORM entity, a Sequelize model) is asked about as its table.
+  const stored = ['class', 'interface', 'type', 'variable'].includes(target.kind) ? tableOf(c, target) : null;
+  if (stored) return tableBrief(c, stored);
   // A class that does one thing (a use case, a command handler): what its execute, or its only method, does.
   if (target.kind === 'class') target = mainMethod(c, target) ?? target;
   // The function behind one route: the route is what a person asks about.
@@ -234,7 +239,7 @@ export function brief(c: Ctx, target: Row): number {
     }
     const direct = [...new Map(c.edges("dst = ? AND rel IN ('calls', 'references', 'creates')", target.id).filter(e => !isTestRow(c, e.src)).map(e => [e.src, e])).values()];
     const callers = direct.map(e => show(c, e.src));
-    for (const d of routes.slice(0, 3).filter(d => !callers.includes(d))) items.push({ label: 'route', name: d, file: null, line: null });
+    for (const d of routes.filter(d => !callers.includes(d))) items.push({ label: 'route', name: d, file: null, line: null });
     for (const x of entries) items.push({ label: 'entry', name: x.said, file: c.row(x.id)?.file ?? null, line: c.row(x.id)?.line_start ?? null });
     // The guards on a resolver, its class's then its own, the order Nest runs them in: @UseGuards(GqlAuthGuard).
     const holderOf = (id: string) => c.edges("dst = ? AND rel = 'has_member'", id)[0]?.src;
@@ -244,7 +249,7 @@ export function brief(c: Ctx, target: Row): number {
       const g = [...new Set(guardsOf(x.id))];
       if (g.length > 0) text.push(`On ${x.said.replace(/ \(.*$/, '')}, ${some(g, 3)} ${g.length === 1 ? 'checks' : 'check'} the request first.`);
     }
-    upTo(direct, 'from', e => ({ label: 'from', name: show(c, e.src), file: e.evidence_file, line: e.evidence_line }));
+    upTo(direct, 'from', e => ({ label: 'from', name: calledFrom(c, e.src), file: e.evidence_file, line: e.evidence_line }));
     // What checks the request on the routes that lead here; said for all of them only when it is on all of them.
     const checking = beforeIt(c, w.serves, items);
     if (checking.names.length > 0) {
@@ -719,7 +724,256 @@ export function brief(c: Ctx, target: Row): number {
   return print(c, target, title, text, items);
 }
 
+const FrameworkNames: Record<string, string> = {
+  express: 'Express', nestjs: 'NestJS', 'next.js': 'Next.js', angular: 'Angular', react: 'React', vue: 'Vue', svelte: 'Svelte', fastify: 'Fastify',
+  koa: 'Koa', hapi: 'hapi', 'react-native': 'React Native', electron: 'Electron', serverless: 'Serverless', remix: 'Remix', nuxt: 'Nuxt',
+  sveltekit: 'SvelteKit', hono: 'Hono', 'react-router': 'React Router',
+};
+const DbLibraries: [RegExp, string][] = [
+  [/^(prisma|@prisma\/client)$/, 'Prisma'], [/^(@n8n\/)?typeorm$/, 'TypeORM'], [/^sequelize$/, 'Sequelize'], [/^mongoose$/, 'Mongoose'], [/^drizzle-orm$/, 'Drizzle'],
+  [/^knex$/, 'Knex'], [/^kysely$/, 'Kysely'], [/^@mikro-orm\/core$/, 'MikroORM'], [/^objection$/, 'Objection'], [/^bookshelf$/, 'Bookshelf'],
+];
+const DbEngines: [RegExp, string][] = [
+  [/^(pg|postgres|@neondatabase\/serverless|@vercel\/postgres)$/, 'PostgreSQL'], [/^(mysql2?|@planetscale\/database)$/, 'MySQL'], [/^(better-sqlite3|sqlite3|@libsql\/client)$/, 'SQLite'],
+  [/^(mongodb|mongoose)$/, 'MongoDB'], [/^(mssql|tedious)$/, 'SQL Server'],
+];
+const Fixture = /(^|\/)(src|tests?|__tests__|fixtures?|__fixtures__|scenarios?|suites?|testdata|e2e|examples?|samples?|[\w-]*evals?|demos?|playground)(\/|$)/i;
+// Settings of the tools that build and test it (playwright.config.ts, vite.config.ts), not of the app.
+const ToolConfig = /(^|\/)[^/]*\.config\.[cm]?[jt]s$|(^|\/)(playwright|cypress|jest|vitest|karma)[^/]*$/i;
+const PrismaEngines: Record<string, string> = { postgresql: 'PostgreSQL', postgres: 'PostgreSQL', mysql: 'MySQL', sqlite: 'SQLite', sqlserver: 'SQL Server', mongodb: 'MongoDB', cockroachdb: 'CockroachDB' };
+// Settings every program reads: not what this one needs to run.
+const CommonSettings = /^(NODE_ENV|CI|DEBUG|TZ|HOME|PATH|PWD|TERM|USER|SHELL|LANG|HOSTNAME|npm_\w+|VERCEL_ENV|NEXT_RUNTIME|NEXT_PHASE|JEST_WORKER_ID|VITEST\w*)$/;
+
+/**
+ * The whole repository in a few sentences: its projects and frameworks, the database, the main parts of what it serves,
+ * the tables most of the code works with, the outside services it calls, and the settings read in the most places.
+ */
+export function overview(c: Ctx): number {
+  const text: string[] = [], items: Item[] = [];
+  const own = (r: Row) => c.inProject(r) && !isTest(r);
+  // A package.json of a test's fixture (under src/, scenarios/, an evals folder) is not a project of the app.
+  const projects = c.rows("kind = 'project'").filter(r => own(r) && !Fixture.test(posix.dirname(r.file ?? ''))).sort((x, y) => (x.file ?? '').split('/').length - (y.file ?? '').split('/').length || ordinal(x.name, y.name));
+  // Named as its root package names itself, unless that is a placeholder (root, monorepo): then by its folder.
+  const rootName = c.rows("kind IN ('project', 'workspace') AND file = 'package.json'")[0]?.name;
+  const name = c.project ?? (rootName && !/^(root|workspace|monorepo|app)$/i.test(rootName) ? rootName : posix.basename(c.root));
+  const fws = (p: Row) => ((attrs(p).frameworks as string[] | undefined) ?? []).map(f => FrameworkNames[f]).filter(f => f);
+  // Each route counts for the project whose folder holds it most closely.
+  const folderOf = (p: Row) => { const d = String(attrs(p).folder ?? posix.dirname(p.file ?? '')); return d === '.' ? '' : d; };
+  const owner = (file: string | null) => projects.filter(p => folderOf(p) === '' || (file ?? '').startsWith(folderOf(p) + '/')).sort((x, y) => folderOf(y).length - folderOf(x).length)[0]?.id;
+  const perProject = new Map<string, number>();
+  for (const e of c.edges("rel = 'serves_http'")) { const o = owner(e.evidence_file); if (o) perProject.set(o, (perProject.get(o) ?? 0) + 1); }
+  const servedIn = (p: Row) => perProject.get(p.id) ?? 0;
+  if (projects.length === 1) {
+    const f = fws(projects[0]);
+    text.push(f.length > 0 ? `It is built with ${list(f)}.` : `It is one project, ${projects[0].name}.`);
+  } else if (projects.length > 1) {
+    // The apps first: the projects that serve the most routes and pages, then those built on a framework.
+    const size = new Map(projects.map(p => [p.id, servedIn(p)]));
+    projects.sort((x, y) => size.get(y.id)! - size.get(x.id)! || fws(y).length - fws(x).length || ordinal(x.name, y.name));
+    const said = projects.filter(p => size.get(p.id)! > 0 || fws(p).length > 0).map(p => fws(p).length > 0 ? `${p.name} (${fws(p).join(', ')})` : p.name);
+    text.push(`It holds ${projects.length} projects${said.length > 0 ? `; the main ones are ${some(said, 4)}` : ''}.`);
+  }
+  for (const p of projects.slice(0, MaxItems)) items.push({ label: 'project', name: `${p.name}${fws(p).length > 0 ? `: ${fws(p).join(', ')}` : ''}`, file: p.file, line: 1 });
+
+  // The database: the libraries the code uses to reach it and the engines their drivers are for.
+  const deps = c.edges("rel = 'references_package'").filter(e => !Fixture.test(posix.dirname(e.evidence_file ?? '')) && (!c.folders || c.folders.some(f => f === '' || (e.evidence_file ?? '').startsWith(f + '/'))));
+  const dep = (re: RegExp) => deps.filter(e => re.test(c.name(e.dst).replace(/^npm:package:/, '')));
+  const libs = DbLibraries.filter(([re]) => dep(re).length > 0), engines = DbEngines.filter(([re]) => dep(re).length > 0);
+  const tablesHere = c.rows("kind IN ('db_table', 'db_view')").filter(own);
+  const declared = [...new Set(tablesHere.map(t => PrismaEngines[String(attrs(t).engine ?? '')]).filter(x => x))];
+  const use = new Map<string, Set<string>>();
+  for (const e of c.edges("rel IN ('reads_table', 'writes_table')")) if (!attrs(e).test && !isTestRow(c, e.src)) { if (!use.has(e.dst)) use.set(e.dst, new Set()); use.get(e.dst)!.add(e.src); }
+  const busiest = tablesHere.filter(t => use.has(t.id)).sort((x, y) => use.get(y.id)!.size - use.get(x.id)!.size || ordinal(x.name, y.name));
+  if (libs.length > 0 || engines.length > 0 || tablesHere.length > 0) {
+    const through = [...new Set(libs.map(([, n]) => n))], on = [...new Set([...declared, ...engines.map(([, n]) => n)])];
+    text.push(`It keeps its data${through.length > 0 ? ` through ${list(through)}` : ''}${on.length > 0 ? ` in ${list(on)}` : ''}${tablesHere.length > 0 ? `${through.length + on.length > 0 ? ',' : ''} in ${tablesHere.length} ${tablesHere.length === 1 ? 'table' : 'tables'}` : ''}${busiest.length > 0 ? `; the ones most of the code works with are ${some(busiest.map(t => t.name), 5)}` : ''}.`);
+  }
+  for (const [re, n] of [...libs, ...engines]) { const e = dep(re)[0]; items.push({ label: 'database', name: `${n} (${c.name(e.dst).replace(/^npm:package:/, '')})`, file: e.evidence_file, line: e.evidence_line }); }
+  for (const t of busiest.slice(0, 8)) items.push({ label: 'table', name: `${t.name}: used by ${use.get(t.id)!.size} ${use.get(t.id)!.size === 1 ? 'function' : 'functions'}`, file: t.file, line: t.line_start });
+
+  // What it serves: routes grouped by the first part of the address after what most of them share (/api, /v1).
+  const served = [...new Map(c.edges("rel = 'serves_http'").filter(e => !attrs(e).test && !isTestRow(c, e.src) && (!c.folders || c.folders.some(f => f === '' || (e.evidence_file ?? '').startsWith(f + '/')))).map(e => [e.dst, e])).values()];
+  const pagesServed = served.filter(e => String(attrs(e).via ?? '').endsWith('page')), api = served.filter(e => !pagesServed.includes(e));
+  const segs = (e: EdgeRow) => c.name(e.dst).replace(/^\S+\s+/, '').split('/').filter(x => x && !/^[{:[]/.test(x));
+  let shared: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const next = new Map<string, number>();
+    // A shared part is a namespace (/api, /v1), not a controller: the routes under it go two parts further.
+    for (const e of api) { const s = segs(e); if (shared.every((x, k) => s[k] === x) && s.length > i + 2) next.set(s[i], (next.get(s[i]) ?? 0) + 1); }
+    const top = [...next.entries()].sort((x, y) => y[1] - x[1])[0];
+    if (!top || top[1] < api.length * 0.6) break;
+    shared = [...shared, top[0]];
+  }
+  // A part is named by its first word after what is shared and after /api and a version (/v2/subscribers).
+  const Through = /^(api|rest|v\d+(\.\d+)?)$/i;
+  const areaOf = (s: string[]) => { let i = shared.every((x, k) => s[k] === x) ? shared.length : 0; while (i < s.length - 1 && Through.test(s[i])) i++; return '/' + s.slice(0, i + 1).join('/'); };
+  const areas = new Map<string, EdgeRow[]>();
+  for (const e of served) { const k = areaOf(segs(e)); if (!areas.has(k)) areas.set(k, []); areas.get(k)!.push(e); }
+  const big = [...areas.entries()].filter(([k]) => k !== '/').sort((x, y) => y[1].length - x[1].length || ordinal(x[0], y[0]));
+  if (api.length > 0 || pagesServed.length > 0)
+    text.push(`It answers ${api.length} ${api.length === 1 ? 'route' : 'routes'}${pagesServed.length > 0 ? ` and serves ${pagesServed.length} ${pagesServed.length === 1 ? 'page' : 'pages'}` : ''}${big.length > 1 ? `; the largest parts are ${some(big.map(([k, es]) => `${k} (${es.length})`), 5)}` : ''}.`);
+  for (const [k, es] of big) { const first = es.sort((x, y) => ordinal(x.evidence_file, y.evidence_file) || (x.evidence_line ?? 0) - (y.evidence_line ?? 0))[0]; items.push({ label: 'area', name: `${k}: ${es.length} ${es.length === 1 ? 'route' : 'routes'}`, file: first.evidence_file, line: first.evidence_line }); }
+
+  // Jobs and events it defines; the outside services and settings it uses most.
+  const jobs = new Set(c.edges("rel = 'runs_job'").filter(e => !attrs(e).test && !isTestRow(c, e.src)).map(e => e.dst)).size;
+  const events = new Set(c.edges("rel = 'handles_event'").filter(e => !attrs(e).test && !isTestRow(c, e.src) && !attrs(e).every).map(e => e.dst)).size;
+  if (jobs + events > 0) text.push(`It runs ${[...(jobs > 0 ? [`${jobs} ${jobs === 1 ? 'job' : 'jobs'}`] : []), ...(events > 0 ? [`handlers for ${events} ${events === 1 ? 'event' : 'events'}`] : [])].join(' and ')} of its own.`);
+  const calls = new Map<string, EdgeRow[]>();
+  for (const e of c.edges("rel IN ('calls', 'creates') AND dst LIKE 'js:external:%'")) {
+    const pkg = attrs(c.row(e.dst) ?? ({} as Row)).service ? String(attrs(c.row(e.dst)!).package) : null;
+    if (!pkg || attrs(e).test || isTestRow(c, e.src) || (c.folders && !c.folders.some(f => f === '' || (e.evidence_file ?? '').startsWith(f + '/')))) continue;
+    if (!calls.has(pkg)) calls.set(pkg, []);
+    calls.get(pkg)!.push(e);
+  }
+  const outside = [...calls.entries()].sort((x, y) => y[1].length - x[1].length || ordinal(x[0], y[0]));
+  if (outside.length > 0) text.push(`It calls the outside ${outside.length === 1 ? 'service' : 'services'} ${some(outside.map(([p]) => p), 5)}.`);
+  for (const [p, es] of outside.slice(0, 8)) items.push({ label: outsideKind(p), name: `${p}: ${es.length} ${es.length === 1 ? 'call' : 'calls'}`, file: es[0].evidence_file, line: es[0].evidence_line });
+  const readers = new Map<string, EdgeRow[]>();
+  for (const e of c.edges("rel = 'reads_config'")) {
+    if (attrs(e).test || isTestRow(c, e.src) || aside(e.evidence_file) || ToolConfig.test(e.evidence_file ?? '') || (c.folders && !c.folders.some(f => f === '' || (e.evidence_file ?? '').startsWith(f + '/')))) continue;
+    if (!readers.has(e.dst)) readers.set(e.dst, []);
+    readers.get(e.dst)!.push(e);
+  }
+  const all = [...readers.keys()].filter(id => c.row(id)?.kind === 'config_key');
+  const settings = [...readers.entries()].filter(([id]) => c.row(id)?.kind === 'config_key' && /^[A-Z][A-Z0-9_]*$/.test(c.name(id)) && !CommonSettings.test(c.name(id))).sort((x, y) => new Set(y[1].map(e => e.src)).size - new Set(x[1].map(e => e.src)).size || ordinal(c.name(x[0]), c.name(y[0])));
+  // Settings it will not run without: code that reads one stops with a message that names it ("DATABASE_URL is not set.").
+  const stops = new Map<string, string[]>();
+  for (const e of c.edges("rel IN ('refuses', 'exits')")) if (!isTestRow(c, e.src)) stops.set(e.src, [...(stops.get(e.src) ?? []), String(attrs(e).text ?? attrs(e).message ?? '')]);
+  const needed = settings.filter(([id, es]) => es.some(e => (stops.get(e.src) ?? []).some(m => m.includes(c.name(id)))));
+  if (needed.length > 0) text.push(`It stops without the ${needed.length === 1 ? 'setting' : 'settings'} ${some(needed.map(([id]) => c.name(id)), 4)}.`);
+  for (const [id, es] of needed.slice(0, 6)) { const e = es.find(x => (stops.get(x.src) ?? []).some(m => m.includes(c.name(id))))!; items.push({ label: 'needs', name: `${c.name(id)}, in ${short(c.name(e.src))}`, file: e.evidence_file, line: e.evidence_line }); }
+  const rest = settings.filter(x => !needed.includes(x));
+  if (rest.length > 0) text.push(all.length === 1 ? `Its one setting is ${c.name(rest[0][0])}.` : `Of its ${all.length} settings, ${needed.length > 0 ? 'the others' : 'the ones'} read in the most places ${rest.length === 1 ? 'is' : 'are'} ${some(rest.map(([id]) => c.name(id)), 5)}.`);
+  for (const [id, es] of rest.slice(0, 6)) items.push({ label: 'setting', name: `${c.name(id)}: read in ${new Set(es.map(e => e.src)).size} places`, file: es[0].evidence_file, line: es[0].evidence_line });
+  if (text.length === 0) text.push('The reader found no projects, routes or tables here.');
+  const top: Row = { id: '', kind: 'repository', name, file: null, line_start: null, line_end: null, attrs: null, provenance: '' } as unknown as Row;
+  return print(c, top, `The repository ${name}`, text, items);
+}
+
+/** The table a model class is declared as, in the same file. */
+function tableOf(c: Ctx, cls: Row): Row | null {
+  if (!cls.file) return null;
+  return c.rows("kind IN ('db_table', 'db_view') AND file = ?", cls.file).find(t => attrs(t).model === short(cls.name).split('.').pop()) ?? null;
+}
+
+/**
+ * A table as a person asks about it: what it holds, the routes, jobs and scripts that add, change and delete its rows,
+ * the pages that send those requests, the rows the database deletes with its own, and what reads it.
+ */
+function tableBrief(c: Ctx, t: Row): number {
+  const ta = attrs(t);
+  const text: string[] = [], items: Item[] = [];
+  const noun = t.kind === 'db_view' ? 'view' : ta.collection ? 'collection' : 'table';
+  const model = typeof ta.model === 'string' && ta.model.toLowerCase() !== t.name.toLowerCase() ? ta.model : null;
+  const title = `The ${noun} ${t.name}${model ? ` (the model ${model})` : ''}`;
+  items.push({ label: noun, name: t.name, file: t.file, line: t.line_start });
+  const columns = ((ta.columns as string[] | undefined) ?? []).map(x => x.trim().split(/\s+/)[0]).filter(x => x && /^[\w$]+$/.test(x));
+  if (columns.length > 0) text.push(`Its columns are ${some(columns, 6)}.`);
+
+  // What it points to, and what points to it; what the database deletes with a row, and what a row is deleted with.
+  const projectOf = projectDirs(c);
+  const near = (e: EdgeRow) => !t.file || projectOf(t.file) === projectOf(e.evidence_file);
+  const up = c.edges("src = ? AND rel = 'relates_to'", t.id).filter(near).sort((x, y) => ordinal(c.name(x.dst), c.name(y.dst)));
+  const parents = [...new Set(up.map(e => c.name(e.dst)).filter(n => n !== t.name))];
+  if (parents.length > 0) text.push(`Each row points to ${some(parents.map(p => isPlural(p) ? `a row in ${p}` : a(p)), 4)}.`);
+  const withParent = [...new Set(up.filter(e => attrs(e).on_delete === 'Cascade' && e.dst !== t.id).map(e => c.name(e.dst)))];
+  if (withParent.length > 0) text.push(`The database deletes a row when the row it points to in ${list(withParent.slice(0, 3))} is deleted.`);
+  for (const e of up) items.push({ label: 'points to', name: `${c.name(e.dst)}${attrs(e).property ? ` (${attrs(e).property})` : ''}`, file: e.evidence_file, line: e.evidence_line });
+  const cascade: { e: EdgeRow; parent: string }[] = [];
+  const seen = new Set([t.id]);
+  for (let d = 0, level = [t.id]; d < 3 && level.length > 0; d++) {
+    const next: string[] = [];
+    for (const p of level)
+      for (const e of c.edges("dst = ? AND rel = 'relates_to'", p).filter(near).sort((x, y) => ordinal(c.name(x.src), c.name(y.src)))) {
+        const how = attrs(e).on_delete;
+        if ((how !== 'Cascade' && how !== 'SetNull') || seen.has(e.src)) continue;
+        seen.add(e.src);
+        cascade.push({ e, parent: p });
+        if (how === 'Cascade') next.push(e.src);
+      }
+    level = next;
+  }
+  const gone = cascade.filter(x => attrs(x.e).on_delete === 'Cascade'), emptied = cascade.filter(x => attrs(x.e).on_delete === 'SetNull');
+  if (gone.length > 0) text.push(`With each deleted row, the database also deletes the rows that belong to it in ${tables(gone.map(x => c.name(x.e.src)))}${emptied.length > 0 ? `, and empties the link to it in ${tables(emptied.map(x => c.name(x.e.src))).replace(/^the table /, '')}` : ''}.`);
+  else if (emptied.length > 0) text.push(`The database empties the link to a deleted row in ${tables(emptied.map(x => c.name(x.e.src)))}.`);
+  const ruleAt = (e: EdgeRow) => /^(.*):(\d+)$/.exec(String(attrs(e).on_delete_at ?? ''));
+  for (const x of cascade.slice(0, MaxItems)) items.push({ label: attrs(x.e).on_delete === 'Cascade' ? 'cascade' : 'set null', name: `${c.name(x.e.src)}${attrs(x.e).on_delete === 'Cascade' ? ': deleted with' : `.${attrs(x.e).property}: emptied when deleting`} ${c.name(x.parent)}`,
+    file: ruleAt(x.e)?.[1] ?? x.e.evidence_file, line: ruleAt(x.e) ? Number(ruleAt(x.e)![2]) : x.e.evidence_line });
+  const children = [...new Set(c.edges("dst = ? AND rel = 'relates_to'", t.id).filter(near).map(e => c.name(e.src)).filter(n => n !== t.name && !gone.some(x => c.name(x.e.src) === n)))].sort(ordinal);
+  if (children.length > 0) text.push(`Rows in ${tables(children)} point to it.`);
+
+  // The ways in to the code that writes: routes, then jobs, events, schedules and scripts; a function with none is named.
+  const ways = new Map<string, { routes: string[]; others: string[]; serves: EdgeRow[] }>();
+  const wayIn = (id: string) => {
+    if (ways.has(id)) return ways.get(id)!;
+    const row = c.row(id);
+    const named = (x: string) => {
+      const job = c.edges("src = ? AND rel = 'runs_job'", x)[0], on = c.edges("src = ? AND rel = 'handles_event'", x)[0];
+      return entryOf(c, x) ?? (job ? `the job ${c.name(job.dst)}` : on ? `the event ${c.name(on.dst)}` : short(c.name(x)));
+    };
+    let w = { routes: [] as string[], others: [] as string[], serves: [] as EdgeRow[] };
+    if (row && Runs.has(row.kind)) {
+      const found = waysIn(c, row);
+      w = { routes: [...new Set(found.paths.map(p => p[0]))], others: [...new Set(found.looseIds.filter(x => !isTestRow(c, x)).map(named))], serves: found.serves };
+      if (w.routes.length === 0 && w.others.length === 0) w.others.push(named(id));
+    } else w.others.push(row?.kind === 'module' ? posix.basename(row.file ?? row.name) : short(c.name(id)));
+    ways.set(id, w);
+    return w;
+  };
+  const migration = (e: EdgeRow) => c.row(e.src)?.kind === 'sql_script' || /(^|\/)migrations?\//i.test(e.evidence_file ?? '');
+  const writes = c.edges("dst = ? AND rel = 'writes_table'", t.id).filter(e => !attrs(e).test && !isTestRow(c, e.src))
+    .sort((x, y) => aside(x.evidence_file) - aside(y.evidence_file) || ordinal(c.name(x.src), c.name(y.src)));
+  // save and upsert add a row that is not there yet and change one that is.
+  const opOf = (e: EdgeRow) => { const op = attrs(e).op as string | undefined, w = opWord(op); return /^(save|upsert|persist|merge)/i.test(op ?? '') ? 'added or changed' : w.startsWith('adds') ? 'added' : w.startsWith('deletes') ? 'deleted' : w.startsWith('marks') ? 'marked as deleted' : 'changed'; };
+  const changing: EdgeRow[] = [];
+  for (const op of ['added', 'added or changed', 'changed', 'marked as deleted', 'deleted']) {
+    const ws = writes.filter(e => opOf(e) === op && !migration(e));
+    if (ws.length === 0) continue;
+    const doors = [...new Set(ws.flatMap(e => wayIn(e.src).routes)), ...new Set(ws.flatMap(e => wayIn(e.src).others))];
+    text.push(`Rows are ${op} by ${some(doors, 4)}.`);
+    for (const e of ws) changing.push(...wayIn(e.src).serves);
+    const label = op === 'added' ? 'adds' : op === 'deleted' ? 'deletes' : op === 'changed' ? 'changes' : op === 'added or changed' ? 'saves' : 'marks';
+    for (const e of [...new Map(ws.map(e => [e.src, e])).values()]) {
+      const from = [...wayIn(e.src).routes, ...wayIn(e.src).others].filter(d => d !== short(c.name(e.src)));
+      items.push({ label, name: `${short(c.name(e.src))}${from.length > 0 ? `, from ${list(from)}` : ''}`, file: e.evidence_file, line: e.evidence_line });
+    }
+  }
+  // The pages here that send the requests that change it.
+  const sent = [...new Map(changing.flatMap(s => c.edges("dst = ? AND rel = 'calls_http'", s.dst)).filter(e => !attrs(e).test && !isTestRow(c, e.src)).map(e => [e.src, e])).values()]
+    .sort((x, y) => aside(x.evidence_file) - aside(y.evidence_file) || Number(guess(x)) - Number(guess(y)) || ordinal(c.name(x.src), c.name(y.src)));
+  if (sent.length > 0) {
+    const who = [...new Set(sent.map(e => show(c, e.src)))], guessed = sent.filter(guess).length;
+    text.push(`In this repository, ${some(who, 3)} ${who.length === 1 ? 'sends' : 'send'} those requests${guessed > 0 ? ` (${guessed === sent.length ? 'all' : guessed} likely: ${Matched})` : ''}.`);
+    for (const e of sent.slice(0, MaxItems)) items.push({ label: 'sender', name: likely(e, show(c, e.src)), file: e.evidence_file, line: e.evidence_line });
+  }
+  // Triggers the database runs on it, and hooks the model runs with a change made through it: with what they change.
+  const watchers = c.edges("dst = ? AND rel = 'watches_table'", t.id).filter(w => near(w) && !attrs(w).test).sort((x, y) => Number(!!attrs(x).inherited) - Number(!!attrs(y).inherited) || ordinal(c.name(x.src), c.name(y.src)));
+  for (const hook of [false, true]) {
+    const ws = [...new Map(watchers.filter(w => !!attrs(w).hook === hook).map(w => [String(attrs(w).name ?? c.name(w.src)), w])).values()];
+    if (ws.length === 0) continue;
+    const said = ws.map(w => { const ev = (attrs(w).events as string[] | undefined) ?? []; return `${attrs(w).name ?? short(c.name(w.src))}${ev.length > 0 ? ` (on ${list(ev)})` : ''}`; });
+    const also = [...new Set(ws.flatMap(w => [w.src, ...c.edges("src = ? AND rel IN ('calls', 'calls_procedure')", w.src).map(e => e.dst)]).flatMap(id => c.edges("src = ? AND rel = 'writes_table'", id)).map(e => c.name(e.dst)))].filter(n => n !== t.name);
+    text.push(`${hook ? 'The model runs' : 'The database runs'} ${ws.length === 1 ? `the ${hook ? 'hook' : 'trigger'}` : `the ${hook ? 'hooks' : 'triggers'}`} ${some(said, 3)}${hook ? ' with a change made through it' : ' on it'}${also.length > 0 ? `, which change${ws.length === 1 ? 's' : ''} ${tables(also)}` : ''}.`);
+    for (const w of ws.slice(0, MaxItems)) items.push({ label: hook ? 'hook' : 'trigger', name: String(attrs(w).name ?? short(c.name(w.src))), file: w.evidence_file, line: w.evidence_line });
+  }
+  const migrations = new Set(writes.filter(migration).map(e => e.evidence_file));
+  if (migrations.size > 0) text.push(`${migrations.size === 1 ? 'A migration changes' : `${migrations.size} migrations change`} it too.`);
+
+  // What reads it: the routes first.
+  const reads = [...new Map(c.edges("dst = ? AND rel = 'reads_table'", t.id).filter(e => !attrs(e).test && !isTestRow(c, e.src) && !migration(e)).map(e => [e.src, e])).values()]
+    .sort((x, y) => aside(x.evidence_file) - aside(y.evidence_file) || ordinal(c.name(x.src), c.name(y.src)));
+  if (reads.length > 0) {
+    const routes = [...new Set(reads.slice(0, 40).flatMap(e => wayIn(e.src).routes))].sort((x, y) => Number(!/^GET /.test(x)) - Number(!/^GET /.test(y)));
+    text.push(`${reads.length === 1 ? `${short(c.name(reads[0].src))} reads it` : `${reads.length} functions read it`}${routes.length > 0 ? `, for ${some(routes, 3)}` : ''}.`);
+    for (const e of reads.slice(0, MaxItems)) items.push({ label: 'reads', name: short(c.name(e.src)), file: e.evidence_file, line: e.evidence_line });
+    if (reads.length > MaxItems) items.push({ label: 'reads', name: `+ ${reads.length - MaxItems} more`, file: null, line: null });
+  }
+  if (writes.length === 0 && reads.length === 0) text.push(`Nothing in this repository reads or changes it that the reader could follow.`);
+  return print(c, t, title, text, items);
+}
+
 function print(c: Ctx, target: Row, title: string, text: string[], items: Item[]): number {
+  if (target.kind !== 'project') changed(c, target, text, items);
   if (c.json) {
     c.out(JSON.stringify({ asked: target.name, title, text: text.join(' '), items: items.map(i => ({ what: i.label, name: i.name, file: i.file, line: i.line })) }, null, 2));
     return 0;
@@ -736,6 +990,33 @@ function print(c: Ctx, target: Row, title: string, text: string[], items: Item[]
     }
   }
   return 0;
+}
+
+const Spans = "kind IN ('function', 'method', 'constructor', 'class', 'object', 'variable', 'db_table', 'db_view', 'template')";
+
+/** When the code named here last changed, from git: the newest commit with its date and masked subject, never who made it. */
+function changed(c: Ctx, target: Row, text: string[], items: Item[]): void {
+  const ranges: Range[] = [];
+  if (target.file && target.line_start && target.line_end && target.kind !== 'http_route') ranges.push({ file: target.file, start: target.line_start, end: target.line_end, name: short(target.name) });
+  for (const i of items) {
+    if (!i.file || !i.line || /^\+ \d+ more$/.test(i.name)) continue;
+    const r = c.rows(`file = ? AND line_start <= ? AND line_end >= ? AND ${Spans} ORDER BY line_end - line_start LIMIT 1`, i.file, i.line, i.line)[0];
+    const range = r ? { file: i.file, start: r.line_start!, end: r.line_end!, name: short(r.name) } : { file: i.file, start: i.line, end: i.line, name: i.name };
+    if (!ranges.some(x => x.file === range.file && x.start === range.start)) ranges.push(range);
+  }
+  const h = history(c.root, ranges);
+  if (h === null) return;
+  if (h.uncommitted.length > 0) text.push(`${some(h.uncommitted, 3)} ${h.uncommitted.length === 1 ? 'has' : 'have'} changes not committed yet.`);
+  const [last] = h.changes;
+  if (!last) return;
+  // Named by what the changed line is in: the method, not the class around it.
+  const at = (p: { file: string; line: number; name: string }) => {
+    const r = c.rows(`file = ? AND line_start <= ? AND line_end >= ? AND ${Spans} ORDER BY line_end - line_start LIMIT 1`, p.file, p.line, p.line)[0];
+    return r && !/[<>]/.test(r.name) ? short(r.name) : p.name;
+  };
+  const names = [...new Set(last.places.map(at))];
+  text.push(`The code named here last changed on ${day(last.time)}, in commit ${last.sha.slice(0, 7)} ("${last.subject}")${names.length > 0 ? `, which changed ${some(names, 3)}` : ''}.`);
+  for (const x of h.changes.slice(0, 3)) items.push({ label: 'changed', name: `${day(x.time)} ${x.sha.slice(0, 7)} ${x.subject.length > 60 ? x.subject.slice(0, 57).trimEnd() + '...' : x.subject}`, file: x.places[0]?.file ?? null, line: x.places[0]?.line ?? null });
 }
 
 /**
@@ -891,6 +1172,12 @@ function show(c: Ctx, id: string): string {
     return by.length > 0 ? `${row.name} (shown by ${list([...by.slice(0, 2), ...(by.length > 2 ? [`${by.length - 2} more`] : [])])})` : row.name;
   }
   return short(c.name(id));
+}
+
+/** A caller that serves a route, by its name and the route (PostsController.edit (PUT /posts/:id)); a bare POST is the route. */
+function calledFrom(c: Ctx, id: string): string {
+  const route = show(c, id), name = short(c.name(id));
+  return route === name || /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ALL)$/i.test(name.split('.').pop()!) ? route : `${name} (${route})`;
 }
 
 /** The page a file belongs to: the page served from its folder or the nearest folder above it. */

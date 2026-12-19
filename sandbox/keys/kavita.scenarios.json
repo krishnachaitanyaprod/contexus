@@ -1,0 +1,102 @@
+{
+  "project": "kavita",
+  "commit": "efeb37f",
+  "engine": "dotnet",
+  "set": "held-out",
+  "questions": [
+    {
+      "type": "table",
+      "id": "kavita-s1",
+      "question": "What adds, changes and deletes rows in AppUserProgresses (a user's reading progress per chapter), and from where?",
+      "ask": "AppUserProgress",
+      "must": [
+        { "about": "work", "op": "adds", "fact": "ReaderService.SaveReadingProgress adds a progress row, or updates the existing one, with the page reached", "names": ["SaveReadingProgress"], "file": "Kavita.Services/Reading/ReaderService.cs", "line": 261 },
+        { "about": "route", "fact": "POST /api/reader/progress (ReaderController.SaveProgress) calls SaveReadingProgress", "names": ["POST /api/reader/progress", "POST /api/Reader/progress"], "file": "Kavita.Server/Controllers/ReaderController.cs", "line": 673 },
+        { "about": "sender", "fact": "the web UI's reader service posts reader/progress from saveProgress", "names": ["saveProgress", "reader.service.ts"], "file": "UI/Web/src/app/_services/reader.service.ts", "line": 273 },
+        { "about": "work", "op": "adds", "fact": "ReaderService.MarkChaptersAsRead adds or fills progress rows for every chapter (MarkSeriesAsRead uses it)", "names": ["MarkChaptersAsRead", "MarkSeriesAsRead"], "file": "Kavita.Services/Reading/ReaderService.cs", "line": 106 },
+        { "about": "route", "fact": "the mark-read endpoints of ReaderController call MarkChaptersAsRead or MarkSeriesAsRead", "names": ["POST /api/reader/mark-read", "POST /api/reader/mark-chapter-read", "POST /api/reader/mark-volume-read", "POST /api/reader/mark-multiple-read", "POST /api/reader/mark-multiple-series-read", "POST /api/Reader/mark-read"], "file": "Kavita.Server/Controllers/ReaderController.cs", "line": 342 },
+        { "about": "work", "op": "changes", "fact": "ReaderService.MarkChaptersAsUnread sets PagesRead to 0 (reached from the mark-unread endpoints)", "names": ["MarkChaptersAsUnread", "MarkSeriesAsUnread", "POST /api/reader/mark-unread"], "file": "Kavita.Services/Reading/ReaderService.cs", "line": 159 },
+        { "about": "work", "op": "deletes", "fact": "AppUserProgressRepository.CleanupAbandonedChapters deletes progress for chapters that no longer exist (run by the cleanup task)", "names": ["CleanupAbandonedChapters"], "file": "Kavita.Database/Repositories/AppUserProgressRepository.cs", "line": 51 },
+        { "about": "cascade", "fact": "progress rows are deleted with their Chapter, Series or AppUser (DeleteBehavior.Cascade)", "names": ["Chapter", "Series", "AppUser"], "file": "Kavita.Database/Migrations/DataContextModelSnapshot.cs", "line": 4667 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "table",
+      "id": "kavita-s2",
+      "question": "What adds, changes and deletes rows in ReadingList, and from where?",
+      "ask": "ReadingList",
+      "must": [
+        { "about": "work", "op": "adds", "fact": "ReadingListService.CreateReadingListForUser adds a list to the user; POST /api/readinglist/create calls it", "names": ["CreateReadingListForUser", "POST /api/readinglist/create", "POST /api/ReadingList/create"], "file": "Kavita.Services/ReadingLists/ReadingListService.cs", "line": 64 },
+        { "about": "work", "op": "changes", "fact": "ReadingListService.UpdateReadingList changes title and summary; POST /api/readinglist/update calls it", "names": ["UpdateReadingList", "POST /api/readinglist/update", "POST /api/ReadingList/update"], "file": "Kavita.Services/ReadingLists/ReadingListService.cs", "line": 89 },
+        { "about": "work", "op": "deletes", "fact": "ReadingListService.DeleteReadingList removes the list; DELETE /api/readinglist calls it", "names": ["DeleteReadingList", "DELETE /api/readinglist", "DELETE /api/ReadingList"], "file": "Kavita.Services/ReadingLists/ReadingListService.cs", "line": 332 },
+        { "about": "route", "fact": "POST /api/readinglist/delete-multiple removes several of the user's lists", "names": ["POST /api/readinglist/delete-multiple", "POST /api/ReadingList/delete-multiple", "DeleteMultipleReadingLists"], "file": "Kavita.Server/Controllers/ReadingListController.cs", "line": 663 },
+        { "about": "work", "op": "adds", "fact": "CblImportService.UpsertReadingList creates a list from an imported CBL file; POST /api/cbl/finalize-import calls it", "names": ["UpsertReadingList", "CblImportService", "POST /api/cbl/finalize-import", "POST /api/Cbl/finalize-import"], "file": "Kavita.Services/ReadingLists/CblImportService.cs", "line": 170 },
+        { "about": "work", "op": "adds", "fact": "ReadingListService.CreateReadingListsFromSeries creates lists from StoryArc and AlternateSeries metadata during a library scan (ProcessSeries)", "names": ["CreateReadingListsFromSeries", "ProcessSeries", "ProcessSeriesAsync"], "file": "Kavita.Services/ReadingLists/ReadingListService.cs", "line": 408 },
+        { "about": "work", "op": "deletes", "fact": "ReadingListRepository.RemoveReadingListsWithoutSeries deletes empty lists, run by CleanupService.CleanupDbEntries", "names": ["RemoveReadingListsWithoutSeries", "CleanupDbEntries"], "file": "Kavita.Database/Repositories/ReadingListRepository.cs", "line": 175 },
+        { "about": "cascade", "fact": "ReadingListItem rows are deleted with their list (DeleteBehavior.Cascade), and lists are deleted with their AppUser", "names": ["ReadingListItem", "AppUser"], "file": "Kavita.Database/Migrations/DataContextModelSnapshot.cs", "line": 4773 }
+      ],
+      "mustNot": []
+    },
+    {
+      "type": "change",
+      "id": "kavita-s3",
+      "question": "If SaveReadingProgress changes, what else is affected?",
+      "ask": "SaveReadingProgress",
+      "must": [
+        { "about": "route", "fact": "POST /api/reader/progress calls it (the web reader)", "names": ["POST /api/reader/progress", "POST /api/Reader/progress"], "file": "Kavita.Server/Controllers/ReaderController.cs", "line": 679 },
+        { "about": "route", "fact": "POST /api/panels/save-progress calls it for the Panels app", "names": ["POST /api/panels/save-progress", "POST /api/Panels/save-progress"], "file": "Kavita.Server/Controllers/PanelsController.cs", "line": 37 },
+        { "about": "route", "fact": "GET /api/opds/{apiKey}/image saves progress for OPDS readers when it streams a page", "names": ["GET /api/opds/{}/image", "GET /api/Opds/{}/image"], "file": "Kavita.Server/Controllers/OPDSController.cs", "line": 715 },
+        { "about": "caller", "fact": "KoreaderService.SaveProgress calls it, from PUT /api/koreader/{apiKey}/syncs/progress", "names": ["KoreaderService", "PUT /api/koreader/{}/syncs/progress", "PUT /api/Koreader/{}/syncs/progress"], "file": "Kavita.Services/KoreaderService.cs", "line": 71 },
+        { "about": "caller", "fact": "KoboSyncService.SaveProgressInner calls it, from the Kobo PUT /kobo/{apiKey}/v1/library/{bookId}/state", "names": ["KoboSyncService", "SaveProgressInner", "PUT /kobo/{}/v1/library/{}/state", "PUT /Kobo/{}/v1/library/{}/state"], "file": "Kavita.Services/Kobo/KoboSyncService.cs", "line": 1350 },
+        { "about": "sender", "fact": "the web UI's reader service saveProgress posts reader/progress", "names": ["saveProgress", "reader.service.ts"], "file": "UI/Web/src/app/_services/reader.service.ts", "line": 273 },
+        { "about": "table", "op": "adds", "fact": "adds an AppUserProgress row when the chapter has none", "names": ["AppUserProgress", "AppUserProgresses"], "file": "Kavita.Services/Reading/ReaderService.cs", "line": 261 },
+        { "about": "table", "op": "changes", "fact": "updates the existing AppUserProgress row (pages read, scroll id, Kobo span)", "names": ["AppUserProgress", "AppUserProgresses"], "file": "Kavita.Services/Reading/ReaderService.cs", "line": 271 }
+      ],
+      "mustNot": [
+        { "fact": "Tachiyomi sync does not use it; TachiyomiService marks chapters read through MarkChaptersAsRead", "names": ["TachiyomiService"] },
+        { "fact": "the mark-read endpoints do not go through it", "names": ["POST /api/reader/mark-read", "POST /api/reader/mark-chapter-read"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "kavita-s4",
+      "question": "If AddChaptersToReadingList changes, what else is affected?",
+      "ask": "AddChaptersToReadingList",
+      "must": [
+        { "about": "route", "fact": "POST /api/readinglist/update-by-series calls it", "names": ["POST /api/readinglist/update-by-series", "POST /api/ReadingList/update-by-series"], "file": "Kavita.Server/Controllers/ReadingListController.cs", "line": 307 },
+        { "about": "route", "fact": "POST /api/readinglist/update-by-multiple calls it", "names": ["POST /api/readinglist/update-by-multiple", "POST /api/ReadingList/update-by-multiple"], "file": "Kavita.Server/Controllers/ReadingListController.cs", "line": 357 },
+        { "about": "route", "fact": "POST /api/readinglist/update-by-multiple-series calls it once per series", "names": ["POST /api/readinglist/update-by-multiple-series", "POST /api/ReadingList/update-by-multiple-series"], "file": "Kavita.Server/Controllers/ReadingListController.cs", "line": 410 },
+        { "about": "route", "fact": "POST /api/readinglist/update-by-volume calls it", "names": ["POST /api/readinglist/update-by-volume", "POST /api/ReadingList/update-by-volume"], "file": "Kavita.Server/Controllers/ReadingListController.cs", "line": 456 },
+        { "about": "route", "fact": "POST /api/readinglist/update-by-chapter calls it", "names": ["POST /api/readinglist/update-by-chapter", "POST /api/ReadingList/update-by-chapter"], "file": "Kavita.Server/Controllers/ReadingListController.cs", "line": 500 },
+        { "about": "sender", "fact": "the web UI's reading-list service (updateBySeries, updateByMultiple, updateByVolume, updateByChapter) posts these routes", "names": ["reading-list.service.ts", "updateBySeries", "updateByMultiple", "updateByChapter"], "file": "UI/Web/src/app/_services/reading-list.service.ts", "line": 82 },
+        { "about": "table", "op": "adds", "fact": "adds ReadingListItem rows for chapters not yet on the list", "names": ["ReadingListItem"], "file": "Kavita.Services/ReadingLists/ReadingListService.cs", "line": 365 },
+        { "about": "table", "op": "changes", "fact": "recalculates the ReadingList's AgeRating", "names": ["ReadingList"], "file": "Kavita.Services/ReadingLists/ReadingListService.cs", "line": 289 }
+      ],
+      "mustNot": [
+        { "fact": "CBL import builds its list items itself and does not call it", "names": ["CblImportService", "UpsertReadingList", "POST /api/cbl/finalize-import"] },
+        { "fact": "the scanner's story-arc lists (CreateReadingListsFromSeries) do not call it", "names": ["CreateReadingListsFromSeries", "ProcessSeries"] }
+      ]
+    },
+    {
+      "type": "overview",
+      "id": "kavita-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "an ASP.NET Core server (Kestrel, Startup)", "names": ["ASP.NET Core"], "file": "Kavita.Server/Program.cs", "line": 205 },
+        { "about": "database", "fact": "Entity Framework Core over SQLite (config/kavita.db)", "names": ["SQLite", "Sqlite", "Entity Framework Core", "EF Core"], "file": "Kavita.Database/Extensions/ApplicationServiceExtensions.cs", "line": 33 },
+        { "about": "area", "fact": "the reader API under /api/reader (progress, mark read)", "names": ["/api/reader", "/api/Reader"], "file": "Kavita.Server/Controllers/ReaderController.cs", "line": 42 },
+        { "about": "area", "fact": "the series API under /api/series", "names": ["/api/series", "/api/Series"], "file": "Kavita.Server/Controllers/SeriesController.cs", "line": 42 },
+        { "about": "area", "fact": "OPDS feeds under /api/opds", "names": ["/api/opds", "/api/Opds"], "file": "Kavita.Server/Controllers/OPDSController.cs", "line": 28 },
+        { "about": "area", "fact": "Kobo device sync under /kobo/{apiKey}", "names": ["/kobo", "/Kobo"], "file": "Kavita.Server/Controllers/KoboController.cs", "line": 40 },
+        { "about": "table", "fact": "Library, Series, Chapter and Volume are the central tables", "names": ["Library", "Series", "Chapter", "Volume"], "file": "Kavita.Database/DataContext.cs", "line": 42 },
+        { "about": "outside", "fact": "the Kavita+ service at plus.kavitareader.com", "names": ["plus.kavitareader.com", "Kavita+", "KavitaPlus"], "file": "Kavita.Common/Configuration.cs", "line": 37 }
+      ],
+      "mustNot": [
+        { "fact": "it does not use PostgreSQL or SQL Server", "names": ["PostgreSQL", "SQL Server", "Npgsql"] },
+        { "fact": "it reads no DATABASE_URL or connection string setting; the SQLite path is fixed in code", "names": ["DATABASE_URL", "ConnectionStrings"] }
+      ]
+    }
+  ]
+}

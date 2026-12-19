@@ -6,7 +6,7 @@ import { hint } from './help.js';
 import * as routes from './routes.js';
 import * as search from './search.js';
 import * as redact from './redact.js';
-import { brief } from './brief.js';
+import { brief, overview } from './brief.js';
 import * as fresh from './fresh.js';
 
 // find, show, callers, flow, brief, code and sql, answered from .ctx/store.db opened read-only.
@@ -98,7 +98,7 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
   const bad = args.find(a => a.startsWith('--'));
   if (bad) { err(`contexus: unknown option ${bad}. ${hint(command)}`); return 1; }
   if ((range || about) && command !== 'code') { err('contexus: --lines and --about go with `code`: part of a long function'); return 1; }
-  if (args.length === 0) { err(`contexus: ${command} needs ${command === 'sql' ? 'a query' : 'a name'}`); return 1; }
+  if (args.length === 0 && command !== 'brief') { err(`contexus: ${command} needs ${command === 'sql' ? 'a query' : 'a name'}`); return 1; }
   const path = join(folder, '.ctx', 'store.db');
   if (!existsSync(path)) { err(`contexus: ${path} is not there: run \`contexus index\` in this repository first`); return 1; }
   const db = openReadOnly(path);
@@ -121,7 +121,7 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
       case 'callers': { const r = pick(c, term, kind); return typeof r === 'number' ? r : callers(c, r, up); }
       case 'flow': { const r = pick(c, term, kind, 'flow'); return typeof r === 'number' ? r : flow(c, r, steps); }
       case 'code': { const r = pick(c, term, kind, 'code'); return typeof r === 'number' ? r : code(c, r, limit ?? 150, range, about); }
-      case 'brief': { const r = pick(c, term, kind, 'flow'); return typeof r === 'number' ? r : brief(c, r); }
+      case 'brief': { if (term === '') return overview(c); const r = pick(c, term, kind, 'brief'); return typeof r === 'number' ? r : brief(c, r); }
       default: return sql(c, term, limit ?? 200);
     }
   } catch (e) {
@@ -202,6 +202,12 @@ function pick(c: Ctx, term: string, kind: string | null, command = 'show'): Row 
   if (exact) return exact;
   const route = routeOf(c, term);
   if (route) return route;
+  // For brief, a table asked by its name or its model's (TeamUser is team_user), unless a function has that very name.
+  if (command === 'brief' && !/\s/.test(term)) {
+    const t = term.toLowerCase();
+    const tables = c.rows("kind IN ('db_table', 'db_view')").filter(r => c.inProject(r) && (r.name.toLowerCase() === t || String(attrs(r).model ?? '').toLowerCase() === t));
+    if (tables.length === 1 && !c.rows("kind IN ('function', 'method') AND name = ?", term).some(r => !isTest(r))) return tables[0];
+  }
   const byFile = c.rows("file = ? AND kind IN ('module', 'config_file')", term.replace(/^\.\//, ''));
   if (byFile.length === 1 && kind === null) return byFile[0];
   let rows = matches(c, term, kind).filter(r => c.inProject(r));
@@ -225,6 +231,15 @@ function pick(c: Ctx, term: string, kind: string | null, command = 'show'): Row 
     if (cased.length > 0 && cased.length < tied.length) tied = cased;
     // For flow and callers, something that runs before something that does not.
     if (command !== 'show') { const runs = tied.filter(r => Callable.has(r.kind) || r.kind === 'http_route'); if (runs.length > 0 && runs.length < tied.length) tied = runs; }
+    // Code a generator wrote (an API client) and declarations with no body come after the code that does the work.
+    if (command !== 'show') { const real = tied.filter(r => !/(^|\/)(generated|__generated__|gen)\/|\.d\.ts$/i.test(r.file ?? '')); if (real.length > 0 && real.length < tied.length) tied = real; }
+    // For brief, the one table the name fits: the table itself, or the model declared as it (a Mongoose model, an entity).
+    if (command === 'brief' && tied.length > 1) {
+      const tableOf = (r: Row) => r.kind === 'db_table' || r.kind === 'db_view' ? r.id
+        : r.file ? c.rows("kind IN ('db_table', 'db_view') AND file = ?", r.file).find(t => attrs(t).model === short(r.name))?.id : undefined;
+      const ids = new Set(tied.map(tableOf).filter(x => x));
+      if (ids.size === 1) tied = [c.row([...ids][0]!)!];
+    }
   }
   if (tied.length > 1 || best >= 6 && rows.length > 1) {
     const listed = (tied.length > 1 ? tied : rows).slice(0, 20);
@@ -440,7 +455,8 @@ export function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[
     const { id, path } = queue.shift()!;
     const serves = c.edges("src = ? AND rel = 'serves_http'", id).filter(e => !attrs(e).test);
     for (const s of serves) { paths.push([(attrs(s).text as string) ?? c.name(s.dst), ...path]); served.push(s); }
-    if (serves.length > 0) continue;
+    // A handler other code calls (a batch route that hands each item to the send route's POST) is reached from that code too.
+    if (serves.length > 0 && !c.edges(`dst = ? AND rel IN ${CallRels}`, id).some(e => { const r = c.row(e.src); return r && !isTest(r); })) continue;
     // A server action is a way in of its own, like a route: the page that calls it is the sender.
     if (attrs(c.row(id) ?? ({} as Row)).server_action) { if (id !== target.id) { loose.add(c.name(id)); looseIds.add(id); } continue; }
     const ups = c.edges(`dst = ? AND rel IN ${CallRels}`, id).filter(e => { const r = c.row(e.src); return r && !isTest(r); });
@@ -453,7 +469,8 @@ export function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[
     }
   }
   const unique = new Map(paths.map(p => [p.join(' → '), p]));
-  return { paths: [...unique.values()].sort((a, b) => ordinal(a[0], b[0])), loose: [...loose].sort(ordinal), looseIds: [...looseIds].sort(ordinal), serves: served };
+  // The nearest ways in first: the route that runs it before the routes that reach it through that route's handler.
+  return { paths: [...unique.values()].sort((a, b) => a.length - b.length || ordinal(a[0], b[0])), loose: [...loose].sort(ordinal), looseIds: [...looseIds].sort(ordinal), serves: served };
 }
 
 export interface Step { id: string; depth: number }

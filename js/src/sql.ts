@@ -37,7 +37,9 @@ export function sqlName(raw: string): { name: string; schema: string | null } {
  * MySQL-looking text (backticks, ENGINE=) also takes "..." as a string and a backslash as an escape.
  */
 export function blank(text: string): string {
-  const mysql = /`\w+`|\bENGINE\s*=|\bAUTO_INCREMENT\b|mysqldump/i.test(text);
+  // Looked for outside comments: a Prisma warning that names `team_website` is not MySQL.
+  const code = text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ');
+  const mysql = /mysqldump/i.test(text) || /`\w+`|\bENGINE\s*=|\bAUTO_INCREMENT\b/i.test(code);
   const out = text.split('');
   const wipe = (from: number, to: number) => { for (let i = from; i < to && i < out.length; i++) if (out[i] !== '\n' && out[i] !== '\r') out[i] = ' '; };
   let i = 0;

@@ -1,0 +1,103 @@
+{
+  "project": "docmost",
+  "commit": "79a75aa",
+  "set": "held-out",
+  "questions": [
+    {
+      "type": "table",
+      "id": "docmost-s1",
+      "question": "What adds, changes and deletes rows in comments, and from where?",
+      "ask": "comments",
+      "must": [
+        { "about": "route", "fact": "POST /api/comments/create adds a comment through CommentService.create and CommentRepo.insertComment", "names": ["POST /api/comments/create"], "file": "apps/server/src/core/comment/comment.controller.ts", "line": 53, "op": "adds" },
+        { "about": "route", "fact": "POST /api/comments/update changes the content and editedAt of a comment; only its author may", "names": ["POST /api/comments/update"], "file": "apps/server/src/core/comment/comment.controller.ts", "line": 133, "op": "changes" },
+        { "about": "route", "fact": "POST /api/comments/resolve sets or clears resolvedAt and resolvedById", "names": ["POST /api/comments/resolve"], "file": "apps/server/src/core/comment/comment.controller.ts", "line": 167, "op": "changes" },
+        { "about": "route", "fact": "POST /api/comments/delete deletes a comment; its author or a space admin may", "names": ["POST /api/comments/delete"], "file": "apps/server/src/core/comment/comment.controller.ts", "line": 218, "op": "deletes" },
+        { "about": "route", "fact": "POST /api/pages/move-to-space sets the new spaceId on the comments of every moved page (PageService.movePageToSpace)", "names": ["POST /api/pages/move-to-space"], "file": "apps/server/src/core/page/services/page.service.ts", "line": 821, "op": "changes" },
+        { "about": "sender", "fact": "the client's createComment posts to /comments/create", "names": ["createComment"], "file": "apps/client/src/features/comment/services/comment-service.ts", "line": 12 },
+        { "about": "cascade", "fact": "comments.page_id references pages with ON DELETE CASCADE, so deleting a page deletes its comments", "names": ["pages"], "file": "apps/server/src/database/migrations/20240324T086600-comments.ts", "line": 14 },
+        { "about": "cascade", "fact": "notifications.comment_id references comments with ON DELETE CASCADE, so a comment's notifications go with it", "names": ["notifications"], "file": "apps/server/src/database/migrations/20260213T085259-notifications.ts", "line": 26 }
+      ],
+      "mustNot": [
+        { "fact": "comments are not soft-deleted: no code sets deletedAt on a comment; delete removes the row", "names": ["deletedAt"] }
+      ]
+    },
+    {
+      "type": "table",
+      "id": "docmost-s2",
+      "question": "What adds, changes and deletes rows in pages, and from where?",
+      "ask": "pages",
+      "must": [
+        { "about": "route", "fact": "POST /api/pages/create adds a page through PageService.create and PageRepo.insertPage", "names": ["POST /api/pages/create"], "file": "apps/server/src/core/page/page.controller.ts", "line": 216, "op": "adds" },
+        { "about": "route", "fact": "POST /api/pages/update changes a page through PageService.update", "names": ["POST /api/pages/update"], "file": "apps/server/src/core/page/page.controller.ts", "line": 287, "op": "changes" },
+        { "about": "route", "fact": "POST /api/pages/delete moves a page and its descendants to the trash (removePage sets deletedAt), or with permanentlyDelete, for space admins, deletes the rows (forceDelete)", "names": ["POST /api/pages/delete"], "file": "apps/server/src/core/page/page.controller.ts", "line": 325, "op": "deletes" },
+        { "about": "route", "fact": "POST /api/pages/restore brings a trashed page back through PageRepo.restorePage", "names": ["POST /api/pages/restore"], "file": "apps/server/src/core/page/page.controller.ts", "line": 386, "op": "changes" },
+        { "about": "route", "fact": "POST /api/pages/import adds a page from an uploaded file", "names": ["POST /api/pages/import"], "file": "apps/server/src/integrations/import/import.controller.ts", "line": 49, "op": "adds" },
+        { "about": "sender", "fact": "TrashCleanupService.cleanupOldTrash runs every 24 hours and deletes trashed pages older than the workspace's trash retention", "names": ["cleanupOldTrash", "TrashCleanupService"], "file": "apps/server/src/core/page/services/trash-cleanup.service.ts", "line": 19 },
+        { "about": "work", "fact": "the collaboration server's PersistenceExtension.onStoreDocument saves edited content, textContent and ydoc through PageRepo.updatePage", "names": ["onStoreDocument", "PersistenceExtension"], "file": "apps/server/src/collaboration/extensions/persistence.extension.ts", "line": 171 },
+        { "about": "cascade", "fact": "comments are deleted with their page (page_id ON DELETE CASCADE)", "names": ["comments"], "file": "apps/server/src/database/migrations/20240324T086600-comments.ts", "line": 14 }
+      ],
+      "mustNot": [
+        { "fact": "trashing a page does not delete its row: removePage only sets deletedAt and deletedById", "names": ["removePage"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "docmost-s3",
+      "question": "If createSessionAndToken changes, what else is affected?",
+      "ask": "createSessionAndToken",
+      "must": [
+        { "about": "caller", "fact": "AuthService.login calls it after the password check", "names": ["login"], "file": "apps/server/src/core/auth/services/auth.service.ts", "line": 108 },
+        { "about": "caller", "fact": "AuthService.passwordReset calls it when no MFA is required", "names": ["passwordReset"], "file": "apps/server/src/core/auth/services/auth.service.ts", "line": 332 },
+        { "about": "caller", "fact": "WorkspaceInvitationService.acceptInvitation calls it for the new user", "names": ["acceptInvitation"], "file": "apps/server/src/core/workspace/services/workspace-invitation.service.ts", "line": 404 },
+        { "about": "route", "fact": "POST /api/auth/login reaches it", "names": ["POST /api/auth/login"], "file": "apps/server/src/core/auth/auth.controller.ts", "line": 57 },
+        { "about": "route", "fact": "POST /api/auth/setup reaches it through AuthService.setup", "names": ["POST /api/auth/setup"], "file": "apps/server/src/core/auth/auth.controller.ts", "line": 110 },
+        { "about": "route", "fact": "POST /api/auth/password-reset reaches it", "names": ["POST /api/auth/password-reset"], "file": "apps/server/src/core/auth/auth.controller.ts", "line": 152 },
+        { "about": "route", "fact": "POST /api/workspace/invites/accept reaches it", "names": ["POST /api/workspace/invites/accept"], "file": "apps/server/src/core/workspace/controllers/workspace.controller.ts", "line": 310 },
+        { "about": "table", "fact": "inserts a row into userSessions (UserSessionRepo.insertSession) before signing the access token", "names": ["userSessions", "user_sessions"], "file": "apps/server/src/database/repos/session/user-session.repo.ts", "line": 21, "op": "adds" }
+      ],
+      "mustNot": [
+        { "fact": "POST /api/auth/change-password does not create a session; it deletes the user's other sessions", "names": ["POST /api/auth/change-password"] }
+      ]
+    },
+    {
+      "type": "change",
+      "id": "docmost-s4",
+      "question": "If insertSpaceMember changes, what else is affected?",
+      "ask": "insertSpaceMember",
+      "must": [
+        { "about": "caller", "fact": "SpaceMemberService.addUserToSpace calls it", "names": ["addUserToSpace"], "file": "apps/server/src/core/space/services/space-member.service.ts", "line": 55 },
+        { "about": "caller", "fact": "SpaceMemberService.addGroupToSpace calls it", "names": ["addGroupToSpace"], "file": "apps/server/src/core/space/services/space-member.service.ts", "line": 72 },
+        { "about": "caller", "fact": "SpaceMemberService.addMembersToSpaceBatch calls it with the users and groups to add", "names": ["addMembersToSpaceBatch"], "file": "apps/server/src/core/space/services/space-member.service.ts", "line": 181 },
+        { "about": "route", "fact": "POST /api/spaces/create reaches it: SpaceService.createSpace adds the creator as space admin", "names": ["POST /api/spaces/create"], "file": "apps/server/src/core/space/space.controller.ts", "line": 139 },
+        { "about": "route", "fact": "POST /api/spaces/members/add reaches it", "names": ["POST /api/spaces/members/add"], "file": "apps/server/src/core/space/space.controller.ts", "line": 329 },
+        { "about": "route", "fact": "POST /api/auth/setup reaches it: initial setup's WorkspaceService.create adds the owner and the default group to the first space", "names": ["POST /api/auth/setup"], "file": "apps/server/src/core/workspace/services/workspace.service.ts", "line": 226 },
+        { "about": "sender", "fact": "the client's addSpaceMember posts to /spaces/members/add", "names": ["addSpaceMember"], "file": "apps/client/src/features/space/services/space-service.ts", "line": 75 },
+        { "about": "table", "fact": "inserts rows into spaceMembers", "names": ["spaceMembers", "space_members"], "file": "apps/server/src/database/repos/space/space-member.repo.ts", "line": 62, "op": "adds" }
+      ],
+      "mustNot": [
+        { "fact": "accepting an invitation (POST /api/workspace/invites/accept) does not add space members", "names": ["POST /api/workspace/invites/accept"] }
+      ]
+    },
+    {
+      "type": "overview",
+      "id": "docmost-s5",
+      "question": "What is this application, and what are its main parts?",
+      "ask": "",
+      "must": [
+        { "about": "framework", "fact": "a NestJS server on the Fastify adapter", "names": ["NestJS", "@nestjs/core"], "file": "apps/server/src/main.ts", "line": 38 },
+        { "about": "database", "fact": "Kysely on PostgreSQL (postgres.js dialect)", "names": ["Kysely", "PostgreSQL", "Postgres"], "file": "apps/server/src/database/database.module.ts", "line": 54 },
+        { "about": "area", "fact": "page routes under /api/pages", "names": ["/api/pages"], "file": "apps/server/src/core/page/page.controller.ts", "line": 60 },
+        { "about": "area", "fact": "space routes under /api/spaces", "names": ["/api/spaces"], "file": "apps/server/src/core/space/space.controller.ts", "line": 45 },
+        { "about": "table", "fact": "pages holds the wiki pages most of the app works with", "names": ["pages"], "file": "apps/server/src/database/migrations/20240324T086300-pages.ts", "line": 5 },
+        { "about": "outside", "fact": "connects to Redis (REDIS_URL) at startup for the websocket adapter", "names": ["Redis"], "file": "apps/server/src/main.ts", "line": 69 },
+        { "about": "setting", "fact": "DATABASE_URL is required", "names": ["DATABASE_URL"], "file": "apps/server/src/integrations/environment/environment.validation.ts", "line": 26 },
+        { "about": "setting", "fact": "APP_SECRET is required (at least 32 characters)", "names": ["APP_SECRET"], "file": "apps/server/src/integrations/environment/environment.validation.ts", "line": 46 }
+      ],
+      "mustNot": [
+        { "fact": "it does not use Prisma or TypeORM", "names": ["Prisma", "TypeORM"] },
+        { "fact": "it does not run on Express", "names": ["Express"] }
+      ]
+    }
+  ]
+}
