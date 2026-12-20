@@ -174,6 +174,11 @@ export class Retriever {
   }
 
   private reply(query: string, items: Item[], notes: string[] = [], more: Partial<Reply> = {}): Reply {
+    // Code that is there and was not read (a reader missing on this machine): an answer without it is said to be without it.
+    try {
+      for (const n of JSON.parse(this.store.meta.not_read ?? '[]') as { engine: string; why: string }[])
+        notes.push(`Not read at the last read: the ${n.engine === 'dotnet' ? 'C# and Visual Basic' : n.engine} code here, because ${n.why}. Facts about it are ${this.store.meta.engine?.includes(n.engine) ? 'from an earlier read' : 'not here'}.`);
+    } catch { /* no such record */ }
     const seen = new Map<string, Item>();
     for (const i of items) {
       const o = i.other_repository;
