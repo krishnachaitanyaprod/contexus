@@ -77,6 +77,7 @@ public sealed partial class CoreReader(string root, Facts facts)
         Infra.Read(_root, facts);
         SqlFiles.Read(_root, facts);
         SqlFiles.Prune(facts);
+        SqlFiles.Unify(facts);
         Timing.Mark("views and infra");
     }
 
@@ -887,6 +888,14 @@ public sealed partial class CoreReader(string root, Facts facts)
                 if (u.Write) edge.Attrs["write"] = true;
                 // A call made in a catch: what it changes undoes a failed step.
                 if (u.Rel == "calls" && BodyNotes.InCatch(u.Location)) edge.Attrs["on_failure"] = true;
+                // Started without being waited for (Task.Run, _ =): its work is not the caller's.
+                if (u.Rel is "calls" or "references" or "creates" && BodyNotes.Background(u.Location) is { } how
+                    && (how != "_ =" || u.Target is IMethodSymbol { ReturnType.Name: "Task" or "ValueTask" })) edge.Attrs["background"] = how;
+                // Made only when a condition holds (inside an if, after ?.): what it leads to may not happen.
+                if (u.Rel is "calls" or "references" or "creates" && BodyNotes.Conditional(u.Location)) edge.Attrs["cond"] = true;
+                // What the code does with a check's result: a CanDelete kept on the reply checks nothing.
+                if (u.Rel == "calls" && u.Target is IMethodSymbol { ReturnsVoid: false, ReturnType: var gives } && gives is not INamedTypeSymbol { Name: "Task" or "ValueTask", Arity: 0 }
+                    && Query.IsCheckName(u.Target.Name) && BodyNotes.ResultUse(u.Location) is { } use) edge.Attrs["result"] = use;
                 // What a controller runs before each action: the conditions each call there is under (Request.Method is "POST" or "PUT").
                 if (u.Rel == "calls" && u.Owner is IMethodSymbol { Name: "OnActionExecuting" or "OnActionExecutionAsync", IsOverride: true } && BodyNotes.Conditions(u.Location) is { } cond)
                     edge.Attrs["when"] = Redact.Value(cond) is var shown && shown.Length > 120 ? shown[..120] + "…" : shown;

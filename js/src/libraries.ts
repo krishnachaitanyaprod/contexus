@@ -27,6 +27,72 @@ export function inCatch(n: ts.Node): boolean {
   return false;
 }
 
+/** A function passed as a value to another call (items.map(x => save(x))): its body belongs to the function around it. */
+function callback(f: ts.Node): boolean {
+  const p = f.parent;
+  return (ts.isArrowFunction(f) || ts.isFunctionExpression(f)) && !!p && (ts.isCallExpression(p) || ts.isNewExpression(p)) && (p.arguments ?? []).some(a => a === f);
+}
+
+/** Whether a node runs only when a condition in its function holds: a branch of an if, a case, ?:, the right of
+ *  &&, || or ??, after ?., or in a catch. A guard that returns early does not count. */
+export function conditional(n: ts.Node): boolean {
+  for (let x: ts.Node = n; ; x = (x as ts.PropertyAccessExpression | ts.CallExpression).expression) {
+    if ((x as ts.PropertyAccessExpression).questionDotToken) return true;
+    if (!ts.isPropertyAccessExpression(x) && !ts.isCallExpression(x) && !ts.isElementAccessExpression(x)) break;
+  }
+  let from: ts.Node = n;
+  for (let up = n.parent; up; from = up, up = up.parent) {
+    if (ts.isFunctionLike(up) && !callback(up)) return false;
+    if (ts.isIfStatement(up) && from !== up.expression) return true;
+    if (ts.isConditionalExpression(up) && from !== up.condition) return true;
+    if (ts.isCaseClause(up) || ts.isDefaultClause(up) || ts.isCatchClause(up)) return true;
+    if (ts.isBinaryExpression(up) && from === up.right && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken,
+      ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken].includes(up.operatorToken.kind)) return true;
+  }
+  return false;
+}
+
+/** How a call is started with nothing waiting for it: in the callback of setTimeout, setImmediate, setInterval,
+ *  queueMicrotask or process.nextTick, or let go with void. Null when it is waited for. */
+export function background(n: ts.Node): string | null {
+  for (let up = n.parent, from: ts.Node = n; up; from = up, up = up.parent) {
+    if (ts.isVoidExpression(up) && stripParens(up.expression) === n) return 'void';
+    if (ts.isCallExpression(up) && up.arguments.includes(from as ts.Expression)) {
+      const name = up.expression.getText().replace(/\s+/g, '');
+      if (/^(globalThis\.|window\.)?(setTimeout|setImmediate|setInterval|queueMicrotask)$|^process\.nextTick$/.test(name)) return name.replace(/^(globalThis|window)\./, '');
+    }
+    if (ts.isFunctionLike(up) && !callback(up)) return null;
+  }
+  return null;
+}
+function stripParens(e: ts.Expression): ts.Expression { return ts.isParenthesizedExpression(e) ? stripParens(e.expression) : e; }
+
+/**
+ * The column an update sets to mark rows deleted, read from the call and the calls chained on it: deletedAt in
+ * updateTable('pages').set({ deletedAt: now }), prisma.page.update({ data: { deleted_at: new Date() } }). A null,
+ * false or a choice (restoring sets deletedAt: null) does not count.
+ */
+function softSet(call: ts.Node): string | null {
+  const objects: ts.ObjectLiteralExpression[] = [];
+  const take = (c: ts.CallExpression) => { for (const a of c.arguments) { const x = strip(a); if (ts.isObjectLiteralExpression(x)) objects.push(x); } };
+  if (ts.isCallExpression(call)) take(call);
+  for (let at: ts.Node = call; ts.isPropertyAccessExpression(at.parent) && ts.isCallExpression(at.parent.parent); at = at.parent.parent)
+    if (/^(set|update|updateMany|values)$/.test(at.parent.name.text)) take(at.parent.parent);
+  for (let i = 0; i < objects.length; i++) {
+    for (const p of objects[i].properties) {
+      if (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) continue;
+      const name = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : '';
+      const value = ts.isPropertyAssignment(p) ? strip(p.initializer) : p.name;
+      if (name === 'data' && ts.isObjectLiteralExpression(value)) { objects.push(value); continue; }
+      if (!/^(deleted_?at|is_?deleted)$/i.test(name)) continue;
+      if (value.kind === ts.SyntaxKind.NullKeyword || value.kind === ts.SyntaxKind.FalseKeyword || ts.isConditionalExpression(value)
+        || ts.isIdentifier(value) && value.text === 'undefined' || /^is_?deleted$/i.test(name) && value.kind !== ts.SyntaxKind.TrueKeyword) continue;
+      return name;
+    }
+  }
+  return null;
+}
+
 /** What a repository method does, by its name: findOneAndDelete deletes, getActiveUsers reads. */
 function opByName(method: string): string | null {
   if (/^soft(Delete|Remove)/.test(method)) return 'soft delete';
@@ -783,11 +849,14 @@ export class Libraries {
     const e = this.h.facts.edge(owner, op === Read ? 'reads_table' : 'writes_table', t, file, line, byName ? 'inferred' : 'parsed');
     e.attrs.via = via ?? m.via;
     if (byName) e.attrs.by_name = byName;
-    // A paranoid Sequelize model's destroy only sets deletedAt; TypeORM's softDelete does the same.
-    const soft = op === 'soft delete' || op === 'delete' && m.paranoid;
+    // A paranoid Sequelize model's destroy only sets deletedAt; TypeORM's softDelete does the same. An update that
+    // sets deletedAt to a value marks the rows deleted: updateTable('pages').set({ deletedAt: new Date() }).
+    const marks = op === 'update' && this.at ? softSet(this.at) : null;
+    const soft = op === 'soft delete' || op === 'delete' && m.paranoid || marks !== null;
     if (op !== Read) e.attrs.op = soft ? 'soft delete' : op;
-    if (soft) e.attrs.soft = m.paranoid ? 'a paranoid Sequelize model' : method ?? 'softDelete';
+    if (soft) e.attrs.soft = marks !== null ? `sets ${marks}` : m.paranoid ? 'a paranoid Sequelize model' : method ?? 'softDelete';
     if (op !== Read && this.at && inCatch(this.at)) e.attrs.on_failure = true;
+    if (op !== Read && this.at && conditional(this.at)) e.attrs.cond = true;
     return e;
   }
 

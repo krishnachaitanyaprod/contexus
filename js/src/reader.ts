@@ -7,7 +7,7 @@ import * as routes from './routes.js';
 import { Workspace, Project, isTest, WithoutRules } from './workspace.js';
 import { value as maskValue, maskCode } from './redact.js';
 import { migrationOrder } from './sql.js';
-import { Libraries, inCatch, plural } from './libraries.js';
+import { Libraries, inCatch, conditional, background, plural } from './libraries.js';
 
 // Reads a repository with the TypeScript compiler, in memory: nothing is run or installed, and dependencies are not
 // read (a call into a package is recorded by its name). The whole repository is one program, so a call from one
@@ -274,6 +274,15 @@ export class Reader {
     this.dropUnservedGuesses();
     this.joinGraphql();
     this.envFiles();
+    // Values given by name matter only where something switches on that name.
+    const switched = new Set<string>();
+    for (const e of this.facts.edges.values()) if (e.attrs.case) switched.add((e.attrs.case as { on: string }).on);
+    for (const e of this.facts.edges.values()) {
+      const g = e.attrs.given as Record<string, string | null> | undefined;
+      if (!g) continue;
+      for (const k of Object.keys(g)) if (!switched.has(k)) delete g[k];
+      if (Object.keys(g).length === 0) delete e.attrs.given;
+    }
     // Database files hold rows, not code: they are never opened, only named.
     const data = this.ws.all.filter(f => /\.(sqlite3?|db3?|mdb|accdb|mdf|ldf|realm|duckdb)$/i.test(f));
     if (data.length > 0) this.facts.gap('database files: they hold data, so they are never opened', null, data[0], null, `${data.length} file${data.length === 1 ? '' : 's'}: ${data.slice(0, 5).join(', ')}${data.length > 5 ? ', …' : ''}`);
@@ -371,6 +380,7 @@ export class Reader {
     e.attrs.via = 'Prisma';
     e.attrs.op = callee.name.text;
     if (PrismaOps[callee.name.text] && inCatch(callee)) e.attrs.on_failure = true;
+    if (PrismaOps[callee.name.text] && conditional(callee.parent)) e.attrs.cond = true;
     return true;
   }
 
@@ -2313,7 +2323,12 @@ export class Reader {
     const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : imports.get(root.text)?.imported ?? root.text;
     // class-validator's validate(object) checks a whole object against its decorators: said with the class, not here.
     if (asserts ? ts.isPropertyAccessExpression(callee) && !/^(ok|strict|equal|strictEqual|notEqual|notStrictEqual|deepEqual|match)$/.test(name) : !/^(is|validate|matches|equals|contains)/i.test(name) || /^validate(Sync|OrReject|OrRejectSync)?$/.test(name)) return;
-    this.facts.edge(owner, 'guards', owner, this.rel(sf), this.line(sf, n)).attrs.text = maskCode(n.getText(sf)).replace(/\s+/g, ' ').slice(0, 80);
+    const edge = this.facts.edge(owner, 'guards', owner, this.rel(sf), this.line(sf, n));
+    edge.attrs.text = maskCode(n.getText(sf)).replace(/\s+/g, ' ').slice(0, 80);
+    // What its result does, as read: the line where the work can stop on it, or that nothing takes it.
+    const result = asserts ? n : onResult(n);
+    if (result === 'unused') edge.attrs.unused = true;
+    else if (result) edge.attrs.stops = this.line(sf, result);
   }
 
   private earlyExit(sf: ts.SourceFile, n: ts.CallExpression, owner: string, imports: Map<string, Import>): void {
@@ -2520,7 +2535,8 @@ export class Reader {
     this.throughHelper(sf, n, nameNode, owner, test);
     if (!known) return;
     // usersRepository.remove(id) on an interface or abstract class: the classes that implement it do the work.
-    for (const impl of this.implementationsOf(nameNode)) if (impl !== owner) Object.assign(this.facts.edge(owner, 'calls', impl, file, line).attrs, { via: 'implementation', ...(inCatch(n) ? { on_failure: true } : {}) });
+    const how = { ...(conditional(n) ? { cond: true } : {}), ...(background(n) ? { background: background(n) } : {}) };
+    for (const impl of this.implementationsOf(nameNode)) if (impl !== owner) this.markCase(n, Object.assign(this.facts.edge(owner, 'calls', impl, file, line).attrs, { via: 'implementation', ...(inCatch(n) ? { on_failure: true } : {}), ...how }));
     let target = this.entityOf(nameNode);
     if (!target && ts.isPropertyAccessExpression(callee) && this.declarations(nameNode).length === 0) {
       const m = this.libs.methodOfRow(callee.expression, nameNode.text);
@@ -2531,6 +2547,9 @@ export class Reader {
     const edge = this.facts.edge(owner, kind === 'class' ? 'creates' : 'calls', target, file, line);
     // A call made in a catch: what it changes undoes a failed step.
     if (inCatch(n)) edge.attrs.on_failure = true;
+    // Under a condition (an if, ?.), or let go (setTimeout, void): what it leads to may not happen, or not as part of this.
+    Object.assign(edge.attrs, how);
+    this.markCase(n, edge.attrs);
     if (kind === 'method' && ts.isPropertyAccessExpression(callee)) {
       // this.deleteMany(), super.deleteMany(): the same object goes on with its work.
       if (callee.expression.kind === ts.SyntaxKind.ThisKeyword || callee.expression.kind === ts.SyntaxKind.SuperKeyword) edge.attrs.self = true;
@@ -2544,6 +2563,98 @@ export class Reader {
       const arg = (a: ts.Expression) => { const t = maskCode(a.getText(sf)).replace(/\s+/g, ' '); return t.length <= 60 ? t : ts.isObjectLiteralExpression(stripExpr(a)) ? '{…}' : `${t.slice(0, 57)}…`; };
       edge.attrs.text = `${maskCode(callee.getText(sf)).replace(/\s+/g, ' ')}(${n.arguments.map(arg).join(', ')})`.slice(0, 160);
     }
+  }
+
+  /**
+   * checkAccess({ permission: Permission.AlbumShare }) and, further on, `switch (permission) { case Permission.AlbumShare: … }`:
+   * the constants a call is given, by name, and the case of a parameter a call is made in, so that `brief` follows a
+   * switch only into the case it is given. Values are the literal types the checker sees, so an alias names the same one.
+   */
+  private markCase(n: ts.CallExpression, a: Record<string, unknown>): void {
+    const given = this.givenConstants(n);
+    if (given) a.given = given;
+    const inCase = this.caseOf(n);
+    if (inCase) a.case = inCase;
+    // if ('password' in data) await this.checkPasswordPolicy(…): the call runs only then.
+    const when = condition(n);
+    if (when) a.when = maskCode(when).replace(/\s+/g, ' ').slice(0, 80);
+  }
+
+  /** A value the checker knows exactly: a string, number or boolean literal, an enum member, a const of one. */
+  private literalOf(e: ts.Expression): string | null {
+    try {
+      const t = this.checker.getTypeAtLocation(stripExpr(e));
+      if (t.isStringLiteral()) return JSON.stringify(t.value);
+      if (t.isNumberLiteral()) return String(t.value);
+      if (t.flags & ts.TypeFlags.BooleanLiteral) return (t as unknown as { intrinsicName: string }).intrinsicName;
+    } catch { /* no type */ }
+    return null;
+  }
+
+  /** A name bound to a parameter of its function: the parameter, or a part of one taken apart (`const { permission } = request`). */
+  private fromParameter(id: ts.Identifier, depth = 0): boolean {
+    const sym = ts.isShorthandPropertyAssignment(id.parent) && id.parent.name === id ? this.checker.getShorthandAssignmentValueSymbol(id.parent) : this.checker.getSymbolAtLocation(id);
+    const d = sym?.valueDeclaration ?? sym?.declarations?.[0];
+    if (!d || depth > 3) return false;
+    if (ts.isParameter(d)) return true;
+    if (!ts.isBindingElement(d)) return false;
+    let p: ts.Node = d;
+    while (ts.isBindingElement(p) || ts.isObjectBindingPattern(p) || ts.isArrayBindingPattern(p)) p = p.parent;
+    if (ts.isParameter(p)) return true;
+    const init = ts.isVariableDeclaration(p) && p.initializer ? stripExpr(p.initializer) : null;
+    return !!init && ts.isIdentifier(init) && this.fromParameter(init, depth + 1);
+  }
+
+  /** The values a call gives by name: the properties of an object it is given, and arguments by the parameter's name.
+   *  A value passed on unchanged (`{ permission }` from a parameter) is not said again; one not known is null. */
+  private givenConstants(n: ts.CallExpression): Record<string, string | null> | null {
+    const out: Record<string, string | null> = {};
+    let params: readonly ts.Symbol[] = [];
+    try { params = this.checker.getResolvedSignature(n)?.parameters ?? []; } catch { /* none */ }
+    n.arguments.forEach((arg, i) => {
+      const x = stripExpr(arg);
+      if (ts.isObjectLiteralExpression(x)) {
+        for (const p of x.properties) {
+          if (ts.isShorthandPropertyAssignment(p)) { if (!this.fromParameter(p.name)) out[p.name.text] = this.literalOf(p.name); continue; }
+          if (!ts.isPropertyAssignment(p) || !(ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) continue;
+          const v = stripExpr(p.initializer);
+          if (ts.isIdentifier(v) && v.text === p.name.text && this.fromParameter(v)) continue;
+          out[p.name.text] = this.literalOf(v);
+        }
+        return;
+      }
+      const name = params[i]?.getName();
+      if (!name || name.startsWith('__') || ts.isIdentifier(x) && x.text === name && this.fromParameter(x)) return;
+      out[name] = this.literalOf(x);
+    });
+    return Object.keys(out).length > 0 ? out : null;
+  }
+
+  /** The case of `switch (x)` a call is made in, x a parameter of the function the switch is in: the values it is
+   *  for (with the cases that fall into it), or for default, the values it is not for. Null if a value is not known. */
+  private caseOf(n: ts.Node): { on: string; is?: string[]; not?: string[] } | null {
+    for (let x: ts.Node = n; x.parent && !ts.isFunctionLike(x) && !ts.isSourceFile(x); x = x.parent) {
+      const clause = x.parent;
+      if (!(ts.isCaseClause(clause) || ts.isDefaultClause(clause)) || !clause.statements.includes(x as ts.Statement)) continue;
+      const sw = clause.parent.parent;
+      const on = stripExpr(sw.expression);
+      if (!ts.isIdentifier(on) || !this.fromParameter(on)) return null;
+      const clauses = clause.parent.clauses;
+      const k = clauses.indexOf(clause);
+      if (ts.isDefaultClause(clause)) {
+        const all = clauses.filter(ts.isCaseClause).map(c => this.literalOf(c.expression));
+        return all.every(v => v !== null) ? { on: on.text, not: all as string[] } : null;
+      }
+      // case A: case B: { … }: the call runs for A and for B.
+      const is: (string | null)[] = [this.literalOf(clause.expression)];
+      for (let j = k - 1; j >= 0 && clauses[j].statements.length === 0; j--) {
+        const before = clauses[j];
+        if (ts.isDefaultClause(before)) return null;
+        is.push(this.literalOf(before.expression));
+      }
+      return is.every(v => v !== null) ? { on: on.text, is: is as string[] } : null;
+    }
+    return null;
   }
 
   /**
@@ -2831,7 +2942,10 @@ export class Reader {
     if (!target || target === owner) return;
     const kind = this.facts.entities.get(target)?.kind;
     if (kind !== 'function' && kind !== 'method') return;
-    this.facts.edge(owner, 'references', target, this.rel(sf), this.line(sf, n));
+    const e = this.facts.edge(owner, 'references', target, this.rel(sf), this.line(sf, n));
+    const how = background(n);
+    if (how) e.attrs.background = how;
+    if (conditional(n)) e.attrs.cond = true;
   }
 
   private env(sf: ts.SourceFile, n: ts.PropertyAccessExpression | ts.ElementAccessExpression, owner: string): void {
@@ -3432,7 +3546,7 @@ export class Reader {
     if (known !== undefined) return known;
     this.helpers.set(fn, null);
     const body = (fn as ts.FunctionLikeDeclaration).body;
-    if (!body || fn.parameters.length === 0) return null;
+    if (!body || fn.parameters.length === 0 || servesRequests(fn)) return null;
     const sf = fn.getSourceFile();
     if (!this.mayCallHttp(sf, 0)) return null;
     const hints = this.hints(sf, this.ws.projectOf(this.rel(sf)));
@@ -5282,6 +5396,12 @@ function madeInReturn(d: ts.Node): ts.Expression | null {
 function wrappedFunction(e: ts.Expression): ts.FunctionLikeDeclaration | null {
   if (!ts.isCallExpression(e) || e.arguments.length === 0) return null;
   const callee = stripExpr(e.expression);
+  // Effect.fn("poll.schedule")(function* (...) {...}): the wrapper is made by a call, then given the function.
+  if (ts.isCallExpression(callee)) {
+    const maker = stripExpr(callee.expression);
+    if (!ts.isIdentifier(maker) && !ts.isPropertyAccessExpression(maker)) return null;
+    return e.arguments.map(stripExpr).find((a): a is ts.ArrowFunction | ts.FunctionExpression => ts.isArrowFunction(a) || ts.isFunctionExpression(a)) ?? null;
+  }
   if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return null;
   // router.get('/x', fn) registers fn as a route handler: the result is the router, not a wrapped fn.
   if (ts.isPropertyAccessExpression(callee) && (Verbs.includes(callee.name.text) || ['use', 'route', 'on', 'del'].includes(callee.name.text)) && ts.isStringLiteralLike(stripExpr(e.arguments[0]))) return null;
@@ -5291,6 +5411,88 @@ function wrappedFunction(e: ts.Expression): ts.FunctionLikeDeclaration | null {
   // createStep(id, work, undo): the first function is the work, the second what undoes it.
   const fns = e.arguments.map(stripExpr).filter((a): a is ts.ArrowFunction | ts.FunctionExpression => ts.isArrowFunction(a) || ts.isFunctionExpression(a));
   return fns.length > 1 ? fns[0] : last;
+}
+
+/**
+ * What a check's result does, as read in the code: the throw or return the work stops at under it (if (!isEmail(x))
+ * return ...), also under a later test of what it records (if (!isEmail(x)) errors.push(...); if (errors.length)
+ * return ...); 'unused' when nothing takes the result; null when that was not worked out.
+ */
+function onResult(n: ts.CallExpression): ts.Node | 'unused' | null {
+  let e: ts.Node = n;
+  const joins = [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken];
+  const equal = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken], unequal = [ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken];
+  const against = (b: ts.BinaryExpression, word: ts.SyntaxKind) => b.left.kind === word || b.right.kind === word;
+  // Whether the condition is true when the check fails: !ok, ok === false, ok !== true; isEmpty(x) is true when it fails.
+  const called = ts.isPropertyAccessExpression(n.expression) ? n.expression.name.text : ts.isIdentifier(n.expression) ? n.expression.text : '';
+  let negated = /^(is|has)(Empty|Blank|Null|Nil|Invalid|Missing|Errors?)$/.test(called);
+  while (e.parent && (ts.isPrefixUnaryExpression(e.parent) && e.parent.operator === ts.SyntaxKind.ExclamationToken || ts.isParenthesizedExpression(e.parent) || ts.isAwaitExpression(e.parent)
+    || ts.isBinaryExpression(e.parent) && (joins.includes(e.parent.operatorToken.kind) || [...equal, ...unequal].includes(e.parent.operatorToken.kind) && (against(e.parent, ts.SyntaxKind.TrueKeyword) || against(e.parent, ts.SyntaxKind.FalseKeyword))))) {
+    e = e.parent;
+    if (ts.isPrefixUnaryExpression(e)) negated = !negated;
+    else if (ts.isBinaryExpression(e) && (equal.includes(e.operatorToken.kind) && against(e, ts.SyntaxKind.FalseKeyword) || unequal.includes(e.operatorToken.kind) && against(e, ts.SyntaxKind.TrueKeyword))) negated = !negated;
+  }
+  if (ts.isExpressionStatement(e.parent)) return 'unused';
+  if (!ts.isIfStatement(e.parent) || e.parent.expression !== e) return null;
+  const test = e.parent;
+  // The branch taken when the check fails; when the other one returns (if (isValid(x)) { ...; return ok; }), a failed
+  // check goes on to the next exit after the if.
+  const failing = negated ? test.thenStatement : test.elseStatement;
+  const stop = failing ? stopIn(failing) : null;
+  if (stop) return stop;
+  if (!negated && !test.elseStatement && stopIn(test.thenStatement) && (ts.isBlock(test.parent) || ts.isSourceFile(test.parent)))
+    for (const st of test.parent.statements.slice(test.parent.statements.indexOf(test) + 1)) { const after = stopIn(st); if (after) return after; }
+  const branches = failing ? [failing] : [];
+  // What a branch records: errors.push(...), errors.add(...), failed = true.
+  const kept = new Set<string>();
+  const record = (x: ts.Node): void => {
+    if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && /^(push|add|set|unshift)$/.test(x.expression.name.text) && ts.isIdentifier(stripExpr(x.expression.expression)))
+      kept.add((stripExpr(x.expression.expression) as ts.Identifier).text);
+    if (ts.isBinaryExpression(x) && x.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const to = stripExpr(x.left);
+      const root = ts.isIdentifier(to) ? to : (ts.isPropertyAccessExpression(to) || ts.isElementAccessExpression(to)) && ts.isIdentifier(stripExpr(to.expression)) ? stripExpr(to.expression) as ts.Identifier : null;
+      if (root) kept.add(root.text);
+    }
+    if (!ts.isFunctionLike(x)) ts.forEachChild(x, record);
+  };
+  branches.forEach(record);
+  if (kept.size === 0) return null;
+  let body: ts.Node | undefined = test.parent;
+  while (body && !ts.isFunctionLike(body) && !ts.isSourceFile(body)) body = body.parent;
+  let found: ts.Node | null = null;
+  const later = (x: ts.Node): void => {
+    if (found || ts.isFunctionLike(x) && x !== body) return;
+    if (ts.isIfStatement(x) && x.pos >= test.end) {
+      const names = new Set<string>();
+      const idents = (y: ts.Node): void => { if (ts.isIdentifier(y)) names.add(y.text); ts.forEachChild(y, idents); };
+      idents(x.expression);
+      if ([...kept].some(k => names.has(k))) found = stopIn(x.thenStatement) ?? (x.elseStatement ? stopIn(x.elseStatement) : null);
+    }
+    ts.forEachChild(x, later);
+  };
+  if (body) ts.forEachChild(body, later);
+  return found;
+}
+
+/** The first throw or return in a branch, not in a function inside it. */
+function stopIn(b: ts.Node): ts.Node | null {
+  if (ts.isThrowStatement(b) || ts.isReturnStatement(b)) return b;
+  if (ts.isFunctionLike(b)) return null;
+  let found: ts.Node | null = null;
+  ts.forEachChild(b, x => { found ??= stopIn(x); });
+  return found;
+}
+
+/**
+ * A function that answers requests: given to app.post('/x', ...), a @Post() method, or an exported GET/POST of a route
+ * file. Its parameters are the request, which no code passes, so a call it makes with an address from them is its own.
+ */
+function servesRequests(fn: ts.SignatureDeclaration): boolean {
+  const p = fn.parent;
+  if (p && ts.isCallExpression(p) && p.arguments.includes(fn as unknown as ts.Expression) && ts.isPropertyAccessExpression(p.expression)
+    && [...Verbs, 'all', 'use'].includes(p.expression.name.text) && p.arguments[0] && ts.isStringLiteralLike(stripExpr(p.arguments[0]))) return true;
+  if (ts.isMethodDeclaration(fn) && (ts.getDecorators(fn) ?? []).some(d => ts.isCallExpression(d.expression) && ts.isIdentifier(d.expression.expression) && /^(Get|Post|Put|Patch|Delete|All|Head|Options)$/.test(d.expression.expression.text))) return true;
+  return ts.isFunctionDeclaration(fn) && !!fn.name && /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(fn.name.text);
 }
 
 /** X.extend({ ...methods }, { ...statics }) in Bookshelf and Backbone style: the objects that hold the methods. */
@@ -5702,13 +5904,15 @@ function isLiteral(e: ts.Expression): boolean {
     || ts.isPropertyAccessExpression(e) && /^[A-Z]/.test(e.name.text) || ts.isArrayLiteralExpression(e) && e.elements.every(x => isLiteral(stripExpr(x)));
 }
 
+/** The condition the code at a node runs under, in its own function: an `if`, `a && b()`, `a || b()`, `a ? b() : c()`. */
 function condition(at: ts.Node): string | null {
   for (let n: ts.Node = at; n.parent && !ts.isFunctionLike(n); n = n.parent) {
     const p = n.parent;
-    if (ts.isIfStatement(p) && n !== p.expression) {
-      const t = p.expression.getText().replace(/\s+/g, ' ');
-      return n === p.thenStatement ? t : `not (${t})`;
-    }
+    const text = (e: ts.Expression) => e.getText().replace(/\s+/g, ' ');
+    if (ts.isIfStatement(p) && n !== p.expression) return n === p.thenStatement ? text(p.expression) : `not (${text(p.expression)})`;
+    if (ts.isConditionalExpression(p) && n !== p.condition) return n === p.whenTrue ? text(p.condition) : `not (${text(p.condition)})`;
+    if (ts.isBinaryExpression(p) && n === p.right && p.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) return text(p.left);
+    if (ts.isBinaryExpression(p) && n === p.right && p.operatorToken.kind === ts.SyntaxKind.BarBarToken) return `not (${text(p.left)})`;
   }
   return null;
 }

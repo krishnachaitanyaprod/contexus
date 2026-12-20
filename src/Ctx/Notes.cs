@@ -27,6 +27,93 @@ static partial class BodyNotes
         return all.Count > 0 ? string.Join(" and ", all) : null;
     }
 
+    // What the code does with a call's result: "stops:<line>" (a throw or return follows from it), "decides" (it is a
+    // condition), "unused", "stored" (kept in a field or a property: a value for the reply), "returned", or null (handed
+    // on, or not worked out). A local is followed to the conditions that name it.
+    public static string? ResultUse(Location loc)
+    {
+        if (loc.SourceTree is not { } tree || !loc.IsInSource) return null;
+        SyntaxNode? call = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true);
+        while (call != null && call is not CS.InvocationExpressionSyntax) { if (call is CS.StatementSyntax or CS.MemberDeclarationSyntax) return null; call = call.Parent; }
+        return call == null ? null : ValueUse(call);
+    }
+
+    // The same, from the expression itself: a call, or a value read (ModelState.IsValid).
+    public static string? ValueUse(SyntaxNode at)
+    {
+        return Use(at);
+
+        static string? Use(SyntaxNode at)
+        {
+            // Whether the condition is true when the check fails: !ok, ok == false, ok is false.
+            var negated = false;
+            while (at.Parent is CS.AwaitExpressionSyntax or CS.ParenthesizedExpressionSyntax or CS.ConditionalAccessExpressionSyntax or CS.IsPatternExpressionSyntax
+                   or CS.PrefixUnaryExpressionSyntax { RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalNotExpression }
+                   or CS.BinaryExpressionSyntax { RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalAndExpression or (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression
+                       or (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression or (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression
+                       or (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression }
+                   // A branch of a ?: is the value of the whole: dto.CanDelete = user is null ? item.CanDelete() : item.CanDelete(user).
+                   || at.Parent is CS.ConditionalExpressionSyntax q && q.Condition != at)
+            {
+                at = at.Parent;
+                var said = Regex.Replace(at.ToString(), @"\s+", "");
+                if (at is CS.PrefixUnaryExpressionSyntax
+                    || at is CS.BinaryExpressionSyntax { RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.EqualsExpression } && Regex.IsMatch(said, @"(==false|false==)")
+                    || at is CS.BinaryExpressionSyntax { RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.NotEqualsExpression } && Regex.IsMatch(said, @"(!=true|true!=)")
+                    || at is CS.IsPatternExpressionSyntax && Regex.IsMatch(said, @"is(false|nottrue)$"))
+                    negated = !negated;
+            }
+            switch (at.Parent)
+            {
+                case CS.ExpressionStatementSyntax: return "unused";
+                case CS.IfStatementSyntax i when i.Condition == at: return Stops(i, negated);
+                case CS.ConditionalExpressionSyntax q when q.Condition == at: return "decides";
+                case CS.WhileStatementSyntax or CS.DoStatementSyntax: return "decides";
+                case CS.ReturnStatementSyntax or CS.ArrowExpressionClauseSyntax: return "returned";
+                case CS.AssignmentExpressionSyntax a when a.Right == at:
+                    if (a.Left is CS.MemberAccessExpressionSyntax || a.Parent is CS.InitializerExpressionSyntax) return "stored";
+                    // A bare name is a local only if the body declares it; otherwise a field or a property.
+                    return a.Left is CS.IdentifierNameSyntax local ? Declared(at, local.Identifier.ValueText) ? Follow(at, local.Identifier.ValueText) : "stored" : null;
+                case CS.EqualsValueClauseSyntax { Parent: CS.VariableDeclaratorSyntax v }:
+                    return v.Parent?.Parent is CS.LocalDeclarationStatementSyntax ? Follow(at, v.Identifier.ValueText) : "stored";
+                default: return null;
+            }
+        }
+        static bool Declared(SyntaxNode at, string name) => at.Ancestors().FirstOrDefault(n => n is CS.BaseMethodDeclarationSyntax or CS.AccessorDeclarationSyntax or CS.LocalFunctionStatementSyntax or CS.AnonymousFunctionExpressionSyntax) is { } member
+            && member.DescendantNodes().Any(n => n is CS.VariableDeclaratorSyntax v && v.Identifier.ValueText == name || n is CS.ParameterSyntax p && p.Identifier.ValueText == name
+                || n is CS.SingleVariableDesignationSyntax d && d.Identifier.ValueText == name);
+        // The conditions after it in the same body that name the local; none: kept, as a value.
+        static string? Follow(SyntaxNode at, string name)
+        {
+            var body = at.Ancestors().FirstOrDefault(n => n is CS.BlockSyntax { Parent: CS.BaseMethodDeclarationSyntax or CS.AccessorDeclarationSyntax or CS.LocalFunctionStatementSyntax or CS.AnonymousFunctionExpressionSyntax });
+            if (body == null) return null;
+            var named = body.DescendantNodes().OfType<CS.IdentifierNameSyntax>().Where(x => x.SpanStart > at.Span.End && x.Identifier.ValueText == name).ToList();
+            if (named.Count == 0) return "unused";
+            string? best = null;
+            foreach (var x in named)
+            {
+                var use = Use(x);
+                if (use?.StartsWith("stops:", StringComparison.Ordinal) == true) return use;
+                if (use is "decides" or "returned") best = use;
+                else if (use == null && best == null) return null;
+            }
+            return best ?? "stored";
+        }
+        // Where the work stops when the check fails: in the branch taken then, or, when the other branch is the one that
+        // returns (if (ModelState.IsValid) { ... return Redirect(); }), at the next exit after the if.
+        static string Stops(CS.IfStatementSyntax i, bool negated)
+        {
+            static SyntaxNode? Exit(SyntaxNode? branch) => branch == null ? null : branch is CS.ThrowStatementSyntax or CS.ReturnStatementSyntax ? branch
+                : branch.DescendantNodes(n => n is not (CS.AnonymousFunctionExpressionSyntax or CS.LocalFunctionStatementSyntax)).FirstOrDefault(n => n is CS.ThrowStatementSyntax or CS.ReturnStatementSyntax or CS.ThrowExpressionSyntax);
+            static string Line(SyntaxNode n) => $"stops:{n.GetLocation().GetLineSpan().StartLinePosition.Line + 1}";
+            if (Exit(negated ? i.Statement : i.Else?.Statement) is { } exit) return Line(exit);
+            if (i.Else == null && Exit(negated ? null : i.Statement) != null && i.Parent is CS.BlockSyntax block
+                && block.Statements.SkipWhile(x => x != i).Skip(1).Select(Exit).FirstOrDefault(x => x != null) is { } after)
+                return Line(after);
+            return "decides";
+        }
+    }
+
     public static bool InCatch(Location loc)
     {
         if (loc.SourceTree is not { } tree || !loc.IsInSource) return false;
@@ -36,6 +123,77 @@ static partial class BodyNotes
             if (n is CS.MemberDeclarationSyntax or CS.AnonymousFunctionExpressionSyntax or CS.LocalFunctionStatementSyntax) return false;
         }
         return false;
+    }
+
+    /// <summary>The code at the location runs only when a condition in its method holds: in a branch of an if,
+    /// a switch, a ?:, the right of &amp;&amp;, || or ??, after ?., or in a catch. A guard that returns early does not count.</summary>
+    public static bool Conditional(Location loc)
+    {
+        if (loc.SourceTree is not { } tree || !loc.IsInSource) return false;
+        SyntaxNode? from = null;
+        for (var n = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true); n != null; from = n, n = n.Parent)
+        {
+            switch (n)
+            {
+                case CS.IfStatementSyntax i when from != i.Condition:
+                case CS.ElseClauseSyntax:
+                case CS.SwitchSectionSyntax:
+                case CS.SwitchExpressionArmSyntax arm when from == arm.Expression:
+                case CS.ConditionalExpressionSyntax c when from != c.Condition:
+                case CS.BinaryExpressionSyntax b when from == b.Right && (Microsoft.CodeAnalysis.CSharp.SyntaxKind)b.RawKind is Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalAndExpression or Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression or Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression:
+                case CS.AssignmentExpressionSyntax a when from == a.Right && (Microsoft.CodeAnalysis.CSharp.SyntaxKind)a.RawKind == Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceAssignmentExpression:
+                case CS.ConditionalAccessExpressionSyntax ca when from == ca.WhenNotNull:
+                case CS.CatchClauseSyntax:
+                    return true;
+                case CS.MemberDeclarationSyntax or CS.LocalFunctionStatementSyntax:
+                    return false;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>How a call is started without the caller waiting for it: inside Task.Run, StartNew,
+    /// QueueUserWorkItem, a new Thread or Timer, or a task thrown away with <c>_ =</c>. Null when it is waited for.</summary>
+    public static string? Background(Location loc)
+    {
+        if (loc.SourceTree is not { } tree || !loc.IsInSource) return null;
+        var start = tree.GetRoot().FindNode(loc.SourceSpan, getInnermostNodeForTie: true);
+        for (var n = start; n != null; n = n.Parent)
+        {
+            switch (n)
+            {
+                case CS.ArgumentSyntax { Parent: CS.ArgumentListSyntax { Parent: CS.InvocationExpressionSyntax call } }:
+                    var callee = call.Expression.ToString().Replace(" ", "");
+                    if (Regex.Match(callee, @"(?<!\w)ThreadPool\.(Unsafe)?QueueUserWorkItem$") is { Success: true } pool) return pool.Value;
+                    // await Task.Run(...) is waited for; a task kept in a variable may be too.
+                    if (Regex.Match(callee, @"(?<!\w)Task\.(Run|Factory\.StartNew)$") is { Success: true } run && LetGo(call)) return run.Value;
+                    break;
+                case CS.ArgumentSyntax { Parent: CS.ArgumentListSyntax { Parent: CS.BaseObjectCreationExpressionSyntax made } }:
+                    var type = made is CS.ObjectCreationExpressionSyntax o ? o.Type.ToString() : "";
+                    if (Regex.IsMatch(type, @"(^|\.)(Thread|Timer)$")) return "new " + type.Split('.')[^1];
+                    break;
+                // _ = SendAsync(): the task is let go, not waited for.
+                case CS.AssignmentExpressionSyntax { Left: CS.IdentifierNameSyntax { Identifier.Text: "_" }, Right: var right, Parent: CS.ExpressionStatementSyntax }
+                    when Unwrap(right) is CS.InvocationExpressionSyntax inv && inv.Span.Contains(start.Span) && Unwrap(right) == Outer(start):
+                    return "_ =";
+                case CS.MemberDeclarationSyntax or CS.LocalFunctionStatementSyntax:
+                    return null;
+            }
+        }
+        return null;
+
+        static CS.ExpressionSyntax Unwrap(CS.ExpressionSyntax e) => e is CS.ParenthesizedExpressionSyntax p ? Unwrap(p.Expression) : e;
+        // Its task is not kept: a statement of its own, or thrown away with _ =.
+        static bool LetGo(SyntaxNode call)
+        {
+            var up = call.Parent;
+            while (up is CS.ParenthesizedExpressionSyntax || (up is CS.MemberAccessExpressionSyntax { Name.Identifier.Text: "ConfigureAwait" } && up.Parent is CS.InvocationExpressionSyntax))
+                up = up is CS.MemberAccessExpressionSyntax ? up.Parent!.Parent : up.Parent;
+            return up is CS.ExpressionStatementSyntax
+                || up is CS.AssignmentExpressionSyntax { Left: CS.IdentifierNameSyntax { Identifier.Text: "_" }, Parent: CS.ExpressionStatementSyntax };
+        }
+        // The call the location names: the innermost invocation around it.
+        static SyntaxNode? Outer(SyntaxNode n) => n.AncestorsAndSelf().FirstOrDefault(a => a is CS.InvocationExpressionSyntax);
     }
 
     public const string Scanned = "services registered by scanning an assembly: the list is not in the code";
@@ -623,6 +781,70 @@ static partial class BodyNotes
         return true;
     }
 
+    public const string Holds = "holds";
+
+    /// <summary>The collections of a saved row the code fills: set or added to where the row is made, in the method
+    /// that makes it (BaseItemMapper.Map), or in this method before the save. Null when that cannot be told: the row
+    /// came from elsewhere, or other code of the application was given it.</summary>
+    static List<string>? Filled(IOperation? given)
+    {
+        given = Eval.Strip(given);
+        if (given?.Type is not INamedTypeSymbol rowType || given.SemanticModel is not { } model) return null;
+        var lists = new HashSet<string>(StringComparer.Ordinal);
+        for (var b = rowType; b != null && b.SpecialType != SpecialType.System_Object; b = b.BaseType)
+            foreach (var p in b.GetMembers().OfType<IPropertySymbol>()) if (!p.IsStatic && IsCollection(p.Type)) lists.Add(p.Name);
+        if (lists.Count == 0) return null;
+        var filled = new SortedSet<string>(StringComparer.Ordinal);
+        bool Row(ITypeSymbol? t) { for (var b = t; b != null; b = b.BaseType) if (SymbolEqualityComparer.Default.Equals(b.OriginalDefinition, rowType.OriginalDefinition)) return true; return false; }
+        // What is done to rows of this type in a body: false when other code of the application is given one.
+        bool Scan(IOperation body, Func<IOperation, bool> mine)
+        {
+            foreach (var op in body.Descendants())
+            {
+                if (op is IPropertyReferenceOperation { Instance: { } on } p && lists.Contains(p.Property.Name) && mine(on)
+                    && (p.Parent is ISimpleAssignmentOperation a && ReferenceEquals(a.Target, p) || p.Parent is ICompoundAssignmentOperation or ICoalesceAssignmentOperation
+                        || p.Parent is IInvocationOperation { Instance: var i } && ReferenceEquals(i, p) || p.Parent is IArgumentOperation))
+                    filled.Add(p.Property.Name);
+                if (op is IObjectCreationOperation o && Row(o.Type))
+                {
+                    if (o.Arguments.Any(x => IsCollection(x.Value.Type))) return false;
+                    foreach (var x in o.Initializer?.Initializers ?? [])
+                        if (((x as ISimpleAssignmentOperation)?.Target ?? (x as IMemberInitializerOperation)?.InitializedMember) is IPropertyReferenceOperation set && lists.Contains(set.Property.Name))
+                            filled.Add(set.Property.Name);
+                }
+                if (op is IArgumentOperation { Value: var v, Parent: IInvocationOperation call } && mine(Eval.Strip(v)) && !Saves(call.TargetMethod) && call.TargetMethod.Locations.Any(l => l.IsInSource)) return false;
+                // A method of the row (basket.AddItem(...)) may fill any of them.
+                if (op is IInvocationOperation { Instance: { } self } && mine(Eval.Strip(self))) return false;
+            }
+            return true;
+        }
+        IOperation? made = given;
+        if (given is ILocalReferenceOperation l)
+        {
+            var root = given;
+            while (root.Parent != null) root = root.Parent;
+            bool Local(IOperation op) => op is ILocalReferenceOperation r && SymbolEqualityComparer.Default.Equals(r.Local, l.Local) && r.Syntax.SpanStart < given.Syntax.SpanStart;
+            if (!Scan(root, Local)) return null;
+            made = Eval.Strip(Eval.Initializer(l.Local, model));
+        }
+        switch (made)
+        {
+            case IObjectCreationOperation:
+                break;
+            case IInvocationOperation call when Row(call.TargetMethod.ReturnType):
+                var m = (call.TargetMethod.ReducedFrom ?? call.TargetMethod).OriginalDefinition;
+                if (m.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not { } syntax || !model.Compilation.ContainsSyntaxTree(syntax.SyntaxTree)) return null;
+                if (model.Compilation.GetSemanticModel(syntax.SyntaxTree).GetOperation(syntax) is not { } body || !Scan(body, op => Row(op.Type))) return null;
+                break;
+            default:
+                return null;
+        }
+        return [Holds, .. filled];
+    }
+
+    /// <summary>A save of Entity Framework or a repository: handing a row to it is the save itself.</summary>
+    static bool Saves(IMethodSymbol m) => Writes(m.Name) && (m.ContainingType?.Name is "DbSet" or "DbContext" || m.ContainingType?.AllInterfaces.Any(i => i.Name.Contains("Repository", StringComparison.Ordinal)) == true || m.ContainingType?.Name.Contains("Repository", StringComparison.Ordinal) == true);
+
     static bool IsType(ITypeSymbol? t) => t is INamedTypeSymbol { TypeKind: not TypeKind.Error, IsAnonymousType: false, SpecialType: SpecialType.None };
 
     /// <summary>The type a factory hands out: `sp => new Foo(...)`, `sp => sp.GetRequiredService&lt;Foo&gt;()`.</summary>
@@ -659,7 +881,12 @@ static partial class BodyNotes
         void Add(string kind, ISymbol? a = null, ISymbol? b = null, string? text = null, string? extra = null, bool flag = false, int index = -1, List<string>? more = null) =>
             notes.Add(new Note(kind, owner, loc, a, b, text, extra, flag, index, more));
         // The row a save is given, when it was made just before with nothing in its collections: its child rows are not saved with it.
-        List<string>? Fresh() => NewAndEmpty(i.Arguments.FirstOrDefault(a => a.ArgumentKind == ArgumentKind.Explicit && !(i.TargetMethod.IsExtensionMethod && i.Instance == null && a.Parameter?.Ordinal == 0))?.Value) ? [NewRow] : null;
+        // Otherwise the collections the code fills, when it can be told: only those are saved with it.
+        List<string>? Fresh()
+        {
+            var given = i.Arguments.FirstOrDefault(a => a.ArgumentKind == ArgumentKind.Explicit && !(i.TargetMethod.IsExtensionMethod && i.Instance == null && a.Parameter?.Ordinal == 0))?.Value;
+            return NewAndEmpty(given) ? [NewRow] : Filled(given);
+        }
 
         Relay(i, target, owner, notes);
         TextArguments(i.Arguments, target, owner, i.Syntax.GetLocation(), notes);
@@ -817,6 +1044,10 @@ static partial class BodyNotes
             else if (name is "Add" or "AddAsync" or "Remove" or "Update" or "Attach" && Eval.Strip(i.Arguments.FirstOrDefault()?.Value)?.Type is { } changed && IsType(changed))
                 Add("table-use", changed, flag: true, extra: name, more: Fresh());
         }
+        // db.UserData.Where(...).ExecuteDeleteAsync(), also through a local: the rows of the query are deleted or changed in the database.
+        else if ((name.StartsWith("ExecuteDelete", StringComparison.Ordinal) || name.StartsWith("ExecuteUpdate", StringComparison.Ordinal)) && ns.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)
+                 && (on is { Name: "IQueryable", TypeArguments: [var one] } ? one : on?.AllInterfaces.FirstOrDefault(x => x is { Name: "IQueryable", TypeArguments: [_] })?.TypeArguments[0]) is { } queried && IsType(queried))
+            Add("table-use", queried, flag: true, extra: name);
         // A repository of one entity: `IRepository<Basket>.AddAsync(basket)`, or one it inherits (`IMovieRepository : IBasicRepository<Movie>`).
         // The table is the entity's, when it has one.
         else if ((on is { TypeArguments: [_] } ? on : container) is { TypeArguments: [var kept] } repository && IsType(kept) && kept.Locations.Any(l => l.IsInSource) &&
@@ -1132,6 +1363,12 @@ static partial class BodyNotes
     static void Property(IPropertyReferenceOperation p, ISymbol owner, ConcurrentBag<Note> notes)
     {
         var loc = p.Syntax.GetLocation();
+        // ModelState.IsValid: whether a request whose DataAnnotations fail goes on, and where it stops if not.
+        if (p.Property is { Name: "IsValid", ContainingType.Name: "ModelStateDictionary" })
+        {
+            notes.Add(new Note("model-state", owner, loc, Text: ValueUse(p.Syntax) ?? "read"));
+            return;
+        }
         if (p.Property.IsIndexer && p.Arguments.Length == 1 && Eval.Constant(p.Arguments[0].Value) is { } key)
         {
             if (IsConfiguration(p.Instance?.Type) && Section(p.Instance) is { } section)

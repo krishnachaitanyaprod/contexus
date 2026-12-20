@@ -16,7 +16,7 @@ public static partial class SqlFiles
     const long MaxBytes = 16_000_000;
 
     record Column(string Name, string Type, bool Primary, bool NotNull, bool Unique);
-    sealed class Table { public string Name = ""; public string? Schema; public List<Column> Columns = new(); public string File = ""; public int Line; }
+    sealed class Table { public string Name = ""; public string? Schema; public List<Column> Columns = new(); public string File = ""; public int Line; public string Key => Schema != null ? $"{Schema}.{Name}" : Name; }
     sealed record Relation(string Table, List<string> Columns, string Parent, string? OnDelete, string? Constraint, string File, int Line)
     {
         public string Table { get; set; } = Table;
@@ -34,7 +34,16 @@ public static partial class SqlFiles
         public List<(string File, int Line, string Reason)> Gaps = new();
     }
 
-    static readonly HashSet<string> DefaultSchemas = new(StringComparer.OrdinalIgnoreCase) { "dbo", "public", "main" };
+    internal static readonly HashSet<string> DefaultSchemas = new(StringComparer.OrdinalIgnoreCase) { "dbo", "public", "main" };
+    /// <summary>A table's key: meetings.Members when a schema is named, Members when not.</summary>
+    static string KeyOf(string raw) { var (name, schema) = Name(raw); return schema != null ? $"{schema}.{name}" : name; }
+    /// <summary>The table a name means here: the one of that key, or the only table of that name in any schema.</summary>
+    static string Find(Schema s, string key)
+    {
+        if (s.Tables.ContainsKey(key) || key.Contains('.')) return key;
+        var named = s.Tables.Values.Where(t => t.Name.Equals(key, StringComparison.OrdinalIgnoreCase)).ToList();
+        return named.Count == 1 ? named[0].Key : key;
+    }
     static readonly HashSet<string> NotTables = new(StringComparer.OrdinalIgnoreCase)
     {
         "select", "set", "where", "values", "dual", "openjson", "unnest", "lateral", "only", "if", "exists", "as", "on", "into", "table",
@@ -201,7 +210,7 @@ public static partial class SqlFiles
             var rest = constraint.Success ? text[constraint.Length..] : text;
             var cname = constraint.Success ? Name(constraint.Groups[1].Value).Name : null;
             var fk = ForeignKey().Match(rest);
-            if (fk.Success) { s.Relations.Add(new Relation(t.Name, IdList(fk.Groups[1].Value), Name(fk.Groups[2].Value).Name, OnDelete(rest), cname, file, where)); continue; }
+            if (fk.Success) { s.Relations.Add(new Relation(t.Key, IdList(fk.Groups[1].Value), KeyOf(fk.Groups[2].Value), OnDelete(rest), cname, file, where)); continue; }
             var pk = PrimaryKeyList().Match(rest);
             if (pk.Success)
             {
@@ -225,7 +234,7 @@ public static partial class SqlFiles
             var i = t.Columns.FindIndex(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (i >= 0) t.Columns[i] = col; else t.Columns.Add(col);
             var r = InlineReference().Match(m.Groups[2].Value);
-            if (r.Success) s.Relations.Add(new Relation(t.Name, new List<string> { name }, Name(r.Groups[1].Value).Name, OnDelete(m.Groups[2].Value), cname, file, where));
+            if (r.Success) s.Relations.Add(new Relation(t.Key, new List<string> { name }, KeyOf(r.Groups[1].Value), OnDelete(m.Groups[2].Value), cname, file, where));
         }
     }
 
@@ -301,7 +310,8 @@ public static partial class SqlFiles
                     if (isAlter || Regex.IsMatch(h.Value, @"\b(temp|temporary)\b", RegexOptions.IgnoreCase) || name.StartsWith('#')) continue;
                     var after = text[headEnd..Math.Min(text.Length, headEnd + 400)];
                     var open = Regex.Match(after, @"^\s*\(");
-                    if (!s.Tables.TryGetValue(name, out var t)) s.Tables[name] = t = new Table { Name = name, Schema = schema, File = file, Line = line(at) };
+                    var key = schema != null ? $"{schema}.{name}" : name;
+                    if (!s.Tables.TryGetValue(key, out var t)) s.Tables[key] = t = new Table { Name = name, Schema = schema, File = file, Line = line(at) };
                     if (open.Success)
                     {
                         var g = Group(text, headEnd + open.Length - 1);
@@ -337,7 +347,7 @@ public static partial class SqlFiles
                     var events = (pg.Success ? pg.Groups[2].Value : ms.Success ? ms.Groups[3].Value : "").ToLowerInvariant()
                         .Split(new[] { ",", " or " }, StringSplitOptions.RemoveEmptyEntries).Select(e => e.Trim().Split(' ')[0])
                         .Where(e => e is "insert" or "update" or "delete" or "truncate").ToList();
-                    var on = pg.Success ? Name(pg.Groups[3].Value).Name : ms.Success ? Name(ms.Groups[1].Value).Name : null;
+                    var on = pg.Success ? KeyOf(pg.Groups[3].Value) : ms.Success ? KeyOf(ms.Groups[1].Value) : null;
                     var runs = TriggerRuns().Match(body);
                     var own = Uses(body[((pg.Success ? pg : ms).Success ? (pg.Success ? pg : ms).Length : 0)..]);
                     s.Routines.Add(new Routine("trigger", name, file, line(at), own.Uses, on, events, runs.Success ? Name(runs.Groups[1].Value).Name : null));
@@ -358,17 +368,17 @@ public static partial class SqlFiles
                 if (taken.Any(x => from + lead >= x.A && from + lead < x.B)) continue;
                 var body = st.Trim();
                 var alter = AlterTable().Match(body);
-                if (alter.Success) { AlterTable(s, Name(alter.Groups[1].Value).Name, alter.Groups[2].Value, file, line(from + lead), line, from + lead + body.IndexOf(alter.Groups[2].Value, StringComparison.Ordinal)); continue; }
+                if (alter.Success) { AlterTable(s, Find(s, KeyOf(alter.Groups[1].Value)), alter.Groups[2].Value, file, line(from + lead), line, from + lead + body.IndexOf(alter.Groups[2].Value, StringComparison.Ordinal)); continue; }
                 var rename = RenameTable().Match(body);
-                if (rename.Success) { RenameTable(s, Name(rename.Groups[1].Value).Name, Name(rename.Groups[2].Value).Name); continue; }
+                if (rename.Success) { RenameTable(s, Find(s, KeyOf(rename.Groups[1].Value)), KeyOf(rename.Groups[2].Value)); continue; }
                 var drop = DropTable().Match(body);
-                if (drop.Success) { foreach (var x in drop.Groups[1].Value.Split(',')) DropTable(s, Name(x).Name); continue; }
+                if (drop.Success) { foreach (var x in drop.Groups[1].Value.Split(',')) DropTable(s, Find(s, KeyOf(x))); continue; }
                 var fill = Fill().Match(body);
                 if (fill.Success)
                 {
                     var w = fill.Groups[1].Value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0].ToLowerInvariant();
                     // The table an alias or a CTE stands for, as the statement's own uses say; COPY names its table itself.
-                    var table = w == "copy" ? Name(fill.Groups[2].Value).Name : Uses(body).Uses.FirstOrDefault(u => u.What == "writes")?.Name;
+                    var table = w == "copy" ? KeyOf(fill.Groups[2].Value) : Uses(body).Uses.FirstOrDefault(u => u.What == "writes") is { } wu ? (wu.Schema != null ? $"{wu.Schema}.{wu.Name}" : wu.Name) : null;
                     if (table != null && table.Length > 0 && table[0] is not ('@' or '#') && !Regex.IsMatch(table, "^(set|only)$", RegexOptions.IgnoreCase))
                         s.Fills.Add((file, line(from + lead), table, w is "copy" or "replace" ? "insert" : w));
                 }
@@ -379,9 +389,9 @@ public static partial class SqlFiles
 
     static void AlterTable(Schema s, string name, string actions, string file, int at, Func<int, int> line, int offset)
     {
-        if (!s.Tables.TryGetValue(name, out var t)) s.Tables[name] = t = new Table { Name = name, File = file, Line = at };
+        if (!s.Tables.TryGetValue(name, out var t)) { var (bare, schema) = Name(name); s.Tables[name] = t = new Table { Name = bare, Schema = schema, File = file, Line = at }; }
         var to = RenameTo().Match(actions.Trim());
-        if (to.Success) { RenameTable(s, name, Name(to.Groups[1].Value).Name); return; }
+        if (to.Success) { RenameTable(s, name, KeyOf(to.Groups[1].Value)); return; }
         foreach (var (raw, pat) in Parts(actions))
         {
             var a = Regex.Replace(raw.Trim(), @"^with\s+(no)?check\s+", "", RegexOptions.IgnoreCase);
@@ -426,7 +436,10 @@ public static partial class SqlFiles
     static void RenameTable(Schema s, string from, string to)
     {
         if (!s.Tables.Remove(from, out var t)) return;
-        t.Name = to;
+        // ALTER TABLE meetings.A RENAME TO B keeps the schema.
+        var (name, schema) = Name(to);
+        (t.Name, t.Schema) = (name, schema ?? t.Schema);
+        to = t.Key;
         s.Tables[to] = t;
         foreach (var r in s.Relations)
         {
@@ -443,10 +456,18 @@ public static partial class SqlFiles
 
     static void Write(Facts facts, Schema s)
     {
-        Entity Table(string name, string? file = null, int? line = null) => facts.Entity($"db:table:{name.ToLowerInvariant()}", "db_table", name, file, line);
+        Entity Table(string key, string? file = null, int? line = null)
+        {
+            var (name, schema) = Name(key);
+            var e = facts.Entity($"db:table:{key.ToLowerInvariant()}", "db_table", name, file, line);
+            if (schema != null) e.Attrs["schema"] = schema;
+            return e;
+        }
+        // A reference that names no schema, from a table in one: a table of that name in the same schema, when there is one.
+        string Near(string key, string from) => !key.Contains('.') && Name(from).Schema is { } sc && s.Tables.ContainsKey($"{sc}.{key}") ? $"{sc}.{key}" : Find(s, key);
         foreach (var t in s.Tables.Values)
         {
-            var e = Table(t.Name, t.File, t.Line);
+            var e = Table(t.Key, t.File, t.Line);
             if (t.Schema != null) e.Attrs["schema"] = t.Schema;
             if (!e.Attrs.ContainsKey("columns") && t.Columns.Count > 0)
                 e.Attrs["columns"] = t.Columns.Select(c => string.Join(' ', new[] { c.Name, c.Type, c.Primary ? "primary key" : "", c.NotNull && !c.Primary ? "not null" : "", c.Unique ? "unique" : "" }.Where(x => x.Length > 0))).ToList();
@@ -454,7 +475,7 @@ public static partial class SqlFiles
         var related = new HashSet<string>(facts.Edges.Values.Where(e => e.Rel == "relates_to").Select(e => $"{e.Src}>{e.Dst}"), StringComparer.Ordinal);
         foreach (var r in s.Relations)
         {
-            var src = Table(r.Table).Id; var dst = Table(r.Parent).Id;
+            var src = Table(r.Table).Id; var dst = Table(Near(r.Parent, r.Table)).Id;
             if (!related.Add($"{src}>{dst}")) continue;
             var e = facts.Edge(src, "relates_to", dst, r.File, r.Line);
             e.Attrs["via"] = "SQL";
@@ -475,7 +496,7 @@ public static partial class SqlFiles
             foreach (var u in r.Uses)
             {
                 if (u.What == "calls") { facts.Edge(e.Id, "calls_procedure", facts.Entity($"db:procedure:{u.Name.ToLowerInvariant()}", "db_procedure", u.Name).Id, r.File, r.Line).Attrs["via"] = "SQL"; continue; }
-                var g = facts.Edge(e.Id, u.What == "writes" ? "writes_table" : "reads_table", Table(u.Name).Id, r.File, r.Line);
+                var g = facts.Edge(e.Id, u.What == "writes" ? "writes_table" : "reads_table", Table(Find(s, u.Schema != null ? $"{u.Schema}.{u.Name}" : u.Name)).Id, r.File, r.Line);
                 g.Attrs["via"] = "SQL";
                 if (u.Op != null) g.Attrs["op"] = u.Op;
             }
@@ -483,7 +504,7 @@ public static partial class SqlFiles
             {
                 e.Attrs["on"] = r.On;
                 if (r.Events is { Count: > 0 }) e.Attrs["events"] = r.Events;
-                var w = facts.Edge(e.Id, "watches_table", Table(r.On).Id, r.File, r.Line);
+                var w = facts.Edge(e.Id, "watches_table", Table(Find(s, r.On)).Id, r.File, r.Line);
                 w.Attrs["via"] = "SQL";
                 if (r.Events is { Count: > 0 }) w.Attrs["events"] = r.Events;
                 if (r.Runs != null) facts.Edge(e.Id, "calls_procedure", facts.Entity($"db:procedure:{r.Runs.ToLowerInvariant()}", "db_procedure", r.Runs).Id, r.File, r.Line).Attrs["via"] = "SQL";
@@ -493,7 +514,7 @@ public static partial class SqlFiles
         {
             if (!file.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)) continue;
             var script = facts.Entity($"sql:script:{file}", "sql_script", Path.GetFileName(file), file, 1);
-            var g = facts.Edge(script.Id, "writes_table", Table(table).Id, file, line);
+            var g = facts.Edge(script.Id, "writes_table", Table(Find(s, table)).Id, file, line);
             g.Attrs["via"] = "SQL script";
             g.Attrs["op"] = op;
         }
@@ -502,6 +523,62 @@ public static partial class SqlFiles
     }
 
     /// <summary>A view read as if it were a table (`FROM CipherView`, in SQL or in the code): the reads go to the view.</summary>
+    /// <summary>
+    /// Tables are keyed by their schema when one is named. A name found in one schema only is one table, whether a use
+    /// names the schema or not (ordering.Orders and Orders). A name found in two schemas is two tables, each called by
+    /// its schema (meetings.Members), and a use that names no schema is kept apart and said to be not known.
+    /// </summary>
+    public static void Unify(Facts facts)
+    {
+        static string SchemaOf(Entity e) => e.Attrs.GetValueOrDefault("schema") as string ?? e.Id["db:table:".Length..e.Id.LastIndexOf('.')];
+        var into = new Dictionary<string, string>(StringComparer.Ordinal); // a qualified id -> the one table of its name
+        foreach (var g in facts.Entities.Values.Where(e => e.Kind == "db_table").GroupBy(e => e.Name.ToLowerInvariant()).ToList())
+        {
+            var bareId = $"db:table:{g.Key}";
+            var qualified = g.Where(e => e.Id != bareId).OrderBy(e => e.Id, StringComparer.Ordinal).ToList();
+            if (qualified.Count == 0) continue;
+            var schemas = qualified.Select(SchemaOf).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            if (schemas.Count == 1) { foreach (var q in qualified) into[q.Id] = bareId; continue; }
+            foreach (var q in qualified)
+            {
+                var named = new Entity { Id = q.Id, Kind = q.Kind, Name = $"{SchemaOf(q)}.{q.Name}", File = q.File, LineStart = q.LineStart, LineEnd = q.LineEnd, Provenance = q.Provenance };
+                foreach (var (k, v) in q.Attrs) named.Attrs[k] = v;
+                facts.Entities[q.Id] = named;
+            }
+            if (!facts.Entities.TryGetValue(bareId, out var bare)) continue;
+            bare.Attrs["schemas"] = schemas;
+            facts.Gap("table named without its schema, and there is a table of that name in more than one schema", bareId, bare.File, bare.LineStart,
+                $"{bare.Name} is in {string.Join(" and ", schemas)}: which one this code uses was not worked out");
+        }
+        if (into.Count == 0) return;
+        foreach (var (from, to) in into)
+        {
+            var q = facts.Entities[from];
+            var one = facts.Entity(to, "db_table", q.Name, q.File, q.LineStart, q.LineEnd, q.Provenance);
+            if (one.File == null) (one.File, one.LineStart, one.LineEnd) = (q.File, q.LineStart, q.LineEnd);
+            if (q.Provenance == "parsed") one.Provenance = "parsed";
+            foreach (var (k, v) in q.Attrs)
+            {
+                if (k == "columns" && one.Attrs.GetValueOrDefault(k) is List<string> have && v is List<string> more)
+                    one.Attrs[k] = have.Concat(more.Where(c => !have.Any(h => h.Split(' ')[0].Equals(c.Split(' ')[0], StringComparison.OrdinalIgnoreCase)))).ToList();
+                else one.Attrs.TryAdd(k, v);
+            }
+            facts.Entities.Remove(from);
+        }
+        foreach (var e in facts.Edges.Values.Where(e => into.ContainsKey(e.Src) || into.ContainsKey(e.Dst)).ToList())
+        {
+            facts.Edges.Remove(e.Id);
+            var moved = facts.Edge(into.GetValueOrDefault(e.Src, e.Src), e.Rel, into.GetValueOrDefault(e.Dst, e.Dst), e.File, e.Line, e.Provenance, e.Origin);
+            foreach (var (k, v) in e.Attrs) moved.Attrs.TryAdd(k, v);
+        }
+        foreach (var g in facts.Gaps.Values.Where(g => g.Entity != null && into.ContainsKey(g.Entity)).ToList())
+        {
+            facts.Gaps.Remove(g.Id);
+            var moved = facts.Gap(g.Reason, into[g.Entity!], g.File, g.Line, g.Attrs.GetValueOrDefault("detail") as string);
+            foreach (var (k, v) in g.Attrs) moved.Attrs.TryAdd(k, v);
+        }
+    }
+
     /// <summary>A procedure named after a type (Cipher_DeleteById) counts only when a .sql file defines it.</summary>
     public static void Prune(Facts facts)
     {

@@ -162,11 +162,14 @@ public sealed partial class CoreReader
 
     Entity Table(string name, string? schema = null, string provenance = "parsed")
     {
-        // One table whether the code says Orders, dbo.Orders or ordering.Orders: the schema is kept beside the name.
+        // Keyed by its schema when one is named: two modules can each have a Members table. SqlFiles.Unify makes
+        // one table again of a name found in one schema only, so Orders and ordering.Orders stay one.
         var dot = name.LastIndexOf('.');
         if (dot > 0) { schema ??= name[..dot]; name = name[(dot + 1)..]; }
-        var e = facts.Entity($"db:table:{name.ToLowerInvariant()}", "db_table", name, provenance: provenance);
-        if (!string.IsNullOrEmpty(schema) && !schema.Equals("dbo", StringComparison.OrdinalIgnoreCase)) e.Attrs["schema"] = schema;
+        if (schema != null) schema = schema[(schema.LastIndexOf('.') + 1)..];
+        if (string.IsNullOrEmpty(schema) || SqlFiles.DefaultSchemas.Contains(schema)) schema = null;
+        var e = facts.Entity($"db:table:{(schema != null ? $"{schema}.{name}" : name).ToLowerInvariant()}", "db_table", name, provenance: provenance);
+        if (schema != null) e.Attrs["schema"] = schema;
         return e;
     }
 
@@ -402,17 +405,20 @@ public sealed partial class CoreReader
             if (e.Attrs.GetValueOrDefault("op") as string == "delete" && SoftBy(row) is { } by) { e.Attrs["op"] = "soft delete"; e.Attrs["soft"] = by; }
         }
 
-        void WithHeld(string src, string table, string file, int line, int depth = 0)
+        // Only the collections the code fills, when it shows which (Holds): a row mapped from a DTO saves none it leaves empty.
+        void WithHeld(string src, string table, string file, int line, List<string>? more, int depth = 0)
         {
             if (depth > 2 || !held.TryGetValue(table, out var below)) return;
+            var only = depth == 0 && more is [BodyNotes.Holds, .. var lists] ? lists : null;
             foreach (var (child, by) in below)
             {
+                if (only != null && !only.Contains(by[(by.LastIndexOf('.') + 1)..], StringComparer.Ordinal)) continue;
                 var known = facts.Edges.Count;
                 var edge = facts.Edge(src, "writes_table", child, file, line, "inferred");
                 if (facts.Edges.Count == known) continue;
                 edge.Attrs["via"] = $"saved together with {facts.Entities[table].Name}, through {by}";
                 edge.Attrs["with"] = facts.Entities[table].Name;
-                WithHeld(src, child, file, line, depth + 1);
+                WithHeld(src, child, file, line, null, depth + 1);
             }
         }
 
@@ -441,11 +447,13 @@ public sealed partial class CoreReader
                     for (var b = row; b != null && table == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out table);
                     table ??= Table(row.Name, provenance: "inferred").Id; // used as a table, but no DbSet or mapping was found for it
                     var efUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", table, file, line);
+                    if (n.Flag && BodyNotes.Conditional(n.Location)) efUse.Attrs["cond"] = true;
                     efUse.Attrs["via"] = "Entity Framework";
                     if (n.Flag && BodyNotes.InCatch(n.Location)) efUse.Attrs["on_failure"] = true;
                     if (n.Flag && OpOf(n.Extra) is { } efOp) { efUse.Attrs["op"] = efOp; Soft(efUse, row); }
-                    // A removed row takes its children along only by cascade, not by being saved together.
-                    if (n.Flag && n.More is not [BodyNotes.NewRow] && OpOf(n.Extra) != "delete") WithHeld(src, table, file, line);
+                    // A removed row takes its children along only by cascade, not by being saved together; a query changed in
+                    // the database (ExecuteUpdate) changes only its own table.
+                    if (n.Flag && n.More is not [BodyNotes.NewRow] && OpOf(n.Extra) != "delete" && n.Extra?.StartsWith("Execute", StringComparison.Ordinal) != true) WithHeld(src, table, file, line, n.More);
                     break;
                 case "validation-rule":
                     // A validator's rules, kept on one edge to the request it checks, at its first rule.
@@ -471,6 +479,7 @@ public sealed partial class CoreReader
                         }
                     }
                     var identityUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", identityTable, file, line, "inferred");
+                    if (n.Flag && BodyNotes.Conditional(n.Location)) identityUse.Attrs["cond"] = true;
                     identityUse.Attrs["via"] = $"ASP.NET Identity, {n.Extra}";
                     if (n.Flag && BodyNotes.InCatch(n.Location)) identityUse.Attrs["on_failure"] = true;
                     if (n.Text != null) { identityUse.Attrs["op"] = n.Text; Soft(identityUse, identityRow); }
@@ -502,12 +511,13 @@ public sealed partial class CoreReader
                     if (kept != null)
                     {
                         var repoUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", kept, file, line, "inferred");
+                        if (n.Flag && BodyNotes.Conditional(n.Location)) repoUse.Attrs["cond"] = true;
                         repoUse.Attrs["via"] = n.Extra!.StartsWith("Set<", StringComparison.Ordinal) ? $"Entity Framework, read from the words {n.Extra}"
                             : $"the repository call {n.Extra}{(unmapped ? $" (no table mapping found: named after the class {kept_row.Name})" : "")}";
                         if (n.Flag && OpOf(n.Extra[(n.Extra.LastIndexOf('.') + 1)..]) is { } repoOp) { repoUse.Attrs["op"] = repoOp; Soft(repoUse, kept_row); }
                         if (n.Flag && BodyNotes.InCatch(n.Location)) repoUse.Attrs["on_failure"] = true;
                     }
-                    if (kept != null && n.Flag && n.More is not [BodyNotes.NewRow] && OpOf(n.Extra![(n.Extra!.LastIndexOf('.') + 1)..]) != "delete") WithHeld(src, kept, file, line);
+                    if (kept != null && n.Flag && n.More is not [BodyNotes.NewRow] && OpOf(n.Extra![(n.Extra!.LastIndexOf('.') + 1)..]) != "delete") WithHeld(src, kept, file, line, n.More);
                     break;
                 case "repository-use-open":
                     // One table for each class that closes the generic class with a mapped row type; a brief keeps the one its route binds.
@@ -517,6 +527,7 @@ public sealed partial class CoreReader
                         if (!closing.Attrs.TryGetValue("type_argument_ids", out var ids) || ids is not List<string> argIds || argIds.Count <= n.Index) continue;
                         if (!mapped.TryGetValue(argIds[n.Index], out var closedTable)) continue;
                         var openUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", closedTable, file, line, "inferred");
+                        if (n.Flag && BodyNotes.Conditional(n.Location)) openUse.Attrs["cond"] = true;
                         openUse.Attrs["via"] = $"the repository call {n.Extra}, for {facts.Entities[closing.Src].Name.Split('.')[^1]}";
                         openUse.Attrs["closed_with"] = argIds[n.Index];
                         if (n.Flag && OpOf(n.Extra![(n.Extra.LastIndexOf('.') + 1)..]) is { } openOp) openUse.Attrs["op"] = openOp;
@@ -696,6 +707,8 @@ public sealed partial class CoreReader
         {
             // The repository's own exceptions, and the ones a handler of the repository looks for by name.
             if (Site(n.Owner, n.Location) is not var (file, line, src) || Target(n.A!, allowSystem: true) is not { } thrown) continue;
+            // Any exception: a check that returns nothing stops the work this way, or not at all.
+            if (facts.Entities.TryGetValue(src, out var thrower) && !test) thrower.Attrs["throws"] = true;
             if (!InRepo(n.A!) && !handled.Contains(thrown)) continue;
             _inTests = test;
             var thrownEdge = facts.Edge(src, "throws", thrown, file, line);
@@ -714,6 +727,13 @@ public sealed partial class CoreReader
             if (Site(n.Owner, n.Location) is not var (file, line, src)) continue;
             _inTests = test;
             facts.Edge(src, "guards", src, file, line).Attrs["text"] = n.Text!;
+        }
+        // Where a handler looks at ModelState.IsValid, and what it does with it (stops at a line, decides, ...).
+        foreach (var (n, test) in Of("model-state"))
+        {
+            if (Site(n.Owner, n.Location) is not var (file, line, src)) continue;
+            _inTests = test;
+            facts.Edge(src, "checks_model_state", src, file, line).Attrs["result"] = n.Text!;
         }
         // A handler that stops before its work under a condition: a redirect, the page again, or nothing.
         foreach (var (n, test) in Of("early-exit"))
