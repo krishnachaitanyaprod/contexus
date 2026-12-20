@@ -26,6 +26,7 @@ const Words: Record<string, [string, string]> = {
 
 const CodeKinds = new Set(['function', 'method', 'constructor', 'class', 'object', 'interface', 'type', 'enum', 'property', 'variable', 'module']);
 const Callable = new Set(['function', 'method', 'constructor', 'module', 'class']);
+const Runnable = new Set(['function', 'method', 'constructor']);
 
 export class Ctx {
   project: string | null = null;
@@ -92,12 +93,15 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
   const only = option('--only')?.split(',').map(s => s.trim()).filter(s => s.length > 0) ?? null;
   const range = option('--lines');
   const about = option('--about');
+  const pageText = option('--page');
+  const page = pageText === null ? 1 : Number(pageText);
   const json = remove(args, '--json');
   const up = remove(args, '--up');
   const steps = remove(args, '--steps');
   const bad = args.find(a => a.startsWith('--'));
   if (bad) { err(`contexus: unknown option ${bad}. ${hint(command)}`); return 1; }
   if ((range || about) && command !== 'code') { err('contexus: --lines and --about go with `code`: part of a long function'); return 1; }
+  if (pageText !== null && (command !== 'callers' || !Number.isInteger(page) || page < 1)) { err('contexus: --page goes with `callers`, and takes a page number from 1'); return 1; }
   if (args.length === 0 && command !== 'brief') { err(`contexus: ${command} needs ${command === 'sql' ? 'a query' : 'a name'}`); return 1; }
   const path = join(folder, '.ctx', 'store.db');
   if (!existsSync(path)) { err(`contexus: ${path} is not there: run \`contexus index\` in this repository first`); return 1; }
@@ -118,7 +122,7 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
     switch (command) {
       case 'find': return find(c, term, kind, limit ?? 15);
       case 'show': { const r = pick(c, term, kind); return typeof r === 'number' ? r : show(c, r, limit ?? Number.MAX_SAFE_INTEGER, only); }
-      case 'callers': { const r = pick(c, term, kind); return typeof r === 'number' ? r : callers(c, r, up); }
+      case 'callers': { const r = pick(c, term, kind); return typeof r === 'number' ? r : callers(c, r, up, limitText === '0' ? 0 : limit, page, steps); }
       case 'flow': { const r = pick(c, term, kind, 'flow'); return typeof r === 'number' ? r : flow(c, r, steps); }
       case 'code': { const r = pick(c, term, kind, 'code'); return typeof r === 'number' ? r : code(c, r, limit ?? 150, range, about); }
       case 'brief': { if (term === '') return overview(c); const r = pick(c, term, kind, 'brief'); return typeof r === 'number' ? r : brief(c, r); }
@@ -241,8 +245,23 @@ function pick(c: Ctx, term: string, kind: string | null, command = 'show'): Row 
       if (ids.size === 1) tied = [c.row([...ids][0]!)!];
     }
   }
+  // For brief, flow and callers: the name fits an object or a value exactly, and a function of a class by its last part
+  // (wikijs: the tool object updatePage, and Pages.updatePage). Which was meant is not known, so both are listed.
+  if (command !== 'show' && tied.length === 1 && ['object', 'variable', 'property'].includes(tied[0].kind)
+      && c.edges("src = ? AND rel IN ('calls', 'creates', 'writes_table', 'reads_table')", tied[0].id).length === 0) {
+    const t = term.toLowerCase();
+    const fns = rows.filter(r => r.id !== tied[0].id && Runnable.has(r.kind) && !isTest(r) && r.name.replace(/\(.*$/, '').toLowerCase().split('.').pop() === t);
+    if (fns.length > 0) tied = [tied[0], ...fns];
+  }
   if (tied.length > 1 || best >= 6 && rows.length > 1) {
     const listed = (tied.length > 1 ? tied : rows).slice(0, 20);
+    // For a program, the same as data: what was asked, and each thing it may mean, to ask again by its id.
+    if (c.json) {
+      const all = tied.length > 1 ? tied : rows;
+      c.out(JSON.stringify({ asked: term, answer: null, why: 'the name fits more than one thing; ask again with one of these ids',
+        candidates: listed.map(r => ({ kind: r.kind, name: r.name, file: r.file, line: r.line_start, id: r.id })), more: Math.max(0, all.length - listed.length) }, null, 2));
+      return 2;
+    }
     c.err(`contexus: "${term}" fits more than one thing. Use the full name, add --kind or --project <package name or folder>, or pass the id:`);
     for (const r of listed) c.err(`  ${r.kind.padEnd(12)} ${r.name}${where(r)}\n               id: ${r.id}`);
     if ((tied.length > 1 ? tied : rows).length > 20) c.err(`  … ${(tied.length > 1 ? tied : rows).length - 20} more`);
@@ -375,21 +394,42 @@ function said(e: EdgeRow): Record<string, string | undefined> {
 
 const CallRels = "('calls', 'references', 'creates', 'renders')";
 
-function callers(c: Ctx, target: Row, up: boolean): number {
+const CallersPage = 25;
+
+function callers(c: Ctx, target: Row, up: boolean, limit: number | null = null, page = 1, steps = false): number {
   // A route is called over HTTP: by the pages and code that send the request.
-  const calls = c.edges(`dst = ? AND rel IN ${target.kind === 'http_route' ? "('calls_http')" : CallRels}`, target.id).filter(e => e.src !== target.id);
+  const bySite = (a: EdgeRow, b: EdgeRow) => ordinal(a.evidence_file ?? '', b.evidence_file ?? '') || (a.evidence_line ?? 0) - (b.evidence_line ?? 0);
+  const calls = c.edges(`dst = ? AND rel IN ${target.kind === 'http_route' ? "('calls_http')" : CallRels}`, target.id).filter(e => e.src !== target.id).sort(bySite);
   const tests = calls.filter(e => { const r = c.row(e.src); return r ? isTest(r) : false; });
   const app = calls.filter(e => !tests.includes(e));
   const projectOf = projectsOf(c);
-  const ways = up ? waysIn(c, target) : null;
+  const ways = up ? waysIn(c, target, Infinity) : null;
   const doors = c.edges("src = ? AND rel = 'serves_http'", target.id).map(e => (attrs(e).text as string) ?? c.name(e.dst));
+  // One page of each list (--limit 0: all of it). What is not on this page is counted, by project too, and the
+  // command for the next page is given: nothing is left out without saying so.
+  const size = limit === 0 ? Infinity : limit ?? CallersPage;
+  const testNames = [...new Set(tests.map(e => c.name(e.src)))];
+  const pages = Math.max(1, Math.ceil(Math.max(app.length, testNames.length, ways?.paths.length ?? 0, ways?.loose.length ?? 0) / size));
+  if (page > pages) page = pages;
+  const first = size === Infinity ? 0 : (page - 1) * size;
+  const onPage = <T>(xs: T[]): T[] => (size === Infinity ? xs : xs.slice(first, first + size));
+  const next = page < pages ? `contexus callers "${target.id}"${up ? ' --up' : ''}${steps ? ' --steps' : ''}${limit !== null ? ` --limit ${limit}` : ''} --page ${page + 1}${c.json ? ' --json' : ''}` : null;
+  // A long way in by its first two steps, how many more, and its last two; --steps gives every step.
+  const cut = (w: string[]) => (steps || w.length <= 5 ? w : [w[0], w[1], `(${w.length - 4} more)`, w[w.length - 2], w[w.length - 1]]);
+  const perProject = [...app.reduce((m, e) => m.set(projectOf(e.src), (m.get(projectOf(e.src)) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1] || ordinal(a[0], b[0]));
   if (c.json) {
     c.out(JSON.stringify({
       id: target.id, name: target.name, file: target.file, line: target.line_start,
-      callers: app.map(e => ({ caller: c.name(e.src), id: e.src, how: e.rel, project: projectOf(e.src), file: e.evidence_file, line: e.evidence_line })),
-      tests: tests.map(e => ({ caller: c.name(e.src), id: e.src, file: e.evidence_file, line: e.evidence_line })),
+      callers_total: app.length, tests_total: tests.length, by_project: Object.fromEntries(perProject),
+      page, pages, per_page: size === Infinity ? undefined : size, next: next ?? undefined,
+      callers: onPage(app).map(e => ({ caller: c.name(e.src), id: e.src, how: e.rel, project: projectOf(e.src), file: e.evidence_file, line: e.evidence_line })),
+      tests: onPage(tests).map(e => ({ caller: c.name(e.src), id: e.src, file: e.evidence_file, line: e.evidence_line })),
       serves: doors.length > 0 ? doors : undefined,
-      ways_in: ways ? ways.paths : undefined,
+      ways_in_total: ways ? ways.paths.length : undefined,
+      ways_in: ways ? onPage(ways.paths).map(cut) : undefined,
+      started_by_total: ways && ways.loose.length > 0 ? ways.loose.length : undefined,
+      started_by: ways && ways.loose.length > 0 ? onPage(ways.loose) : undefined,
+      search_stopped: ways?.cut ? true : undefined,
     }, null, 2));
     return 0;
   }
@@ -398,7 +438,7 @@ function callers(c: Ctx, target: Row, up: boolean): number {
     if (doors.length > 0) c.out(`It is a way in: it answers ${[...new Set(doors)].join(', ')}.`);
   } else {
     const byProject = new Map<string, Map<string, EdgeRow[]>>();
-    for (const e of app) {
+    for (const e of onPage(app)) {
       const p = projectOf(e.src);
       const r = c.row(e.src);
       const dir = r?.file ? r.file.slice(0, Math.max(0, r.file.lastIndexOf('/'))) || '.' : '?';
@@ -407,6 +447,7 @@ function callers(c: Ctx, target: Row, up: boolean): number {
     }
     const places = new Set(app.map(e => e.src)).size;
     c.out(`${plural(places, 'place calls', 'places call')} ${target.name}${where(target)}, ${byProject.size === 1 ? `${places === 1 ? '' : 'all '}in ${[...byProject.keys()][0]}` : `in ${byProject.size} projects`}:`);
+    if (pages > 1) c.out(`By project: ${perProject.map(([p, n]) => `${p} ${n}`).join(', ')}.`);
     for (const p of [...byProject.keys()].sort(ordinal))
       for (const dir of [...byProject.get(p)!.keys()].sort(ordinal)) {
         c.out('');
@@ -420,18 +461,24 @@ function callers(c: Ctx, target: Row, up: boolean): number {
         }
       }
   }
-  if (tests.length > 0) {
+  if (onPage(testNames).length > 0) {
     c.out('');
-    c.out(`Tests that call it (${new Set(tests.map(e => e.src)).size}): ${[...new Set(tests.map(e => c.name(e.src)))].slice(0, 10).join(', ')}`);
+    c.out(`Tests that call it (${testNames.length}): ${onPage(testNames).join(', ')}`);
   }
   if (ways) {
     c.out('');
     if (ways.paths.length === 0) c.out('No way into the application (a route or a page) was found that reaches it.');
     else {
-      c.out(`Reached from ${plural(ways.paths.length, 'way in', 'ways in')}:`);
-      for (const w of ways.paths) c.out('  ' + w.join(' → '));
+      c.out(`Reached from ${plural(ways.paths.length, 'way in', 'ways in')}${ways.cut ? ' (the search stopped at 20000 steps: there may be more)' : ''}:`);
+      for (const w of onPage(ways.paths)) c.out('  ' + cut(w).join(' → '));
+      if (!steps && ways.paths.some(w => w.length > 5)) c.out('  (--steps gives every step of each)');
     }
-    if (ways.loose.length > 0) c.out(`Also reached from code that nothing in the repository calls (code a framework or a test runner calls, or top-level code): ${more(ways.loose, 12)}`);
+    if (onPage(ways.loose).length > 0) c.out(`Also reached from ${ways.loose.length === 1 ? 'code' : `${ways.loose.length} places`} that nothing in the repository calls (code a framework or a test runner calls, or top-level code): ${onPage(ways.loose).join(', ')}`);
+  }
+  if (pages > 1) {
+    const span = (n: number) => (n === 0 ? 'none' : first >= n ? `none of ${n} on this page` : `${first + 1} to ${Math.min(first + size, n)} of ${n}`);
+    c.out('');
+    c.out(`Page ${page} of ${pages}: calls ${span(app.length)}${tests.length > 0 ? `, tests ${span(testNames.length)}` : ''}${ways ? `, ways in ${span(ways.paths.length)}` : ''}${ways && ways.loose.length > 0 ? `, other starts ${span(ways.loose.length)}` : ''}.${next ? ` Next: ${next} (--limit 0 for all).` : ''}`);
   }
   return 0;
 }
@@ -445,13 +492,14 @@ function projectsOf(c: Ctx): (id: string) => string {
   };
 }
 
-export function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[]; looseIds: string[]; serves: EdgeRow[] } {
+// Stops after `most` ways in (or 20000 steps up), and says so with cut.
+export function waysIn(c: Ctx, target: Row, most = 30): { paths: string[][]; loose: string[]; looseIds: string[]; serves: EdgeRow[]; cut: boolean } {
   const paths: string[][] = [];
   const served: EdgeRow[] = [];
   const loose = new Set<string>(), looseIds = new Set<string>();
   const queue: { id: string; path: string[] }[] = [{ id: target.id, path: [c.name(target.id)] }];
   const seen = new Set<string>([target.id]);
-  while (queue.length > 0 && paths.length < 30) {
+  while (queue.length > 0 && paths.length < most && seen.size < 20000) {
     const { id, path } = queue.shift()!;
     const serves = c.edges("src = ? AND rel = 'serves_http'", id).filter(e => !attrs(e).test);
     for (const s of serves) { paths.push([(attrs(s).text as string) ?? c.name(s.dst), ...path]); served.push(s); }
@@ -470,7 +518,7 @@ export function waysIn(c: Ctx, target: Row): { paths: string[][]; loose: string[
   }
   const unique = new Map(paths.map(p => [p.join(' → '), p]));
   // The nearest ways in first: the route that runs it before the routes that reach it through that route's handler.
-  return { paths: [...unique.values()].sort((a, b) => a.length - b.length || ordinal(a[0], b[0])), loose: [...loose].sort(ordinal), looseIds: [...looseIds].sort(ordinal), serves: served };
+  return { paths: [...unique.values()].sort((a, b) => a.length - b.length || ordinal(a[0], b[0])), loose: [...loose].sort(ordinal), looseIds: [...looseIds].sort(ordinal), serves: served, cut: queue.length > 0 };
 }
 
 export interface Step { id: string; depth: number }

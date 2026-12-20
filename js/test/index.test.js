@@ -205,12 +205,13 @@ test('brief: plain sentences from the facts, and where each part is', () => {
   // Matched only by the end of its address, so it is said as likely, not as certain.
   assert.match(said, /ReviewDeleteButton, on the page \/reviews\/\[reviewId\], likely sends this request: matched by the end of the address/);
   assert.match(said, /It runs the check canDeleteReview\./);
-  assert.match(said, /It deletes rows from ReviewVote and review, and changes rows in the table review\./);
+  // The update runs only when KEEP_DELETED is set: said as a change it can make.
+  assert.match(said, /It deletes rows from ReviewVote and review\. Depending on conditions in the code \(an if, \?: or \?\. on the way\), it can also change rows in the table review\./);
   assert.match(said, /deleteReview also reads the setting KEEP_DELETED\./);
   assert.match(said, /deleteReview is also called by closeShop\./);
-  // Each table on its own line, at the line the schema declares it.
-  assert.match(r.stdout, /\n  table +ReviewVote: deletes +apps\/reviews\/prisma\/schema\.prisma:\d+\n/);
-  assert.match(r.stdout, /\n  table +review: changes, deletes +apps\/reviews\/prisma\/schema\.prisma:\d+\n/);
+  // Each table on its own line, at the line of this work that changes it (`brief <table>` gives where it is declared).
+  assert.match(r.stdout, /\n  table +ReviewVote: deletes +apps\/reviews\/lib\/reviews\.ts:9\n/);
+  assert.match(r.stdout, /\n  table +review: changes, deletes +apps\/reviews\/lib\/reviews\.ts:10\n/);
   assert.match(r.stdout, /\n  page +ReviewDeleteButton \(likely\) /);
   const j = JSON.parse(run(shop, 'brief', 'deleteReview', '--json').stdout);
   assert.ok(j.items.some(i => i.what === 'from' && i.name === 'DELETE /api/reviews/[reviewId]'));
@@ -662,7 +663,9 @@ test('Express app-wide checks, template forms and links, validation calls, named
   assert.ok(join.has('check', 'limiter (rateLimit)') && join.items.some(i => i.name === 'limiter (rateLimit)' && i.line === 10), JSON.stringify(join.items));
   assert.ok(join.has('check', 'lusca.csrf() (not on every path)'), JSON.stringify(join.items));
   assert.ok(!briefOf('GET /health').items.some(i => i.what === 'check'), 'a route registered before app.use(limiter) does not go through it');
-  assert.ok(join.has('check', 'validator.isEmail(req.body.email) in POST /join') && join.has('check', 'mailChecker.isValid(req.body.email) in POST /join'), JSON.stringify(join.items));
+  // A validation call is said with what its result does, as read: here a later test of the errors it records returns.
+  assert.ok(join.has('check', 'validator.isEmail(req.body.email) in POST /join, can stop at line 25') && join.has('check', 'mailChecker.isValid(req.body.email) in POST /join, can stop at line 30'), JSON.stringify(join.items));
+  assert.match(join.text, /It checks values with mailChecker\.isValid, validator\.isEmail and validator\.isLength, and the request can stop on the result\./);
   // A stop inside the try around the handler's body.
   assert.ok(join.has('stops', "a redirect to /join: res.redirect('/join') when !mailChecker.isValid(req.body.email)"), JSON.stringify(join.items));
   // module.exports = mongoose.model(...): the module is the model; its pre('save') hooks by their function names.
@@ -678,7 +681,7 @@ test('Express app-wide checks, template forms and links, validation calls, named
   const unlink = briefOf('GET /profile/unlink/{}');
   assert.match(unlink.text, /^apps\/join\/src\/views\/account\/profile\.pug \(shown by GET \/profile\) sends it when its link is followed\./);
   // invariant(req.user, '…') stops the work when the condition does not hold.
-  assert.ok(unlink.has('check', "invariant(req.user, 'Sign in first.') in GET /profile/unlink/:provider"), JSON.stringify(unlink.items));
+  assert.ok(unlink.has('check', "invariant(req.user, 'Sign in first.') in GET /profile/unlink/:provider, can stop at line 51"), JSON.stringify(unlink.items));
   // this.mailer = getMailer() in the constructor: the client getMailer returns, and the setting it reads when the class is made.
   const notify = briefOf('POST /notify');
   assert.match(notify.text, /It sends email with nodemailer \(Notifier\.send\)\./);
@@ -805,7 +808,8 @@ test('error answers are refusals, but not the one a catch gives; a function tell
   // A server action runs on the server when the page calls it; ensure… that makes a row is work, not a check.
   const leave = briefOf('leaveTeam');
   assert.match(leave.text, /^It is a server action: it runs on the server when LeaveTeam calls it\. It runs the check requireSession\./);
-  assert.match(leave.text, /It deletes rows from the table Member, and adds rows to the table Invite\./);
+  // ensureInviteLink adds an invite only when none is found (found ?? create).
+  assert.match(leave.text, /It deletes rows from the table Member\. Depending on conditions in the code \(an if, \?: or \?\. on the way\), it can also add rows to the table Invite\./);
   assert.ok(!leave.items.some(i => i.what === 'check' && /ensureInviteLink/.test(i.name)), JSON.stringify(leave.items));
   assert.match(briefOf('removeMember').text, /^It runs when the server action leaveTeam is called\./);
 });
@@ -850,6 +854,93 @@ const dbBrief = (...q) => {
   return { ...j, has: (what, name) => j.items.some(i => i.what === what && (name instanceof RegExp ? name.test(i.name) : i.name === name)) };
 };
 
+test('a home folder is masked, a route that starts the same way is not', async () => {
+  const { text } = await import('../dist/redact.js');
+  for (const [input, expected] of [
+    ['built in /Users/jane/src/app and /home/ci/work', 'built in ~/src/app and ~/work'],
+    ['C:\\Users\\jane\\src', '~\\src'],
+    ['route    POST /Users/Password', 'route    POST /Users/Password'],
+    ['GET /home/index and https://media.example/Users/Login', 'GET /home/index and https://media.example/Users/Login'],
+    ['the routes /Users/{}/Items and /Users/{userId}', 'the routes /Users/{}/Items and /Users/{userId}'],
+  ]) {
+    assert.equal(text(input), expected);
+    assert.equal(text(text(input)), expected);
+  }
+});
+
+test('a switch on a parameter is followed only into the case the way in gives it, a check under a condition says it, and only shared steps that do something are other ways in', () => {
+  // requireAccess({ permission: Permission.AlbumShare }) passes the permission on, taken apart and put back together,
+  // to a switch three calls down: only its case runs. A permission from the request leaves every case possible.
+  const dir = join(work, 'cases');
+  cpSync(join(here, 'fixtures', 'cases'), dir, { recursive: true });
+  assert.equal(run(dir, 'index', '.').status, 0);
+  const brief = q => { const r = run(dir, 'brief', q, '--json'); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout); };
+  const tablesOf = q => brief(q).items.filter(i => i.what === 'table').map(i => i.name.split(':')[0]).sort();
+  assert.deepEqual(tablesOf('POST /albums/{}/share'), ['albums']);
+  assert.deepEqual(tablesOf('DELETE /assets/{}'), ['partners']);
+  assert.deepEqual(tablesOf('POST /check'), ['albums', 'partners', 'shared_links']);
+  // A check called only under a condition is said with it.
+  const add = brief('POST /users');
+  assert.match(add.text, /It runs the checks checkEmail, and checkPassword only when 'password' in req\.body\./);
+  assert.ok(add.items.some(i => i.what === 'check' && i.name === "checkPassword when 'password' in req.body"), JSON.stringify(add.items));
+  // Another route that runs a step of this work is said when the step does something (reads a setting), not when it only builds an error.
+  const also = brief('POST /sign-in').items.filter(i => i.what === 'also').map(i => i.name);
+  assert.deepEqual(also, ['POST /sign-up: runs setCookie'], JSON.stringify(also));
+});
+
+test('a long list of callers comes in pages that say what is left', () => {
+  const dir = join(work, 'cases');
+  if (!existsSync(join(dir, '.ctx'))) { cpSync(join(here, 'fixtures', 'cases'), dir, { recursive: true }); assert.equal(run(dir, 'index', '.').status, 0); }
+  // One a page: each page says where it is and how to get the next, and --limit 0 gives all of it.
+  const first = run(dir, 'callers', 'setCookie', '--up', '--limit', '1').stdout, second = run(dir, 'callers', 'setCookie', '--up', '--limit', '1', '--page', '2').stdout;
+  assert.ok(first.includes('Page 1 of 2: calls 1 to 1 of 2, ways in 1 to 1 of 2. Next: contexus callers "js:function:src/app.ts#setCookie" --up --limit 1 --page 2 (--limit 0 for all).'), first);
+  assert.ok(first.includes('By project: casefx 2.'), first);
+  assert.ok(second.includes('Page 2 of 2: calls 2 to 2 of 2, ways in 2 to 2 of 2.') && !second.includes('Next:'), second);
+  for (const way of ['POST /sign-in → ', 'POST /sign-up → ']) assert.ok(first.includes(way) !== second.includes(way), way);
+  const page = JSON.parse(run(dir, 'callers', 'setCookie', '--up', '--limit', '1', '--json').stdout);
+  assert.deepEqual([page.pages, page.callers_total, page.callers.length, page.ways_in_total, page.ways_in.length, page.by_project.casefx], [2, 2, 1, 2, 1, 2]);
+  assert.ok(page.next.endsWith('--page 2 --json'), page.next);
+  const all = JSON.parse(run(dir, 'callers', 'setCookie', '--up', '--limit', '0', '--json').stdout);
+  assert.deepEqual([all.callers.length, all.ways_in.length, all.next], [2, 2, undefined]);
+  assert.equal(run(dir, 'callers', 'setCookie', '--page', '0').status, 1);
+  assert.equal(run(dir, 'find', 'setCookie', '--page', '2').status, 1);
+});
+
+test('a change made only under a condition is said as one it can make, and work let go is said apart', () => {
+  const dir = join(work, 'cases');
+  if (!existsSync(join(dir, '.ctx'))) { cpSync(join(here, 'fixtures', 'cases'), dir, { recursive: true }); assert.equal(run(dir, 'index', '.').status, 0); }
+  const r = JSON.parse(run(dir, 'brief', 'GET /genres/{}', '--json').stdout);
+  assert.match(r.text, /It adds rows to the table visits\. Depending on conditions in the code \(an if, \?: or \?\. on the way\), it can also add rows to the table genres\./);
+  assert.match(r.text, /Some work runs in the background, and nothing here waits for it: GET \/genres\/:name starts refreshGenres \(setTimeout\)\./);
+  assert.doesNotMatch(r.text, /stale_genres/);
+  assert.ok(r.items.some(i => i.what === 'later' && i.name === 'refreshGenres, started by GET /genres/:name (setTimeout)'), JSON.stringify(r.items));
+});
+
+test('a name that fits more than one thing is given back with its candidates, and a function a wrapper made by a call is code', () => {
+  const dir = join(work, 'cases');
+  if (!existsSync(join(dir, '.ctx'))) { cpSync(join(here, 'fixtures', 'cases'), dir, { recursive: true }); assert.equal(run(dir, 'index', '.').status, 0); }
+  // updatePage is an object exactly and Pages.updatePage by its last part: which one was meant is not known.
+  const r = run(dir, 'brief', 'updatePage', '--json');
+  assert.equal(r.status, 2, r.stderr);
+  const asked = JSON.parse(r.stdout);
+  assert.equal(asked.answer, null);
+  assert.deepEqual(asked.candidates.map(x => x.name).sort(), ['Pages.updatePage', 'updatePage']);
+  assert.match(run(dir, 'brief', 'updatePage').stderr, /fits more than one thing/);
+  // A validation call whose result nothing takes, and one whose result is kept and not followed: said as such.
+  const subscribe = JSON.parse(run(dir, 'brief', 'POST /subscribe', '--json').stdout);
+  const bad = readFileSync(join(here, 'fixtures', 'cases', 'src', 'app.ts'), 'utf8').split('\n').findIndex(l => l.includes("status(400).send('bad email')")) + 1;
+  assert.ok(subscribe.items.some(i => i.name.startsWith('validator.isEmail') && i.name.endsWith(`, can stop at line ${bad}`)), JSON.stringify(subscribe.items));
+  const invite = JSON.parse(run(dir, 'brief', 'POST /invites', '--json').stdout);
+  assert.match(invite.text, /It calls validator\.isUUID on values; what happens when the check fails was not worked out\. It calls validator\.isEmail, but does not use the result\./);
+  // What the code does not say (where a call goes) is said as left open, with where it is.
+  assert.match(invite.text, /Left open on this path: HTTP call whose address is not in the code\. What it leads to is not in this answer\./);
+  assert.ok(invite.items.some(i => i.what === 'unknown' && i.name.startsWith('HTTP call whose address is not in the code, in POST /invites') && i.file === 'src/app.ts'), JSON.stringify(invite.items));
+  // Effect.fn('poll.schedule')(function* ...): the route that calls it adds its rows.
+  const b = run(dir, 'brief', 'POST /polls/{}/schedule', '--json');
+  assert.equal(b.status, 0, b.stderr);
+  assert.ok(JSON.parse(b.stdout).items.some(i => i.what === 'table' && i.name.startsWith('events')), b.stdout);
+});
+
 test('A Postgres migration whose comment names a `table` is not read as MySQL: its quoted names stay', () => {
   const dir = join(work, 'pgquote');
   mkdirSync(join(dir, 'prisma', 'migrations', '04_team'), { recursive: true });
@@ -867,7 +958,7 @@ test('Knex and Kysely: tables from migrations in order (not the down step), casc
   const b = dbBrief('DELETE /projects/{}');
   assert.match(b.text, /It deletes rows from the table projects\. With each deleted row, the database also deletes the rows that belong to it in labels and tasks\./);
   assert.match(b.text, /The database also runs the trigger labels_audit on the table labels, which changes the table audit_log\./);
-  assert.ok(b.items.some(i => i.what === 'table' && i.name === 'projects: deletes' && i.file === 'apps/knex/migrations/20240101_init.js'));
+  assert.ok(b.items.some(i => i.what === 'table' && i.name === 'projects: deletes' && i.file === 'apps/knex/src/app.ts' && i.line === 11), JSON.stringify(b.items));
   assert.ok(b.has('cascade', 'labels: deleted with tasks'));
   assert.ok(dbBrief('DELETE /labels/{}').has('table', 'labels: deletes'));
   // A base service runs Knex on this.collection; the subclass names the table: super('tasks', options).
@@ -877,10 +968,29 @@ test('Knex and Kysely: tables from migrations in order (not the down step), casc
   assert.match(dbBrief('DELETE /tasks/{}').text, /It deletes rows from the table tasks\. That change is worked out from the name of the repository method it calls \(deleteOne\)\. With each deleted row, the database also deletes the rows that belong to it in the table labels\./);
 });
 
+test('a soft delete written as an update, a check that writes, and another app\'s table of the same name', () => {
+  const archive = dbBrief('POST /projects/{}/archive');
+  assert.match(archive.text, /It marks rows as deleted in the table projects\./);
+  assert.match(archive.text, /The rows stay in the table projects: a delete only marks them as deleted \(sets deleted_at\)\./);
+  // The check before the route writes: told as part of checking the request, not as the route's work.
+  assert.match(archive.text, /While checking the request, it changes rows in the table sessions \(auth\)\./);
+  // The Mongoose app's sessions collection is not this app's table: cited where this code writes it.
+  assert.ok(archive.items.some(i => i.what === 'table' && i.name === 'sessions: changes while checking' && i.file === 'apps/knex/src/app.ts'), JSON.stringify(archive.items));
+  // deleted_at set back to null, or to a value that depends on the request, is a change.
+  for (const q of ['POST /projects/{}/restore', 'POST /projects/{}/toggle']) {
+    const b = dbBrief(q);
+    assert.ok(b.has('table', 'projects: changes'), JSON.stringify(b.items));
+    assert.doesNotMatch(b.text, /deleted/);
+  }
+  const s = dbBrief('sessions');
+  assert.match(s.text, /Code in apps\/knex also uses a collection named sessions, but its project does not use this declaration, so it may be another database's collection \(auth\)\./);
+  assert.ok(!s.has('changes', /^auth/) && s.items.some(i => i.what === 'same name' && i.file === 'apps/knex/src/app.ts'), JSON.stringify(s.items));
+});
+
 test('brief on a table: the routes that change it, rows deleted with it, its triggers and hooks; a model class is its table', () => {
   const p = dbBrief('projects');
   assert.equal(p.title, 'The table projects');
-  assert.match(p.text, /With each deleted row, the database also deletes the rows that belong to it in labels and tasks\. Rows are deleted by DELETE \/projects\/:id\./);
+  assert.match(p.text, /With each deleted row, the database also deletes the rows that belong to it in labels and tasks\. Rows are changed by POST \/projects\/:id\/restore and POST \/projects\/:id\/toggle\. Rows are marked as deleted by POST \/projects\/:id\/archive\. Rows are deleted by DELETE \/projects\/:id\./);
   const l = dbBrief('labels');
   assert.match(l.text, /The database deletes a row when the row it points to in tasks is deleted\./);
   assert.match(l.text, /The database runs the trigger labels_audit \(on delete\) on it, which changes the table audit_log\./);
@@ -1035,6 +1145,33 @@ test('a paranoid Sequelize model only marks rows as deleted', () => {
   const s = dbBrief('POST /stars.delete');
   assert.ok(s.has('table', 'stars: marks deleted'), JSON.stringify(s.items));
   assert.match(s.text, /a delete only marks them as deleted \(a paranoid Sequelize model\)/);
+});
+
+test('commands a repository names in its own .git/config or hooks never run: fsmonitor, filters, diff drivers, hooks', () => {
+  const dir = project('git-config');
+  const marker = join(work, 'git-config-ran.txt');
+  const git = (...a) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' });
+  const plant = what => `sh -c 'echo ${what} >> "${marker.replace(/\\/g, '/')}"; cat'`;
+  git('config', 'core.fsmonitor', plant('fsmonitor'));
+  git('config', 'diff.external', plant('external-diff'));
+  git('config', 'diff.planted.textconv', plant('textconv'));
+  git('config', 'filter.planted.clean', plant('clean'));
+  git('config', 'filter.planted.smudge', plant('smudge'));
+  writeFileSync(join(dir, '.gitattributes'), '*.ts diff=planted filter=planted\n');
+  mkdirSync(join(dir, '.git', 'hooks'), { recursive: true });
+  writeFileSync(join(dir, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\necho hook >> "${marker.replace(/\\/g, '/')}"\n`, { mode: 0o755 });
+  // Set up with the planted commands off, so only the tool's own git calls count.
+  spawnSync('git', ['-C', dir, '-c', 'core.fsmonitor=false', '-c', 'filter.planted.clean=', '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'more'], { encoding: 'utf8' });
+  spawnSync('git', ['-C', dir, '-c', 'core.fsmonitor=false', '-c', 'filter.planted.clean=', 'add', '.gitattributes'], { encoding: 'utf8' });
+  spawnSync('git', ['-C', dir, '-c', 'core.fsmonitor=false', '-c', 'filter.planted.clean=', '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'attributes'], { encoding: 'utf8' });
+  rmSync(marker, { force: true });
+  // Read, change a file, and ask: the freshness check, the history and a second read all run git.
+  assert.equal(run(dir, 'index', '.', '--force').status, 0);
+  appendFileSync(join(dir, 'lib', 'reviews.ts'), '\nexport const planted = 1;\n');
+  assert.equal(run(dir, 'brief', 'deleteReview').status, 0);
+  assert.equal(run(dir, 'index', '.').status, 0);
+  assert.equal(run(dir, 'brief', 'deleteReview').status, 0);
+  assert.ok(!existsSync(marker), existsSync(marker) ? readFileSync(marker, 'utf8') : '');
 });
 
 test('brief says when the code it names last changed: the commit and its subject with people masked, never who made it', () => {

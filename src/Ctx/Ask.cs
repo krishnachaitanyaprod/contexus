@@ -134,6 +134,16 @@ public static partial class Query
         /// <summary>What a way into the code answers to: the routes it serves, the messages it handles.</summary>
         public List<string> Serves(string id) => From(id, Doors).Select(l => (l.Rel switch { "consumes" => "message ", "handles_event" => "the event ", _ => "" }) + Name(l.Dst)).Distinct().Order(StringComparer.Ordinal).ToList();
 
+        /// <summary>The type arguments a call or an `implements` gives, as written: ["UserPasswordChangedEventArgs"].</summary>
+        public static List<string> TypeArguments(Link l)
+        {
+            if (l.Attr("type_arguments") is not { } raw || !raw.StartsWith('[')) return [];
+            try { return JsonSerializer.Deserialize<List<string>>(raw) ?? []; } catch (JsonException) { return []; }
+        }
+
+        /// <summary>Those that name a type, not a type parameter passed on (T, TResult).</summary>
+        public static List<string> Concrete(Link l) => TypeArguments(l).Where(t => !System.Text.RegularExpressions.Regex.IsMatch(t, "^T([A-Z][A-Za-z0-9]*)?$") && !t.StartsWith('`')).ToList();
+
         /// <summary>Everything that calls a member: directly, or through the interface or base member it stands behind.</summary>
         public List<(Link Call, string? Through)> Callers(string id)
         {
@@ -153,16 +163,22 @@ public static partial class Query
 
         /// <summary>The code that runs when a member is called: itself, or for an interface member the class
         /// the registrations choose, or the classes that implement it when there are few.</summary>
-        public List<(string Id, string? Why)> Runs(string id, string? from = null)
+        public List<(string Id, string? Why)> Runs(string id, string? from = null, IReadOnlyList<string>? types = null)
         {
             if (!Nodes.TryGetValue(id, out var n) || n.Kind == "external") return [];
             var chosen = From(id, "resolves_to").DistinctBy(l => l.Dst).ToList();
+            // A member of a generic interface (IEventConsumer<T>.OnEvent) called with T known on the way in
+            // (PublishAsync(new UserPasswordChangedEventArgs(…))): only the classes that implement it for that T.
+            var generic = types is { Count: > 0 } ? To(id, "has_member").Select(l => l.Src).FirstOrDefault(h => h.Contains('`') && Nodes.TryGetValue(h, out var x) && x.Kind == "interface") : null;
+            bool Fits(string member) => To(member, "has_member").Select(l => l.Src).Any(cls => From(cls, "implements").Any(l => l.Dst == generic && TypeArguments(l).Any(types!.Contains)));
+            if (generic != null && chosen.Where(c => Fits(c.Dst)).ToList() is { Count: > 0 } typed) chosen = typed;
             // A registration made by a test project, or by another application of the repository, is not the one
             // the caller runs with: the application's own comes first, then the ones of the caller's solution.
             if (chosen.Where(c => !InTests(c.Dst)).ToList() is { Count: > 0 } own && own.Count < chosen.Count) chosen = own;
             if (from != null && chosen.Where(c => Together(from, c.Dst)).ToList() is { Count: > 0 } near && near.Count < chosen.Count) chosen = near;
             if (chosen.Count > 0) return chosen.Select(c => (c.Dst, (string?)(c.Attr("via") ?? "chosen by its registration"))).ToList();
             var below = To(id, "implements", "overrides").Select(l => l.Src).Where(s => !InTests(s)).Distinct().ToList();
+            if (generic != null && below.Where(Fits).ToList() is { Count: > 0 } fit) below = fit;
             var list = new List<(string, string?)> { (id, null) };
             if (below.Count is > 0 and <= 3) list.AddRange(below.Select(b => (b, (string?)$"it implements {Name(id)}")));
             return list;
@@ -203,7 +219,10 @@ public static partial class Query
         return found;
     }
 
-    static int Callers(SqliteConnection db, Row target, bool up, bool json, TextWriter output, string root = ".")
+    /// <summary>How many callers, and ways in, one reply lists without --limit: the rest are a --page away, and said so.</summary>
+    const int CallersPage = 25;
+
+    static int Callers(SqliteConnection db, Row target, bool up, bool json, TextWriter output, string root = ".", int? limit = null, int page = 1, bool steps = false)
     {
         var net = Net.Load(db);
         var all = net.Callers(target.Id);
@@ -296,19 +315,34 @@ public static partial class Query
             }
         }
 
+        // One page of each list (--limit 0: all of it). What is not on this page is counted, by project too, and the
+        // command for the next page is given: nothing is left out without saying so.
+        var size = limit == 0 ? int.MaxValue : limit ?? CallersPage;
+        var sites = all.OrderBy(c => c.Call.File, StringComparer.Ordinal).ThenBy(c => c.Call.Line).ToList();
+        var waysSorted = ways.OrderBy(w => w[0], StringComparer.Ordinal).ToList();
+        var starts = loose.Distinct().Order(StringComparer.Ordinal).ToList();
+        var pages = Math.Max(1, (int)Math.Ceiling(new[] { sites.Count, waysSorted.Count, starts.Count }.Max() / (double)size));
+        if (page > pages) page = pages;
+        List<T> Page<T>(List<T> xs) => size == int.MaxValue ? xs : xs.Skip((page - 1) * size).Take(size).ToList();
+        var nextPage = page < pages ? $"contexus callers \"{target.Id}\"{(up ? " --up" : "")}{(steps ? " --steps" : "")}{(limit != null ? $" --limit {limit}" : "")} --page {page + 1}{(json ? " --json" : "")}" : null;
+        // A long way in by its first two steps, how many more, and its last two; --steps gives every step.
+        static List<string> Cut(List<string> w) => w.Count <= 5 ? w : [w[0], w[1], $"({w.Count - 4} more)", w[^2], w[^1]];
+        var byProject = app.GroupBy(c => net.Project(c.Call.Src)).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count());
         if (json)
         {
+            var shownSites = Page(sites);
             output.WriteLine(JsonSerializer.Serialize(new
             {
-                id = target.Id, name = target.Name, callers = app.Count, callers_in_tests = tests.Count,
-                called_by = all.OrderBy(c => c.Call.File, StringComparer.Ordinal).ThenBy(c => c.Call.Line).Select(c => new
+                id = target.Id, name = target.Name, callers = app.Count, callers_in_tests = tests.Count, by_project = byProject,
+                page, pages, per_page = size == int.MaxValue ? (int?)null : size, next = nextPage,
+                called_by = shownSites.Select(c => new
                 {
                     name = net.Nodes.TryGetValue(c.Call.Src, out var s) ? s.Name : c.Call.Src, id = c.Call.Src, project = net.Project(c.Call.Src), file = c.Call.File, line = c.Call.Line,
                     through = c.Through == null ? null : net.Name(c.Through), worked_out = c.Call.Provenance == "inferred" ? c.Call.Attr("via") ?? "yes" : null, test = net.InTests(c.Call.Src) ? true : (bool?)null,
                 }),
-                ways_in = up ? ways : null, started_by = up ? loose.Distinct().ToList() : null,
+                ways_in_total = up ? waysSorted.Count : (int?)null, ways_in = up ? Page(waysSorted).Select(w => steps ? w : Cut(w)).ToList() : null, started_by_total = up && starts.Count > 0 ? starts.Count : (int?)null, started_by = up && starts.Count > 0 ? Page(starts) : null,
                 unresolved_lines_naming_it = Unresolved(db, target, root) is { Count: > 0 } unread ? unread : null,
-            }, Pretty));
+            }, Lean));
             return 0;
         }
 
@@ -344,14 +378,15 @@ public static partial class Query
             var callers = app.Select(c => c.Call.Src).Distinct().Count();
             output.WriteLine($"{Plural(callers, "place calls", "places call")} {name}{Where(target)}, {(where.Count == 1 ? $"{(callers == 1 ? "" : "all ")}in {where[0]}" : $"in {where.Count} projects")}"
                              + (oneWay ? $", through {net.Name(app[0].Through!)}:" : ":"));
+            if (pages > 1) output.WriteLine($"By project: {string.Join(", ", byProject.Select(p => $"{p.Key} {p.Value}"))}.");
             output.WriteLine();
-            List(app);
+            List(app.Intersect(Page(sites)).ToList());
         }
-        if (tests.Count > 0)
+        if (tests.Count > 0 && tests.Intersect(Page(sites)).ToList() is { Count: > 0 } testsHere)
         {
             output.WriteLine();
             output.WriteLine($"Tests that call it ({tests.Select(c => c.Call.Src).Distinct().Count()}):");
-            List(tests);
+            List(testsHere);
         }
         // A call the reader could not resolve is not a fact, but it is not nothing either.
         if (Unresolved(db, target, root) is { Count: > 0 } unresolved)
@@ -366,9 +401,18 @@ public static partial class Query
             else
             {
                 output.WriteLine($"Reached from {Plural(ways.Count, "way in", "ways in")}:");
-                foreach (var w in ways.OrderBy(w => w[0], StringComparer.Ordinal)) output.WriteLine("  " + string.Join(" → ", w));
+                foreach (var w in Page(waysSorted)) output.WriteLine("  " + string.Join(" → ", steps ? w : Cut(w)));
+                if (!steps && waysSorted.Any(w => w.Count > 5)) output.WriteLine("  (--steps gives every step of each)");
             }
-            if (loose.Count > 0) output.WriteLine($"Also reached from code that nothing in the repository calls (code a framework or a test runner calls, or that nothing uses): {string.Join(", ", loose.Distinct().Order(StringComparer.Ordinal))}");
+            if (Page(starts) is { Count: > 0 } startsHere) output.WriteLine($"Also reached from {(starts.Count == 1 ? "code" : $"{starts.Count} places")} that nothing in the repository calls (code a framework or a test runner calls, or that nothing uses): {string.Join(", ", startsHere)}");
+        }
+        if (pages > 1)
+        {
+            static string Span(int count, int from, int to) => count == 0 ? "none" : from >= count ? $"none of {count} on this page" : $"{from + 1} to {Math.Min(to, count)} of {count}";
+            var (first, last) = ((page - 1) * size, page * size);
+            output.WriteLine();
+            output.WriteLine($"Page {page} of {pages}: calls {Span(sites.Count, first, last)}{(up ? $", ways in {Span(waysSorted.Count, first, last)}" : "")}{(starts.Count > 0 ? $", other starts {Span(starts.Count, first, last)}" : "")}."
+                + (nextPage != null ? $" Next: {nextPage} (--limit 0 for all)." : ""));
         }
         return 0;
     }
@@ -384,6 +428,8 @@ public static partial class Query
         public readonly List<(int Depth, string Id, string? WorkedOut)> Steps = [];
         public readonly List<Stage> Then = [];
         public readonly HashSet<string> Walked = new(StringComparer.Ordinal);
+        /// <summary>Work started and not waited for (Task.Run): a stage of its own, not this one's work.</summary>
+        public readonly List<(Link Call, string From)> Later = [];
         public int WorkedOut;
         public bool Repeat;
     }
@@ -393,6 +439,7 @@ public static partial class Query
         ("writes_table", "writes the table"), ("migrates", "changes the table"), ("reads_table", "reads the table"), ("calls_procedure", "calls the stored procedure"), ("uses_sequence", "takes the next number of the sequence"),
         ("publishes", "publishes"), ("calls_http", "calls over HTTP"), ("calls_grpc", "calls the gRPC service"), ("calls_wcf", "calls the WCF service"), ("renders", "shows the view"),
         ("writes_cache", "writes the cache key"), ("reads_cache", "reads the cache key"), ("throws", "throws"), ("refuses", "answers with"),
+        ("", "starts in the background"),
     ];
 
     static (int From, int To)? Lines(string? text) =>
@@ -403,6 +450,7 @@ public static partial class Query
         readonly HashSet<string> _shown = new(StringComparer.Ordinal);
         /// <summary>The methods from the start of the stage to the one being read, each with the line of its call to the next.</summary>
         readonly List<(string Id, long? At)> _path = [];
+        readonly List<List<string>> _types = [];
 
         public Stage Walk(string title, IEnumerable<(string Id, (int From, int To)? Lines)> starts, int level, string? about = null)
         {
@@ -421,6 +469,16 @@ public static partial class Query
                 stage.Does.RemoveAll(d => d.Label == "publishes" && pipes.Contains(d.What));
             }
             if (level >= 4) return stage;
+
+            // Work it starts and does not wait for runs on its own, after or beside it.
+            foreach (var g in stage.Later.GroupBy(x => x.Call.Dst).OrderBy(g => net.Name(g.Key), StringComparer.Ordinal))
+            {
+                var (call, from) = g.First();
+                var runs = net.Runs(call.Dst, from, null).Select(r => r.Id).Where(r => !stage.Walked.Contains(r)).Distinct().ToList();
+                if (runs.Count == 0) continue;
+                stage.Then.Add(Walk($"{net.Name(call.Dst)} runs in the background, started by {net.Name(from)} ({call.Attr("background")}, {call.File}:{call.Line}); this does not wait for it",
+                                    runs.Select(r => (r, ((int, int)?)null)), level + 1, call.Dst));
+            }
 
             // What the stage sent out is picked up by something else in the repository: that is the next stage.
             foreach (var g in sent.GroupBy(l => (l.Rel, l.Dst)).OrderBy(g => net.Name(g.Key.Dst), StringComparer.Ordinal))
@@ -476,6 +534,11 @@ public static partial class Query
                     // A command queued here runs later, on its own: not part of this work.
                     case "calls" when l.Attr("queued") != null:
                         break;
+                    // Started and not waited for (Task.Run, _ =): said here, walked as a stage of its own.
+                    case "calls" or "references" or "creates" when l.Attr("background") is { } how:
+                        stage.Does.Add(("starts in the background", $"{net.Name(l.Dst)} ({how})", net.Name(id), l.File, l.Line, id));
+                        stage.Later.Add((l, id));
+                        break;
                     case "calls" or "references":
                         _path[^1] = (id, l.Line);
                         // A request handed on by a method on the way (a mediator's IdentifiedCommandHandler): that method
@@ -483,7 +546,11 @@ public static partial class Query
                         var handed = (l.Attr("handed_on_in") ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries)
                             .Select(h => h.Split('\t')).Where(h => h.Length == 2 && long.TryParse(h[1], out _)).Select(h => (h[0], (long?)long.Parse(h[1]))).ToList();
                         _path.AddRange(handed);
-                        foreach (var (next, why) in net.Runs(l.Dst, id)) Visit(stage, next, null, depth + 1, why ?? (l.Provenance == "inferred" ? l.Attr("via") ?? "not read as a direct call" : null), sent);
+                        // The type arguments known on the way in, kept for the calls below: T of PublishAsync<T>.
+                        var typed = Net.Concrete(l);
+                        if (typed.Count > 0) _types.Add(typed);
+                        foreach (var (next, why) in net.Runs(l.Dst, id, _types.LastOrDefault())) Visit(stage, next, null, depth + 1, why ?? (l.Provenance == "inferred" ? l.Attr("via") ?? "not read as a direct call" : null), sent);
+                        if (typed.Count > 0) _types.RemoveAt(_types.Count - 1);
                         _path.RemoveRange(_path.Count - handed.Count, handed.Count);
                         break;
                     case "creates": // what its constructors do is part of creating it
@@ -654,18 +721,23 @@ public static partial class Query
 
         if (json)
         {
+            // A method's id is given once, in ids, by its name; inline only where two methods print alike.
+            IEnumerable<Stage> All(Stage s) => s.Then.SelectMany(All).Prepend(s);
+            var byIds = stages.SelectMany(All).SelectMany(s => s.Does).Select(d => (d.By, d.Id)).Distinct().ToList();
+            var alike = byIds.GroupBy(x => x.By).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
             object Shape(Stage s) => new
             {
                 what = s.Title, id = s.About, shown_above = s.Repeat ? true : (bool?)null,
-                does = s.Does.GroupBy(d => (d.Label, d.What)).Select(g => new { g.Key.Label, g.Key.What, by = g.Select(d => new { d.By, id = d.Id, d.File, d.Line }).Distinct() }),
+                does = s.Does.GroupBy(d => (d.Label, d.What)).Select(g => new { g.Key.Label, g.Key.What, by = g.Select(d => new { d.By, id = alike.Contains(d.By) ? d.Id : null, d.File, d.Line }).Distinct() }),
                 steps = steps ? s.Steps.Select(x => new { x.Depth, name = net.Name(x.Id), id = x.Id, at = net.At(x.Id), worked_out = x.WorkedOut }) : null,
-                then = s.Then.Select(Shape),
+                then = s.Then.Count > 0 ? s.Then.Select(Shape) : null,
             };
             output.WriteLine(JsonSerializer.Serialize(new
             {
                 started_by = askedBy.Select(l => new { project = net.Project(l.Src), name = net.Name(l.Src), id = l.Src, file = l.File, line = l.Line }),
                 flow = stages.Select(Shape),
-            }, Pretty));
+                ids = byIds.Where(x => !alike.Contains(x.By)).OrderBy(x => x.By, StringComparer.Ordinal).ToDictionary(x => x.By, x => x.Id),
+            }, Lean));
             return 0;
         }
 

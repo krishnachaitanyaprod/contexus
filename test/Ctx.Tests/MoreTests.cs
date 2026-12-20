@@ -72,6 +72,12 @@ public partial class IndexTests
     [InlineData("otpauth://totp/{0}?secret={1}&digits=6", "otpauth://totp/{0}?secret={1}&digits=6")]
     [InlineData("System.Web, Version=4.0.0.0, PublicKeyToken=b03f5f7f11d50a3a", "System.Web, Version=4.0.0.0, PublicKeyToken=b03f5f7f11d50a3a")]
     [InlineData("GET /api/orders/{id}", "GET /api/orders/{id}")]
+    // A home folder says whose machine; a route that starts the same way does not.
+    [InlineData("built in /Users/jane/src/app and /home/ci/work", "built in ~/src/app and ~/work")]
+    [InlineData("C:\\Users\\jane\\src", "~\\src")]
+    [InlineData("route    POST /Users/Password", "route    POST /Users/Password")]
+    [InlineData("GET /home/index and https://media.example/Users/Login", "GET /home/index and https://media.example/Users/Login")]
+    [InlineData("the routes /Users/{}/Items and /Users/{userId}", "the routes /Users/{}/Items and /Users/{userId}")]
     [InlineData("if (token == null || apiToken === undefined) return; tokens.Where(token => token.Active)", "if (token == null || apiToken === undefined) return; tokens.Where(token => token.Active)")]
     [InlineData("if (password === 'hunter2' || apiKey != \"abc123\") deny();", "if (password === '[masked]' || apiKey != \"[masked]\") deny();")]
     public void Text_keeps_names_and_masks_secrets(string input, string expected)
@@ -824,6 +830,33 @@ public partial class IndexTests
         var callers = Ask("callers", "Api.Seven.PricingClient.Quote", "--in", repo.Root).Out;
         Assert.Contains("Till.Ask(String)", callers);
         Assert.Contains("Till.Ask(String, Int32)", callers);
+    }
+
+    [Fact]
+    public void A_long_list_of_callers_comes_in_pages_that_say_what_is_left()
+    {
+        // One caller a page: each page says where it is and how to get the next, and --limit 0 gives all of it.
+        var first = Ask("callers", "Api.Seven.PricingClient.Quote", "--limit", "1", "--in", repo.Root).Out;
+        var second = Ask("callers", "Api.Seven.PricingClient.Quote", "--limit", "1", "--page", "2", "--in", repo.Root).Out;
+        Assert.Contains("Page 1 of 2: calls 1 to 1 of 2.", first);
+        Assert.Contains("--limit 1 --page 2 (--limit 0 for all).", first);
+        Assert.Contains("By project: Api 2.", first);
+        Assert.Contains("Page 2 of 2: calls 2 to 2 of 2.", second);
+        Assert.DoesNotContain("Next:", second);
+        foreach (var caller in new[] { "Till.Ask(String)  (", "Till.Ask(String, Int32)  (" })
+            Assert.True(first.Contains(caller) ^ second.Contains(caller), caller + "\n" + first + "\n" + second);
+
+        var page = System.Text.Json.JsonDocument.Parse(Ask("callers", "Api.Seven.PricingClient.Quote", "--limit", "1", "--json", "--in", repo.Root).Out).RootElement;
+        Assert.Equal(2, page.GetProperty("pages").GetInt32());
+        Assert.Equal(1, page.GetProperty("called_by").GetArrayLength());
+        Assert.Equal(2, page.GetProperty("by_project").GetProperty("Api").GetInt32());
+        Assert.EndsWith("--limit 1 --page 2 --json", page.GetProperty("next").GetString());
+        var all = System.Text.Json.JsonDocument.Parse(Ask("callers", "Api.Seven.PricingClient.Quote", "--limit", "0", "--json", "--in", repo.Root).Out).RootElement;
+        Assert.Equal(2, all.GetProperty("called_by").GetArrayLength());
+        Assert.False(all.TryGetProperty("next", out _));
+
+        Assert.Equal(1, Ask("callers", "Api.Seven.PricingClient.Quote", "--page", "0", "--in", repo.Root).Code);
+        Assert.Equal(1, Ask("find", "Quote", "--page", "2", "--in", repo.Root).Code);
     }
 
     [Fact]

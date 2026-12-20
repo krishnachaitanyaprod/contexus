@@ -126,7 +126,12 @@ public static partial class Query
             var other => other,
         };
         // Without --limit a search shows the closest 15 and a list shows all of it: a list cut short is a wrong answer.
-        int? limit = int.TryParse(Option("--limit"), out var n) && n > 0 ? n : null;
+        // callers is the exception: a page at a time, with what is on the other pages counted and the next one named.
+        var limitText = Option("--limit");
+        int? limit = int.TryParse(limitText, out var n) && n > 0 ? n : null;
+        var pageText = Option("--page");
+        var page = 1;
+        if (pageText != null && (command != "callers" || !int.TryParse(pageText, out page) || page < 1)) { error.WriteLine("contexus: --page goes with `callers`, and takes a page number from 1"); return 1; }
         var at = Option("--at");
         _project = Option("--project");
         var only = Option("--only")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
@@ -183,10 +188,10 @@ public static partial class Query
             {
                 "find" => Find(db, term, kind, limit ?? 15, json, output),
                 "show" => Pick(db, term, kind, error, out var code, command, output) is { } shown ? Show(db, shown, limit ?? int.MaxValue, only, json, output) : code,
-                "callers" => Pick(db, term, kind, error, out var code, command) is { } called ? Callers(db, called, up, json, output, folder) : code,
-                "flow" => Pick(db, term, kind, error, out var code, command) is { } start ? Flow(db, start, steps, json, output, error) : code,
+                "callers" => Pick(db, term, kind, error, out var code, command, output) is { } called ? Callers(db, called, up, json, output, folder, limitText == "0" ? 0 : limit, page, steps) : code,
+                "flow" => Pick(db, term, kind, error, out var code, command, output) is { } start ? Flow(db, start, steps, json, output, error) : code,
                 "brief" when term.Length == 0 => Overview(db, folder, json, output),
-                "brief" => Pick(db, term, kind, error, out var code, command) is { } told ? Brief(db, told, folder, json, output, error) : code,
+                "brief" => Pick(db, term, kind, error, out var code, command, output) is { } told ? Brief(db, told, folder, json, output, error) : code,
                 "code" when vs != null => Pick(db, term, kind, error, out var code, command) is { } read ? CodeVs(db, read, term, kind, folder, vs, json, output, error, commit!, prefix) : code,
                 "code" => Pick(db, term, kind, error, out var code, command) is { } read ? Code(db, read, folder, limit ?? 150, json, output, error, commit, prefix) : code,
                 _ => Sql(db, term, limit ?? 200, json, output),
@@ -372,6 +377,8 @@ public static partial class Query
     }
 
     static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    /// <summary>For long lists: a field with nothing in it is left out, not written as null on every line.</summary>
+    static readonly JsonSerializerOptions Lean = new(Pretty) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
     static bool Served(SqliteConnection db, string id)
     {
@@ -677,11 +684,25 @@ public static partial class Query
                 settled = tied.Count == 1;
             }
             // One source file compiled into several projects is one thing.
-            if (tied.Count > 1 && tied[0].File != null && tied.All(r => r.Kind == tied[0].Kind && r.Name == tied[0].Name && r.File == tied[0].File && r.Line == tied[0].Line))
+            if (tied.Count > 1 && tied[0].File != null && tied.All(r => r.Kind == tied[0].Kind && r.Name == tied[0].Name && r.File == tied[0].File && r.Line == tied[0].Line)
+                && tied.Select(Owner).Distinct().Count() == tied.Count)
             {
                 error.WriteLine($"contexus: note: {tied[0].File} is compiled into {tied.Count} projects ({string.Join(", ", tied.Select(Owner))}); this is {tied[0].Name} as part of {Owner(tied[0])}. Add --project <name> for it as part of another.");
                 tied = [tied[0]];
                 settled = true;
+            }
+            // Overloads of one method, where the others only hand on to one (UpdateOrCreateApp(app) => UpdateOrCreateApp(app, true)):
+            // that one does the work, and who calls the others reaches it through them.
+            if (tied.Count > 1 && tied.All(r => r.Kind == "method" && r.Name.Split('(')[0] == tied[0].Name.Split('(')[0]))
+            {
+                var onward = tied.Where(r => tied.Any(o => o.Id != r.Id && Entities(db, "id = $o AND id IN (SELECT dst FROM edges WHERE rel = 'calls' AND src = $r)", ("$o", o.Id), ("$r", r.Id)).Count > 0)).ToList();
+                if (tied.Except(onward).ToList() is [var worker] && onward.Count == tied.Count - 1
+                    && onward.All(r => Entities(db, "id IN (SELECT dst FROM edges WHERE rel = 'calls' AND src = $r)", ("$r", r.Id)).All(c => tied.Any(t => t.Id == c.Id))))
+                {
+                    error.WriteLine($"contexus: note: {string.Join(" and ", onward.Select(r => Short(r.Name) + Taking(r.Id)))} only {(onward.Count == 1 ? "hands" : "hand")} on to {Short(worker.Name)}{Taking(worker.Id)}: this is that one.");
+                    tied = [worker];
+                    settled = true;
+                }
             }
             // An interface's member and the members that implement it are asked about as one: who calls either
             // is the same list. `code` wants the lines, which only an implementation has.
@@ -741,9 +762,30 @@ public static partial class Query
             // Types before their members and constructors; only the things that fit equally well.
             var listed = (tied.Count > 1 ? tied : rows).OrderBy(r => TypeKinds.Contains(r.Kind) ? 0 : 1).ToList();
             if (listed.Any(r => TypeKinds.Contains(r.Kind)) && tied.Count > 1) listed = listed.Where(r => TypeKinds.Contains(r.Kind)).ToList();
+            // A member of an interface is listed through the classes here that implement it: UserManager.ChangePassword (implements IUserManager.ChangePassword).
+            var implements = new Dictionary<string, Row>(StringComparer.Ordinal);
+            foreach (var r in listed.Take(40))
+                if (listed.Take(40).FirstOrDefault(o => o.Id != r.Id && Entities(db, "id = $r AND id IN (SELECT src FROM edges WHERE rel = 'implements' AND dst = $o)", ("$r", r.Id), ("$o", o.Id)).Count > 0) is { } above)
+                    implements[r.Id] = above;
+            listed = listed.Where(r => !implements.Values.Any(o => o.Id == r.Id)).ToList();
+            // The type and the member: IUserManager.ChangePassword.
+            static string Member(string name) => string.Join('.', name.Split('(')[0].Split('.').TakeLast(2));
+            string Of(Row r) => implements.TryGetValue(r.Id, out var above) ? $" (implements {Member(above.Name)})" : "";
+            if (_json && output != null)
+            {
+                // For a program, the same as data: what was asked, and each thing it may mean, to ask again by its id.
+                output.WriteLine(JsonSerializer.Serialize(new
+                {
+                    asked = term, answer = (string?)null, why = "the name fits more than one thing; ask again with one of these ids",
+                    candidates = listed.Take(20).Select(r => new { kind = r.Kind, name = r.Name, file = r.File, line = r.Line, id = r.Id, implements = implements.TryGetValue(r.Id, out var above) ? above.Name : null }),
+                    more = Math.Max(0, listed.Count - 20),
+                }, Pretty));
+                code = 2;
+                return null;
+            }
             var sameName = listed.Select(r => r.Name).Distinct().Count() == 1;
             error.WriteLine($"contexus: \"{term}\" fits more than one thing. {(_project != null && sameName ? $"--project {_project} holds more than one of them: give the project's folder or project file instead" : sameName ? "Add --project <project name, folder or project file>" : "Use the full name, add --kind or --project")}, or pass the id:");
-            foreach (var r in listed.Take(20)) error.WriteLine($"  {r.Kind,-12} {r.Name}{(r.Kind is "method" or "constructor" ? Taking(r.Id) : "")}{Where(r)}\n               id: {r.Id}");
+            foreach (var r in listed.Take(20)) error.WriteLine($"  {r.Kind,-12} {r.Name}{(r.Kind is "method" or "constructor" ? Taking(r.Id) : "")}{Of(r)}{Where(r)}\n               id: {r.Id}");
             if (listed.Count > 20) error.WriteLine($"  … {listed.Count - 20} more");
             code = 2;
             return null;

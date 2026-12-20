@@ -1631,7 +1631,8 @@ public sealed partial class LinkTests : IDisposable
         File.AppendAllText(Path.Combine(api, "Orders.cs"), "// edited\n");
         Assert.False(Fresh.UpToDate(dir, "test"));
         Ask(out note, "find", "Orders.List");
-        Assert.Equal("Note: Api/Orders.cs, which this answer uses, changed since the last read. Run `contexus index` to read the code again.", note);
+        // Read with the build here, so the way to read again says so: a store read so is never read again by itself.
+        Assert.Equal("Note: Api/Orders.cs, which this answer uses, changed since the last read. Run `contexus index --build` to read the code again.", note);
         var json = System.Text.Json.Nodes.JsonNode.Parse(Ask(out _, "find", "Orders.List", "--json"))!;
         Assert.Equal("Api/Orders.cs", json["changed_since_read"]!["in_this_answer"]![0]!.GetValue<string>());
         // Undone: nothing changed any more. Read while edited, then undone: changed again.

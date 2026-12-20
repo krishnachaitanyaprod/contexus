@@ -197,9 +197,9 @@ public sealed partial class LinkTests
         var (output, error) = (new StringWriter(), new StringWriter());
         Query.Run("brief", ["POST /api/account/email", "--in", dir], output, error, null);
         var said = System.Text.RegularExpressions.Regex.Replace(output.ToString() + error.ToString(), @"\s+", " ");
-        // No mapping names the table: it is ASP.NET Identity's own, placed at the class.
+        // No mapping names the table: it is ASP.NET Identity's own. Cited where this work changes it.
         Assert.Contains("It changes rows in the table AspNetUsers.", said);
-        Assert.Matches(@"table\s+AspNetUsers \(Member\): changes\s+Members/Account\.cs:4", said);
+        Assert.Equal("Members/Account.cs:15", System.Text.RegularExpressions.Regex.Match(said, @"table\s+AspNetUsers \(Member\): changes\s+(\S+)").Groups[1].Value);
     }
 
     [Fact]
@@ -218,8 +218,10 @@ public sealed partial class LinkTests
             namespace FluentValidation
             {
                 public interface IRuleBuilder<T, P> { }
-                public abstract class AbstractValidator<T>
+                public interface IValidator<T> { void Validate(T instance); }
+                public abstract class AbstractValidator<T> : IValidator<T>
                 {
+                    public void Validate(T instance) { }
                     protected IRuleBuilder<T, P> RuleFor<P>(Expression<Func<T, P>> property) => null!;
                 }
                 public static class Rules
@@ -256,13 +258,26 @@ public sealed partial class LinkTests
                     return Ok();
                 }
             }
+            [ApiController]
+            [Route("api/invite")]
+            public class InviteController(IValidator<Join> validator) : ControllerBase
+            {
+                [HttpPost]
+                public IActionResult Post(Join join) { validator.Validate(join); return Ok(); }
+            }
             """);
         Assert.NotNull(await Indexer.RunAsync(dir, restore: false, "test", _ => { }));
         var (output, error) = (new StringWriter(), new StringWriter());
         Query.Run("brief", ["POST /api/join", "--in", dir], output, error, null);
         var said = System.Text.RegularExpressions.Regex.Replace(output.ToString() + error.ToString(), @"\s+", " ");
-        Assert.Contains("Its request has validation rules in JoinValidator (Email: NotEmpty, EmailAddress; Name: MaximumLength(40)).", said);
-        Assert.Matches(@"check\s+JoinValidator: Email: NotEmpty, EmailAddress; Name: MaximumLength\(40\)\s+Signup/Signup\.cs:9", said);
+        // The rules are read; nothing on this path or in the repository's setup runs them, so that is said.
+        Assert.Contains("Its request has validation rules in JoinValidator (Email: NotEmpty, EmailAddress; Name: MaximumLength(40)); whether they run for this request was not worked out.", said);
+        Assert.Matches(@"check\s+JoinValidator: Email: NotEmpty, EmailAddress; Name: MaximumLength\(40\), whether they run for it not worked out\s+Signup/Signup\.cs:9", said);
+        // A handler that calls Validate runs them.
+        (output, error) = (new StringWriter(), new StringWriter());
+        Query.Run("brief", ["POST /api/invite", "--in", dir], output, error, null);
+        Assert.Contains("Its request has validation rules in JoinValidator (Email: NotEmpty, EmailAddress; Name: MaximumLength(40)), and InviteController.Post runs them.",
+            System.Text.RegularExpressions.Regex.Replace(output.ToString(), @"\s+", " "));
         // A library that reaches outside, said as what it does.
         Assert.Contains("It sends email with System.Net.Mail.", said);
         Assert.Matches(@"mail\s+SmtpClient\.SendMailAsync in JoinController\.Post\s+Signup/Signup\.cs:21", said);
@@ -311,9 +326,10 @@ public sealed partial class LinkTests
             return System.Text.RegularExpressions.Regex.Replace(output.ToString() + error.ToString(), @"\s+", " ");
         }
         var said = Said("POST /api/notes");
-        Assert.Contains("Its request has validation rules in NewNote (Title: Required, MaxLength(200); Stars: Range(1, 5); Tags.Name: Required, StringLength(20)).", said);
-        Assert.Matches(@"check\s+NewNote: Title: Required, MaxLength\(200\); Stars: Range\(1, 5\); Tags\.Name: Required, StringLength\(20\)\s+Notes/Notes\.cs:10", said);
-        Assert.Contains("Its request has validation rules in Rename (Title: Required).", Said("PUT /api/notes/{id}"));
+        // [ApiController] answers a request that breaks one with 400.
+        Assert.Contains("Its request has validation rules in NewNote (Title: Required, MaxLength(200); Stars: Range(1, 5); Tags.Name: Required, StringLength(20)), and ASP.NET Core answers 400 when one fails ([ApiController] on NotesController).", said);
+        Assert.Matches(@"check\s+NewNote: Title: Required, MaxLength\(200\); Stars: Range\(1, 5\); Tags\.Name: Required, StringLength\(20\), answered with 400 when one fails \(\[ApiController\]\)\s+Notes/Notes\.cs:10", said);
+        Assert.Contains("Its request has validation rules in Rename (Title: Required), and ASP.NET Core answers 400 when one fails ([ApiController] on NotesController).", Said("PUT /api/notes/{id}"));
     }
 
     [Fact]
@@ -659,7 +675,8 @@ public sealed partial class LinkTests
         Query.Run("brief", ["POST /api/invites", "--in", dir], output, error, null);
         var said = System.Text.RegularExpressions.Regex.Replace(output.ToString() + error.ToString(), @"\s+", " ");
         // The delete in the catch, and what the helper the catch calls changes, undo a failed step: not the work.
-        Assert.True(said.Contains("It adds rows to Invites and Seats. If a step fails, it deletes rows from the table Invites and changes rows in the table Seats."), said);
+        // EnsureSeat adds a seat only when there is none: said as what it can do.
+        Assert.True(said.Contains("It adds rows to the table Invites. Depending on conditions in the code (an if, ?: or ?. on the way), it can also add rows to the table Seats. If a step fails, it deletes rows from the table Invites and changes rows in the table Seats."), said);
         // EnsureSeat makes the row that is missing: work, not a check; EnsureOwner only refuses: a check.
         Assert.Contains("It runs the check InvitesController.EnsureOwner.", said);
         Assert.DoesNotMatch(@"check\s+InvitesController\.EnsureSeat", said);

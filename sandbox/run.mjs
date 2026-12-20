@@ -4,7 +4,7 @@
 //   node sandbox/run.mjs clone  [--tier S,M] [--only a,b]
 //   node sandbox/run.mjs run    [--tools published|local] [--tier S,M] [--only a,b] [--engine js|dotnet] [--label x] [--jobs n] [--twice]
 //   node sandbox/run.mjs report [--label x] [--compare y]
-//   node sandbox/run.mjs keys   [--tools published|local] [--label x] [--reindex]   answer keys in sandbox/keys, asked with brief
+//   node sandbox/run.mjs keys   [--tools published|local] [--label x] [--reindex] [--no-build] [--fresh] [--only a,b]   answer keys, asked with brief
 //   node sandbox/run.mjs privacy [--tools published|local] [--label x]  planted personal data, network blocked (part of run)
 // Repositories, tools and results live in $CONTEXUS_SANDBOX (default ~/Downloads/contexus-sandbox), never in this repository.
 import { spawn, spawnSync } from 'node:child_process';
@@ -48,17 +48,18 @@ function engines() {
   const heap = ['--max-old-space-size=12288'];
   // The launcher would start a second process with more memory; it is started with the memory here instead, so
   // the size measured is the size of the process that does the work.
-  const jsEnv = { CONTEXUS_HEAP: '12288' };
+  // No reads in the background: a run asks of the store it graded, and a read it started would outlive it.
+  const jsEnv = { CONTEXUS_HEAP: '12288', CONTEXUS_NO_BACKGROUND: '1' };
   if (tools === 'local') {
     const dll = ['contexus.dll', 'Ctx.dll'].map(f => join(repoRoot, 'src', 'Ctx', 'bin', 'Release', 'net10.0', f)).find(existsSync);
     return {
       js: { ...offline(process.execPath, [...heap, join(repoRoot, 'js', 'bin', 'contexus.js')]), env: jsEnv },
-      dotnet: { cmd: 'dotnet', args: [dll ?? 'missing-run-setup-local'], env: {} },
+      dotnet: { cmd: 'dotnet', args: [dll ?? 'missing-run-setup-local'], env: { CONTEXUS_NO_BACKGROUND: '1' } },
     };
   }
   return {
     js: { ...offline(process.execPath, [...heap, join(home, 'tools', 'npm', 'lib', 'node_modules', 'contexus', 'bin', 'contexus.js')]), env: jsEnv },
-    dotnet: { cmd: join(home, 'tools', 'nuget', 'contexus'), args: [], env: {} },
+    dotnet: { cmd: join(home, 'tools', 'nuget', 'contexus'), args: [], env: { CONTEXUS_NO_BACKGROUND: '1' } },
   };
 }
 
@@ -212,9 +213,23 @@ async function runProject(p, eng) {
       await linkDirs(`${p.name}/${t.dir} -> ${p.name} (.NET)`, join(repo, t.dir), repo, eng.js);
 }
 
+const freshDone = new Set();
+function freshCheckout(cloned, project) {
+  const dest = join(home, 'fresh', project);
+  if (!freshDone.has(project)) {
+    freshDone.add(project);
+    if (existsSync(dest)) { sh('git', ['worktree', 'remove', '--force', dest], { cwd: cloned }); rmSync(dest, { recursive: true, force: true }); }
+    sh('git', ['worktree', 'prune'], { cwd: cloned });
+    mkdirSync(dirname(dest), { recursive: true });
+    sh('git', ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', '-f', dest, 'HEAD'], { cwd: cloned });
+    relaxGlobalJson(dest);
+  }
+  return dest;
+}
+
 function clearCtx(dir) {
   const ctx = join(dir, '.ctx');
-  if (!ctx.startsWith(reposDir + sep)) throw new Error(`refusing to delete ${ctx}`);
+  if (!ctx.startsWith(reposDir + sep) && !ctx.startsWith(join(home, 'fresh') + sep)) throw new Error(`refusing to delete ${ctx}`);
   rmSync(ctx, { recursive: true, force: true });
 }
 
@@ -507,20 +522,26 @@ async function keys() {
   const only = opt('only', '').split(',').filter(x => x.length > 0);   // --only ghost,novu: just these keys
   for (const f of readdirSync(dir).filter(f => f.endsWith('.json') && (only.length === 0 || only.includes(f.slice(0, -5)))).sort()) {
     const key = JSON.parse(readFileSync(join(dir, f), 'utf8'));
-    const repo = join(reposDir, key.project);
-    if (!existsSync(repo)) { console.log(`not cloned: ${key.project}`); continue; }
+    const cloned = join(reposDir, key.project);
+    if (!existsSync(cloned)) { console.log(`not cloned: ${key.project}`); continue; }
     // A key says which version answers it; the store is made again when the other version wrote it.
     const engine = key.engine ?? 'js', e = all[engine];
+    // --fresh: a .NET project read from a checkout with nothing a build or restore left (obj/), as a new clone is.
+    const repo = flag('fresh') && engine === 'dotnet' ? freshCheckout(cloned, key.project) : cloned;
     if (flag('reindex') && !reindexed.has(key.project) || storeEngine(join(repo, '.ctx', 'store.db')) !== engine) {
       reindexed.add(key.project);
       if (engine === 'dotnet') relaxGlobalJson(repo);
       clearCtx(repo);
-      await runProcess(e.cmd, [...e.args, 'index', '.', '--json'], { cwd: repo, timeout: 3600, env: e.env });
+      // --no-build: .NET projects read as text, as for a repository nobody trusts (sets the store's mode for the questions too).
+      await runProcess(e.cmd, [...e.args, 'index', '.', '--json', ...(engine === 'dotnet' && flag('no-build') ? ['--no-build'] : [])], { cwd: repo, timeout: 3600, env: e.env });
     }
     for (const q of key.questions) {
       const r = await runProcess(e.cmd, [...e.args, 'brief', ...(q.ask ? [q.ask] : []), '--json'], { cwd: repo, timeout: 600, env: e.env });
       let b = null;
       try { b = JSON.parse(r.out); } catch { /* not answered */ }
+      // A name that fits more than one thing is asked back with its candidates: not an answer, but not a guess either.
+      const candidates = b && typeof b.text !== 'string' && Array.isArray(b.candidates) ? b.candidates.map(x => x.name) : undefined;
+      if (candidates) b = null;
       const said = b ? norm([b.title, b.text, ...b.items.map(i => i.name)].join('\n')) : '';
       // A table is found only outside the route itself: DELETE /Users/{} does not name the table Users.
       const saidBesides = b ? norm([(b.asked ?? q.ask) ? b.text.split(b.asked ?? q.ask).join(' ') : b.text, ...b.items.filter(i => !/^(route|page|from|load)$/.test(i.what)).map(i => i.name)].join('\n')) : '';
@@ -536,8 +557,8 @@ async function keys() {
       // Named only where the answer says other code runs the same function ("also"): not a claim about this route.
       const besidesAlso = b ? norm([b.title, b.text.replace(/\b(is also called by|also runs from)\b.*?\.(\s|$)/g, ' '), ...b.items.filter(i => i.what !== 'also').map(i => i.name)].join('\n')) : '';
       const onlyAlso = (q.mustNot ?? []).filter(m => m.names.some(has) && !m.names.some(n => hasIn(besidesAlso, n))).map(m => m.fact);
-      out.push({ project: key.project, engine, set: key.set ?? 'tuning', type: q.type ?? 'route', id: q.id, ask: q.ask, answered: !!b, error: b ? undefined : tail(r.err, 3), must, wrong, onlyAlso });
-      console.log(`${(b ? 'ok' : 'NO ANSWER').padEnd(10)} ${q.id.padEnd(28)} ${must.filter(m => m.found).length}/${must.length} found, ${wrong.length} wrong`);
+      out.push({ project: key.project, engine, set: key.set ?? 'tuning', type: q.type ?? 'route', id: q.id, ask: q.ask, answered: !!b, candidates, error: b || candidates ? undefined : tail(r.err, 3), must, wrong, onlyAlso });
+      console.log(`${(b ? 'ok' : candidates ? 'ASKED BACK' : 'NO ANSWER').padEnd(10)} ${q.id.padEnd(28)} ${must.filter(m => m.found).length}/${must.length} found, ${wrong.length} wrong`);
     }
   }
   writeFileSync(join(resultsDir, 'keys.json'), JSON.stringify(out, null, 2));
@@ -553,7 +574,7 @@ async function keys() {
     const qs = out.filter(q => inSet(q, s)), facts = qs.flatMap(q => q.must);
     const [set, type] = s.split(' ');
     L.push(`${named[set]}${type === 'route' ? '' : `, ${type} questions`}: ${qs.length} questions, ${qs.filter(q => q.answered).length} answered. Facts found: ${facts.filter(m => m.found).length}/${facts.length} (${pct(facts.filter(m => m.found).length, facts.length)}), ` +
-      `cited at the right place: ${facts.filter(m => m.cited).length}. Wrong claims: ${qs.reduce((n, q) => n + q.wrong.length, 0)}` +
+      `cited at the right place: ${facts.filter(m => m.cited).length}. Asked back with candidates: ${qs.filter(q => q.candidates).length}. Wrong claims: ${qs.reduce((n, q) => n + q.wrong.length, 0)}` +
       ` (named only as other code that runs the same function: ${qs.reduce((n, q) => n + (q.onlyAlso ?? []).length, 0)}).`, '');
   }
   L.push(`| part of the answer | ${sets.join(' | ')} |`, `|---|${sets.map(() => '--:').join('|')}|`);

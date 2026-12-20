@@ -16,8 +16,12 @@ public static partial class Query
 
     // Called from this many places or more: shared code, named but not followed for checks and settings.
     const int BriefShared = 15;
+    // Work this many calls of work from the handler, or more, is said apart as further in.
+    const int FarIn = 5;
     // A method called from more places than this outside a route is shared, not another way to the same change.
     const int AlsoMost = 5;
+    // What a method does of its own, beside calling: the rest of the store's edges from code.
+    static readonly string[] WorkRels = ["writes_table", "reads_table", "reads_config", "reads_cache", "writes_cache", "calls_http", "calls_procedure", "sets", "publishes"];
     // A long list of tables in "Where it happens" ends with how many more there are; other lists are shown whole.
     const int BriefMax = 12;
 
@@ -79,7 +83,16 @@ public static partial class Query
         return named.Count > 0 && !named.Contains(verb, StringComparer.OrdinalIgnoreCase);
     }
 
-    static bool IsCheckName(string name) { var s = Short(name); return s.Length > 0 && BriefCheckName().IsMatch(char.ToLowerInvariant(s[0]) + s[1..]); }
+    static bool Annotated(SqliteConnection db, string id, string attributeSuffix)
+    {
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT 1 FROM edges WHERE rel = 'annotated_with' AND src = $id AND dst LIKE $d LIMIT 1";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$d", "%" + attributeSuffix);
+        return cmd.ExecuteScalar() != null;
+    }
+
+    internal static bool IsCheckName(string name) { var s = Short(name); return s.Length > 0 && BriefCheckName().IsMatch(char.ToLowerInvariant(s[0]) + s[1..]); }
 
     static int Brief(SqliteConnection db, Row target, string folder, bool json, TextWriter output, TextWriter error)
     {
@@ -281,31 +294,40 @@ public static partial class Query
         var beforeEvents = new HashSet<string>(StringComparer.Ordinal);
         // Code called only from a catch block undoes a failed step: what it changes is not the work.
         var mainWork = new HashSet<string>(StringComparer.Ordinal);
+        // Reached with no condition on the way (no if, ?: or ?. around a call): what it does, the work does.
+        var sure = new HashSet<string>(StringComparer.Ordinal);
         foreach (var st in stages)
         {
             var chain = new List<string>();
             var lateIn = new List<bool>();
             var undoIn = new List<bool>();
+            var condIn = new List<bool>();
             for (var k = 0; k < st.Steps.Count; k++)
             {
                 var (d, id, _) = st.Steps[k];
-                if (chain.Count > d) { chain.RemoveRange(d, chain.Count - d); lateIn.RemoveRange(d, lateIn.Count - d); undoIn.RemoveRange(d, undoIn.Count - d); }
+                if (chain.Count > d) { chain.RemoveRange(d, chain.Count - d); lateIn.RemoveRange(d, lateIn.Count - d); undoIn.RemoveRange(d, undoIn.Count - d); condIn.RemoveRange(d, condIn.Count - d); }
                 var n = d;
                 var late = false;
                 var undo = false;
+                var cond = false;
                 if (d > 0 && chain.Count == d && chain[d - 1] is var parent)
                 {
                     n = workDepth.GetValueOrDefault(parent, d - 1) + (OnlyHandsOn(st, k, d) || OwnHelper(parent, id) ? 0 : 1);
                     late = lateIn[d - 1] || net.From(parent, "calls").Any(l => l.Dst == id && l.Attr("event") != null);
                     var toIt = net.From(parent, "calls").Where(l => l.Dst == id).ToList();
                     undo = undoIn[d - 1] || toIt.Count > 0 && toIt.All(l => l.Attr("on_failure") != null);
+                    // The calls from the step before that lead here, through an interface or base member too.
+                    var leading = net.Callers(id).Select(c => c.Call).Where(l => l.Src == parent && l.Rel is "calls" or "references" or "creates").ToList();
+                    cond = condIn[d - 1] || leading.Count > 0 && leading.All(l => l.Attr("cond") != null);
                 }
                 if (!workDepth.TryGetValue(id, out var was) || n < was) workDepth[id] = n;
                 if (!late) beforeEvents.Add(id);
                 if (!undo) mainWork.Add(id);
+                if (!cond) sure.Add(id);
                 chain.Add(id);
                 lateIn.Add(late);
                 undoIn.Add(undo);
+                condIn.Add(cond);
             }
         }
         bool OnlyHandsOn(Stage st, int k, int d)
@@ -321,12 +343,40 @@ public static partial class Query
         bool OwnHelper(string parent, string id) => net.Nodes.TryGetValue(id, out var n) && (n.Attrs?.Contains("\"accessibility\":\"private\"", StringComparison.Ordinal) ?? false)
             && net.To(id, "has_member").Select(l => l.Src).FirstOrDefault() is { } type && net.To(parent, "has_member").Any(l => l.Src == type);
         int Near(string id) => workDepth.TryGetValue(id, out var n) ? n : depth[id];
+        // The handler's own call that the shortest walked path to id starts with.
+        string? Via(string id)
+        {
+            foreach (var st in stages)
+            {
+                var at = st.Steps.FindIndex(x => x.Id == id && x.Depth == depth[id]);
+                if (at < 0) continue;
+                for (var k = at; k >= 0; k--)
+                    if (st.Steps[k].Depth == 1) return net.Name(st.Steps[k].Id);
+            }
+            return null;
+        }
 
         // Checks: those the handler calls itself, then those one call further in. A check most of the code calls says little
         // there (EnsureMaximumLength), unless it is about access (RequireAccess, CheckPermission) or nothing nearer checks anything.
         List<string> ChecksAt(int d, bool wide) => ids.Where(id => (d == 1 ? Near(id) <= 1 && !starts.Contains(id) : Near(id) == d) && beforeEvents.Contains(id)
             && (wide || depth[id] == 1 || CallerCount(id) < BriefShared || AccessWord().IsMatch(Short(net.Name(id))))
-            && !skip.Contains(id) && IsCheckName(net.Name(id)) && !Makes(id)).ToList();
+            && !skip.Contains(id) && IsCheckName(net.Name(id)) && !Makes(id) && !OnlyKept(id) && (GivesBack(id) || CanStop(id, 1))).ToList();
+        // A check that returns nothing stops the work by throwing, itself or through a check it calls, or with a guard
+        // clause; else its name says more than it does (Folder.ValidateChildren scans a folder).
+        bool GivesBack(string id) => !net.Nodes.TryGetValue(id, out var n) || n.Attrs == null || !Regex.IsMatch(n.Attrs, "\"returns\":\"(void|Task|ValueTask)\"");
+        bool CanStop(string id, int more) => net.Nodes.TryGetValue(id, out var n) && (n.Attrs?.Contains("\"throws\":true", StringComparison.Ordinal) ?? false)
+            || net.From(id, "guards").Any() || more > 0 && net.From(id, "calls").Any(l => IsCheckName(net.Name(l.Dst)) && CanStop(l.Dst, more - 1));
+        // A check whose result is only kept (dto.CanDelete = item.CanDelete(user)) or dropped decides nothing here; nor
+        // does one whose result is handed back to such a check (CanDelete(user) returns CanDelete()), or called through
+        // the base or interface member such a call names (Playlist.CanDelete).
+        var keptOnly = new Dictionary<string, bool>(StringComparer.Ordinal);
+        bool OnlyKept(string id)
+        {
+            if (keptOnly.TryGetValue(id, out var known)) return known;
+            keptOnly[id] = false;
+            var calls = net.Callers(id).Select(c => c.Call).Where(l => l.Rel == "calls" && depth.ContainsKey(l.Src)).ToList();
+            return keptOnly[id] = calls.Count > 0 && calls.All(l => l.Attr("result") is "stored" or "unused" || l.Attr("result") == "returned" && IsCheckName(net.Name(l.Src)) && OnlyKept(l.Src));
+        }
         // EnsureChannel makes what is missing (sends a POST, writes a table): it is not a check.
         bool Makes(string id) => Short(net.Name(id)).StartsWith("Ensure", StringComparison.OrdinalIgnoreCase)
             && (net.From(id, "writes_table").Any() || net.From(id, "calls_http").Any(l => Regex.IsMatch(l.Attr("text") ?? net.Name(l.Dst), @"^(POST|PUT|PATCH)\b")));
@@ -389,9 +439,39 @@ public static partial class Query
             var rules = (v.Attr("rules") ?? "").Split("; ");
             return string.Join("; ", rules.Take(most)) + (rules.Length > most ? $"; {rules.Length - most} more" : "");
         }
+        // Whether FluentValidation's rules run for it, as read: code on this path that calls Validate (a pipeline behavior, the
+        // handler), or ASP.NET Core's automatic validation set up in the repository. Otherwise said as not worked out.
+        static bool Runs(string dst) => Regex.IsMatch(dst, @"^dotnet:method:[^/]*/FluentValidation\.[\w.`<>]*\.Validate(Async|AndThrow|AndThrowAsync)?(`\d+)?\(");
+        var runBy = ids.Where(id => !net.InTests(id)).OrderBy(id => depth[id]).FirstOrDefault(id => net.From(id, "calls").Any(l => Runs(l.Dst)));
+        var auto = runBy == null ? net.Out.SelectMany(g => g).FirstOrDefault(l => l.Rel == "calls" && l.Dst.Contains(".AddFluentValidationAutoValidation(", StringComparison.Ordinal) && !net.InTests(l.Src)) : null;
+        // DataAnnotations stop a request only where ASP.NET Core is told to: [ApiController] on the controller answers 400,
+        // or the handler looks at ModelState.IsValid. Neither found is said so.
+        string? apiOn = null;
+        Link? modelCheck = null;
+        if (validators.Any(v => v.Src == v.Dst))
+        {
+            foreach (var st in starts)
+            {
+                var seenTypes = new HashSet<string>(StringComparer.Ordinal);
+                for (var t = net.To(st, "has_member").Select(l => l.Src).FirstOrDefault(); t != null && apiOn == null && seenTypes.Add(t); t = net.From(t, "inherits").Select(l => l.Dst).FirstOrDefault(net.Nodes.ContainsKey))
+                    if (Annotated(db, t, ".ApiControllerAttribute")) apiOn = net.Name(t);
+            }
+            modelCheck = starts.SelectMany(st => net.From(st, "checks_model_state")).OrderBy(l => l.Line).FirstOrDefault();
+        }
+        string? StopsAt(Link l) => l.Attr("result") is { } r && r.StartsWith("stops:", StringComparison.Ordinal) ? r[6..] : null;
+        string Annotations(bool item) => apiOn != null ? (item ? ", answered with 400 when one fails ([ApiController])" : $", and ASP.NET Core answers 400 when one fails ([ApiController] on {apiOn}).")
+            : modelCheck != null && StopsAt(modelCheck) is { } line ? (item ? $", stops at line {line} when one fails (ModelState.IsValid)" : $", and {net.Name(modelCheck.Src)} stops at line {line} when one fails (ModelState.IsValid).")
+            : modelCheck != null ? (item ? ", ModelState.IsValid read" : $", and {net.Name(modelCheck.Src)} reads ModelState.IsValid; what it does when one fails was not worked out.")
+            : item ? ", what stops the request when one fails not found" : "; what stops the request when one fails was not found ([ApiController], or a ModelState.IsValid check).";
+        string RunNote(Link v) => v.Src == v.Dst ? Annotations(true) : runBy != null ? $", run by {net.Name(runBy)}" : auto != null ? ", run for each request by automatic validation" : ", whether they run for it not worked out";
         if (validators.Count > 0)
-            text.Add($"Its request has validation rules in {List(validators.Take(3).Select(v => $"{net.Name(v.Src)} ({RulesOf(v, 3)})"))}{(validators.Count > 3 ? $" and {validators.Count - 3} more" : "")}.");
-        UpTo(validators, "check", v => new Item("check", $"{net.Name(v.Src)}: {v.Attr("rules")}", v.File, v.Line));
+        {
+            var fluent = validators.Any(v => v.Src != v.Dst);
+            text.Add($"Its request has validation rules in {List(validators.Take(3).Select(v => $"{net.Name(v.Src)} ({RulesOf(v, 3)})"))}{(validators.Count > 3 ? $" and {validators.Count - 3} more" : "")}"
+                + (!fluent ? Annotations(false) : runBy != null ? $", and {net.Name(runBy)} runs them." : auto != null ? $", and automatic validation runs them for each request (set up in {net.Name(auto.Src)})."
+                    : "; whether they run for this request was not worked out."));
+        }
+        UpTo(validators, "check", v => new Item("check", $"{net.Name(v.Src)}: {v.Attr("rules")}{RunNote(v)}", v.File, v.Line));
         // Rules written as guard clauses in the work: Guard.Against.NullOrEmpty(details.Name) in CatalogItem.UpdateDetails.
         var guards = ids.Where(id => depth[id] <= 3 && CallerCount(id) < BriefShared && !net.InTests(id)).OrderBy(id => depth[id]).ThenBy(id => net.Name(id), StringComparer.Ordinal)
             .SelectMany(id => net.From(id, "guards").OrderBy(l => l.Line)).Where(l => l.Attr("text") != null).ToList();
@@ -520,14 +600,43 @@ public static partial class Query
         var writes = allWrites.Where(w => w.Attr("on_failure") == null && (mainWork.Contains(w.Src) || !depth.ContainsKey(w.Src))).ToList();
         var undoWrites = allWrites.Except(writes).ToList();
         var reads = users.SelectMany(id => net.From(id, "reads_table")).Where(l => Bound(l) && !allWrites.Any(w => w.Dst == l.Dst)).ToList();
-        var byOp = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
-        foreach (var w in writes) { var word = OpWord(w.Attr("op")); if (!byOp.TryGetValue(word, out var set)) byOp[word] = set = new(StringComparer.Ordinal); set.Add(net.Name(w.Dst)); }
-        var phrases = new[] { "deletes rows from", "marks rows as deleted in", "adds rows to", "changes rows in", "writes to" }.Where(byOp.ContainsKey).Select(w => $"{w} {Tables(byOp[w])}").ToList();
+        // Work far in (five or more calls of work from the handler) is said apart, with how deep and by way of what:
+        // GET /items/suggestions creates channel items twelve calls in, through DtoService.GetBaseItemDtos.
+        bool Far(string id) => depth.ContainsKey(id) && Near(id) >= FarIn;
+        var farWrites = writes.Where(w => Far(w.Src)).ToList();
+        Dictionary<string, SortedSet<string>> ByOp(IEnumerable<Link> ws)
+        {
+            var map = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+            foreach (var w in ws) { var word = OpWord(w.Attr("op")); if (!map.TryGetValue(word, out var set)) map[word] = set = new(StringComparer.Ordinal); set.Add(net.Name(w.Dst)); }
+            return map;
+        }
+        List<string> Phrases(Dictionary<string, SortedSet<string>> map, bool can) => new[] { "deletes rows from", "marks rows as deleted in", "adds rows to", "changes rows in", "writes to" }.Where(map.ContainsKey)
+            .Select(w => $"{(can ? w[..w.IndexOf(' ')].TrimEnd('s') + w[w.IndexOf(' ')..] : w)} {Tables(map[w])}").ToList();
+        var byOp = ByOp(writes.Except(farWrites));
+        // Said as done only when nothing on the way is a condition; the rest it can do.
+        var maybeWrites = writes.Except(farWrites).Where(w => w.Attr("cond") != null || depth.ContainsKey(w.Src) && !sure.Contains(w.Src)).ToList();
+        var surely = ByOp(writes.Except(farWrites).Except(maybeWrites));
+        var phrases = Phrases(surely, false);
         if (title.StartsWith("Changing ", StringComparison.Ordinal) && byOp.Count == 1 && (byOp.ContainsKey("deletes rows from") || byOp.ContainsKey("marks rows as deleted in"))) title = "Deleting " + title["Changing ".Length..];
         // Soft deletes said as such: the rows stay, marked deleted.
         var softly = writes.Where(w => w.Attr("soft") is not null).Select(w => (Table: net.Name(w.Dst), By: w.Attr("soft"))).Distinct().ToList();
-        if (phrases.Count > 0) text.Add($"It {(phrases.Count <= 2 ? string.Join(", and ", phrases) : string.Join(", ", phrases.Take(phrases.Count - 1)) + ", and " + phrases[^1])}.");
-        else if (reads.Count > 0) text.Add($"It reads {Tables(reads.Select(l => net.Name(l.Dst)).Distinct())}{(changeWord ? ", and the reader found no table it changes" : "")}.");
+        static string Join(List<string> ps) => ps.Count <= 2 ? string.Join(", and ", ps) : string.Join(", ", ps.Take(ps.Count - 1)) + ", and " + ps[^1];
+        if (phrases.Count > 0) text.Add($"It {Join(phrases)}.");
+        else if (reads.Count > 0) text.Add($"It reads {Tables(reads.Select(l => net.Name(l.Dst)).Distinct())}{(changeWord && farWrites.Count == 0 && maybeWrites.Count == 0 ? ", and the reader found no table it changes" : "")}.");
+        var maybe = ByOp(maybeWrites);
+        foreach (var (op, set) in surely) if (maybe.TryGetValue(op, out var too)) { too.ExceptWith(set); if (too.Count == 0) maybe.Remove(op); }
+        if (maybe.Count > 0) text.Add($"Depending on conditions in the code (an if, ?: or ?. on the way), it can {(phrases.Count > 0 ? "also " : "")}{Join(Phrases(maybe, true))}.");
+        if (farWrites.Count > 0)
+        {
+            // What the sentence before says already is not said again.
+            var farOnly = ByOp(farWrites);
+            foreach (var (op, set) in byOp) if (farOnly.TryGetValue(op, out var also)) { also.ExceptWith(set); if (also.Count == 0) farOnly.Remove(op); }
+            var said = farWrites.Where(w => farOnly.TryGetValue(OpWord(w.Attr("op")), out var set) && set.Contains(net.Name(w.Dst))).ToList();
+            var deep = said.Select(w => depth[w.Src]).Distinct().Order().ToList();
+            var via = said.Select(w => Via(w.Src)).OfType<string>().Distinct().Order(StringComparer.Ordinal).ToList();
+            if (farOnly.Count > 0)
+                text.Add($"Further in, {(deep.Count == 1 ? $"{deep[0]}" : $"{deep[0]} to {deep[^1]}")} calls deep, it can also {Join(Phrases(farOnly, true))}{(via.Count > 0 ? $" (by way of {Some(via, 2)})" : "")}.");
+        }
         // A change told only by a repository method's name (DeleteAsync deletes) is said as worked out; a read so known is marked on the table's line.
         var guessed = writes.Where(w => !writes.Any(o => o.Dst == w.Dst && ByName(o) == null)).ToList();
         if (guessed.Count > 0)
@@ -578,9 +687,9 @@ public static partial class Query
         UpTo(writers.Where(w => !starts.Contains(w) && !procs.ContainsKey(w)), "changes", w =>
         {
             var ops = writes.Where(x => x.Src == w).Select(x => OpWord(x.Attr("op"))).Distinct().ToList();
-            return new Item(ops.Count == 1 && ops[0] != "marks rows as deleted in" ? OpShort(ops[0]) : "changes", net.Name(w), net.Nodes[w].File, net.Nodes[w].Line);
+            return new Item(ops.Count == 1 && ops[0] != "marks rows as deleted in" ? OpShort(ops[0]) : "changes", net.Name(w) + (Far(w) ? $", {depth[w]} calls in" : ""), net.Nodes[w].File, net.Nodes[w].Line);
         });
-        // Each table on its own line, at the place the schema declares it.
+        // Each table on its own line.
         var tableOps = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         foreach (var w in writes) { if (!tableOps.TryGetValue(w.Dst, out var set)) tableOps[w.Dst] = set = new(StringComparer.Ordinal); set.Add(OpShort(OpWord(w.Attr("op")))); }
         foreach (var w in undoWrites) { if (!tableOps.TryGetValue(w.Dst, out var set)) tableOps[w.Dst] = set = new(StringComparer.Ordinal); set.Add($"{OpShort(OpWord(w.Attr("op")))} if a step fails"); }
@@ -608,7 +717,16 @@ public static partial class Query
             var of = op == "reads" ? reads.Where(l => l.Dst == t).ToList() : writes.Where(w => w.Dst == t && OpShort(OpWord(w.Attr("op"))) == op).ToList();
             return of.Count > 0 && of.All(l => ByName(l) != null) ? " (by name)" : "";
         }
-        UpTo(tableOps.Keys.OrderBy(t => net.Name(t), StringComparer.Ordinal), "table", t => new Item("table", $"{net.Name(t)}{Mapped(t)}: {string.Join(", ", tableOps[t].Select(op => op + Marked(t, op)))}{(tableOps[t].Count == 1 && tableOps[t].Contains("reads") ? ReadBy(t) : "")}", net.Nodes.GetValueOrDefault(t)?.File, net.Nodes.GetValueOrDefault(t)?.Line));
+        // Cited where this work does it: the change nearest the handler, else the nearest read. Where the table is
+        // declared is what `brief <table>` cites.
+        (string? File, long? Line) Cite(string t)
+        {
+            Link? Near(IEnumerable<Link> ls) => ls.Where(l => l.Dst == t && l.File != null)
+                .OrderBy(l => depth.TryGetValue(l.Src, out var d) ? d : 99).ThenBy(l => l.File, StringComparer.Ordinal).ThenBy(l => l.Line).FirstOrDefault();
+            var at = Near(writes) ?? Near(undoWrites) ?? Near(reads);
+            return at != null ? (at.File, at.Line) : (net.Nodes.GetValueOrDefault(t)?.File, net.Nodes.GetValueOrDefault(t)?.Line);
+        }
+        UpTo(tableOps.Keys.OrderBy(t => net.Name(t), StringComparer.Ordinal), "table", t => { var (file, line) = Cite(t); return new Item("table", $"{net.Name(t)}{Mapped(t)}: {string.Join(", ", tableOps[t].Select(op => op + Marked(t, op)))}{(tableOps[t].Count == 1 && tableOps[t].Contains("reads") ? ReadBy(t) : "")}", file, line); });
 
         // Rows the database deletes with a deleted row (ON DELETE CASCADE), followed down, and links it empties.
         // The table the action is about first (Deleting an order: Orders), then those deleted nearest the handler: their rows come first in a cut list.
@@ -752,6 +870,17 @@ public static partial class Query
                 UpTo(g.Select(l => l.Dst).Distinct().ToList(), "runs", h => new Item("runs", net.Name(h), net.Nodes[h].File, net.Nodes[h].Line));
             }
         }
+        // Work started and not waited for (Task.Run(StartProcessingRefreshQueue)): not this work's, said apart.
+        var letGo = ids.Where(beforeEvents.Contains).OrderBy(id => depth[id])
+            .SelectMany(id => net.From(id, "calls").Concat(net.From(id, "references")).Concat(net.From(id, "creates")))
+            .Where(l => l.Attr("background") != null && !net.InTests(l.Dst) && net.Nodes.TryGetValue(l.Dst, out var n) && n.Kind != "external")
+            .OrderBy(l => depth[l.Src]).ThenBy(l => l.File, StringComparer.Ordinal).ThenBy(l => l.Line).DistinctBy(l => l.Dst).ToList();
+        if (letGo.Count > 0)
+        {
+            var starters = letGo.GroupBy(l => l.Src).Select(g => $"{net.Name(g.Key)} starts {Some(g.Select(l => net.Name(l.Dst)), 2)} ({Some(g.Select(l => l.Attr("background")!).Distinct(), 2)})").ToList();
+            text.Add($"Some work runs in the background, and nothing here waits for it: {Some(starters, 2)}. What that changes is not in this answer (contexus brief {net.Name(letGo[0].Dst)} gives it).");
+            UpTo(letGo, "later", l => new Item("later", $"{net.Name(l.Dst)}, started by {net.Name(l.Src)} ({l.Attr("background")})", l.File, l.Line));
+        }
         // What the handlers change in turn: their tables, through what they call (an interface's implementations too).
         var after = messages.SelectMany(x => x.Handlers.Where(h => !ids.Contains(h)).SelectMany(h => HandlerWrites(h).Select(w => (H: h, Message: x.Name, W: w)))).DistinctBy(x => (x.H, x.W.Dst, OpWord(x.W.Attr("op")))).ToList();
         var byHandler = after.Select(x => x.H).Distinct().ToList();
@@ -856,8 +985,15 @@ public static partial class Query
 
         // Other ways to the same change: code outside this route that runs its work or a method that changes a table. A
         // method many places call (a service every page uses) is left out: what calls it is not another way to this change.
+        // Only code that does something: an error helper the handler calls is shared, but does nothing the store records.
+        var working = ids.Where(id => leads.Contains(id) || net.From(id, WorkRels).Any()).ToHashSet(StringComparer.Ordinal);
+        for (var grew = true; grew;)
+        {
+            grew = false;
+            foreach (var id in ids) if (!working.Contains(id) && net.From(id, "calls").Any(l => working.Contains(l.Dst))) grew = working.Add(id) || grew;
+        }
         var alsoCalls = new List<Link>();
-        foreach (var w in writers.Concat(ids.Where(id => depth[id] == 1)).Distinct().Where(w => w != target.Id && !procs.ContainsKey(w)))
+        foreach (var w in writers.Concat(ids.Where(id => depth[id] == 1 && working.Contains(id))).Distinct().Where(w => w != target.Id && !procs.ContainsKey(w)))
         {
             // Logging is not work two places share: IAppLogger<T>.LogInformation.
             if (Regex.IsMatch(Bare(net.Name(w)), @"Logger(<[^>]*>)?\.\w+$|\.Log(Information|Warning|Error|Debug|Trace|Critical)?$")) continue;
@@ -873,6 +1009,42 @@ public static partial class Query
             text.Add(alsoCalls.Select(l => l.Dst).Distinct().Count() == 1 ? $"{net.Name(alsoCalls[0].Dst)} is also called by {names}." : $"Part of this work also runs from {names}.");
         }
         UpTo(alsoCalls, "also", l => new Item("also", $"{Show(l.Src)}: runs {Bare(net.Name(l.Dst))}", l.File, l.Line));
+
+        // What the reader could not work out on this path: code the compiler could not resolve inside one of its methods, an
+        // HTTP call's address, a message's type. Said, as this answer may miss what it leads to; a value left out as a secret is not unknown.
+        var spans = new Dictionary<string, (string File, long Start, long End)>(StringComparer.Ordinal);
+        using (var cmd = db.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id, file, line_start, line_end FROM entities WHERE id = $id AND file IS NOT NULL AND line_start IS NOT NULL";
+            var p = cmd.Parameters.Add("$id", Microsoft.Data.Sqlite.SqliteType.Text);
+            foreach (var id in ids.Where(id => !net.InTests(id)))
+            {
+                p.Value = id;
+                using var r = cmd.ExecuteReader();
+                if (r.Read()) spans[id] = (r.GetString(1), r.GetInt64(2), r.IsDBNull(3) ? r.GetInt64(2) : r.GetInt64(3));
+            }
+        }
+        var lost = new List<(string Reason, string? File, long? Line, string In)>();
+        using (var cmd = db.CreateCommand())
+        {
+            cmd.CommandText = "SELECT entity, reason, file, line FROM gaps WHERE reason NOT LIKE 'value left out%'";
+            using var r = cmd.ExecuteReader();
+            var byFile = spans.GroupBy(x => x.Value.File).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+            while (r.Read())
+            {
+                var (entity, reason, file, line) = (r.IsDBNull(0) ? null : r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.IsDBNull(3) ? (long?)null : r.GetInt64(3));
+                var on = entity != null && spans.ContainsKey(entity) ? entity
+                    : file != null && line != null && byFile.TryGetValue(file, out var here) ? here.Where(x => x.Value.Start <= line && line <= x.Value.End).OrderBy(x => x.Value.End - x.Value.Start).Select(x => x.Key).FirstOrDefault() : null;
+                if (on != null) lost.Add((reason, file, line, on));
+            }
+        }
+        lost = lost.DistinctBy(g => (g.Reason, g.File, g.Line)).OrderBy(g => g.File, StringComparer.Ordinal).ThenBy(g => g.Line).ToList();
+        if (lost.Count > 0)
+        {
+            var kinds = lost.GroupBy(g => g.Reason).Select(g => g.Key + (g.Count() > 1 ? $" ({g.Count()})" : "")).ToList();
+            text.Add($"Left open on this path: {List(kinds)}. What {(lost.Count == 1 ? "it leads" : "they lead")} to is not in this answer.");
+            UpTo(lost, "unknown", g => new Item("unknown", $"{g.Reason}, in {Show(g.In)}", g.File, g.Line));
+        }
 
         return PrintBrief(db, folder, target, title, text, items, json, output);
     }

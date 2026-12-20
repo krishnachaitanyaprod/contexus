@@ -26,8 +26,9 @@ public static class Help
 
         Every answer first checks the code against the last read. If files changed (after a pull, say), the
         answer comes from the last read, with a note naming what changed and which of it the answer uses, and
-        the code is read again in the background for the next question, without restoring packages
-        (CONTEXUS_NO_BACKGROUND=1 turns that off). `contexus index` reads it again at once.
+        the code is read again in the background for the next question, without the build
+        (CONTEXUS_NO_BACKGROUND=1 turns that off). `contexus index` reads it again at once. A store read
+        with --build is never read again by itself: the note says to run `contexus index --build`.
 
         Nothing leaves the machine: the tool sends no data anywhere. It downloads only the packages a normal
         `dotnet restore` would, and `link` fetches from the git addresses you give it. Values that look like
@@ -43,31 +44,31 @@ public static class Help
     static readonly Dictionary<string, string> Pages = new()
     {
         ["index"] = """
-            Usage: contexus index [folder] [--no-restore] [--no-build] [--pages full] [--force] [--json]
+            Usage: contexus index [folder] [--build [--no-restore]] [--pages full] [--force] [--json]
 
             Reads every .NET project under the folder (default: this one) and writes what it finds to
             <folder>/.ctx/: Markdown pages you can commit, and store.db (ignored by git) for the questions.
-            The program is compiled in memory and never run. To see the projects as `dotnet build` does, MSBuild
-            loads them, which runs the build steps their project files define (as opening them in an IDE does);
-            for a repository you do not trust, --no-build reads them as text instead. Tables come from Entity Framework, SQL written in
+            Project files and sources are read as text and compiled in memory: nothing the repository defines
+            is run, and nothing goes over the network. With --build, MSBuild loads the projects as `dotnet
+            build` and IDEs do, which runs the build steps and source generators their project files name and
+            restores packages from the feeds they name: use it only for a repository you trust. Tables come from
+            Entity Framework, SQL written in
             the code and .sql files (tables, keys, views, stored procedures, triggers). A database is never
             connected to, and database files (.mdf, .sqlite, .db) are never opened.
 
             Examples:
-              # Read the repository you are in
+              # Read the repository you are in: nothing it defines is run
               contexus index
 
-              # Without restoring packages first: quicker, less exact where packages are missing
-              contexus index --no-restore
-
-              # A repository you do not trust: nothing it defines is run
-              contexus index --no-build
+              # A repository you trust, read as its build sees it
+              contexus index --build
 
             Options:
-              --no-restore   do not run `dotnet restore` for projects whose packages are not on disk yet
-                             (a restore writes to obj/ only)
-              --no-build     read project files and sources as text, without MSBuild or a restore: nothing
-                             the repository defines is run; less exact where types come from packages
+              --build        load the projects through MSBuild: runs the build steps and source generators they
+                             define, restores packages (writes obj/ and empty bin/ folders). A store read so is
+                             never read again by itself: run `contexus index --build` again after a change
+              --no-restore   with --build: do not run `dotnet restore` first
+              --no-build     the default; still taken
               --pages full   also write a page per type; `contexus show` prints the same on request
               --force        read everything again, even when nothing changed since the last read
               --json         print the summary as JSON
@@ -213,10 +214,14 @@ public static class Help
               that only hands the work on, and a private helper of the same class, do not count as a call.
               With no [Authorize] or [AllowAnonymous] on a route, the fallback policy of its application, or
               an [Authorize] filter on every controller, is the check, said with the line that sets it.
+
+              A name that fits more than one thing is not guessed: brief lists each with its file and id, an
+              interface's method through the classes that implement it, and exits with 2 (with --json: answer
+              null and the candidates). Ask again with the full name or the id.
             """,
 
         ["callers"] = $$"""
-            Usage: contexus callers <name or id> [--up] [--project name] [--in folder] [--json]
+            Usage: contexus callers <name or id> [--up [--steps]] [--limit n] [--page n] [--project name] [--in folder] [--json]
 
             Who calls a method, grouped by project and folder, counting calls made through the interface it
             implements, and which tests call it.
@@ -230,9 +235,13 @@ public static class Help
 
             Options:
               --up               follow the callers up to the routes, messages and pages
+              --steps            with --up, every step of each way in (default: a long one by its first two and last two)
+              --limit <n>        how many of each list a page holds (default: 25; 0 for all on one page)
+              --page <n>         which page (default: 1)
             {{Ask}}
 
             Reading the result:
+              A long list comes in pages. Each page gives the totals, the calls by project, and the command for the next.
               With --up, "Reached from" gives each way in as a chain: route → page or handler → … → the method.
               A call through an interface is shown with the interface's name.
             """,
@@ -292,7 +301,7 @@ public static class Help
             """,
 
         ["diff"] = """
-            Usage: contexus diff <commit> [<commit>] [--about words] [--all] [--no-build] [--no-restore] [--in folder] [--json]
+            Usage: contexus diff <commit> [<commit>] [--about words] [--all] [--build [--no-restore]] [--in folder] [--json]
 
             What changed in the code between a commit and the files as they are now (or a second commit):
             types, members and their attributes, routes, messages, tables, settings, registrations, and what
@@ -308,8 +317,9 @@ public static class Help
             Options:
               --about "words"    keep the changes that mention these words
               --all              also list changes in the tests and in calls into packages
-              --no-build         read both sides from source only: quicker, less exact
-              --no-restore       do not restore packages before reading a commit
+              --build            read both sides through MSBuild, which runs their build steps and source
+                                 generators: for a repository you trust (default: read as text, nothing run)
+              --no-restore       with --build: do not restore packages before reading a commit
               --in <folder>      the repository (default: this folder)
               --json             print the result as JSON
 

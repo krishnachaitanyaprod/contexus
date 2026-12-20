@@ -180,9 +180,12 @@ Reading the result:
   helper of the same class or module, do not count as a call. Tables come from Prisma schemas, .sql
   files (migrations, procedures, triggers) and the models of TypeORM, Sequelize, Mongoose, Drizzle,
   MikroORM, Objection and Bookshelf; queries from Knex, Kysely and SQL written in the code. A database
-  is never connected to, and database files are never opened.`,
+  is never connected to, and database files are never opened.
 
-  callers: `Usage: contexus callers <name or id> [--up] [--project name] [--in folder] [--json]
+  A name that fits more than one thing is not guessed: brief lists each with its file and id and exits
+  with 2 (with --json: answer null and the candidates). Ask again with the full name or the id.`,
+
+  callers: `Usage: contexus callers <name or id> [--up [--steps]] [--limit n] [--page n] [--project name] [--in folder] [--json]
 
 Who calls a function, grouped by package and folder, and which tests call it.
 
@@ -195,9 +198,13 @@ Examples:
 
 Options:
   --up               follow the callers up to the routes and pages
+  --steps            with --up, every step of each way in (default: a long one by its first two and last two)
+  --limit <n>        how many of each list a page holds (default: 25; 0 for all on one page)
+  --page <n>         which page (default: 1)
 ${Ask}
 
 Reading the result:
+  A long list comes in pages. Each page gives the totals, the calls by package, and the command for the next.
   With --up, "Reached from" gives each way in as a chain: route → handler → … → the function.
   A call made through a value the reader could not resolve is not counted: .ctx/gaps.md lists them.`,
 

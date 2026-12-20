@@ -22,6 +22,8 @@ const Runs = new Set(['function', 'method', 'constructor']);
 const SharedCallers = 15;
 // A function called from more places than this outside a route is shared, not another way to the same change.
 const AlsoMost = 5;
+// What a function does of its own, beside calling: the rest of the store's edges from code.
+const WorkRels = "'writes_table', 'reads_table', 'reads_config', 'calls_http', 'calls_procedure', 'sets', 'publishes'";
 // A long list of tables in "Where it happens" ends with how many more there are; other lists are shown whole.
 const MaxItems = 12;
 
@@ -202,7 +204,7 @@ export function brief(c: Ctx, target: Row): number {
       text.push(`It is a server action: it runs on the server when ${by.length > 0 ? some(by, 3) : 'a page'} ${by.length > 1 ? 'call' : 'calls'} it.`);
       items.push({ label: 'entry', name: `${target.name}, a server action ('use server')`, file: c.row(target.id)?.file ?? null, line: c.row(target.id)?.line_start ?? null });
     }
-    if (doors.length > 0) text.push(`It runs when ${list([...doors, ...(all.length > 3 ? [`${all.length - 3} more`] : [])])} ${all.length === 1 && acts.length < 2 ? 'is' : 'are'} called.`);
+    if (doors.length > 0) text.push(`It runs when ${some(all, 3, w.cut)} ${all.length === 1 && acts.length < 2 && !w.cut ? 'is' : 'are'} called.`);
     if (timed.length > 0) text.push(`It runs on a schedule: ${some(timed.map(x => x.said.replace(', on a schedule (', ' (')), 2)}.`);
     // A listener: the events it handles and the code that emits them (AlbumService.addUsers emits AlbumInvite).
     for (const h of c.edges("src = ? AND rel = 'handles_event'", target.id).filter(e => !attrs(e).test && !attrs(e).every).slice(0, 2)) {
@@ -289,10 +291,22 @@ export function brief(c: Ctx, target: Row): number {
     .flatMap(h => c.edges("src = ? AND rel = 'calls'", h).filter(e => isCheck(short(c.name(e.dst))) && !makes(c, e.dst) && !checks.includes(e.dst) && !skip.has(e.dst)).map(e => [e.dst, { h, e }] as const))).values()]
     // A guard or interceptor already said to check the request is not said again by what it runs.
     .filter(x => !items.some(i => i.label === 'check' && i.name.split('(')[0] === short(c.name(x.h)).split('.')[0]));
-  const checkNames = [...asked.map(e => attrs(e).text as string), ...checks.map(id => short(c.name(id))), ...sharedChecks.map(x => `${short(c.name(x.e.dst))} (in ${short(c.name(x.h))})`)];
-  if (checkNames.length > 0) text.push(`It runs the check${checkNames.length === 1 ? '' : 's'} ${some(checkNames, 4)}.`);
+  // A check every call to which, in this work, is made under a condition runs only then: checkPasswordPolicy when 'password' in data.
+  const onlyWhen = (id: string): string | null => {
+    const into = ids.filter(x => x !== id).flatMap(x => c.edges("src = ? AND rel IN ('calls', 'creates') AND dst = ?", x, id));
+    if (into.length === 0 || !into.every(e => typeof attrs(e).when === 'string')) return null;
+    const ws = [...new Set(into.map(e => attrs(e).when as string))].sort(ordinal);
+    return ws.length === 1 ? `when ${ws[0]}` : ws.length === 2 ? `when ${ws[0]} or ${ws[1]}` : `under one of ${ws.length} conditions`;
+  };
+  const always = checks.filter(id => !onlyWhen(id)), sometimes = checks.filter(id => onlyWhen(id));
+  const checkNames = [...asked.map(e => attrs(e).text as string), ...always.map(id => short(c.name(id))), ...sharedChecks.map(x => `${short(c.name(x.e.dst))} (in ${short(c.name(x.h))})`)];
+  const when1 = sometimes.length === 1 ? onlyWhen(sometimes[0])! : null;
+  const whenSaid = sometimes.length === 0 ? '' : when1 && when1.length <= 45 ? `${short(c.name(sometimes[0]))} only ${when1}`
+    : `${some(sometimes.map(id => short(c.name(id))), 4)}, ${sometimes.length === 1 ? 'only under a condition' : 'each only under a condition'}`;
+  if (checkNames.length > 0 || whenSaid)
+    text.push(`It runs the check${checkNames.length + sometimes.length === 1 ? '' : 's'} ${[...(checkNames.length > 0 ? [some(checkNames, 4)] : []), ...(whenSaid ? [whenSaid] : [])].join(', and ')}.`);
   upTo(asked, 'check', e => ({ label: 'check', name: attrs(e).text as string, file: e.evidence_file, line: e.evidence_line }));
-  upTo(checks, 'check', id => ({ label: 'check', name: short(c.name(id)), file: c.row(id)?.file ?? null, line: c.row(id)?.line_start ?? null }));
+  upTo(checks, 'check', id => ({ label: 'check', name: `${short(c.name(id))}${onlyWhen(id) ? ` ${onlyWhen(id)}` : ''}`, file: c.row(id)?.file ?? null, line: c.row(id)?.line_start ?? null }));
   upTo(sharedChecks, 'check', x => ({ label: 'check', name: `${short(c.name(x.e.dst))}, in ${short(c.name(x.h))}`, file: x.e.evidence_file, line: x.e.evidence_line }));
 
   // Where it refuses: in the handler, what it calls, and one call further, but not in code shared by much else.
@@ -313,8 +327,15 @@ export function brief(c: Ctx, target: Row): number {
 
   // Values the code checks with a validation library: validator.isEmail(req.body.email), mailChecker.isValid(email).
   const valueChecks = [...new Map(ids.filter(id => (depth.get(id) ?? 9) <= 2).flatMap(id => c.edges("src = ? AND rel = 'guards'", id)).map(e => [String(attrs(e).text), e])).values()];
-  if (valueChecks.length > 0) text.push(`It checks values with ${some([...new Set(valueChecks.map(e => callName(String(attrs(e).text))))], 3)}.`);
-  upTo(valueChecks, 'check', e => ({ label: 'check', name: `${attrs(e).text} in ${show(c, e.src)}`, file: e.evidence_file, line: e.evidence_line }));
+  // Said as read: a call whose result the request can stop on, one nothing takes, and one whose result was not followed.
+  const checkNamed = (es: EdgeRow[]) => some([...new Set(es.map(e => callName(String(attrs(e).text))))].sort(ordinal), 3);
+  const stopping = valueChecks.filter(e => attrs(e).stops != null), unused = valueChecks.filter(e => attrs(e).unused === true);
+  const unsure = valueChecks.filter(e => attrs(e).stops == null && attrs(e).unused !== true);
+  if (stopping.length > 0) text.push(`It checks values with ${checkNamed(stopping)}, and the request can stop on the result.`);
+  if (unsure.length > 0) text.push(`It calls ${checkNamed(unsure)} on values; what happens when ${unsure.length === 1 ? 'the check fails' : 'one fails'} was not worked out.`);
+  if (unused.length > 0) text.push(`It calls ${checkNamed(unused)}, but does not use the result.`);
+  const onFail = (e: EdgeRow) => attrs(e).stops != null ? `, can stop at line ${attrs(e).stops}` : attrs(e).unused === true ? ', result not used' : ', what follows not worked out';
+  upTo(valueChecks, 'check', e => ({ label: 'check', name: `${attrs(e).text} in ${show(c, e.src)}${onFail(e)}`, file: e.evidence_file, line: e.evidence_line }));
 
   // Where the handler stops before its work under a condition: a redirect, or the page shown again.
   // Only before the work: a stop after the call that changes the tables is the end of the work, not a stop.
@@ -343,7 +364,13 @@ export function brief(c: Ctx, target: Row): number {
 
   // What it changes in the database, and what it only reads.
   // A change made in a catch, or by code only a catch calls, undoes a failed step (deletes the row it just added): said apart, not as the work.
-  const allWrites = ids.flatMap(id => c.edges("src = ? AND rel = 'writes_table'", id));
+  // Code only the checks before the handler run (a sign-in strategy that records the session's last use) changes
+  // tables while checking the request, not as the work: said apart.
+  const checkSide = skip.size > 0 ? new Set(reach(c, [...skip], page).keys()) : new Set<string>();
+  const workSide = skip.size > 0 ? new Set(reach(c, starts, page, false, skip).keys()) : null;
+  const byChecks = (e: EdgeRow) => workSide !== null && checkSide.has(e.src) && !workSide.has(e.src);
+  const checkWrites = ids.flatMap(id => c.edges("src = ? AND rel = 'writes_table'", id)).filter(byChecks);
+  const allWrites = ids.flatMap(id => c.edges("src = ? AND rel = 'writes_table'", id)).filter(e => !byChecks(e));
   const mainWork = reach(c, starts, page, true);
   const writes = allWrites.filter(e => !attrs(e).on_failure && (mainWork.has(e.src) || !depth.has(e.src) || mainWork.size >= 400));
   const undo = allWrites.filter(e => !writes.includes(e));
@@ -351,13 +378,23 @@ export function brief(c: Ctx, target: Row): number {
   const byName = (e: EdgeRow) => e.provenance === 'inferred' && !!attrs(e).by_name;
   const byOp = new Map<string, Set<string>>();
   for (const e of writes) { const w = opWord(attrs(e).op as string | undefined); (byOp.get(w) ?? byOp.set(w, new Set()).get(w)!).add(c.name(e.dst)); }
-  const phrases = ['deletes rows from', 'marks rows as deleted in', 'adds rows to', 'changes rows in', 'writes to'].filter(w => byOp.has(w)).map(w => `${w} ${tables([...byOp.get(w)!])}`);
+  // Said as done only when nothing on the way is a condition; the rest it can do.
+  const sure = reach(c, starts, page, 'sure');
+  const maybeWrites = writes.filter(e => attrs(e).cond || depth.has(e.src) && !sure.has(e.src) && sure.size < 400);
+  const surely = new Map<string, Set<string>>(), maybe = new Map<string, Set<string>>();
+  for (const e of writes) { const w = opWord(attrs(e).op as string | undefined), to = maybeWrites.includes(e) ? maybe : surely; (to.get(w) ?? to.set(w, new Set()).get(w)!).add(c.name(e.dst)); }
+  for (const [w, set] of surely) { const too = maybe.get(w); if (too) { for (const t of set) too.delete(t); if (too.size === 0) maybe.delete(w); } }
+  const Ops = ['deletes rows from', 'marks rows as deleted in', 'adds rows to', 'changes rows in', 'writes to'];
+  const phrases = Ops.filter(w => surely.has(w)).map(w => `${w} ${tables([...surely.get(w)!])}`);
+  const canPhrases = Ops.filter(w => maybe.has(w)).map(w => `${w.replace(/^(\w+?)s /, '$1 ')} ${tables([...maybe.get(w)!])}`);
+  const joined = (ps: string[]) => ps.length <= 2 ? ps.join(', and ') : `${ps.slice(0, -1).join(', ')}, and ${ps[ps.length - 1]}`;
   // POST /notes/{} that only deletes is deleting a note, whatever the method says.
   if (/^Changing /.test(title) && byOp.size === 1 && (byOp.has('deletes rows from') || byOp.has('marks rows as deleted in'))) title = title.replace(/^Changing /, 'Deleting ');
   // Soft deletes said as such: the rows stay, marked deleted.
   const softly = writes.filter(e => attrs(e).soft);
-  if (phrases.length > 0) text.push(`It ${phrases.length <= 2 ? phrases.join(', and ') : `${phrases.slice(0, -1).join(', ')}, and ${phrases[phrases.length - 1]}`}.`);
-  else if (reads.length > 0) text.push(`It reads ${tables([...new Set(reads.map(e => c.name(e.dst)))])}${changeWord ? ', and the reader found no table it changes' : ''}.`);
+  if (phrases.length > 0) text.push(`It ${joined(phrases)}.`);
+  else if (reads.length > 0) text.push(`It reads ${tables([...new Set(reads.map(e => c.name(e.dst)))])}${changeWord && canPhrases.length === 0 ? ', and the reader found no table it changes' : ''}.`);
+  if (canPhrases.length > 0) text.push(`Depending on conditions in the code (an if, ?: or ?. on the way), it can ${phrases.length > 0 ? 'also ' : ''}${joined(canPhrases)}.`);
   // A change told only by a repository method's name (deleteBySubscriber deletes) is said as worked out; a read so known
   // is marked on the table's line.
   const guessed = writes.filter(e => !writes.some(o => o.dst === e.dst && !byName(o)));
@@ -367,12 +404,31 @@ export function brief(c: Ctx, target: Row): number {
     const whole = ts.length === new Set(writes.map(e => e.dst)).size;
     text.push(`${whole ? (ts.length === 1 && byOp.size === 1 ? 'That change is' : 'Those changes are') : `The ${ts.length === 1 ? 'change' : 'changes'} to ${tables(ts)} ${ts.length === 1 ? 'is' : 'are'}`} worked out from the ${methods.length === 1 ? 'name of the repository method' : 'names of the repository methods'} it calls (${some(methods, 3)}).`);
   }
+  if (checkWrites.length > 0) {
+    const ops = new Map<string, Set<string>>();
+    for (const e of checkWrites) { const w = opWord(attrs(e).op as string | undefined); (ops.get(w) ?? ops.set(w, new Set()).get(w)!).add(c.name(e.dst)); }
+    text.push(`While checking the request, it ${list([...ops].map(([w, t]) => `${w} ${tables([...t])}`))} (${some([...new Set(checkWrites.map(e => show(c, e.src)))], 2)}).`);
+  }
   if (undo.length > 0) {
     const ops = new Map<string, Set<string>>();
     for (const e of undo) { const w = opWord(attrs(e).op as string | undefined); (ops.get(w) ?? ops.set(w, new Set()).get(w)!).add(c.name(e.dst)); }
     text.push(`If a step fails, it ${list([...ops].map(([w, t]) => `${w} ${tables([...t])}`))}.`);
   }
-  if (softly.length > 0) text.push(`The rows stay in ${tables([...new Set(softly.map(e => c.name(e.dst)))])}: a delete only marks them as deleted (${list([...new Set(softly.map(e => String(attrs(e).soft)))].sort(ordinal))}).`);
+  // Work started and let go (setTimeout(() => refresh()), void sendMail()): not this work's, said apart.
+  const letGo = [...new Map(ids.filter(id => !skip.has(id)).sort((a, b) => depth.get(a)! - depth.get(b)!)
+    .flatMap(id => c.edges("src = ? AND rel IN ('calls', 'references', 'creates') ORDER BY evidence_file, evidence_line", id))
+    .filter(e => attrs(e).background && c.row(e.dst) && !attrs(e).test).map(e => [e.dst, e] as const)).values()];
+  if (letGo.length > 0) {
+    const by = [...new Set(letGo.map(e => e.src))];
+    const starters = by.map(s => { const es = letGo.filter(e => e.src === s); return `${show(c, s)} starts ${some(es.map(e => show(c, e.dst)), 2)} (${some([...new Set(es.map(e => String(attrs(e).background)))], 2)})`; });
+    text.push(`Some work runs in the background, and nothing here waits for it: ${some(starters, 2)}. What that changes is not in this answer (contexus brief ${show(c, letGo[0].dst)} gives it).`);
+    for (const e of letGo) items.push({ label: 'later', name: `${show(c, e.dst)}, started by ${show(c, e.src)} (${attrs(e).background})`, file: e.evidence_file, line: e.evidence_line });
+  }
+  // A table it also deletes from (a permanent delete beside the trash) keeps its rows only on the soft path.
+  const hard = new Set(writes.filter(e => opWord(attrs(e).op as string | undefined) === 'deletes rows from').map(e => e.dst));
+  const kept = softly.filter(e => !hard.has(e.dst)), both = softly.filter(e => hard.has(e.dst));
+  if (kept.length > 0) text.push(`The rows stay in ${tables([...new Set(kept.map(e => c.name(e.dst)))])}: a delete only marks them as deleted (${list([...new Set(kept.map(e => String(attrs(e).soft)))].sort(ordinal))}).`);
+  if (both.length > 0) text.push(`Rows in ${tables([...new Set(both.map(e => c.name(e.dst)))])} are marked as deleted on one path (${list([...new Set(both.map(e => String(attrs(e).soft)))].sort(ordinal))}) and deleted on another.`);
   // A change to a table named only when the program runs: trx(this.collection).delete().
   // Not when the service's own table is known: UsersService's deletes are the rows of users.
   const serviceTable = new Set(writes.filter(e => /through a repository/.test(String(attrs(e).via ?? ''))).map(e => opWord(attrs(e).op as string | undefined)));
@@ -436,6 +492,7 @@ export function brief(c: Ctx, target: Row): number {
   const tableOps = new Map<string, Set<string>>();
   for (const e of writes) (tableOps.get(e.dst) ?? tableOps.set(e.dst, new Set()).get(e.dst)!).add(opShort(opWord(attrs(e).op as string | undefined)));
   for (const e of undo) (tableOps.get(e.dst) ?? tableOps.set(e.dst, new Set()).get(e.dst)!).add(`${opShort(opWord(attrs(e).op as string | undefined))} if a step fails`);
+  for (const e of checkWrites) (tableOps.get(e.dst) ?? tableOps.set(e.dst, new Set()).get(e.dst)!).add(`${opShort(opWord(attrs(e).op as string | undefined))} while checking`);
   for (const e of reads) if (!tableOps.has(e.dst)) tableOps.set(e.dst, new Set(['reads']));
   // The model and the repository the code names it by, when not the table's own name: messages (Message, through MessageRepository).
   const known = (t: string) => {
@@ -454,7 +511,16 @@ export function brief(c: Ctx, target: Row): number {
   // An operation known only from a method's name is marked so: deletes (by name).
   const marked = (t: string, op: string) => op === 'reads' ? (reads.some(e => e.dst === t) && reads.filter(e => e.dst === t).every(byName) ? ' (by name)' : '')
     : (() => { const of = writes.filter(e => e.dst === t && opShort(opWord(attrs(e).op as string | undefined)) === op); return of.length > 0 && of.every(byName) ? ' (by name)' : ''; })();
-  upTo([...tableOps.keys()].sort((x, y) => ordinal(c.name(x), c.name(y))), 'table', t => ({ label: 'table', name: `${c.name(t)}${known(t)}: ${[...tableOps.get(t)!].sort(ordinal).map(op => op + marked(t, op)).join(', ')}${tableOps.get(t)!.size === 1 && tableOps.get(t)!.has('reads') ? readBy(t) : ''}`, file: c.row(t)?.file ?? null, line: c.row(t)?.line_start ?? null }));
+  // Cited where it is declared, unless that is another app's table of the same name: then where this code uses it.
+  // Cited where this work does it: the change nearest the handler, else the nearest read. The table's own
+  // declaration is what `brief <table>` cites; a migration that renamed it is not where anything happens.
+  const cite = (t: string) => {
+    const near = (es: EdgeRow[]) => es.filter(e => e.dst === t && e.evidence_file)
+      .sort((x, y) => (depth.get(x.src) ?? 99) - (depth.get(y.src) ?? 99) || ordinal(x.evidence_file!, y.evidence_file!) || (x.evidence_line ?? 0) - (y.evidence_line ?? 0))[0];
+    const at = near(writes) ?? near(checkWrites) ?? near(undo) ?? near(reads);
+    return at ? { file: at.evidence_file, line: at.evidence_line } : { file: c.row(t)?.file ?? null, line: c.row(t)?.line_start ?? null };
+  };
+  upTo([...tableOps.keys()].sort((x, y) => ordinal(c.name(x), c.name(y))), 'table', t => ({ label: 'table', name: `${c.name(t)}${known(t)}: ${[...tableOps.get(t)!].sort(ordinal).map(op => op + marked(t, op)).join(', ')}${tableOps.get(t)!.size === 1 && tableOps.get(t)!.has('reads') ? readBy(t) : ''}`, ...cite(t) }));
 
   // Rows the database deletes with a deleted row (onDelete: Cascade in the schema), followed down, and links it empties.
   // The table the action is about first (Deleting a team: Team), then those deleted nearest the handler: their rows come first in a cut list.
@@ -719,8 +785,14 @@ export function brief(c: Ctx, target: Row): number {
 
   // Other ways to the same change: code outside this route that runs its work or a function that changes a table. A
   // function many places call (a service every page uses) is left out: what calls it is not another way to this change.
+  // Only code that does something: an error helper the handler calls is shared, but does nothing the store records.
+  const working = new Set(ids.filter(id => leads.has(id) || sdk.some(e => e.src === id) || c.edges(`src = ? AND rel IN (${WorkRels})`, id).length > 0));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const id of ids) if (!working.has(id) && c.edges("src = ? AND rel IN ('calls', 'creates')", id).some(e => working.has(e.dst))) { working.add(id); grew = true; }
+  }
   const also: EdgeRow[] = [];
-  for (const w of [...new Set([...writers, ...ids.filter(id => depth.get(id) === 1)])].filter(w => w !== target.id && !skip.has(w))) {
+  for (const w of [...new Set([...writers, ...ids.filter(id => depth.get(id) === 1 && working.has(id))])].filter(w => w !== target.id && !skip.has(w))) {
     // Only code that runs: a router object that lists the function does not call it.
     const by = c.edges("dst = ? AND rel IN ('calls', 'references', 'creates')", w).filter(e => !depth.has(e.src) && !isTestRow(c, e.src) && Runs.has(c.row(e.src)?.kind ?? ''));
     if (new Set(by.map(e => e.src)).size > AlsoMost) continue;
@@ -733,6 +805,16 @@ export function brief(c: Ctx, target: Row): number {
     text.push(new Set(also.map(e => e.dst)).size === 1 ? `${short(c.name(also[0].dst))} is also called by ${names}.` : `Part of this work also runs from ${names}.`);
   }
   upTo(also, 'also', e => ({ label: 'also', name: `${show(c, e.src)}: runs ${short(c.name(e.dst))}`, file: e.evidence_file, line: e.evidence_line }));
+
+  // What the reader could not work out on this path (an HTTP call's address, a setting's name made at run time): said, as
+  // this answer may miss what it leads to. A value left out as a secret is not unknown.
+  const lost = ids.filter(id => !isTestRow(c, id)).flatMap(id => (c.db.prepare('SELECT entity, reason, file, line FROM gaps WHERE entity = ?').all(id) as { entity: string; reason: string; file: string | null; line: number | null }[]))
+    .filter(g => !g.reason.startsWith('value left out')).sort((x, y) => ordinal(x.file ?? '', y.file ?? '') || (x.line ?? 0) - (y.line ?? 0));
+  if (lost.length > 0) {
+    const kinds = [...new Map(lost.map(g => [g.reason, lost.filter(x => x.reason === g.reason).length])).entries()].map(([r, n]) => `${r}${n > 1 ? ` (${n})` : ''}`);
+    text.push(`Left open on this path: ${list(kinds)}. What ${lost.length === 1 ? 'it leads' : 'they lead'} to is not in this answer.`);
+    upTo(lost, 'unknown', g => ({ label: 'unknown', name: `${g.reason}, in ${show(c, g.entity)}`, file: g.file, line: g.line }));
+  }
 
   return print(c, target, title, text, items);
 }
@@ -916,7 +998,7 @@ function tableBrief(c: Ctx, t: Row): number {
   if (children.length > 0) text.push(`Rows in ${tables(children)} point to it.`);
 
   // The ways in to the code that writes: routes, then jobs, events, schedules and scripts; a function with none is named.
-  const ways = new Map<string, { routes: string[]; others: string[]; serves: EdgeRow[] }>();
+  const ways = new Map<string, { routes: string[]; others: string[]; serves: EdgeRow[]; cut: boolean }>();
   const wayIn = (id: string) => {
     if (ways.has(id)) return ways.get(id)!;
     const row = c.row(id);
@@ -924,18 +1006,19 @@ function tableBrief(c: Ctx, t: Row): number {
       const job = c.edges("src = ? AND rel = 'runs_job'", x)[0], on = c.edges("src = ? AND rel = 'handles_event'", x)[0];
       return entryOf(c, x) ?? (job ? `the job ${c.name(job.dst)}` : on ? `the event ${c.name(on.dst)}` : short(c.name(x)));
     };
-    let w = { routes: [] as string[], others: [] as string[], serves: [] as EdgeRow[] };
+    let w = { routes: [] as string[], others: [] as string[], serves: [] as EdgeRow[], cut: false };
     if (row && Runs.has(row.kind)) {
       const found = waysIn(c, row);
-      w = { routes: [...new Set(found.paths.map(p => p[0]))], others: [...new Set(found.looseIds.filter(x => !isTestRow(c, x)).map(named))], serves: found.serves };
+      w = { routes: [...new Set(found.paths.map(p => p[0]))], others: [...new Set(found.looseIds.filter(x => !isTestRow(c, x)).map(named))], serves: found.serves, cut: found.cut };
       if (w.routes.length === 0 && w.others.length === 0) w.others.push(named(id));
     } else w.others.push(row?.kind === 'module' ? posix.basename(row.file ?? row.name) : short(c.name(id)));
     ways.set(id, w);
     return w;
   };
   const migration = (e: EdgeRow) => c.row(e.src)?.kind === 'sql_script' || /(^|\/)migrations?\//i.test(e.evidence_file ?? '');
-  const writes = c.edges("dst = ? AND rel = 'writes_table'", t.id).filter(e => !attrs(e).test && !isTestRow(c, e.src))
+  const allWrites = c.edges("dst = ? AND rel = 'writes_table'", t.id).filter(e => !attrs(e).test && !isTestRow(c, e.src))
     .sort((x, y) => aside(x.evidence_file) - aside(y.evidence_file) || ordinal(c.name(x.src), c.name(y.src)));
+  const writes = allWrites.filter(e => declaredFor(c, t.id, e.evidence_file));
   // save and upsert add a row that is not there yet and change one that is.
   const opOf = (e: EdgeRow) => { const op = attrs(e).op as string | undefined, w = opWord(op); return /^(save|upsert|persist|merge)/i.test(op ?? '') ? 'added or changed' : w.startsWith('adds') ? 'added' : w.startsWith('deletes') ? 'deleted' : w.startsWith('marks') ? 'marked as deleted' : 'changed'; };
   const changing: EdgeRow[] = [];
@@ -943,12 +1026,12 @@ function tableBrief(c: Ctx, t: Row): number {
     const ws = writes.filter(e => opOf(e) === op && !migration(e));
     if (ws.length === 0) continue;
     const doors = [...new Set(ws.flatMap(e => wayIn(e.src).routes)), ...new Set(ws.flatMap(e => wayIn(e.src).others))];
-    text.push(`Rows are ${op} by ${some(doors, 4)}.`);
+    text.push(`Rows are ${op} by ${some(doors, 4, ws.some(e => wayIn(e.src).cut))}.`);
     for (const e of ws) changing.push(...wayIn(e.src).serves);
     const label = op === 'added' ? 'adds' : op === 'deleted' ? 'deletes' : op === 'changed' ? 'changes' : op === 'added or changed' ? 'saves' : 'marks';
     for (const e of [...new Map(ws.map(e => [e.src, e])).values()]) {
       const from = [...wayIn(e.src).routes, ...wayIn(e.src).others].filter(d => d !== short(c.name(e.src)));
-      items.push({ label, name: `${short(c.name(e.src))}${from.length > 0 ? `, from ${list(from)}` : ''}`, file: e.evidence_file, line: e.evidence_line });
+      items.push({ label, name: `${short(c.name(e.src))}${from.length > 0 ? `, from ${list([...from, ...(wayIn(e.src).cut ? ['possibly more'] : [])])}` : ''}`, file: e.evidence_file, line: e.evidence_line });
     }
   }
   // The pages here that send the requests that change it.
@@ -973,11 +1056,19 @@ function tableBrief(c: Ctx, t: Row): number {
   if (migrations.size > 0) text.push(`${migrations.size === 1 ? 'A migration changes' : `${migrations.size} migrations change`} it too.`);
 
   // What reads it: the routes first.
-  const reads = [...new Map(c.edges("dst = ? AND rel = 'reads_table'", t.id).filter(e => !attrs(e).test && !isTestRow(c, e.src) && !migration(e)).map(e => [e.src, e])).values()]
+  const allReads = [...new Map(c.edges("dst = ? AND rel = 'reads_table'", t.id).filter(e => !attrs(e).test && !isTestRow(c, e.src) && !migration(e)).map(e => [e.src, e])).values()]
     .sort((x, y) => aside(x.evidence_file) - aside(y.evidence_file) || ordinal(c.name(x.src), c.name(y.src)));
+  const reads = allReads.filter(e => declaredFor(c, t.id, e.evidence_file));
+  // Another app's code that uses a table of this name, from a project that does not use this declaration: not known to be this table.
+  const apart = [...allWrites, ...allReads].filter(e => !declaredFor(c, t.id, e.evidence_file));
+  if (apart.length > 0) {
+    const where = [...new Set(apart.map(e => projectOf(e.evidence_file)))].sort(ordinal);
+    text.push(`Code in ${list(where)} also uses a ${noun} named ${t.name}, but its project does not use this declaration, so it may be another database's ${noun} (${some([...new Set(apart.map(e => short(c.name(e.src))))], 3)}).`);
+    for (const e of apart.slice(0, MaxItems)) items.push({ label: 'same name', name: `${short(c.name(e.src))}: ${e.rel === 'reads_table' ? 'reads' : opShort(opWord(attrs(e).op as string | undefined))}`, file: e.evidence_file, line: e.evidence_line });
+  }
   if (reads.length > 0) {
     const routes = [...new Set(reads.slice(0, 40).flatMap(e => wayIn(e.src).routes))].sort((x, y) => Number(!/^GET /.test(x)) - Number(!/^GET /.test(y)));
-    text.push(`${reads.length === 1 ? `${short(c.name(reads[0].src))} reads it` : `${reads.length} functions read it`}${routes.length > 0 ? `, for ${some(routes, 3)}` : ''}.`);
+    text.push(`${reads.length === 1 ? `${short(c.name(reads[0].src))} reads it` : `${reads.length} functions read it`}${routes.length > 0 ? `, for ${some(routes, 3, reads.length > 40 || reads.slice(0, 40).some(e => wayIn(e.src).cut))}` : ''}.`);
     for (const e of reads.slice(0, MaxItems)) items.push({ label: 'reads', name: short(c.name(e.src)), file: e.evidence_file, line: e.evidence_line });
     if (reads.length > MaxItems) items.push({ label: 'reads', name: `+ ${reads.length - MaxItems} more`, file: null, line: null });
   }
@@ -996,10 +1087,10 @@ function print(c: Ctx, target: Row, title: string, text: string[], items: Item[]
   if (items.length > 0) {
     c.out('');
     c.out('Where it happens');
-    const width = Math.min(Math.max(...items.map(i => i.name.length)), 40);
+    const width = Math.min(Math.max(...items.map(i => i.name.length)), 40), labels = Math.max(8, ...items.map(i => i.label.length));
     for (const i of items) {
       const at = i.file ? `${i.file}${i.line ? `:${i.line}` : ''}` : '';
-      c.out(`  ${i.label.padEnd(8)} ${at ? i.name.padEnd(width) + '  ' + at : i.name}`);
+      c.out(`  ${i.label.padEnd(labels)} ${at ? i.name.padEnd(width) + '  ' + at : i.name}`);
     }
   }
   return 0;
@@ -1078,7 +1169,42 @@ function mainLine(c: Ctx, starts: string[], depth: Map<string, number>): string[
   return line;
 }
 
-function reach(c: Ctx, starts: string[], page = false, main = false): Map<string, number> {
+type Given = Record<string, string | null>;
+type Case = { on: string; is?: string[]; not?: string[] };
+
+/** The calls followed from the starts, and how far in each one is. A `switch` on a parameter is followed only into
+ *  the case the way in gives it (requireAccess({ permission: Permission.AlbumShare }) down to `case AlbumShare`). */
+// main: the work's own line, not what a catch calls; 'sure': nor what runs only under a condition (an if, ?.).
+function reach(c: Ctx, starts: string[], page = false, main: boolean | 'sure' = false, stop?: Set<string>): Map<string, number> {
+  const seen: EdgeRow[] = [];
+  const all = walk(c, starts, page, main, stop, null, seen);
+  if (!seen.some(e => attrs(e).case)) return all;
+  return walk(c, starts, page, main, stop, givenAlong(c, starts, all, seen), []);
+}
+
+/** The values given by name on the way to each function from the starts. Two ways that give a name differently, or
+ *  one that does not give it, leave it not known (null), so a case is ruled out only when every way rules it out. */
+function givenAlong(c: Ctx, starts: string[], reached: Map<string, number>, edges: EdgeRow[]): Map<string, Given> {
+  const env = new Map<string, Given>(starts.map(s => [s, {}]));
+  for (let round = 0; round < 6; round++) {
+    let changed = false;
+    for (const e of edges) {
+      const here = env.get(e.src), to = (e as EdgeRow & { to?: string }).to ?? e.dst;
+      if (!here || !reached.has(to)) continue;
+      const next: Given = { ...here, ...((attrs(e).given as Given | undefined) ?? {}) };
+      const had = env.get(to);
+      if (!had) { env.set(to, next); changed = true; continue; }
+      for (const k of new Set([...Object.keys(had), ...Object.keys(next)])) {
+        const v = k in had && k in next && had[k] === next[k] ? had[k] : null;
+        if (!(k in had) || had[k] !== v) { had[k] = v; changed = true; }
+      }
+    }
+    if (!changed) break;
+  }
+  return env;
+}
+
+function walk(c: Ctx, starts: string[], page: boolean, main: boolean | 'sure', stop: Set<string> | undefined, env: Map<string, Given> | null, seen: EdgeRow[]): Map<string, number> {
   const depth = new Map<string, number>(starts.map(s => [s, 0]));
   // A base method an override replaces without calling it (super.x()) does not run for this receiver.
   const replaced = new Set<string>();
@@ -1090,12 +1216,18 @@ function reach(c: Ctx, starts: string[], page = false, main = false): Map<string
       for (const e of c.edges(`src = ? AND rel IN ('calls', 'references', 'creates'${page ? ", 'renders'" : ''}) ORDER BY CASE WHEN attrs LIKE '%"via":"override"%' THEN 0 ELSE 1 END`, id)) {
         // The main line of the work only: not code a catch calls.
         if (main && attrs(e).on_failure) continue;
+        if (main === 'sure' && attrs(e).cond) continue;
+        // Started and let go (setTimeout, void): it runs on its own, not as this work.
+        if (attrs(e).background) continue;
+        const cs = attrs(e).case as Case | undefined, v = cs && env?.get(id)?.[cs.on];
+        if (cs && typeof v === 'string' && (cs.is ? !cs.is.includes(v) : (cs.not ?? []).includes(v))) continue;
         const of = attrs(e).via === 'override' ? attrs(e).of as string | undefined : undefined;
         if (of && c.edges("src = ? AND rel = 'calls' AND dst = ?", e.dst, of).length === 0) replaced.add(of);
         if (replaced.has(e.dst)) continue;
         let to = c.row(e.dst);
         if (to?.kind === 'class') to = c.rows("kind = 'constructor' AND id IN (SELECT dst FROM edges WHERE src = ? AND rel = 'has_member')", to.id)[0];
-        if (!to || !Runs.has(to.kind) || depth.has(to.id)) continue;
+        if (to && Runs.has(to.kind)) seen.push(to.id === e.dst ? e : { ...e, to: to.id } as EdgeRow);
+        if (!to || !Runs.has(to.kind) || depth.has(to.id) || stop?.has(to.id)) continue;
         depth.set(to.id, d);
         // A method of a service the handler calls itself is its work, however many others call it
         // (ItemsService.deleteOne, then this.deleteMany in the same class); a shared helper function is not followed.
@@ -1381,6 +1513,26 @@ function projectDirs(c: Ctx): (file: string | null | undefined) => string {
   return file => (file ? dirs.find(d => d === '' || file.startsWith(d + '/')) ?? '' : '');
 }
 
+/** Whether code in `file` uses the table as declared: from its own project, the repository's root, or a project
+ * its project depends on or imports from. Two apps of a monorepo can each have a table of one name. */
+const usesOf = new WeakMap<Ctx, { projectOf: (f: string | null | undefined) => string; pairs: Map<string, boolean> }>();
+function declaredFor(c: Ctx, t: string, file: string | null | undefined): boolean {
+  const decl = c.row(t)?.file;
+  if (!decl || !file) return true;
+  const memo = usesOf.get(c) ?? usesOf.set(c, { projectOf: projectDirs(c), pairs: new Map() }).get(c)!;
+  const a = memo.projectOf(decl), b = memo.projectOf(file);
+  if (a === '' || a === b) return true;
+  const key = `${b}\n${a}`;
+  if (!memo.pairs.has(key)) {
+    const of = (folder: string) => c.rows("kind = 'project'").find(r => String(attrs(r).folder ?? '') === folder);
+    const declared = of(a), user = of(b);
+    memo.pairs.set(key, !declared || !user
+      || c.edges("src = ? AND rel = 'references_package' AND dst = ?", user.id, `npm:package:${declared.name}`).length > 0
+      || c.edges("rel = 'imports'").some(e => memo.projectOf(e.evidence_file) === b && memo.projectOf(c.row(e.dst)?.file) === a));
+  }
+  return memo.pairs.get(key)!;
+}
+
 const opShort = (phrase: string) => (phrase === 'marks rows as deleted in' ? 'marks deleted' : phrase.split(' ')[0]);
 
 function opWord(op: string | undefined): string {
@@ -1406,7 +1558,8 @@ const aside = (file: string | null | undefined) => Number(Aside.test(file ?? '')
 const likely = (e: EdgeRow, name: string) => (guess(e) ? `${name} (likely)` : name);
 
 /** The first few of a list, then how many more: "a, b and 3 more". */
-const some = (xs: string[], first: number) => list([...xs.slice(0, first), ...(xs.length > first ? [`${xs.length - first} more`] : [])]);
+// open: the list may not be complete (the search for ways in stopped), so the count is a floor.
+const some = (xs: string[], first: number, open = false) => list([...xs.slice(0, first), ...(xs.length > first ? [`${open ? 'at least ' : ''}${xs.length - first} more`] : open ? ['possibly more'] : [])]);
 
 function mainMethod(c: Ctx, cls: Row): Row | null {
   const methods = c.rows("kind = 'method' AND id IN (SELECT dst FROM edges WHERE src = ? AND rel = 'has_member')", cls.id);

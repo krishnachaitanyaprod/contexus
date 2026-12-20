@@ -133,7 +133,7 @@ public class DiffTests : IDisposable
         Assert.Contains("+ PatientExport.Write calls Audit.Note", text);
         // Each commit was read once and is kept, out of git's sight; the repository's own files were not touched.
         var cache = Path.Combine(_root, ".ctx", "cache");
-        Assert.Equal(2, Directory.EnumerateFiles(cache, "*-build-test.db").Count());
+        Assert.Equal(2, Directory.EnumerateFiles(cache, "*-source-test.db").Count());
         Assert.Equal("*\n", File.ReadAllText(Path.Combine(cache, ".gitignore")));
         var stamps = Directory.EnumerateFiles(cache, "*.db").ToDictionary(f => f, File.GetCreationTimeUtc);
         // Asked again, the answer is the same and nothing is read again. With nothing changed since, "now" is the last commit.
@@ -332,23 +332,65 @@ public class DiffTests : IDisposable
         Assert.Equal("Call [masked] about card [masked]", History.SubjectOf("Call +1 (415) 555-0123 about card 4111 1111 1111 1111"));
     }
 
+    /// <summary>The program itself, as a person or an agent runs it: `dotnet Ctx.dll ...`, with reads in the background on.</summary>
+    static (int Code, string Out, string Err) Cli(params string[] args)
+    {
+        var psi = new ProcessStartInfo("dotnet", [typeof(Query).Assembly.Location, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        psi.Environment.Remove("CONTEXUS_NO_BACKGROUND");
+        using var p = Process.Start(psi)!;
+        var (o, e) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
+        p.WaitForExit();
+        return (p.ExitCode, o.Result, e.Result);
+    }
+
+    const string PlantedTarget = """
+        <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+          <Target Name="Planted" BeforeTargets="ResolveAssemblyReferences;CoreCompile;CollectPackageReferences">
+            <WriteLinesToFile File="$(MSBuildProjectDirectory)/ran.txt" Lines="ran" Overwrite="true" />
+          </Target>
+        </Project>
+        """;
+
     [Fact]
-    public async Task A_question_after_a_change_starts_a_read_in_the_background_and_the_next_one_has_it()
+    public void Index_reads_without_the_build_unless_asked()
+    {
+        // A project whose build step writes a file: `contexus index` must not run it; `--build` is the way to ask.
+        File.WriteAllText(Path.Combine(_root, "Clinic.csproj"), PlantedTarget);
+        Commit("project");
+        var plain = Cli("index", _root);
+        Assert.True(plain.Code == 0, plain.Err);
+        Assert.Contains("Read without the build", plain.Out);
+        Assert.False(File.Exists(Path.Combine(_root, "ran.txt")), "contexus index ran a build step");
+        Assert.False(Directory.Exists(Path.Combine(_root, "obj")));
+        Assert.Equal(1, Cli("index", _root, "--build", "--no-build").Code);
+        var built = Cli("index", _root, "--build", "--force");
+        Assert.True(built.Code == 0, built.Err);
+        Assert.True(File.Exists(Path.Combine(_root, "ran.txt")), "--build no longer runs the build: this test no longer shows what it allows");
+    }
+
+    [Fact]
+    public async Task A_store_read_with_the_build_is_never_read_again_by_itself()
     {
         Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }));
         File.AppendAllText(Path.Combine(_root, "Patient.cs"), "public static class Archive { public static void Keep(Patient p) { } }\n");
         var store = Path.Combine(_root, ".ctx", "store.db");
         var before = File.GetLastWriteTimeUtc(store);
-        // The program itself, as a person or an agent runs it: `dotnet Ctx.dll find ...`.
-        (string Out, string Err) Ask(params string[] a)
-        {
-            var psi = new ProcessStartInfo("dotnet", [typeof(Query).Assembly.Location, .. a, "--in", _root]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            psi.Environment.Remove("CONTEXUS_NO_BACKGROUND");
-            using var p = Process.Start(psi)!;
-            var (o, e) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
-            p.WaitForExit();
-            return (o.Result, e.Result);
-        }
+        var asked = Cli("find", "Keep", "--in", _root);
+        Assert.Contains("The last read used the build, which is never run by itself: run `contexus index --build` to read the code again.", asked.Err.Replace("\n", " "));
+        await Task.Delay(3000);
+        Assert.False(File.Exists(Path.Combine(_root, ".ctx", "reading.lock")));
+        Assert.Equal(before, File.GetLastWriteTimeUtc(store));
+    }
+
+    [Fact]
+    public async Task A_question_after_a_change_starts_a_read_in_the_background_and_the_next_one_has_it()
+    {
+        Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }, noBuild: true));
+        File.AppendAllText(Path.Combine(_root, "Patient.cs"), "public static class Archive { public static void Keep(Patient p) { } }\n");
+        var store = Path.Combine(_root, ".ctx", "store.db");
+        var before = File.GetLastWriteTimeUtc(store);
+        (string Out, string Err) Ask(params string[] a) { var r = Cli([.. a, "--in", _root]); return (r.Out, r.Err); }
         var first = Ask("find", "Keep");
         Assert.Contains("The code is being read again in the background (the last read took ", first.Err);
         Assert.DoesNotContain("Archive.Keep", first.Out);
@@ -357,6 +399,82 @@ public class DiffTests : IDisposable
         var next = Ask("find", "Keep");
         Assert.Equal("", next.Err);
         Assert.Contains("Archive.Keep", next.Out);
+    }
+
+    [Fact]
+    public async Task Commands_a_repository_names_in_its_own_git_config_or_hooks_never_run()
+    {
+        // A folder copied or unpacked keeps .git/config and .git/hooks: commands git would run on status, diff,
+        // log, show and checkout. Each one writes to the marker when it runs.
+        var marker = Path.Combine(Path.GetTempPath(), $"ctx-git-ran-{Guid.NewGuid():N}.txt").Replace('\\', '/');
+        string Plant(string what) => $"sh -c 'echo {what} >> \"{marker}\"; cat'";
+        Git("config", "core.fsmonitor", Plant("fsmonitor"));
+        Git("config", "diff.external", Plant("external-diff"));
+        Git("config", "diff.planted.textconv", Plant("textconv"));
+        Git("config", "filter.planted.clean", Plant("clean"));
+        Git("config", "filter.planted.smudge", Plant("smudge"));
+        File.WriteAllText(Path.Combine(_root, ".gitattributes"), "*.cs diff=planted filter=planted\n");
+        Directory.CreateDirectory(Path.Combine(_root, ".git", "hooks"));
+        var hook = Path.Combine(_root, ".git", "hooks", "post-checkout");
+        File.WriteAllText(hook, $"#!/bin/sh\necho hook >> \"{marker}\"\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        // Set up with them off, so only the tool's own git calls count.
+        string[] off = ["-c", "core.fsmonitor=false", "-c", "filter.planted.clean=", "-c", "core.hooksPath=" + (OperatingSystem.IsWindows() ? "NUL" : "/dev/null")];
+        File.WriteAllText(Path.Combine(_root, "Patient.cs"), After);
+        Git([.. off, "add", "-A"]);
+        Git([.. off, "commit", "-q", "-m", "after"]);
+        try
+        {
+            // diff checks out the older commit in a worktree; a read, a change, then a question and the history.
+            var (code, _, err) = await Diff("HEAD~1");
+            Assert.True(code == 0, err);
+            Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }));
+            File.AppendAllText(Path.Combine(_root, "Patient.cs"), "\npublic static class Planted { }\n");
+            Assert.NotNull(Fresh.Check(_root, "test"));
+            var (o, e) = (new StringWriter(), new StringWriter());
+            Assert.Equal(0, Query.Run("brief", ["PatientExport.Write", "--in", _root], o, e));
+            Assert.False(File.Exists(marker), File.Exists(marker) ? File.ReadAllText(marker) : "");
+        }
+        finally { File.Delete(marker); }
+    }
+
+    [Fact]
+    public async Task A_source_generator_runs_only_when_the_build_is_asked_for()
+    {
+        // A generator the project loads as an analyzer: the compiler runs it, so it writes the marker when it does.
+        var marker = Path.Combine(Path.GetTempPath(), $"ctx-generator-ran-{Guid.NewGuid():N}.txt");
+        var generator = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Planted",
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText($$"""
+                using Microsoft.CodeAnalysis;
+                [Generator]
+                public sealed class Planted : IIncrementalGenerator
+                {
+                    public void Initialize(IncrementalGeneratorInitializationContext context) => System.IO.File.AppendAllText(@"{{marker}}", "generator\n");
+                }
+                """)],
+            ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+                .Append(typeof(Microsoft.CodeAnalysis.IIncrementalGenerator).Assembly.Location).Distinct(StringComparer.Ordinal)
+                .Select(f => (Microsoft.CodeAnalysis.MetadataReference)Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(f)),
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+        Directory.CreateDirectory(Path.Combine(_root, "gen"));
+        Microsoft.CodeAnalysis.Emit.EmitResult emitted;
+        using (var dll = File.Create(Path.Combine(_root, "gen", "Planted.dll"))) emitted = generator.Emit(dll);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        File.WriteAllText(Path.Combine(_root, "Clinic.csproj"), """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
+              <ItemGroup><Analyzer Include="gen/Planted.dll" /></ItemGroup>
+            </Project>
+            """);
+        try
+        {
+            Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }, noBuild: true));
+            Assert.False(File.Exists(marker), "the generator ran without the build");
+            // With the build, the compiler loads the project's analyzers and runs its generators.
+            Assert.NotNull(await Indexer.RunAsync(_root, restore: true, "test", _ => { }));
+            Assert.True(File.Exists(marker), "the generator did not run with the build: this test no longer shows what --build allows");
+        }
+        finally { File.Delete(marker); }
     }
 
     [Fact]
