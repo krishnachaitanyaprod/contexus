@@ -676,6 +676,15 @@ export class Reader {
 
   private rel(sf: ts.SourceFile): string { return this.sourceOf.get(sf.fileName) ?? relative(this.root, sf.fileName).replace(/\\/g, '/'); }
   private line(sf: ts.SourceFile, n: ts.Node): number { return sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1; }
+  /**
+   * Code a framework runs before a route's handler (a guard, an interceptor, middleware). The handler does not call it:
+   * the fact is a rule's conclusion, and its evidence is the line that attaches the code, not the route's line.
+   */
+  private before(handler: string, run: string, attached: ts.Node, rule: string, routeFile: string, routeLine: number): Record<string, unknown> {
+    const sf = attached.getSourceFile() as ts.SourceFile | undefined;
+    const e = sf ? this.facts.edge(handler, 'calls', run, this.rel(sf), this.line(sf, attached), 'inferred') : this.facts.edge(handler, 'calls', run, routeFile, routeLine, 'inferred');
+    return Object.assign(e.attrs, { via: 'guard', rule, how: 'the framework runs it before the handler; the handler does not call it', route_at: `${routeFile}:${routeLine}` });
+  }
   private endLine(sf: ts.SourceFile, n: ts.Node): number { return sf.getLineAndCharacterOfPosition(n.getEnd()).line + 1; }
 
   private symbol(n: ts.Node): ts.Symbol | undefined {
@@ -1767,9 +1776,9 @@ export class Reader {
         }
       // A guard written in the repository: its canActivate runs before the route, so what it reads is part of the route.
       for (const guard of [...global.guards, ...r.guards])
-        for (const run of this.guardMethods(guard)) this.facts.edge(r.method, 'calls', run, r.file, r.line).attrs.via = 'guard';
+        for (const run of this.guardMethods(guard)) this.before(r.method, run, guard, global.guards.includes(guard) ? 'nest.global-guard' : 'nest.guard', r.file, r.line);
       for (const i of global.interceptors)
-        for (const run of this.guardMethods(i, 0, 'intercept')) this.facts.edge(r.method, 'calls', run, r.file, r.line).attrs.via = 'guard';
+        for (const run of this.guardMethods(i, 0, 'intercept')) this.before(r.method, run, i, 'nest.global-interceptor', r.file, r.line);
     }
   }
 
@@ -2536,7 +2545,7 @@ export class Reader {
     if (!known) return;
     // usersRepository.remove(id) on an interface or abstract class: the classes that implement it do the work.
     const how = { ...(conditional(n) ? { cond: true } : {}), ...(background(n) ? { background: background(n) } : {}) };
-    for (const impl of this.implementationsOf(nameNode)) if (impl !== owner) this.markCase(n, Object.assign(this.facts.edge(owner, 'calls', impl, file, line).attrs, { via: 'implementation', ...(inCatch(n) ? { on_failure: true } : {}), ...how }));
+    for (const impl of this.implementationsOf(nameNode)) if (impl !== owner) this.markCase(n, Object.assign(this.facts.edge(owner, 'calls', impl, file, line, 'inferred').attrs, { via: 'implementation', rule: 'call.implementation-of-interface', ...(inCatch(n) ? { on_failure: true } : {}), ...how }));
     let target = this.entityOf(nameNode);
     if (!target && ts.isPropertyAccessExpression(callee) && this.declarations(nameNode).length === 0) {
       const m = this.libs.methodOfRow(callee.expression, nameNode.text);
@@ -4397,9 +4406,9 @@ export class Reader {
       }
       // The middleware's own code runs before the handler: what it reads and refuses is part of the route.
       if (!r.handlerText) for (const u of new Set(r.paths.flatMap(p => this.prefixes(r.router).flatMap(pre => this.appChecks(r, routes.join(pre.path, p))))))
-        for (const run of this.middlewareRuns(u.mw)) if (run !== r.handler) Object.assign(this.facts.edge(r.handler, 'calls', run, r.file, r.line).attrs, { via: 'guard', from: u.text });
+        for (const run of this.middlewareRuns(u.mw)) if (run !== r.handler) this.before(r.handler, run, u.mw, 'express.app-middleware', r.file, r.line).from = u.text;
       if (!r.handlerText) r.mw.forEach((m, i) => {
-        for (const run of this.middlewareRuns(m)) if (run !== r.handler) Object.assign(this.facts.edge(r.handler, 'calls', run, r.file, r.line).attrs, { via: 'guard', from: r.middleware[i] });
+        for (const run of this.middlewareRuns(m)) if (run !== r.handler) this.before(r.handler, run, m, 'express.route-middleware', r.file, r.line).from = r.middleware[i];
       });
     }
     // passport.authenticate('jwt') inside a function: the strategy's verify function runs.
@@ -4435,7 +4444,7 @@ export class Reader {
       const edge = this.facts.edge(src, 'serves_http', `http:route:${key}`, file, line, partial ? 'inferred' : 'parsed');
       edge.attrs.text = `${verb} ${path}`;
       edge.attrs.via = via;
-      if (partial) edge.attrs.partial = true;
+      if (partial) { edge.attrs.partial = true; edge.attrs.rule = 'route.partial-path'; }
       if (test) edge.attrs.test = true;
       first ??= edge;
     }

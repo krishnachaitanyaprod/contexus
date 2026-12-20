@@ -862,6 +862,24 @@ static partial class BodyNotes
     }
 
     /// <summary>Whether a method called on a set of rows changes the table: Add, Remove, Update, Attach, ExecuteDelete, ExecuteUpdate.</summary>
+    /// <summary>Whether this expression is the start of a query the database itself deletes or updates: db.Items.Where(...).ExecuteDeleteAsync().</summary>
+    static bool ChangedInDatabase(SyntaxNode n)
+    {
+        for (var x = n.Parent; x != null; x = x.Parent)
+        {
+            var kind = x.GetType().Name;
+            if (kind == "MemberAccessExpressionSyntax")
+            {
+                var called = x.ChildNodes().Last().ToString();
+                if (called.StartsWith("ExecuteDelete", StringComparison.Ordinal) || called.StartsWith("ExecuteUpdate", StringComparison.Ordinal)) return true;
+                continue;
+            }
+            if (kind is "InvocationExpressionSyntax" or "AwaitExpressionSyntax" or "ParenthesizedExpressionSyntax") continue;
+            return false;
+        }
+        return false;
+    }
+
     static bool Writes(string name) =>
         name.StartsWith("Add", StringComparison.Ordinal) || name.StartsWith("Remove", StringComparison.Ordinal) || name.StartsWith("Update", StringComparison.Ordinal) ||
         name.StartsWith("Attach", StringComparison.Ordinal) || name.StartsWith("ExecuteDelete", StringComparison.Ordinal) || name.StartsWith("ExecuteUpdate", StringComparison.Ordinal);
@@ -1036,7 +1054,7 @@ static partial class BodyNotes
         var on = Eval.Strip(Receiver(i))?.Type as INamedTypeSymbol;
         if (on is { Name: "DbSet" or "IDbSet", TypeArguments: [var row] } && IsType(row))
         {
-            Add("table-use", row, flag: Writes(name), extra: name, more: Writes(name) ? Fresh() : null);
+            if (Writes(name) || !ChangedInDatabase(i.Syntax)) Add("table-use", row, flag: Writes(name), extra: name, more: Writes(name) ? Fresh() : null);
         }
         else if (on != null && Derives(on, "DbContext"))
         {
@@ -1378,6 +1396,8 @@ static partial class BodyNotes
                 notes.Add(new Note("config-read", owner, loc, Text: (from.Name == "AppSettings" ? "appSettings:" : "ConnectionStrings:") + key));
             return;
         }
+        // db.Items.Where(...).ExecuteUpdate(...): the database changes the rows itself and hands none back, so it is a write and not a read.
+        if (p.Property.Type is INamedTypeSymbol { Name: "DbSet" or "IDbSet" } && ChangedInDatabase(p.Syntax)) return;
         if (p.Property.Type is INamedTypeSymbol { Name: "DbSet" or "IDbSet", TypeArguments: [var row] } && IsType(row) && p.Parent is not IInvocationOperation)
         {
             // `db.Orders.Add(order)` where the compiler could not resolve Add (a project read without its

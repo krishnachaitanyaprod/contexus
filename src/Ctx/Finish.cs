@@ -300,7 +300,7 @@ public sealed partial class CoreReader
                     break;
                 case "message":
                     if (Target(s.Type!, allowSystem: true) is { } message)
-                        Door(facts.Edge(src, s.Rel, message, file, line, s.Via == BodyDoors.OwnBusLabel ? "inferred" : "parsed"), s.Via);
+                        Door(facts.Edge(src, s.Rel, message, file, line, s.Via == BodyDoors.OwnBusLabel ? "inferred" : "parsed").Rule("bus.own-wrapper"), s.Via);
                     else facts.Gap(BodyDoors.NoMessageType, src, file, line);
                     break;
                 case "grpc":
@@ -414,9 +414,12 @@ public sealed partial class CoreReader
             {
                 if (only != null && !only.Contains(by[(by.LastIndexOf('.') + 1)..], StringComparer.Ordinal)) continue;
                 var known = facts.Edges.Count;
-                var edge = facts.Edge(src, "writes_table", child, file, line, "inferred");
+                var edge = facts.Edge(src, "writes_table", child, file, line, "inferred").Rule("ef.saved-with-parent");
                 if (facts.Edges.Count == known) continue;
-                edge.Attrs["via"] = $"saved together with {facts.Entities[table].Name}, through {by}";
+                // Without Holds the reader did not see the collection filled: the child rows are saved only if it is.
+                edge.Attrs["via"] = only != null ? $"saved together with {facts.Entities[table].Name}, through {by}"
+                    : $"saved together with {facts.Entities[table].Name} if {by} holds rows: the reader did not see where the row is filled";
+                if (only == null) edge.Attrs["possible"] = true;
                 edge.Attrs["with"] = facts.Entities[table].Name;
                 WithHeld(src, child, file, line, null, depth + 1);
             }
@@ -475,10 +478,10 @@ public sealed partial class CoreReader
                             own.File ??= identityType.File;
                             own.LineStart ??= identityType.LineStart;
                             own.LineEnd ??= identityType.LineStart;
-                            facts.Edge(identityId, "maps_to", own.Id, identityType.File, identityType.LineStart, "inferred").Attrs["via"] = "ASP.NET Identity's default table";
+                            facts.Edge(identityId, "maps_to", own.Id, identityType.File, identityType.LineStart, "inferred").Rule("identity.default-table").Attrs["via"] = "ASP.NET Identity's default table";
                         }
                     }
-                    var identityUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", identityTable, file, line, "inferred");
+                    var identityUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", identityTable, file, line, "inferred").Rule("identity.manager-call");
                     if (n.Flag && BodyNotes.Conditional(n.Location)) identityUse.Attrs["cond"] = true;
                     identityUse.Attrs["via"] = $"ASP.NET Identity, {n.Extra}";
                     if (n.Flag && BodyNotes.InCatch(n.Location)) identityUse.Attrs["on_failure"] = true;
@@ -505,12 +508,12 @@ public sealed partial class CoreReader
                             named.File ??= rowType.File;
                             named.LineStart ??= rowType.LineStart;
                             named.LineEnd ??= rowType.LineStart;
-                            facts.Edge(rowId, "maps_to", named.Id, rowType.File, rowType.LineStart, "inferred").Attrs["via"] = "named after the class: the reader found no table mapping";
+                            facts.Edge(rowId, "maps_to", named.Id, rowType.File, rowType.LineStart, "inferred").Rule("ef.table-named-after-class").Attrs["via"] = "named after the class: the reader found no table mapping";
                         }
                     }
                     if (kept != null)
                     {
-                        var repoUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", kept, file, line, "inferred");
+                        var repoUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", kept, file, line, "inferred").Rule("ef.repository-call");
                         if (n.Flag && BodyNotes.Conditional(n.Location)) repoUse.Attrs["cond"] = true;
                         repoUse.Attrs["via"] = n.Extra!.StartsWith("Set<", StringComparison.Ordinal) ? $"Entity Framework, read from the words {n.Extra}"
                             : $"the repository call {n.Extra}{(unmapped ? $" (no table mapping found: named after the class {kept_row.Name})" : "")}";
@@ -526,7 +529,7 @@ public sealed partial class CoreReader
                     {
                         if (!closing.Attrs.TryGetValue("type_argument_ids", out var ids) || ids is not List<string> argIds || argIds.Count <= n.Index) continue;
                         if (!mapped.TryGetValue(argIds[n.Index], out var closedTable)) continue;
-                        var openUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", closedTable, file, line, "inferred");
+                        var openUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", closedTable, file, line, "inferred").Rule("ef.generic-repository");
                         if (n.Flag && BodyNotes.Conditional(n.Location)) openUse.Attrs["cond"] = true;
                         openUse.Attrs["via"] = $"the repository call {n.Extra}, for {facts.Entities[closing.Src].Name.Split('.')[^1]}";
                         openUse.Attrs["closed_with"] = argIds[n.Index];
@@ -620,7 +623,7 @@ public sealed partial class CoreReader
                     part3.Provenance = "inferred";
                     if (meant != null)
                     {
-                        facts.Edge(part3.Id, "runs", meant.Id, file, line, "inferred");
+                        facts.Edge(part3.Id, "runs", meant.Id, file, line, "inferred").Rule("host.project-by-name");
                         var runsAs = meant.Attrs.GetValueOrDefault("service_names") as List<string> ?? [];
                         if (!runsAs.Contains(n.Text!)) runsAs.Add(n.Text!);
                         meant.Attrs["service_names"] = runsAs;
@@ -650,7 +653,7 @@ public sealed partial class CoreReader
             for (var b = (INamedTypeSymbol)n.A!.OriginalDefinition; b != null && table == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out table);
             if (table == null || !written.Add((src, table))) continue;
             _inTests = test;
-            var saved = facts.Edge(src, "writes_table", table, file, line, "inferred");
+            var saved = facts.Edge(src, "writes_table", table, file, line, "inferred").Rule("ef.changed-then-saved");
             saved.Attrs["via"] = $"a row is changed here ({n.Extra}) and saved in the same method";
             saved.Attrs["op"] = "update";
         }
@@ -669,7 +672,7 @@ public sealed partial class CoreReader
                 foreach (var use in facts.Edges.Values.Where(e => e.Rel == "uses" && e.Dst == one && e.File != null && members.Contains(e.Src) && !subscribedAt.Contains((e.File, e.Line ?? 0))).OrderBy(e => e.Id, StringComparer.Ordinal).ToList())
                 {
                     _inTests = test;
-                    facts.Edge(use.Src, "calls", handler, use.File, use.Line, "inferred").Attrs["via"] = $"the event {facts.Entities[raised].Name.Split('.')[^1]}, which this method is subscribed to at {file}:{line}";
+                    facts.Edge(use.Src, "calls", handler, use.File, use.Line, "inferred").Rule("event.subscription").Attrs["via"] = $"the event {facts.Entities[raised].Name.Split('.')[^1]}, which this method is subscribed to at {file}:{line}";
                 }
             }
         }
@@ -800,7 +803,7 @@ public sealed partial class CoreReader
                         var key = ConfigKey($"{section.Name}:{facts.Entities[property].Name.Split('.')[^1]}");
                         var where = string.Join(", ", bySection.Select(s => through.Length > 0 && s.Project != null && facts.Entities.TryGetValue(s.Project, out var p)
                             ? $"{p.Name} at {s.File}:{s.Line}" : $"{s.File}:{s.Line}"));
-                        facts.Edge(use.Src, "reads_config", key.Id, use.File, use.Line, "inferred").Attrs["via"] =
+                        facts.Edge(use.Src, "reads_config", key.Id, use.File, use.Line, "inferred").Rule("config.options-class").Attrs["via"] =
                             $"through the options class {options.Name.Split('.')[^1]}, filled from {section.Name}{through} ({where})";
                     }
                 }
@@ -823,7 +826,7 @@ public sealed partial class CoreReader
                 {
                     _inTests = projectsOf.GetValueOrDefault(use.Src) is { } project && _testProjects.GetValueOrDefault(project);
                     var key = ConfigKey($"{said}.{facts.Entities[property].Name.Split('.')[^1]}");
-                    facts.Edge(use.Src, "reads_config", key.Id, use.File, use.Line, "inferred").Attrs["via"] = $"through the settings class {typeName}";
+                    facts.Edge(use.Src, "reads_config", key.Id, use.File, use.Line, "inferred").Rule("config.settings-class").Attrs["via"] = $"through the settings class {typeName}";
                 }
         }
         _inTests = false;
@@ -907,7 +910,7 @@ public sealed partial class CoreReader
         }
         if (path == null) { facts.Gap(BodyDoors.NoAddress, src, file, line); return; }
         if (used.Count > 0) via += $", address from config ({string.Join(", ", used.Distinct())})";
-        var edge = facts.Edge(src, "calls_http", RouteEntity($"{verb} {path}"), file, line, used.Count > 0 ? "inferred" : "parsed");
+        var edge = facts.Edge(src, "calls_http", RouteEntity($"{verb} {path}"), file, line, used.Count > 0 ? "inferred" : "parsed").Rule("http.address-from-config");
         edge.Attrs["text"] = $"{verb} {raw}";
         Door(edge, via);
         if (host != null) edge.Attrs["host"] = host;
@@ -993,7 +996,7 @@ public sealed partial class CoreReader
             foreach (var (member, why) in chosen)
             {
                 var target = facts.Entities[member];
-                facts.Edge(g.Key, "resolves_to", member, target.File, target.LineStart, "inferred").Attrs["via"] = why;
+                facts.Edge(g.Key, "resolves_to", member, target.File, target.LineStart, "inferred").Rule(why.StartsWith("no registration", StringComparison.Ordinal) ? "di.only-implementation" : "di.registration").Attrs["via"] = why;
             }
         }
     }
@@ -1036,7 +1039,7 @@ public sealed partial class CoreReader
                 if (Target(n.B!, allowSystem: true) is not { } message || bases.Contains(message)) continue;
                 hit.Add(key);
                 _inTests = test;
-                Door(facts.Edge(src, "publishes", message, file, line, "inferred"), $"{bus}, sent through {names.GetValueOrDefault(key.Item1, n.A!.Name)}");
+                Door(facts.Edge(src, "publishes", message, file, line, "inferred").Rule("bus.wrapper"), $"{bus}, sent through {names.GetValueOrDefault(key.Item1, n.A!.Name)}");
             }
             for (var changed = true; changed;)
             {
@@ -1068,7 +1071,7 @@ public sealed partial class CoreReader
         {
             if (published.Contains((e.Src, e.Dst)) || facts.Entities[e.Dst].Kind is not ("class" or "record" or "struct")) continue;
             _inTests = projects.TryGetValue(e.Src, out var project) && _testProjects.GetValueOrDefault(project);
-            Door(facts.Edge(e.Src, "publishes", e.Dst, e.File, e.Line, "inferred"), $"{messages[e.Dst]}: the message is created here, where it is sent was not followed");
+            Door(facts.Edge(e.Src, "publishes", e.Dst, e.File, e.Line, "inferred").Rule("message.created-not-followed"), $"{messages[e.Dst]}: the message is created here, where it is sent was not followed");
         }
     }
 }

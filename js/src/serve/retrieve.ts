@@ -39,6 +39,10 @@ export interface Item {
   basis: Basis;
   /** How an inferred fact was worked out, in the harvester's words. */
   how?: string;
+  /** The harvester's rule behind an inferred fact (docs/schema-v1.md). */
+  rule?: string;
+  /** The rule says it can be so, not that it is: the reader did not see the condition. */
+  possible?: boolean;
   detail?: string;
   depth?: number;
   through?: string[];
@@ -89,7 +93,8 @@ export class Retriever {
       section, id: 'f:' + e.id, src: src?.name ?? e.src, src_ref: src ? this.store.ref(src.id) : null, rel: e.rel,
       dst: dst?.name ?? e.dst, dst_ref: dst ? this.store.ref(dst.id) : null, dst_kind: dst?.kind ?? null,
       file, line: e.line ?? src?.line_start ?? null, basis: e.provenance === 'parsed' ? 'resolved' : 'inferred',
-      how: typeof a.via === 'string' ? a.via : undefined, detail: detail.length > 0 ? detail : undefined,
+      how: typeof a.how === 'string' ? a.how : typeof a.via === 'string' ? a.via : undefined, rule: typeof a.rule === 'string' ? a.rule : undefined,
+      possible: a.possible === true || undefined, detail: detail.length > 0 ? detail : undefined,
       conditional: a.cond === true || undefined, background: a.background !== undefined || undefined,
       test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, ...extra,
     };

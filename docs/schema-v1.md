@@ -58,17 +58,56 @@ Every fact is one of three kinds. Retrieval reports the kind with every fact and
 | Kind | Meaning | In the store today |
 |---|---|---|
 | resolved | The compiler, or the framework's own declared rule, determines it | `provenance = 'parsed'` |
-| inferred | Worked out by a rule of the harvester (a naming convention, a registration followed, a value from settings) | `provenance = 'inferred'`, the rule in words in `attrs.via` |
+| inferred | Worked out by a rule of the harvester (a naming convention, a registration followed, a value from settings) | `provenance = 'inferred'`, the rule's id in `attrs.rule` and its words in `attrs.via` |
 | unresolved | Seen, not worked out | a row in `gaps` |
+
+Every inferred fact carries `attrs.rule`, a stable id for the rule that made it; `eval/facts.mjs rules` fails a
+store that has one without. `attrs.via` (or `attrs.how`) says the same in words, with the places the rule read.
+`attrs.possible` marks a conclusion the rule can only give as possible. The evidence of an inferred fact is the
+line the rule read, which is not always a line of the subject.
+
+| Rule | Harvester | Relation | What it concludes, and what it cites |
+|---|---|---|---|
+| `nest.guard` | JS | `calls` | A guard attached to the route or its controller (@UseGuards): Nest runs its canActivate before the handler. Cited: the line that attaches it. |
+| `nest.global-guard` | JS | `calls` | A guard registered for every route (APP_GUARD, useGlobalGuards). Cited: the registration. |
+| `nest.global-interceptor` | JS | `calls` | An interceptor registered for every route (APP_INTERCEPTOR, useGlobalInterceptors): Nest runs its intercept around the handler. Cited: the registration. |
+| `express.route-middleware` | JS | `calls` | Middleware given to the route before its handler. Cited: where it is given. |
+| `express.app-middleware` | JS | `calls` | Middleware an app or router applies to paths that cover the route. Cited: the use() call. |
+| `call.implementation-of-interface` | JS | `calls` | A call on an interface or abstract class: each class that implements it may be the one that runs. Cited: the call. |
+| `route.partial-path` | JS | `serves_http` | A route whose prefix the reader could not work out in full: the path is the part it read. Cited: the route. |
+| `orm.operation-by-method-name` | JS | `reads_table, writes_table` | The operation is taken from the name of a repository method (deleteBySubscriber deletes). Cited: the call. |
+| `di.registration` | .NET | `resolves_to` | A call of the interface member runs this implementation, because the class is registered for the interface. Cited: the implementation; the registration is in attrs.via. |
+| `di.only-implementation` | .NET | `resolves_to` | No registration was found; the class is the only one outside the tests that implements the interface. |
+| `ef.saved-with-parent` | .NET | `writes_table` | A row added or updated through Entity Framework saves the rows in its collections with it. With attrs.possible, the reader did not see the collection filled. Cited: the line that adds or updates the parent. |
+| `ef.changed-then-saved` | .NET | `writes_table` | A property of a tracked row is set and SaveChanges is called in the same method. Cited: the assignment. |
+| `ef.repository-call` | .NET | `reads_table, writes_table` | A call on a repository of one entity (IRepository<Basket>.AddAsync) reads or writes the table of that entity; the operation is taken from the method name. |
+| `ef.generic-repository` | .NET | `reads_table, writes_table` | A call inside an open generic repository, for each entity a subclass closes it with. |
+| `ef.table-named-after-class` | .NET | `maps_to` | No table mapping was found: the table is named after the class. |
+| `identity.default-table` | .NET | `maps_to` | The default table of ASP.NET Identity for the user or role class. |
+| `identity.manager-call` | .NET | `reads_table, writes_table` | A UserManager, SignInManager or RoleManager call reads or writes the identity table; the operation is taken from the method name. |
+| `event.subscription` | .NET | `calls` | Raising the event runs the method subscribed to it. Cited: where the event is raised; the subscription is in attrs.via. |
+| `mediator.handler` | .NET | `calls` | A request sent through a mediator runs the handler written for its type. Cited: the send. |
+| `mediator.pipeline-behaviour` | .NET | `calls` | A pipeline behaviour runs around every request sent. Cited: the send. |
+| `mediator.request-created-not-followed` | .NET | `calls` | The request is created here and the reader did not follow where it is sent: its handler is taken to run. |
+| `bus.wrapper` | .NET | `publishes` | The message is sent through a method of the repository that wraps a bus. Cited: the call of the wrapper. |
+| `bus.own-wrapper` | .NET | `publishes, consumes` | The bus is one the repository wrote itself. |
+| `message.created-not-followed` | .NET | `publishes` | The message is created here and the reader did not follow where it is sent. |
+| `config.options-class` | .NET | `reads_config` | A property of an options class read here, and the section the class is bound to. Cited: the read; the binding is in attrs.via. |
+| `config.settings-class` | .NET | `reads_config` | A property of a settings class read here; the key is the class and property name. |
+| `http.address-from-config` | .NET | `calls_http` | The address of the request comes from a setting whose value was read from a settings file. |
+| `host.project-by-name` | .NET | `runs` | An app host names a project the build did not resolve: taken to be the project of that name. |
+| `validation.nested-type` | .NET | `validates` | DataAnnotations rules of the class of a property: they apply where the framework validates nested objects. Cited: the property. |
+
+A rule the two harvesters share gets one id when the second one adds it.
 
 Required by v1 and **not there yet**:
 
-- `attrs.rule`: a stable id for the rule behind every inferred fact (`ef.repository-method`, `di.registration`, …).
-  Today only the wording in `attrs.via` says which rule it was.
 - No attribute of a resolved fact may come from a naming rule. Known cases today: `op: "soft delete"` (from a
   column named `deletedAt`), `result` on calls whose name looks like a check, test detection by path.
 - `guards`, `refuses`, `validates` are recorded as read; whether a guard is enforced is not a fact the store
   holds, and retrieval does not say it.
+- A query the database changes itself (`Where(...).ExecuteUpdate()`) is a write and not a read of its table.
+  The .NET harvester follows this; the JavaScript one was not checked for it.
 
 ## Relations retrieval gives meaning to
 

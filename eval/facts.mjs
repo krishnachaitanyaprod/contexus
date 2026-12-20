@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Checks of the store itself, apart from any answer made from it. See eval/README.md.
 //   node eval/facts.mjs citations <repo>...                  every cited file and line, mechanically
+//   node eval/facts.mjs rules <repo>...                      every inferred fact names its rule
 //   node eval/facts.mjs sample <repo> --n 40 --seed 7        facts for an independent judge to check against the source
 //   node eval/facts.mjs pick <repo> --files 6 --seed 7       files for an independent inventory, chosen without the store
 //   node eval/facts.mjs score-sample <verdicts.json>...      verdicts per relation and kind of fact
@@ -27,6 +28,39 @@ const Meaning = {
   relates_to: 'the subject table has a foreign key or declared relation to the object table',
 };
 
+// What each rule concludes and what it cites, for a judge of an inferred fact (docs/schema-v1.md).
+const RuleMeaning = {
+  'nest.guard': 'A guard attached to the route or its controller (@UseGuards): Nest runs its canActivate before the handler. Cited: the line that attaches it.',
+  'nest.global-guard': 'A guard registered for every route (APP_GUARD, useGlobalGuards). Cited: the registration.',
+  'nest.global-interceptor': 'An interceptor registered for every route (APP_INTERCEPTOR, useGlobalInterceptors): Nest runs its intercept around the handler. Cited: the registration.',
+  'express.route-middleware': 'Middleware given to the route before its handler. Cited: where it is given.',
+  'express.app-middleware': 'Middleware an app or router applies to paths that cover the route. Cited: the use() call.',
+  'call.implementation-of-interface': 'A call on an interface or abstract class: each class that implements it may be the one that runs. Cited: the call.',
+  'route.partial-path': 'A route whose prefix the reader could not work out in full: the path is the part it read. Cited: the route.',
+  'orm.operation-by-method-name': 'The operation is taken from the name of a repository method (deleteBySubscriber deletes). Cited: the call.',
+  'di.registration': 'A call of the interface member runs this implementation, because the class is registered for the interface. Cited: the implementation; the registration is in attrs.via.',
+  'di.only-implementation': 'No registration was found; the class is the only one outside the tests that implements the interface.',
+  'ef.saved-with-parent': 'A row added or updated through Entity Framework saves the rows in its collections with it. With attrs.possible, the reader did not see the collection filled. Cited: the line that adds or updates the parent.',
+  'ef.changed-then-saved': 'A property of a tracked row is set and SaveChanges is called in the same method. Cited: the assignment.',
+  'ef.repository-call': 'A call on a repository of one entity (IRepository<Basket>.AddAsync) reads or writes the table of that entity; the operation is taken from the method name.',
+  'ef.generic-repository': 'A call inside an open generic repository, for each entity a subclass closes it with.',
+  'ef.table-named-after-class': 'No table mapping was found: the table is named after the class.',
+  'identity.default-table': 'The default table of ASP.NET Identity for the user or role class.',
+  'identity.manager-call': 'A UserManager, SignInManager or RoleManager call reads or writes the identity table; the operation is taken from the method name.',
+  'event.subscription': 'Raising the event runs the method subscribed to it. Cited: where the event is raised; the subscription is in attrs.via.',
+  'mediator.handler': 'A request sent through a mediator runs the handler written for its type. Cited: the send.',
+  'mediator.pipeline-behaviour': 'A pipeline behaviour runs around every request sent. Cited: the send.',
+  'mediator.request-created-not-followed': 'The request is created here and the reader did not follow where it is sent: its handler is taken to run.',
+  'bus.wrapper': 'The message is sent through a method of the repository that wraps a bus. Cited: the call of the wrapper.',
+  'bus.own-wrapper': 'The bus is one the repository wrote itself.',
+  'message.created-not-followed': 'The message is created here and the reader did not follow where it is sent.',
+  'config.options-class': 'A property of an options class read here, and the section the class is bound to. Cited: the read; the binding is in attrs.via.',
+  'config.settings-class': 'A property of a settings class read here; the key is the class and property name.',
+  'http.address-from-config': 'The address of the request comes from a setting whose value was read from a settings file.',
+  'host.project-by-name': 'An app host names a project the build did not resolve: taken to be the project of that name.',
+  'validation.nested-type': 'DataAnnotations rules of the class of a property: they apply where the framework validates nested objects. Cited: the property.',
+};
+
 function open(repo) {
   const root = resolve(repo);
   const db = new DatabaseSync(join(root, '.ctx', 'store.db'), { readOnly: true });
@@ -36,6 +70,18 @@ function open(repo) {
 const basis = p => (p === 'parsed' ? 'resolved' : 'inferred');
 function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const table = rows => { const w = rows[0].map((_, i) => Math.max(...rows.map(r => String(r[i]).length))); return rows.map(r => r.map((c, i) => String(c).padEnd(w[i])).join('  ')).join('\n'); };
+
+// Every inferred fact names its rule (docs/schema-v1.md).
+if (cmd === 'rules') {
+  for (const repo of rest) {
+    const { root, db } = open(repo);
+    const rows = db.prepare("SELECT rel, json_extract(attrs, '$.rule') rule, count(*) n FROM edges WHERE provenance = 'inferred' GROUP BY 1, 2 ORDER BY 1, 2").all();
+    const none = rows.filter(r => r.rule === null).reduce((a, r) => a + r.n, 0), all = rows.reduce((a, r) => a + r.n, 0);
+    console.log(`${root}: ${all} inferred facts, ${none} without a rule id`);
+    if (rows.length > 0) console.log(table([['relation', 'rule', 'facts'], ...rows.map(r => [r.rel, r.rule ?? '(none)', r.n])]));
+    if (none > 0) process.exitCode = 1;
+  }
+}
 
 if (cmd === 'citations') {
   for (const repo of rest) {
@@ -92,8 +138,8 @@ if (cmd === 'citations') {
     for (const k of keys) { const g = groups.get(k); if (g.length === 0 || picked.length >= n) continue; picked.push(g.splice(Math.floor(rand() * g.length), 1)[0]); }
   const facts = picked.map((r, i) => {
     const a = JSON.parse(r.attrs || '{}');
-    const detail = Object.fromEntries(['op', 'when', 'text', 'via', 'error', 'cond'].filter(k => a[k] !== undefined).map(k => [k, a[k]]));
-    return { n: i + 1, id: 'f:' + r.id, subject: `${r.skind} ${r.sname}`, subject_at: r.sfile ? `${r.sfile}:${r.sline}` : null, relation: r.rel, means: Meaning[r.rel], object: `${r.dkind} ${r.dname}`, detail, cited: `${r.f}:${r.l}`, established: basis(r.provenance) };
+    const detail = Object.fromEntries(['op', 'when', 'text', 'via', 'how', 'rule', 'possible', 'error', 'cond', 'rules'].filter(k => a[k] !== undefined).map(k => [k, a[k]]));
+    return { n: i + 1, id: 'f:' + r.id, subject: `${r.skind} ${r.sname}`, subject_at: r.sfile ? `${r.sfile}:${r.sline}` : null, relation: r.rel, means: Meaning[r.rel], ...(a.rule ? { rule_means: RuleMeaning[a.rule] ?? null } : {}), object: `${r.dkind} ${r.dname}`, detail, cited: `${r.f}:${r.l}`, established: basis(r.provenance) };
   });
   console.log(JSON.stringify({ repo: root, read_at: meta.snapshot, engine: meta.engine, seed, facts }, null, 1));
   db.close();

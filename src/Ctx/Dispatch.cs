@@ -110,7 +110,7 @@ public sealed partial class CoreReader
                 if (h.Test != test) continue;
                 if (Target(h.Handle) is not { } dst) continue;
                 reached.Add(IdOf(h.Class) + "\n" + key);
-                var edge = facts.Edge(src, "calls", dst, file, line, "inferred");
+                var edge = facts.Edge(src, "calls", dst, file, line, "inferred").Rule("mediator.handler");
                 edge.Attrs["via"] = $"{h.Lib}: {h.Class.Name} handles {h.Request.ToDisplayString(Short)}{through}";
                 if (handedIn is { Count: > 0 }) edge.Attrs["handed_on_in"] = string.Join("\n", handedIn);
                 // An event every handler of it hears, not a request one handler answers.
@@ -148,7 +148,7 @@ public sealed partial class CoreReader
                 static string Full(ITypeSymbol t) => t.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                 var kinds = request.AllInterfaces.Concat(Bases(request)).Append(request).Select(Full).ToHashSet(StringComparer.Ordinal);
                 if (limits.Any(c => !kinds.Contains(Full(c)))) continue;
-                facts.Edge(src, "calls", around, file, line, "inferred").Attrs["via"] =
+                facts.Edge(src, "calls", around, file, line, "inferred").Rule("mediator.pipeline-behaviour").Attrs["via"] =
                     $"MediatR: the pipeline behaviour {b.Class.Name} runs around every request sent, {request.ToDisplayString(Short)} here";
             }
         }
@@ -165,7 +165,7 @@ public sealed partial class CoreReader
             {
                 var test = projects.TryGetValue(e.Src, out var project) && _testProjects.GetValueOrDefault(project);
                 if (test != h.Test) continue;
-                var made = facts.Edge(e.Src, "calls", dst, e.File, e.Line, "inferred");
+                var made = facts.Edge(e.Src, "calls", dst, e.File, e.Line, "inferred").Rule("mediator.request-created-not-followed");
                 made.Attrs["via"] = $"{h.Lib}: {h.Class.Name} handles {h.Request.ToDisplayString(Short)}, which is created here; where it is sent was not followed";
                 if (h.Class.AllInterfaces.Any(x => x.TypeArguments.Length == 1 && x.TypeArguments[0].Name == h.Request.Name
                         && (x.Name is "INotificationHandler" or "IHandle" or "IHandleAsync" || x.Name.Contains("Event", StringComparison.Ordinal))))

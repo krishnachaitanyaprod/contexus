@@ -848,7 +848,7 @@ export class Libraries {
     const t = /^(Knex|Kysely|SQL in code)$/.test(m.via) ? this.h.facts.entity(`db:table:${m.table.toLowerCase()}`, 'db_table', m.table).id : this.table(m);
     const e = this.h.facts.edge(owner, op === Read ? 'reads_table' : 'writes_table', t, file, line, byName ? 'inferred' : 'parsed');
     e.attrs.via = via ?? m.via;
-    if (byName) e.attrs.by_name = byName;
+    if (byName) { e.attrs.by_name = byName; e.attrs.rule = 'orm.operation-by-method-name'; }
     // A paranoid Sequelize model's destroy only sets deletedAt; TypeORM's softDelete does the same. An update that
     // sets deletedAt to a value marks the rows deleted: updateTable('pages').set({ deletedAt: new Date() }).
     const marks = op === 'update' && this.at ? softSet(this.at) : null;

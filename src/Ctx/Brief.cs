@@ -429,7 +429,13 @@ public static partial class Query
         bool CalledHere(string validator) => calledTypes.Contains(validator) || net.From(validator, "implements").Any(l => calledTypes.Contains(l.Dst));
         var validators = taken.SelectMany(t => net.To(t, "validates")).Where(l => !net.InTests(l.Src) && (l.Src != l.Dst || takenIn.Contains(l.Dst))
                 && (!net.From(l.Dst, "maps_to").Any() || takenIn.Contains(l.Dst) || handedIn.Contains(l.Dst) && CalledHere(l.Src)))
-            .DistinctBy(l => l.Src).OrderBy(l => net.Name(l.Src), StringComparer.Ordinal).ToList();
+            // The store keeps a class's own rules and those of its properties' classes as two facts: said here as one list, own rules first.
+            .GroupBy(l => l.Src, StringComparer.Ordinal).Select(g => g.OrderBy(l => l.Provenance == "parsed" ? 0 : 1).ToList())
+            .Select(g => g.Count == 1 || g.Any(l => l.Src != l.Dst) ? g[0] : g[0] with
+            {
+                Attrs = JsonSerializer.Serialize(new Dictionary<string, string?> { ["rules"] = string.Join("; ", g.Select(l => l.Attr("rules")).Where(r => !string.IsNullOrEmpty(r))) }),
+            })
+            .OrderBy(l => net.Name(l.Src), StringComparer.Ordinal).ToList();
         for (var k = 0; k < validators.Count && k < 8; k++)
             foreach (Match handed in Regex.Matches(validators[k].Attr("rules") ?? "", @"SetValidator\((\w+)\)"))
                 foreach (var more in net.Nodes.Values.Where(n => n.Kind == "class" && Short(n.Name) == handed.Groups[1].Value).SelectMany(n => net.From(n.Id, "validates")))

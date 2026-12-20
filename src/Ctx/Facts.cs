@@ -32,6 +32,16 @@ public sealed class Edge
     public SortedDictionary<string, object?> Attrs { get; } = new(StringComparer.Ordinal);
 }
 
+public static class EdgeRules
+{
+    /// <summary>The id of the harvester's rule behind an inferred fact (docs/schema-v1.md). A resolved fact has none.</summary>
+    public static Edge Rule(this Edge e, string id)
+    {
+        if (e.Provenance == "inferred") e.Attrs["rule"] = id;
+        return e;
+    }
+}
+
 /// <summary>Something the reader saw but could not resolve. A gap says "the answer here may be incomplete".</summary>
 public sealed class Gap
 {

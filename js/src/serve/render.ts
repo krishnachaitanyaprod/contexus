@@ -25,7 +25,7 @@ function flags(i: Item): string {
   if (i.conditional) f.push('under a condition');
   if (i.background) f.push('not awaited or run later');
   if (i.test) f.push('test');
-  if (i.basis === 'inferred') f.push(`inferred${i.how ? `: ${i.how.slice(0, 140)}` : ''}`);
+  if (i.basis === 'inferred') f.push(`${i.possible ? 'possible, ' : ''}inferred${i.rule ? ` by ${i.rule}` : ''}${i.how ? `: ${i.how.slice(0, 140)}` : ''}`);
   else if (i.how) f.push(`via ${i.how.slice(0, 80)}`);
   if (i.state === 'stale') f.push('STALE');
   else if (i.state === 'uncommitted') f.push('uncommitted');

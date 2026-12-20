@@ -613,9 +613,13 @@ public sealed partial class CoreReader(string root, Facts facts)
     void AnnotatedRules(ITypeSymbol t)
     {
         if (t is not INamedTypeSymbol type || type.TypeKind != TypeKind.Class || !InRepo(type) || type.SpecialType != SpecialType.None) return;
+        // The class's own rules are read off its attributes. Rules of a property's class count only where the framework
+        // validates nested objects: a rule's conclusion, kept apart and cited at the property that leads to them.
         var rules = new List<string>();
-        Location? first = null;
-        void Of(INamedTypeSymbol c, string path, int depth)
+        var nested = new List<string>();
+        Location? first = null, firstNested = null;
+        string? nestedIn = null;
+        void Of(INamedTypeSymbol c, string path, int depth, Location? through = null)
         {
             var members = new List<(string Name, ImmutableArray<AttributeData> Attrs, ITypeSymbol Type, Location? At)>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -637,19 +641,29 @@ public sealed partial class CoreReader(string root, Facts facts)
                 if (words.Count > 0)
                 {
                     var rule = $"{path}{name}: {string.Join(", ", words)}";
-                    if (!rules.Contains(rule)) rules.Add(rule);
-                    first ??= at;
+                    if (depth == 0) { if (!rules.Contains(rule)) rules.Add(rule); first ??= at; }
+                    else { if (!nested.Contains(rule)) nested.Add(rule); firstNested ??= through ?? at; nestedIn ??= c.Name; }
                 }
                 if (depth < 1 && (type is INamedTypeSymbol { IsGenericType: true, TypeArguments: [var item] } && item is INamedTypeSymbol ? item : type) is INamedTypeSymbol { TypeKind: TypeKind.Class, SpecialType: SpecialType.None } inner && InRepo(inner) && !SymbolEqualityComparer.Default.Equals(inner, c))
-                    Of(inner, $"{path}{name}.", depth + 1);
+                    Of(inner, $"{path}{name}.", depth + 1, at);
             }
         }
         Of(type, "", 0);
-        if (rules.Count == 0) return;
+        if (rules.Count == 0 && nested.Count == 0) return;
         var id = DeclareSymbol(type);
-        var span = first?.GetLineSpan();
         var e = facts.Entities[id];
-        facts.Edge(id, "validates", id, RepoPath(span?.Path) ?? e.File, span?.StartLinePosition.Line + 1 ?? e.LineStart).Attrs["rules"] = string.Join("; ", rules);
+        if (rules.Count > 0)
+        {
+            var span = first?.GetLineSpan();
+            facts.Edge(id, "validates", id, RepoPath(span?.Path) ?? e.File, span?.StartLinePosition.Line + 1 ?? e.LineStart).Attrs["rules"] = string.Join("; ", rules);
+        }
+        if (nested.Count > 0)
+        {
+            var span = firstNested?.GetLineSpan();
+            var below = facts.Edge(id, "validates", id, RepoPath(span?.Path) ?? e.File, span?.StartLinePosition.Line + 1 ?? e.LineStart, "inferred").Rule("validation.nested-type");
+            below.Attrs["rules"] = string.Join("; ", nested);
+            below.Attrs["via"] = $"rules of {nestedIn}, the class of a property here: they apply where the framework validates nested objects";
+        }
     }
 
     internal static string AttributeText(AttributeData a)
