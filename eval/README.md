@@ -60,6 +60,10 @@ a review of a diff, locating a failure, a contract change whose consumers are in
 4. Reported with every run: which facts the agent took from Contexus, and which of them were wrong or stale;
    the cost of the first read, apart.
 
+For runs after 2026-12-19, "tokens" in this rule is the cost defined in `workflow-protocol.md`, which also says
+what the earlier token figures were and fixes spread and loss. Earlier results keep the figures they were
+recorded with.
+
 ## 6. Revisions (the versioned store)
 
 Scripts in `eval/m2`. Each moves the checkout, so each runs on a copy.
