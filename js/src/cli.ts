@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { plural } from './facts.js';
 import * as boundary from './boundary.js';
+import * as doctor from './doctor.js';
 import * as fresh from './fresh.js';
 import * as help from './help.js';
 import * as harvest from './harvest.js';
@@ -43,6 +44,13 @@ export async function main(argv: string[]): Promise<number> {
   if (command === 'mcp') return mcp.serve(resolve(option(rest, '--in') ?? '.'), version());
   if (command === 'retrieve') return retrieve(rest);
   if (command === 'snapshot') return snapshot(rest);
+  if (command === 'doctor') {
+    const source = option(rest, '--source');
+    if (source !== null && !existsSync(join(resolve(source), 'js', 'package.json'))) { tell('contexus doctor --source <a checkout of Contexus: the folder that holds js/ and src/>'); return 1; }
+    const report = doctor.run(resolve(option(rest, '--in') ?? '.'), source === null ? null : resolve(source));
+    say(rest.includes('--json') ? JSON.stringify(report, null, 2) : doctor.text(report));
+    return report.ok ? 0 : 1;
+  }
   if (command === 'revisions') return revisions(rest);
   if (command === 'compare') return compare(rest);
   if (command !== 'index') { tell(`contexus: unknown command ${command}\n\n${help.Main}`); return 1; }

@@ -29,9 +29,9 @@ export function facts(path: string): { facts: Facts; meta: Meta; lines: Map<stri
       f.edges.set(r.id as string, { id: r.id as string, src: r.src as string, rel: r.rel as string, dst: r.dst as string, disc: (r.disc as string | null) ?? '',
         provenance: r.provenance as string, origin: (r.origin as string | null) ?? null, file: (r.evidence_file as string | null) ?? null,
         line: (r.evidence_line as number | null) ?? null, attrs: attrs(r.attrs), engine: eng(r) });
-    for (const r of db.prepare('SELECT id, entity, reason, file, line, attrs FROM gaps').all() as Record<string, unknown>[])
+    for (const r of db.prepare(`SELECT id, entity, reason, file, line, attrs${col} FROM gaps`).all() as Record<string, unknown>[])
       f.gaps.set(r.id as string, { id: r.id as string, entity: (r.entity as string | null) ?? null, reason: (r.reason as string | null) ?? '',
-        file: (r.file as string | null) ?? null, line: (r.line as number | null) ?? null, attrs: attrs(r.attrs) });
+        file: (r.file as string | null) ?? null, line: (r.line as number | null) ?? null, attrs: attrs(r.attrs), engine: eng(r) });
     // What each thing is, in a line: written by the reader with the words it is found by.
     const lines = new Map<string, string>();
     for (const r of db.prepare("SELECT id, line FROM search WHERE line <> ''").all() as { id: string; line: string }[]) lines.set(r.id, r.line);

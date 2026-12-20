@@ -38,6 +38,7 @@ export interface Gap {
   file: string | null;
   line: number | null;
   attrs: Attrs;
+  engine?: string;
 }
 
 /** Same hash as the other engines: SHA1 of the parts joined by NUL, first 16 hex digits. */
