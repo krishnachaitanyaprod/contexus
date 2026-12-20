@@ -15,10 +15,12 @@ interface Placed { door: Door; project: string }
 export function write(outDir: string, facts: Facts): ConnectionsResult {
   const projectOf = graph.projects(facts);
   const projects = new Map([...facts.entities.values()].filter(e => e.kind === 'project').map(e => [e.id, e]));
-  const folder = (p: Entity) => (typeof p.attrs.folder === 'string' ? p.attrs.folder : '');
+  // Where a project is: the folder it says (a package), or the folder of its project file.
+  const folder = (p: Entity) => (typeof p.attrs.folder === 'string' ? p.attrs.folder : p.file && p.file.includes('/') ? p.file.slice(0, p.file.lastIndexOf('/')) : '');
+  const placedOne = (p: Entity) => typeof p.attrs.folder === 'string' || p.file !== null;
   const twice = new Set([...projects.values()].map(p => p.name).filter((n, i, all) => all.indexOf(n) !== i));
   const label = (p: Entity) => (twice.has(p.name) ? `${p.name} (${folder(p) || '.'})` : p.name);
-  const dirs = [...projects.values()].map(p => ({ dir: folder(p), id: p.id })).sort((a, b) => b.dir.length - a.dir.length);
+  const dirs = [...projects.values()].filter(placedOne).map(p => ({ dir: folder(p), id: p.id })).sort((a, b) => b.dir.length - a.dir.length);
   const projectOfEdge = (src: string, file: string | null): string => {
     const id = projectOf.get(src);
     if (id) return label(projects.get(id)!);
@@ -79,7 +81,7 @@ export function write(outDir: string, facts: Facts): ConnectionsResult {
   }
 
   const lines: string[] = ['# Connections', ''];
-  lines.push('How the projects of this repository reach each other over the network (HTTP, messages, queues, gRPC), and which of its calls nothing in this repository answers. Worked out by matching every call in `boundary.md` with what is served. Calls made by tests are left out.', '');
+  lines.push('How the projects of this repository reach each other over the network (HTTP, messages, queues, gRPC, WCF), and which of its calls nothing in this repository answers. Worked out by matching every call in `boundary.md` with what is served. Calls made by tests are left out.', '');
   const site = (d: Door) => `\`${d.member.length > 0 ? d.member : '?'}\`` + (d.file === null ? '' : ` (\`${d.file}:${d.line}\`)`);
   lines.push('## Between the projects of this repository', '');
   const groups = new Map<string, typeof inside>();

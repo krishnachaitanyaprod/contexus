@@ -1226,6 +1226,7 @@ public sealed class SampleRepo : IAsyncLifetime
 
     public Task DisposeAsync()
     {
+        if (Environment.GetEnvironmentVariable("CTX_TESTS_KEEP") is { Length: > 0 } keep) { Directory.Move(Root, Path.Combine(keep, Path.GetFileName(Root))); return Task.CompletedTask; }
         try { Directory.Delete(Root, recursive: true); } catch (IOException) { }
         return Task.CompletedTask;
     }
@@ -1605,6 +1606,7 @@ public sealed partial class LinkTests : IDisposable
 
     public void Dispose()
     {
+        if (Environment.GetEnvironmentVariable("CTX_TESTS_KEEP") is { Length: > 0 } keep) { Directory.Move(_root, Path.Combine(keep, Path.GetFileName(_root))); return; }
         try
         {
             foreach (var f in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);

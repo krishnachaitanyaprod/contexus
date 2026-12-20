@@ -15,6 +15,7 @@ import * as outside from './outside.js';
 import * as query from './query.js';
 import * as redact from './redact.js';
 import * as mcp from './serve/mcp.js';
+import * as briefing from './briefing.js';
 import * as tools from './serve/tools.js';
 import * as versions from './versions/db.js';
 import * as history from './versions/history.js';
@@ -39,6 +40,7 @@ export async function main(argv: string[]): Promise<number> {
   if (argv[0] === '-v' || argv[0] === '--version') { say(`contexus ${version()} (JavaScript and TypeScript)`); return 0; }
   const command = argv[0];
   const rest = argv.slice(1);
+  if (command === 'brief' && !rest.includes('--help') && !rest.includes('-h') && briefFromRetrieval(rest)) return briefing.run(rest, say, tell);
   if (['find', 'show', 'callers', 'flow', 'brief', 'code', 'sql'].includes(command)) return ask(command, rest);
   if (command === 'link') return link(rest);
   if (command === 'mcp') return mcp.serve(resolve(option(rest, '--in') ?? '.'), version());
@@ -162,6 +164,17 @@ async function snapshot(args: string[]): Promise<number> {
     throw e;
   } finally { rmSync(parts, { recursive: true, force: true }); }
   return 0;
+}
+
+/**
+ * `brief` is being moved, a step at a time, from sentences written by its own rules to a rendering of what the
+ * retrieval tools give. The first step: a store that holds .NET facts. A store of JavaScript alone still gets the
+ * earlier brief, until what its tests check is shown to be in the new one.
+ */
+function briefFromRetrieval(args: string[]): boolean {
+  const at = args.indexOf('--in');
+  const store = join(tools.locate(resolve(at >= 0 && args[at + 1] ? args[at + 1] : '.')).root, '.ctx', 'store.db');
+  try { return existsSync(store) && (harvest.metaOf(store).engine ?? '').split('+').includes('dotnet'); } catch { return false; }
 }
 
 /**

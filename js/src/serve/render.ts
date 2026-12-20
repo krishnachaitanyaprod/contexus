@@ -2,7 +2,7 @@
 import { Item, Reply, Retriever, short } from './retrieve.js';
 import { Revision } from './store.js';
 
-const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'handlers', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'tests', 'unresolved'];
+const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'handlers', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'with a deleted row, by the database', 'tests', 'unresolved'];
 export const DefaultBudget = 2000, MaxBudget = 12000;
 const tokens = (s: string) => Math.ceil(s.length / 4);
 

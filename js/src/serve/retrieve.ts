@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import * as redact from '../redact.js';
+import * as routes from '../routes.js';
 import * as search from '../search.js';
 import { Edge, Ent, FileState, Gap, Revision, Store } from './store.js';
 
@@ -20,6 +21,7 @@ export function roleOf(dir: 'in' | 'out', rel: string, dstKind: string | null): 
 }
 
 /** Code in another repository that sends a message handled here: upstream of this code, never a user of it. */
+export const DeletedWith = 'with a deleted row, by the database';
 export const StartedElsewhere = 'started from other repositories';
 export const Triggers = ['serves_http', 'serves_grpc', 'serves_wcf', 'runs_job', 'handles_event', 'consumes'] as const;
 const Emits = ['publishes', 'enqueues'] as const;
@@ -118,7 +120,7 @@ export class Retriever {
     const src = this.ent(e.src), dst = this.ent(e.dst);
     const a = e.attrs;
     const typed = Array.isArray(a.type_arguments) && dst?.kind !== 'external' ? `of ${(a.type_arguments as unknown[]).join(', ')}` : null;
-    const detail = [a.op, a.text !== dst?.name ? a.text : null, typed, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null]
+    const detail = [a.op, a.text !== dst?.name ? a.text : null, typed, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null, ...also(a)]
       .filter(x => typeof x === 'string' && x.length > 0).join('; ');
     const file = e.file ?? src?.file ?? null;
     // Two things of one name (overloads): each is told apart by its parameters, so the fact does not read as a call of itself.
@@ -222,7 +224,16 @@ export class Retriever {
     if (found.some(e => e.kind !== 'external')) found = found.filter(e => e.kind !== 'external');
     const exact = found.filter(e => e.name.toLowerCase() === term.toLowerCase());
     const pool = exact.length > 0 ? exact : found;
-    if (pool.length === 0) return none;
+    if (pool.length === 0) {
+      // A request as it is sent ("DELETE /api/blogs/3"): the routes whose shape it fits, the one that fits most closely first.
+      const sent = /^([A-Za-z]+)\s+(\/\S*)$/.exec(term);
+      if (!sent || (kind !== null && kind !== 'http_route')) return none;
+      const asked = `${sent[1].toUpperCase()} ${routes.template(sent[2].split('?')[0])}`;
+      const fits = (this.store.db.prepare("SELECT id, name FROM entities WHERE kind = 'http_route'").all() as { id: string; name: string }[])
+        .map(r => ({ id: r.id, score: routes.match(asked, r.name, false) })).filter(r => r.score >= 0).sort((x, y) => y.score - x.score || (x.id < y.id ? -1 : 1));
+      const best = fits.filter(r => r.score === fits[0].score).map(r => this.ent(r.id)!).filter(e => e);
+      return best.length === 1 ? { match: best, candidates: [] } : { match: [], candidates: best.slice(0, 20) };
+    }
     // Overloads and the parts of one declaration share a name and a file: they are asked about together.
     if (pool.every(e => e.name === pool[0].name && e.file === pool[0].file && e.kind === pool[0].kind)) return { match: pool, candidates: [] };
     // A type and its own constructors or members by the same last name: the type holds them.
@@ -426,6 +437,20 @@ export class Retriever {
     }
     if (starts.length === 0) notes.push('The store holds no code that answers this.');
     this.effectsOf([...new Set(starts)], depth, 'effects', 1, items, notes);
+    // What the database is told to do with the rows that belong to a deleted row: the relations into each table
+    // rows are deleted from here that say it, and, where they say cascade, the relations into those tables too.
+    const seen = new Set<string>(), queue: string[] = [];
+    for (const i of items) if (i.rel === 'writes_table' && /^delete\b/.test(i.detail ?? '') && i.dst_ref) { const id = this.store.fromRef(i.dst_ref); if (id) queue.push(id); }
+    while (queue.length > 0) {
+      const table = queue.shift()!;
+      if (seen.has(table)) continue;
+      seen.add(table);
+      for (const rel of this.store.to(table, ['relates_to'])) {
+        if (typeof rel.attrs.on_delete !== 'string') continue;
+        items.push(this.fact(rel, DeletedWith, 0.8));
+        if (/cascade/i.test(rel.attrs.on_delete)) queue.push(rel.src);
+      }
+    }
     return this.reply(`slice ${term}`, items, notes);
   }
 
@@ -652,6 +677,26 @@ const clean = (s: unknown) => String(s ?? '').replace(/[^\x20-\x7e\u00a0-\uffff]
 const cmp = (a: string | null, b: string | null) => (a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0;
 
 /** Class.member of a dotted name; routes, tables and paths are left whole. */
+/** Said elsewhere on the line (or ids and line ranges, which are for the tools): not repeated in the detail. */
+const SaidElsewhere = new Set(['op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
+  'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'to', 'handed_on_in', 'constructors']);
+const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v };
+/**
+ * Whatever else the reader stored on a fact, each as it was stored: a fact is given whole, so that nothing the
+ * store holds about it has to be looked up in the database. Short values only; lists up to eight.
+ */
+function also(a: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const k of Object.keys(a).sort()) {
+    if (SaidElsewhere.has(k)) continue;
+    const v = a[k];
+    const text = typeof v === 'string' ? v : typeof v === 'number' ? String(v) : v === true ? '' : Array.isArray(v) && v.every(x => typeof x === 'string' || typeof x === 'number') ? v.slice(0, 8).join(', ') + (v.length > 8 ? ` and ${v.length - 8} more` : '') : null;
+    if (text === null || text.length > 120) continue;
+    out.push(Worded[k] ? Worded[k](text) : text === '' ? k.replace(/_/g, ' ') : `${k.replace(/_/g, ' ')} ${text}`);
+  }
+  return out;
+}
+
 export function short(name: string): string {
   if (/[\s/]/.test(name)) return name;
   const open = name.indexOf('(');

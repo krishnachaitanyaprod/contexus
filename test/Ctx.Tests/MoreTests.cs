@@ -471,8 +471,8 @@ public partial class IndexTests
         var both = Ask("code", "Till.Ask", "--in", repo.Root);
         Assert.Equal(2, both.Code);
         Assert.Contains("Till.Ask(String, Int32)", both.Err);
-        Assert.Equal("(Nullable<Int32>, CatalogItem)", Query.Taking("dotnet:method:P/N.C.Edit(System.Nullable{System.Int32},Shop.Models.CatalogItem)"));
-        Assert.Equal(Query.Params("(int?, string)"), Query.Params("(System.Nullable{System.Int32},System.String)"));
+        Assert.Equal("(Nullable<Int32>, CatalogItem)", global::Ctx.Query.Taking("dotnet:method:P/N.C.Edit(System.Nullable{System.Int32},Shop.Models.CatalogItem)"));
+        Assert.Equal(global::Ctx.Query.Params("(int?, string)"), global::Ctx.Query.Params("(System.Nullable{System.Int32},System.String)"));
     }
 
     [Fact]
@@ -543,7 +543,7 @@ public partial class IndexTests
     [InlineData("DELETE /admin/refund-reasons/{}", "Deleting a refund reason")]
     [InlineData("POST /api/trpc/admin.organisationMember.updateRole", "Changing the role of an organisation member")]
     [InlineData("POST /Checkout/GetAddressById", "Getting the address by id")]
-    public void Brief_names_the_action_as_the_JavaScript_version_does(string route, string title) => Assert.Equal(title, Query.TitleOf(route));
+    public void Brief_names_the_action_as_the_JavaScript_version_does(string route, string title) => Assert.Equal(title, global::Ctx.Query.TitleOf(route));
 
     [Fact]
     public void Brief_says_who_may_send_a_route_and_what_it_deletes()
@@ -671,12 +671,12 @@ public partial class IndexTests
     [Fact]
     public void Code_is_printed_with_written_out_secrets_masked_and_nothing_else_touched()
     {
-        Assert.Equal("    public const string JWT_SECRET_KEY = \"[masked]\";", Query.MaskCode("    public const string JWT_SECRET_KEY = \"SecretKeyOfDoomThatMustBeAMinimumNumberOfBytes\";"));
+        Assert.Equal("    public const string JWT_SECRET_KEY = \"[masked]\";", global::Ctx.Query.MaskCode("    public const string JWT_SECRET_KEY = \"SecretKeyOfDoomThatMustBeAMinimumNumberOfBytes\";"));
         // An expression is not a value: the words of the code stay as they are.
         var line = "var credential = new ChainedTokenCredential(new AzureDeveloperCliCredential());";
-        Assert.Equal(line, Query.MaskCode(line));
+        Assert.Equal(line, global::Ctx.Query.MaskCode(line));
         var keyed = "var connectionString = builder.Configuration[builder.Configuration[\"SQL_CONNECTION_STRING_KEY\"] ?? \"\"];";
-        Assert.Equal(keyed, Query.MaskCode(keyed));
+        Assert.Equal(keyed, global::Ctx.Query.MaskCode(keyed));
     }
 
     [Fact]
