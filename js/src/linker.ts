@@ -18,7 +18,8 @@ export const PageName = 'neighbours.md';
 export const LinksName = 'links.json';
 export const IgnoreNeighbours = "# Written by `contexus link` from the other services' context: it changes when they do, not when this code does.\nneighbours.md\nlinks.json\n";
 
-interface Service { name: string; source: string; at: string | null; doors: Door[]; problem: string | null; self: boolean }
+/** boundary: a hash of the doors as read, so a later reader can tell whether that side has changed since the link was made. */
+interface Service { name: string; source: string; at: string | null; doors: Door[]; problem: string | null; self: boolean; boundary?: string; folder?: boolean }
 interface Hit { from: Service; call: Door; to: Service; serve: Door; exact: boolean }
 
 export interface LinkResult { page: string; listed: number; read: number; outgoing: number; incoming: number; unmatched: number; problems: string[]; external: number }
@@ -37,9 +38,10 @@ export async function run(root: string, add: string[], log: (s: string) => void)
   if (list.length === 0)
     throw new LinkError(`no other services are listed. Name them once, for example:\n  contexus link https://github.com/your-org/payments ../shipping\nThey are kept in .ctx/${ListName}.`);
   let doors: Door[];
-  try { doors = parseDoors(readFileSync(own, 'utf8')); }
+  const ownText = readFileSync(own, 'utf8');
+  try { doors = parseDoors(ownText); }
   catch (e) { throw new LinkError(`.ctx/${BoundaryName} of this repository is not readable (${(e as Error).message}): run \`contexus index\` again`); }
-  const self: Service = { name: basename(root), source: 'this repository', at: null, doors, problem: null, self: true };
+  const self: Service = { name: basename(root), source: 'this repository', at: null, doors, problem: null, self: true, boundary: hash(ownText) };
   const services: Service[] = [self];
   for (const entry of list) {
     log(`  ${redactAddress(entry)}`);
@@ -185,6 +187,7 @@ async function fetchOnce(root: string, entry: string, name: string, log: (s: str
   const failed = (why: string, at: string | null = null): Service => ({ name, source, at, doors: [], problem: why, self: false });
   let text: string;
   let at: string | null;
+  let local = false;
   try {
     // Something written as an address is never looked up as a folder.
     const folder = Url.test(entry) || ScpLike.test(entry) ? null : resolve(root, entry);
@@ -195,6 +198,7 @@ async function fetchOnce(root: string, entry: string, name: string, log: (s: str
         return r.doors === null ? failed(r.problem!) : { name, source, at: 'its code, read here (it has no context of its own; kept in .ctx/cache/)', doors: r.doors, problem: null, self: false };
       }
       text = readFileSync(file, 'utf8');
+      local = true;
       // Which revision of the neighbour this is about: its commit, and whether its context is as committed there.
       const head = git(folder, ['rev-parse', 'HEAD']);
       const dirty = head?.code === 0 ? git(folder, ['status', '--porcelain', '--', '.ctx/' + BoundaryName]) : null;
@@ -210,7 +214,7 @@ async function fetchOnce(root: string, entry: string, name: string, log: (s: str
   } catch (e) {
     return failed((e as Error).message);
   }
-  try { return { name, source, at, doors: parseDoors(text), problem: null, self: false }; }
+  try { return { name, source, at, doors: parseDoors(text), problem: null, self: false, boundary: hash(text), folder: local }; }
   catch (e) { return failed(`its .ctx/boundary.json is not readable (${clean((e as Error).message)})`, at); }
 }
 
@@ -322,7 +326,9 @@ function linksJson(services: Service[], hits: Hit[], unmatched: Door[]): string 
   }
   return JSON.stringify({
     format: 1,
-    services: services.filter(s => !s.self).map(s => ({ name: s.name, source: s.source, at: s.at, problem: s.problem ?? undefined })),
+    // What each side's doors were when this was made: a reader compares them with the doors as they are, and says when a side has moved.
+    made_from: services.find(s => s.self)?.boundary ?? null,
+    services: services.filter(s => !s.self).map(s => ({ name: s.name, source: s.source, at: s.at, boundary: s.boundary, folder: s.folder || undefined, problem: s.problem ?? undefined })),
     links, unmatched: unmatched.map(d => ({ kind: d.kind, ...side(d) })),
   }, null, 1) + '\n';
 }

@@ -37,7 +37,7 @@ const code = (i: Item) => (i.code ? `  | ${i.code}` : '');
 export function line(i: Item): string {
   const at = i.file ? `${i.file}${i.line ? `:${i.line}` : ''}` : 'no file';
   const o = i.other_repository;
-  const other = o && i.section === 'other repositories' ? `  ${o.dir === 'in' ? 'used by' : 'goes to'} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'})` : '';
+  const other = o && i.section === 'other repositories' ? `  ${o.dir === 'in' ? 'used by' : 'goes to'} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''})` : '';
   const detail = i.detail ? ` (${i.detail.slice(0, 160)})` : '';
   if (i.rel === 'unresolved') return `${i.src ? short(i.src) : '?'}: ${i.dst}${detail}  ${at}${flags(i)}  ${i.id}`;
   if (i.src === null) return `${i.rel} ${i.dst}${detail}  ${at}${other}${flags(i)}  ${i.id.split('<')[0]}`;
@@ -137,7 +137,9 @@ function pick(r: Reply, budget: number, withStale: boolean): { shown: Item[]; le
 }
 
 function staleNote(hidden: Item[]): string {
-  const files = [...new Set(hidden.map(i => i.file).filter((f): f is string => f !== null))];
+  const links = hidden.filter(i => i.section === 'other repositories').length;
+  if (links > 0 && links === hidden.length) return `${links} connections to other repositories were left out (see the note below); include_stale=true gives them marked STALE.`;
+  const files = [...new Set(hidden.filter(i => i.section !== 'other repositories').map(i => i.file).filter((f): f is string => f !== null))];
   return `${hidden.length} facts were left out because their files changed after the read (${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}): ` +
     'they describe the code as it was. Run `contexus index` for the code as it is, or ask with include_stale=true to see them marked STALE.';
 }

@@ -1,7 +1,8 @@
 // The queries. Each returns facts as the store holds them, with where each was read, how it was established and which
 // revision of the code it is about. Nothing here decides what a fact means: order is by distance in the graph.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import * as redact from '../redact.js';
 import * as search from '../search.js';
 import { Edge, Ent, FileState, Gap, Revision, Store } from './store.js';
@@ -62,7 +63,8 @@ export interface Item {
   conditional?: boolean;
   background?: boolean;
   test?: boolean;
-  other_repository?: { dir: 'in' | 'out'; service: string; context_at: string | null; member: string; file: string | null; line: number | null; exact: boolean };
+  /** moved: that side's doors are no longer the ones the link was made from (true), still are (false), or cannot be checked from here (null). */
+  other_repository?: { dir: 'in' | 'out'; service: string; context_at: string | null; member: string; file: string | null; line: number | null; exact: boolean; moved: boolean | null };
   state: FileState;
   score: number;
 }
@@ -125,7 +127,8 @@ export class Retriever {
 
   /** The same fact, with the code in another repository at its other end: one item per place there. */
   private elsewhere(of: Item, l: NonNullable<Item['other_repository']>, score: number, dir: 'in' | 'out'): Item {
-    return { ...of, section: 'other repositories', id: `${of.id}<${dir}:${l.service}:${l.file}:${l.line}`, other_repository: l, score };
+    // A link made from doors that have since changed, on either side, is stale like a fact from a changed file.
+    return { ...of, section: 'other repositories', id: `${of.id}<${dir}:${l.service}:${l.file}:${l.line}`, other_repository: l, score, code: undefined, state: l.moved === true || this.links().ownMoved ? 'stale' : of.state };
   }
 
   private gap(g: Gap, score: number, depth?: number): Item {
@@ -157,6 +160,10 @@ export class Retriever {
         const l = text.get(i.file)?.[i.line - 1]?.trim();
         if (l) i.code = redact.maskCode(l.replace(/[^\x20-\x7e\u00a0-\uffff]/g, ' ')).slice(0, 140);
       }
+    }
+    if (list.some(i => i.section === 'other repositories' && i.state === 'stale')) {
+      const l = this.links();
+      notes = [...notes, `Connections to other repositories were made from doors that have changed since (${[l.ownMoved ? 'this repository was read again' : '', ...l.moved].filter(Boolean).join(', ')}): they are left out unless asked for. Run \`contexus link\` to match them again.`];
     }
     return { query, revision: this.store.revision(), items: list, totals, notes, ...more };
   }
@@ -547,16 +554,25 @@ export class Retriever {
 
   private links(): Links {
     if (this.linkData) return this.linkData;
-    const data: Links = { in: new Map(), out: new Map(), services: [] };
+    const data: Links = { in: new Map(), out: new Map(), services: [], ownMoved: false, moved: [] };
     const path = join(this.store.root, '.ctx', 'links.json');
     if (existsSync(path)) {
       try {
-        const doc = JSON.parse(readFileSync(path, 'utf8')) as { services?: { name: string; at: string | null }[]; links?: Record<string, unknown>[] };
+        const doc = JSON.parse(readFileSync(path, 'utf8')) as { made_from?: string | null; services?: { name: string; at: string | null; source?: string; boundary?: string; folder?: boolean }[]; links?: Record<string, unknown>[] };
         const at = new Map((doc.services ?? []).map(s => [s.name, s.at]));
+        const doors = (folder: string) => { try { return createHash('sha256').update(readFileSync(join(folder, '.ctx', 'boundary.json'), 'utf8'), 'utf8').digest('hex'); } catch { return null; } };
+        // This repository's doors, and each neighbour's that is a folder here, against what the link was made from.
+        data.ownMoved = typeof doc.made_from === 'string' && doors(this.store.root) !== doc.made_from;
+        const moved = new Map<string, boolean | null>();
+        for (const s of doc.services ?? []) {
+          const now = s.folder && s.boundary && s.source ? doors(resolve(this.store.root, s.source)) : null;
+          moved.set(s.name, s.folder && s.boundary ? now !== s.boundary : null);
+          if (moved.get(s.name) === true) data.moved.push(clean(s.name));
+        }
         data.services = (doc.services ?? []).map(s => s.name);
         for (const l of doc.links ?? []) {
           const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null };
-          const other = { dir: l.dir === 'in' ? 'in' as const : 'out' as const, service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true };
+          const other = { dir: l.dir === 'in' ? 'in' as const : 'out' as const, service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true, moved: moved.get(there.service) ?? null };
           if (l.dir === 'in') (data.in.get(here.key) ?? data.in.set(here.key, []).get(here.key)!).push(other);
           else { const k = `${here.file}:${here.line}`; (data.out.get(k) ?? data.out.set(k, []).get(k)!).push(other); }
         }
@@ -571,6 +587,10 @@ interface Links {
   in: Map<string, NonNullable<Item['other_repository']>[]>;
   out: Map<string, NonNullable<Item['other_repository']>[]>;
   services: string[];
+  /** This repository's doors changed since `contexus link` was run. */
+  ownMoved: boolean;
+  /** Neighbours whose doors changed since. */
+  moved: string[];
 }
 
 /** Text from another repository's context is data: kept to one line of plain characters. */

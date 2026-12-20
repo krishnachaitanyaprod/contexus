@@ -78,6 +78,25 @@ test('impact: a route another repository calls names that repository, its code a
   assert.ok(t.items.some(i => i.section === 'other repositories' && i.other_repository.service === 'web'));
 });
 
+test('a connection to another repository is left out once that repository has changed its doors since the link, and the reply says so', () => {
+  const dir = join(work, 'moved-api'), other = web;
+  cpSync(api, dir, { recursive: true });
+  const before = ask(dir, 'impact', { entity: 'DELETE /projects/{}' });
+  const linked = before.items.find(i => i.section === 'other repositories');
+  assert.equal(linked.other_repository.moved, false, 'the other side is a folder here and its doors are as linked');
+  const doors = join(other, '.ctx', 'boundary.json');
+  const was = readFileSync(doors, 'utf8');
+  try {
+    writeFileSync(doors, was.replace(/\n$/, '') + '\n ');
+    const after = ask(dir, 'impact', { entity: 'DELETE /projects/{}' });
+    assert.ok(!after.items.some(i => i.section === 'other repositories'), 'left out by default');
+    assert.ok(after.stale_left_out.facts > 0);
+    assert.match(after.notes.join(' '), /made from doors that have changed since \(web\).*contexus link/);
+    const asked = ask(dir, 'impact', { entity: 'DELETE /projects/{}', include_stale: 'true' });
+    assert.equal(asked.items.find(i => i.section === 'other repositories').state, 'stale');
+  } finally { writeFileSync(doors, was); }
+});
+
 test('context: facts for a task from symbols, files and a diff, cut to a budget that says what it left out', () => {
   const r = ask(api, 'context', { symbols: 'ItemsService.createOne', budget: 4000 });
   assert.ok(r.items.some(i => i.section === 'seeds' && /createOne/.test(i.dst)));

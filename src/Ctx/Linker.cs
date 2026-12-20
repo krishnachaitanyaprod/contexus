@@ -20,8 +20,10 @@ public static partial class Linker
 {
     public const string ListName = "services.txt";
     public const string PageName = "neighbours.md";
+    /// <summary>The same matches as the page, for the retrieval layer: each with its place on both sides and what each side's doors were.</summary>
+    public const string LinksName = "links.json";
 
-    sealed record Service(string Name, string Source, string? At, List<Door> Doors, string? Problem, bool Self);
+    sealed record Service(string Name, string Source, string? At, List<Door> Doors, string? Problem, bool Self, string? Boundary = null, bool Folder = false);
     sealed record Hit(Service From, Door Call, Service To, Door Serve, bool Exact);
 
     public static LinkResult Run(string root, IReadOnlyList<string> add, Action<string> log) => RunAsync(root, add, log).GetAwaiter().GetResult();
@@ -37,7 +39,8 @@ public static partial class Linker
         if (entries.Count == 0)
             throw new LinkException($"no other services are listed. Name them once, for example:\n  contexus link https://github.com/your-org/payments https://github.com/your-org/shipping\nThey are kept in .ctx/{ListName}.");
 
-        var self = new Service(Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), "this repository", null, ReadDoors(File.ReadAllText(own)), null, true);
+        var ownText = File.ReadAllText(own);
+        var self = new Service(Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), "this repository", null, ReadDoors(ownText), null, true, Hash(ownText));
         var services = new List<Service> { self };
         foreach (var entry in entries)
         {
@@ -53,6 +56,7 @@ public static partial class Linker
         var page = Path.Combine(ctx, PageName);
         var external = Externals(ctx);
         File.WriteAllText(page, Page(self, services, hits, unmatched, external).ReplaceLineEndings("\n"));
+        File.WriteAllText(Path.Combine(ctx, LinksName), LinksJson(services, hits, unmatched));
         Ignore(ctx);
         return new LinkResult(page, entries.Count, services.Count(s => !s.Self && s.Problem == null),
                               hits.Count(h => h.From.Self), hits.Count(h => h.To.Self), unmatched.Count,
@@ -208,6 +212,7 @@ public static partial class Linker
         Service Failed(string why, string? at = null) => new(name, source, at, [], why, false);
         string json;
         string? at = null;
+        var local = false;
         try
         {
             // Something written as an address is never looked up as a folder.
@@ -223,6 +228,7 @@ public static partial class Linker
                 }
                 json = File.ReadAllText(file);
                 at = "folder on this machine";
+                local = true;
             }
             else
             {
@@ -237,7 +243,7 @@ public static partial class Linker
         {
             return Failed(e.Message);
         }
-        try { return new Service(name, source, at, BoundaryFile.Parse(json), null, false); }
+        try { return new Service(name, source, at, BoundaryFile.Parse(json), null, false, Hash(json), local); }
         catch (JsonException e) { return Failed($"its .ctx/boundary.json is not readable ({BoundaryFile.Clean(e.Message)})", at); }
     }
 
@@ -343,8 +349,51 @@ public static partial class Linker
     {
         var path = Path.Combine(ctx, ".gitignore");
         var text = File.Exists(path) ? File.ReadAllText(path) : "";
-        if (text.Split('\n').Any(l => l.Trim() == PageName)) return;
-        File.WriteAllText(path, text + (text.Length > 0 && !text.EndsWith('\n') ? "\n" : "") + Specs.IgnoreNeighbours);
+        bool Has(string name) => text.Split('\n').Any(l => l.Trim() == name);
+        var end = text.Length > 0 && !text.EndsWith('\n') ? "\n" : "";
+        if (!Has(PageName)) File.WriteAllText(path, text + end + Specs.IgnoreNeighbours);
+        else if (!Has(LinksName)) File.WriteAllText(path, text + end + LinksName + "\n");
+    }
+
+    /// <summary>The matches as data, in the format docs/schema-v1.md gives: the same file the JavaScript tool writes.</summary>
+    static string LinksJson(List<Service> services, List<Hit> hits, List<Door> unmatched)
+    {
+        static Dictionary<string, object?> Side(Door d, string? service = null)
+        {
+            var o = new Dictionary<string, object?>();
+            if (service != null) o["service"] = service;
+            o["key"] = d.Key; o["text"] = d.Text; o["member"] = d.Member; o["file"] = d.File; o["line"] = d.Line;
+            if (d.Inferred) o["inferred"] = true;
+            return o;
+        }
+        var links = new List<object>();
+        foreach (var h in hits)
+        {
+            if (h.From.Self == h.To.Self) continue;
+            var outward = h.From.Self;
+            var other = outward ? h.To : h.From;
+            links.Add(new Dictionary<string, object?>
+            {
+                ["dir"] = outward ? "out" : "in", ["kind"] = h.Call.Kind, ["exact"] = h.Exact,
+                ["here"] = Side(outward ? h.Call : h.Serve), ["there"] = Side(outward ? h.Serve : h.Call, other.Name),
+            });
+        }
+        var doc = new Dictionary<string, object?>
+        {
+            ["format"] = 1,
+            ["made_from"] = services.FirstOrDefault(s => s.Self)?.Boundary,
+            ["services"] = services.Where(s => !s.Self).Select(s =>
+            {
+                var o = new Dictionary<string, object?> { ["name"] = s.Name, ["source"] = s.Source, ["at"] = s.At };
+                if (s.Boundary != null) o["boundary"] = s.Boundary;
+                if (s.Folder) o["folder"] = true;
+                if (s.Problem != null) o["problem"] = s.Problem;
+                return o;
+            }).ToList(),
+            ["links"] = links,
+            ["unmatched"] = unmatched.Select(d => { var o = Side(d); return new Dictionary<string, object?>(o.Prepend(new("kind", d.Kind))); }).ToList(),
+        };
+        return JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }).ReplaceLineEndings("\n") + "\n";
     }
 
     // ---------------------------------------------------------------- matching

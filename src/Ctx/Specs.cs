@@ -56,7 +56,7 @@ public sealed partial class Specs(Facts facts, string outDir, string version, bo
         return projects.Count + topTypes.Count + 2 + Extra.Count;
     }
 
-    public const string IgnoreNeighbours = "# Written by `contexus link` from the other services' context: it changes when they do, not when this code does.\nneighbours.md\n";
+    public const string IgnoreNeighbours = "# Written by `contexus link` from the other services' context: it changes when they do, not when this code does.\nneighbours.md\nlinks.json\n";
 
     // ---------------------------------------------------------------- helpers
 
