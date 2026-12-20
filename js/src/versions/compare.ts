@@ -78,6 +78,8 @@ const placeless = (v: unknown): unknown =>
   : v;
 const what = (attrs: string | null): string => JSON.stringify(placeless(parse(attrs)));
 const show = (v: unknown) => (v === undefined ? 'not set' : typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 100);
+/** A thing that came or went is said with its signature when it has one: two of one name (other parameters) are told apart. */
+const signed = (e: Ent): string => { const s = parse(e.attrs).signature; return typeof s === 'string' && s.length > 0 ? ` (${s})` : ''; };
 /** How one attribute differs: for two lists, what was put in and taken out; otherwise the value before and after. */
 function differs(k: string, p: unknown, q: unknown): string {
   if (Array.isArray(p ?? []) && Array.isArray(q ?? []) && (Array.isArray(p) || Array.isArray(q))) {
@@ -240,12 +242,12 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
     (db.prepare(`SELECT src FROM ${side}edges WHERE dst = ? AND rel IN ('has_member', 'declares')`).all(e.id) as { src: string }[]).some(o => set.has(o.src) && Types.has((side === 'a_' ? entA : entB).get(o.src)?.kind ?? ''));
   for (const e of goneE) {
     if (e.kind === 'external') continue;
-    changes.push({ group: entGroup(e), change: 'removed', what: 'entity', statement: `${e.kind} ${e.name}`, rel: e.kind, src: null, dst: e.name, basis: basisOf(e.provenance),
+    changes.push({ group: entGroup(e), change: 'removed', what: 'entity', statement: `${e.kind} ${e.name}${signed(e)}`, rel: e.kind, src: null, dst: e.name, basis: basisOf(e.provenance),
       before: { file: e.file, line: e.line_start, id: null }, unsure: uneven(e.file), minor: ownerGone(e, 'a_', goneIds) || undefined });
   }
   for (const e of newE) {
     if (e.kind === 'external') continue;
-    changes.push({ group: entGroup(e), change: 'added', what: 'entity', statement: `${e.kind} ${e.name}`, rel: e.kind, src: null, dst: e.name, basis: basisOf(e.provenance),
+    changes.push({ group: entGroup(e), change: 'added', what: 'entity', statement: `${e.kind} ${e.name}${signed(e)}`, rel: e.kind, src: null, dst: e.name, basis: basisOf(e.provenance),
       after: { file: e.file, line: e.line_start, id: null }, unsure: uneven(e.file), minor: ownerGone(e, 'b_', newIds) || undefined });
   }
   for (const x of entA.values()) {

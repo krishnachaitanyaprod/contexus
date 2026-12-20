@@ -76,6 +76,22 @@ function sameReaders(r: versions.RevisionRow, engine: string): boolean {
   return r.engine === engine && r.pipeline === harvest.pipelineNow(engine.split('+'));
 }
 
+/**
+ * The readers for a repository that was never indexed: history can be asked about first. A commit is read by every
+ * reader that has code in it, so what is kept says which read it; "any" stands for that, and a kept revision is used
+ * again when the builds here wrote it and the .NET reader was there or not as it is now.
+ */
+const Any = 'any';
+function readersOf(root: string): string {
+  return engineOf(root) ?? Any;
+}
+function usable(root: string, r: versions.RevisionRow, engine: string): boolean {
+  if (engine !== Any) return sameReaders(r, engine);
+  const readers = r.engine.split('+');
+  return r.pipeline === harvest.pipelineNow(readers) && readers.includes('dotnet') === (harvest.hasDotnet(root) && harvest.program('dotnet') !== null);
+}
+const toRead = (root: string, engine: string): string[] => (engine !== Any ? engine.split('+') : harvest.hasDotnet(root) ? ['dotnet'] : []);
+
 export interface Got { rev: string; commit: string; harvested: boolean; seconds: number; row: versions.RevisionRow }
 
 /** A commit's files, alone in a new temporary folder. */
@@ -102,16 +118,15 @@ function exportTo(root: string, commit: string): string {
  */
 export function ofCommit(root: string, db: Database, commit: string, inPlace = false): Got {
   const started = Date.now();
-  const engine = engineOf(root);
-  if (engine === null) throw new HistoryError(`${join(root, '.ctx', 'store.db')} is not there: run \`contexus index\` in ${root} first`);
-  const kept = versions.ofCommit(db, commit).filter(r => sameReaders(r, engine));
+  const engine = readersOf(root);
+  const kept = versions.ofCommit(db, commit).filter(r => usable(root, r, engine));
   const alone = (r: versions.RevisionRow) => r.states.some(s => s.commit === commit && s.dirty === '' && s.as_commit) && machineStill(r.environment);
   const use = (inPlace ? kept.find(r => !alone(r)) : undefined) ?? kept.find(r => alone(r));
   if (use) { versions.touch(db, use.id); return { rev: use.id, commit, harvested: false, seconds: (Date.now() - started) / 1000, row: use }; }
   const dir = exportTo(root, commit);
   try {
     const out = join(dir, 'store.db');
-    snapshot(engine.split('+'), join(dir, 'tree'), out, commit);
+    snapshot(toRead(root, engine), join(dir, 'tree'), out, commit);
     const r = versions.ingest(db, out, 'export');
     return { rev: r.rev, commit, harvested: true, seconds: (Date.now() - started) / 1000, row: versions.revision(db, r.rev)! };
   } finally {
@@ -130,8 +145,7 @@ export function ofWorking(root: string, db: Database): Got {
   const edited = uncommitted(root);
   if (edited === null) throw new HistoryError('git could not say which files are uncommitted');
   if (edited.length === 0) return ofCommit(root, db, at);
-  const engine = engineOf(root);
-  if (!engine) throw new HistoryError(`${join(root, '.ctx', 'store.db')} is not there: run \`contexus index\` in ${root} first`);
+  const engine = readersOf(root);
   const dir = exportTo(root, at);
   try {
     for (const p of edited) {
@@ -141,7 +155,7 @@ export function ofWorking(root: string, db: Database): Got {
       if (isFile) { mkdirSync(dirname(to), { recursive: true }); copyFileSync(from, to); } else rmSync(to, { force: true });
     }
     const out = join(dir, 'store.db');
-    snapshot(engine.split('+'), join(dir, 'tree'), out, at);
+    snapshot(toRead(root, engine), join(dir, 'tree'), out, at);
     const r = versions.ingest(db, out, 'export', null, edited);
     return { rev: r.rev, commit: at, harvested: true, seconds: (Date.now() - started) / 1000, row: versions.revision(db, r.rev)! };
   } finally {

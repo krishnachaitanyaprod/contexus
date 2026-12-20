@@ -2,8 +2,8 @@
 // (.ctx/store.db, or a snapshot of a commit); this file keeps the states that were read, each fact group stored once
 // however many revisions hold it. It imports no reader code, so either harvester can feed it.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { beside } from '../environment.js';
 import { Database, DatabaseSync, openReadOnly } from '../sqlite.js';
 
@@ -74,6 +74,9 @@ export function pathOf(root: string): string { return join(root, '.ctx', FileNam
 export function open(root: string): Database {
   const path = pathOf(root);
   if (!existsSync(path)) {
+    // Asked about history before any `contexus index`: the folder is made, and kept out of git until index writes what belongs in it.
+    const dir = dirname(path);
+    if (!existsSync(dir)) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, '.gitignore'), '*\n'); }
     // Made under another name and renamed when whole: a half-made file is never taken for the store.
     const tmp = `${path}.tmp${process.pid}`;
     for (const f of [tmp, tmp + '-journal', tmp + '-wal', tmp + '-shm']) if (existsSync(f)) rmSync(f);

@@ -85,10 +85,10 @@ public class DiffTests : IDisposable
 
     async Task<(int Code, string Out, string Err)> Diff(params string[] args)
     {
-        var output = new StringWriter();
-        var error = new StringWriter();
-        var code = await Ctx.Diff.RunAsync([.. args, "--in", _root], "test", output, error);
-        return (code, output.ToString(), error.ToString());
+        await Task.CompletedTask;
+        var ran = Tool.Run(["diff", .. args, "--in", _root]);
+        if (Environment.GetEnvironmentVariable("CTX_TESTS_LOG") is { Length: > 0 } log) File.AppendAllText(log, $"\n##### diff {string.Join(' ', args)} -> {ran.Code}\n{ran.Out}{ran.Err}");
+        return (ran.Code, ran.Out, ran.Err);
     }
 
     [Fact]
@@ -97,29 +97,28 @@ public class DiffTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "Patient.cs"), After);
         var (code, text, err) = await Diff("HEAD");
         Assert.True(code == 0, err);
-        Assert.StartsWith("From commit ", text);
-        Assert.Contains("to the files as they are now:", text);
-        // A field that became PHI: the attribute is new on it, and it is said once.
-        Assert.Contains("~ property Patient.Email: attributes + Phi  (Patient.cs:8)", text);
-        Assert.DoesNotContain("creates PhiAttribute", text);
+        Assert.StartsWith("compare: commit ", text);
+        Assert.Contains("-> the working folder (", text);
+        // A field that became PHI: the attribute is new on it.
+        Assert.Contains("~ property Clinic.Patient.Email — attributes: now \"Phi\" was Patient.cs:8 now Patient.cs:8", text);
         // The same call on more lines, a new call, a call that is gone.
-        Assert.Contains("~ PatientExport.Write calls Masker.Mask: on 1 line before, on 2 now", text);
-        Assert.Contains("+ PatientExport.Write calls Audit.Note", text);
-        Assert.Contains("- PatientExport.Write calls Legacy.Stamp", text);
-        // A class that came and one that went, each said once with what is in it.
-        Assert.Contains("+ class Audit: 1 member", text);
-        Assert.Contains("- class Legacy: 1 member", text);
-        Assert.DoesNotContain("method Audit.Note", text);
-        // Another type, other parameters: one change each, not one gone and one new.
-        Assert.Contains("~ property Patient.Note: signature `string Patient.Note` → `int Patient.Note`", text);
-        Assert.Contains("~ method PatientExport.Count: signature `int PatientExport.Count(int from)` → `int PatientExport.Count(int from, int to)`", text);
+        Assert.Contains("~ Clinic.PatientExport.Write calls Clinic.Masker.Mask — in 1 place before, 2 after", text);
+        Assert.Contains("+ Clinic.PatientExport.Write calls Clinic.Audit.Note now Patient.cs:18", text);
+        Assert.Contains("- Clinic.PatientExport.Write calls Clinic.Legacy.Stamp was Patient.cs:17", text);
+        // A class that came and one that went, each said once: their members are counted as minor, not listed.
+        Assert.Contains("+ class Clinic.Audit now Patient.cs:22", text);
+        Assert.Contains("- class Clinic.Legacy was Patient.cs:21", text);
+        Assert.DoesNotContain("method Clinic.Audit.Note", text);
+        // Another type is one change. Other parameters make another method: the one that went and the one that came, each with its signature.
+        Assert.Contains("~ property Clinic.Patient.Note — signature: string Patient.Note -> int Patient.Note", text);
+        Assert.Contains("- method Clinic.PatientExport.Count (int PatientExport.Count(int from)) was Patient.cs:19", text);
+        Assert.Contains("+ method Clinic.PatientExport.Count (int PatientExport.Count(int from, int to)) now Patient.cs:20", text);
         // What was not touched is not mentioned.
         Assert.DoesNotContain("Patient.Ssn", text);
 
-        // Only the changes about one thing.
-        var about = (await Diff("HEAD", "--about", "phi")).Out;
-        Assert.Contains("about \"phi\": ", about);
-        Assert.Contains("Patient.Email: attributes + Phi", about);
+        // Only the changes that name one thing.
+        var about = (await Diff("HEAD", "--about", "Email")).Out;
+        Assert.Contains("property Clinic.Patient.Email — attributes: now \"Phi\"", about);
         Assert.DoesNotContain("Legacy", about);
     }
 
@@ -130,23 +129,24 @@ public class DiffTests : IDisposable
         Commit("after");
         var (code, text, err) = await Diff("HEAD~1", "HEAD");
         Assert.True(code == 0, err);
-        Assert.Contains("+ PatientExport.Write calls Audit.Note", text);
+        Assert.Contains("+ Clinic.PatientExport.Write calls Clinic.Audit.Note now Patient.cs:18", text);
+        Assert.Contains("read now in ", text);
         // Each commit was read once and is kept, out of git's sight; the repository's own files were not touched.
-        var cache = Path.Combine(_root, ".ctx", "cache");
-        Assert.Equal(2, Directory.EnumerateFiles(cache, "*-source-test.db").Count());
-        Assert.Equal("*\n", File.ReadAllText(Path.Combine(cache, ".gitignore")));
-        var stamps = Directory.EnumerateFiles(cache, "*.db").ToDictionary(f => f, File.GetCreationTimeUtc);
-        // Asked again, the answer is the same and nothing is read again. With nothing changed since, "now" is the last commit.
-        Assert.Equal(text.Replace("commit " + Head()[..10], "X"), (await Diff("HEAD~1")).Out.Replace("commit " + Head()[..10], "X"));
-        Assert.Equal(stamps, Directory.EnumerateFiles(cache, "*.db").ToDictionary(f => f, File.GetCreationTimeUtc));
+        var kept = Path.Combine(_root, ".ctx", "versions.db");
+        Assert.True(File.Exists(kept));
+        Assert.Equal("*\n", File.ReadAllText(Path.Combine(_root, ".ctx", ".gitignore")));
+        // Asked again, the answer is the same and nothing is read again.
+        static string Facts(string t) => string.Join("\n", t.Split('\n').Where(l => !l.StartsWith("before:") && !l.StartsWith("after:")));
+        var again = (await Diff("HEAD~1", "HEAD")).Out;
+        Assert.Equal(Facts(text), Facts(again));
+        Assert.DoesNotContain("read now in ", again);
         // The other way round, what was added is what is removed.
-        Assert.Contains("- PatientExport.Write calls Audit.Note", (await Diff("HEAD", "HEAD~1")).Out);
+        Assert.Contains("- Clinic.PatientExport.Write calls Clinic.Audit.Note was Patient.cs:18", (await Diff("HEAD", "HEAD~1")).Out);
         // A commit compared with itself.
-        Assert.Contains("no change in what the code is or does", (await Diff("HEAD", "HEAD")).Out);
+        Assert.Contains("0 files hold a difference", (await Diff("HEAD", "HEAD")).Out);
         // For a program.
         var json = System.Text.Json.JsonDocument.Parse((await Diff("HEAD~1", "HEAD", "--json")).Out).RootElement;
-        Assert.True(json.GetProperty("changes").GetInt32() > 0);
-        Assert.Contains(json.GetProperty("groups").EnumerateArray(), g => g.GetProperty("name").GetString() == "Members");
+        Assert.Contains(json.GetProperty("changes").EnumerateArray(), c => c.GetProperty("change").GetString() == "added" && c.GetProperty("statement").GetString() == "Clinic.PatientExport.Write calls Clinic.Audit.Note");
     }
 
     string Head()
@@ -161,20 +161,17 @@ public class DiffTests : IDisposable
     [Fact]
     public async Task Holds_back_what_one_side_was_read_less_well()
     {
-        // The new version uses a type the reader cannot resolve: in that file a call that is "new" may only be
-        // a call the reader sees now. What the file declares is still said, marked; what it does is counted.
+        // The new version uses a type the reader cannot resolve: in that member a call that is "gone" may only be
+        // a call the reader no longer sees. It is said, marked, with why; what could not be resolved is listed.
         File.WriteAllText(Path.Combine(_root, "Patient.cs"), After.Replace("var ssn = Masker.Mask(p.Ssn);", "var ssn = Masker.Mask(p.Ssn); Missing.Thing();"));
         var (code, text, err) = await Diff("HEAD");
         Assert.True(code == 0, err);
-        Assert.Contains("+ class Audit: 1 member  (Patient.cs:22)  [?]", text);
-        Assert.DoesNotContain("PatientExport.Write calls Audit.Note", text);
-        Assert.Contains("in what the code does in files the reader resolved less well on one side", text);
-        Assert.Contains("code the compiler could not resolve 0 → 1", text);
-
-        var all = (await Diff("HEAD", "--all")).Out;
-        Assert.Contains("+ PatientExport.Write calls Audit.Note  (Patient.cs:18)  [?]", all);
-        // Asking about it by name finds it too.
-        Assert.Contains("PatientExport.Write calls Audit.Note", (await Diff("HEAD", "--about", "audit", "--all")).Out);
+        Assert.Contains("1 may be the reading", text);
+        Assert.Matches(@"- Clinic\.PatientExport\.Write calls Clinic\.Legacy\.Stamp was Patient\.cs:17 \[f:[0-9a-f]+\]  \?may be the reading: after, the reader could not resolve code in Clinic\.PatientExport\.Write \(Patient\.cs:16\)", text);
+        Assert.Matches(@"\+ unresolved: code the compiler could not resolve now Patient\.cs:16", text);
+        // What the declarations say did not depend on it.
+        Assert.Contains("+ class Clinic.Audit now Patient.cs:22", text);
+        Assert.DoesNotContain("+ class Clinic.Audit now Patient.cs:22 ?", text);
     }
 
     [Fact]
@@ -183,13 +180,12 @@ public class DiffTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "Patient.cs"), Before.Replace("public string ", "public string? ").Replace("=> \"***\"", "=> value.Length > 4 ? \"####\" : \"***\""));
         var (code, text, err) = await Diff("HEAD");
         Assert.True(code == 0, err);
-        Assert.Contains("5 members changed only in whether they can be null (a `?` added or taken away), in 2 classes: Patient (4), PatientExport (1). Each one: --all, or --about <class>", text);
-        Assert.DoesNotContain("Patient.Ssn", text);
-        Assert.Contains("Patient.Ssn", (await Diff("HEAD", "--all")).Out);
-        // Words that are only in the code of a member: the line they are on.
-        var about = (await Diff("HEAD", "--about", "length")).Out;
-        Assert.Contains("~ method Masker.Mask: its code changed (1 line)", about);
-        Assert.Contains("[the words are in its code, at line 11]", about);
+        // Each member whose type changed in whether it can be null, with both signatures.
+        foreach (var member in new[] { "Ssn", "Name", "Email", "Note" })
+            Assert.Contains($"~ property Clinic.Patient.{member} — signature: string Patient.{member} -> string? Patient.{member}", text);
+        Assert.Contains("~ method Clinic.PatientExport.Write — returns: string -> string?", text);
+        // A member whose text changed and whose recorded facts did not is named, and left to the diff.
+        Assert.Contains("1 members have other text and the same recorded facts (Clinic.Masker.Mask)", text);
     }
 
     [Fact]
@@ -197,14 +193,14 @@ public class DiffTests : IDisposable
     {
         var unknown = await Diff("no-such-commit");
         Assert.Equal(1, unknown.Code);
-        Assert.Contains("git does not know a commit called no-such-commit", unknown.Err);
+        Assert.Contains("git knows no commit named \"no-such-commit\" here", unknown.Err);
         var outside = Path.Combine(Path.GetTempPath(), "ctx-diff-none-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(outside);
         try
         {
-            var error = new StringWriter();
-            Assert.Equal(1, await Ctx.Diff.RunAsync(["HEAD", "--in", outside], "test", new StringWriter(), error));
-            Assert.Contains("is not inside a git repository", error.ToString());
+            var ran = Tool.Run("diff", "HEAD", "--in", outside);
+            Assert.Equal(1, ran.Code);
+            Assert.Contains("git knows no commit named \"HEAD\" here", ran.Err);
         }
         finally { Directory.Delete(outside, recursive: true); }
     }
@@ -218,14 +214,11 @@ public class DiffTests : IDisposable
         File.WriteAllText(Path.Combine(_root, "Directory.Packages.props"), """<Project><ItemGroup><PackageVersion Include="Serilog" Version="3.1.0" /><PackageVersion Include="NSubstitute" Version="5.0.0" /></ItemGroup></Project>""");
         var (code, text, err) = await Diff("HEAD");
         Assert.True(code == 0, err);
-        // It calls, reads and writes what it did before: the change is in its own words.
-        Assert.Contains("~ method Masker.Mask: its code changed (1 line)", text);
-        Assert.Contains("What a member was before: contexus code <its name> --at ", text);
-        Assert.DoesNotContain("PatientExport.Write: its code changed", text);
-        // A file that sets packages for every project: one change per package.
-        Assert.Contains("~ package Serilog: `3.0.0` → `3.1.0` in Directory.Packages.props", text);
-        Assert.Contains("+ package NSubstitute 5.0.0 in Directory.Packages.props", text);
-        Assert.Contains("- package Moq 4.0.0 in Directory.Packages.props", text);
+        // It calls, reads and writes what it did before: the member is named, and its change left to the diff.
+        Assert.Contains("1 members have other text and the same recorded facts (Clinic.Masker.Mask)", text);
+        Assert.DoesNotContain("Clinic.PatientExport.Write", text);
+        // A file that sets packages for every project: what went and what came.
+        Assert.Contains("~ build_file Directory.Packages.props — packages: no longer \"Moq 4.0.0\", no longer \"Serilog 3.0.0\", now \"NSubstitute 5.0.0\", now \"Serilog 3.1.0\"", text);
 
         // The member as it was at the commit, read from git and from the facts of that commit.
         var (output, error) = (new StringWriter(), new StringWriter());
@@ -288,8 +281,8 @@ public class DiffTests : IDisposable
         var (code, text, err) = await Diff("HEAD");
         Assert.True(code == 0, err);
         // The class was registered before, in another place under a condition: the new place is a change all the same.
-        Assert.Contains("+ Store is registered for IStore (scoped)  (Desk.cs:", text);
-        Assert.Contains("~ GetDetails implements IRequest<T>: type arguments `Summary` → `Detail`  (Desk.cs:6)", text);
+        Assert.Contains("~ Desk.Store registered_as Desk.IStore — in 1 place before, 2 after was Desk.cs:11", text);
+        Assert.Contains("~ Desk.GetDetails implements MediatR.IRequest<T> — type_arguments: no longer \"Summary\", now \"Detail\" was Desk.cs:6", text);
     }
 
     [Fact]
