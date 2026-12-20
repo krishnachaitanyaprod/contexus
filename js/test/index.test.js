@@ -318,7 +318,7 @@ test('link reads a folder without .ctx from its code and leaves it untouched', (
   const text = readFileSync(ctx('neighbours.md'), 'utf8');
   // The base address is a setting (PAYMENTS_URL), so the start of the call is only known when it runs.
   assert.match(text, /GET \{\}\/payments\/\{\}.*OrderService\.find.*app\.get\('\/payments\/:id'\)/s);
-  assert.match(text, /run the \.NET version there first/);
+  assert.match(text, /holds \.NET code, and the \.NET reader was not found on this machine/);
 
   const ext = run(shop, 'link', '--external', 'api.stripe.com', '--no-ask');
   assert.equal(ext.status, 0, ext.stderr);
