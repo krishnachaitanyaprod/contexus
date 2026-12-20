@@ -194,3 +194,39 @@ The chosen commits, keys and task texts are added to this file before the first 
 - No change is made to a harvester, to retrieval or to replies during the benchmark. A fault found is written
   down and left for afterwards.
 - Results go to a new file. If a run has to be repeated (harness failure, not a bad result), both are reported.
+
+## 7. The tasks chosen (added 2026-12-20, before the first run)
+
+Chosen by the rule in section 5, in order, with the test condition checked in the isolated environment.
+Task texts: `eval/m3/tasks/`. Key places are the files of the real change.
+
+| Task | Kind | Project and change | Start | Held-back tests | At the commit | Code before, tests of the commit |
+|---|---|---|---|---|---|---|
+| A | Current, .NET | clean-architecture 5cee598 "Add Delete Reminder", 11 code files | 5cee598~1 | the commit's `tests/` folder | 85 of 85 | does not compile |
+| B | Current, TypeScript | docmost a15b57f "fix: recent changes editor", 7 client files | a15b57f~1 | `recent-changes.test.tsx` | 2 of 2 | 0 of 2 |
+| C1 | Historical | docmost ea9e4b4 "keep anchor in view while images above it load"; replaces lines written 3 commits earlier | ea9e4b4~1 | `use-editor-scroll.test.tsx` | 11 of 11 | 10 of 11 |
+| C2 | Historical | docmost 41c48b5 "base property defaults"; replaces lines written 26 commits earlier | 41c48b5~1 | `property-menu.test.tsx` | 8 of 8 | 6 of 8 |
+| D1 | Other repositories, only Ordering on the machine | eShop split into 10 repositories; made up: the six order-status events drop `BuyerName` and rename `BuyerIdentityGuid` to `BuyerId` | as fetched | a contract test written first (`OrderStatusEventContractTests`), and Ordering's 42 unit tests | — | 42 of 43 |
+| D2 | The same, all 10 repositories on the machine | | | the same, and the consumers build | — | |
+
+Key for D, written before the runs: in Ordering, the 6 event records and the 6 handlers that create them. In
+webapp, its 6 copies of the events and the 6 handlers that read `BuyerIdentityGuid` to notify the buyer; left
+alone they still compile and silently stop notifying. In webhooks, its copy of the shipped event, which carries
+`BuyerName`. Catalog's copies carry neither field and need no change.
+
+What the choice turned out to be, said before the results: the rule took the newest qualifying commits, and in
+docmost those are client-side changes. Contexus records routes, calls, tables, messages and checks; three of the
+five tasks are changes to React components and a hook. The two historical tasks are fixes in the file an
+earlier change wrote, where the history is one `git log` away. The tasks were not swapped for ones that suit
+the tool.
+
+Departures from section 6, forced by the projects:
+
+- docmost: the whole client suite takes 322 s in isolation and 3 of its 3,844 tests fail as fetched; the type
+  check is not clean without building a package first. So the check the agent calls runs the client tests in
+  the folders it changed (or the paths it names), and "tests that passed before still pass" is judged on the
+  whole suite once per final change, against those 3.
+- .NET: the package vulnerability audit needs the network and is switched off inside the isolated environment.
+  webhooks is checked by building its own project; its tests need containers.
+- Contexus arm of C1 and C2: the 8 earlier commits are kept by asking for four comparisons before the session,
+  107 s in all.

@@ -11,7 +11,7 @@ const kindOf = (name, cmd) =>
   name === 'Read' ? 'read' : name === 'Grep' || name === 'Glob' ? 'search'
   : name !== 'Bash' ? 'other'
   : /contexus\.js|\bretrieve\b/.test(cmd) ? 'contexus'
-  : /(^|[\s;&|(/])check(\.sh)?\s/.test(cmd) ? 'check'
+  : /(^|[\s;&|(/])check(\s|$)/.test(cmd) ? 'check'
   : /(^|[\s;&|(])git\s/.test(cmd) ? 'git'
   : /(^|[\s;&|(])(grep|rg|find|ls)\s/.test(cmd) ? 'search'
   : /(^|[\s;&|(])(cat|sed|head|tail|awk|nl|wc)\s/.test(cmd) ? 'read' : 'other';
