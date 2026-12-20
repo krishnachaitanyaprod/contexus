@@ -2,6 +2,7 @@
 // revision of the code it is about. Nothing here decides what a fact means: order is by distance in the graph.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as redact from '../redact.js';
 import * as search from '../search.js';
 import { Edge, Ent, FileState, Gap, Revision, Store } from './store.js';
 
@@ -18,6 +19,10 @@ const Answers = ['handles_event', 'consumes', 'runs_job'] as const;
 const Uses = [...Walk, 'uses_type', 'uses', 'inherits', 'implements', 'overrides', 'injects', 'uses_model', 'registered_as'] as const;
 const Data = ['writes_table', 'reads_table', 'relates_to', 'migrates', 'maps_to', 'watches_table', 'reads_config', 'binds_config', 'sets',
   'calls_http', 'calls_grpc', 'publishes', 'enqueues', 'reads_cache', 'writes_cache', 'calls_procedure', ...Triggers] as const;
+/** How deep the outline of calls goes; below that, a step's counts and handle stand for its branch. */
+const StepDepth = 4;
+/** Facts this close to what was asked carry their line of source. */
+const Near = 2;
 const TriggerKinds = new Set(['http_route', 'job', 'event', 'queue', 'grpc_service', 'grpc_method', 'wcf_service', 'ui_event']);
 const Callable = new Set(['function', 'method', 'constructor', 'module', 'view', 'property']);
 const TestPath = /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright)\/|\.(test|spec|e2e)\.[a-z]+$|Tests?\.(cs|vb)$|(^|\/)[^/]*Tests?\//i;
@@ -43,6 +48,14 @@ export interface Item {
   rule?: string;
   /** The rule says it can be so, not that it is: the reader did not see the condition. */
   possible?: boolean;
+  /** The cited line as the file has it now, for a fact near what was asked and read from an unchanged file. */
+  code?: string;
+  /** For a step: how many facts of each relation lie at or below it. `slice` on its handle gives them. */
+  below?: Record<string, number>;
+  /** The first call from what was asked that leads here: the branch to ask about for more. */
+  under?: { name: string; ref: string };
+  /** For a step: how far in it is said, with an interface call and its implementation as one. */
+  indent?: number;
   detail?: string;
   depth?: number;
   through?: string[];
@@ -66,7 +79,7 @@ export interface Reply {
   notes: string[];
 }
 
-interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean }
+interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null }
 
 export class Retriever {
   private readonly ents = new Map<string, Ent | null>();
@@ -86,7 +99,8 @@ export class Retriever {
   private fact(e: Edge, section: string, score: number, extra: Partial<Item> = {}): Item {
     const src = this.ent(e.src), dst = this.ent(e.dst);
     const a = e.attrs;
-    const detail = [a.op, a.text !== dst?.name ? a.text : null, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null]
+    const typed = Array.isArray(a.type_arguments) && dst?.kind !== 'external' ? `of ${(a.type_arguments as unknown[]).join(', ')}` : null;
+    const detail = [a.op, a.text !== dst?.name ? a.text : null, typed, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null]
       .filter(x => typeof x === 'string' && x.length > 0).join('; ');
     const file = e.file ?? src?.file ?? null;
     return {
@@ -133,7 +147,17 @@ export class Retriever {
     }
     const list = [...seen.values()].sort((a, b) => b.score - a.score || (a.depth ?? 0) - (b.depth ?? 0) || cmp(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0) || cmp(a.id, b.id));
     const totals: Record<string, number> = {};
-    for (const i of list) { totals[i.section] = (totals[i.section] ?? 0) + 1; if (i.state === 'stale' && i.file) this.store.noteStale(i.file); }
+    const text = new Map<string, string[] | null>();
+    for (const i of list) {
+      totals[i.section] = (totals[i.section] ?? 0) + 1;
+      if (i.state === 'stale' && i.file) this.store.noteStale(i.file);
+      // The line itself, for facts near what was asked: read from the file as it is now, so only when the file is unchanged.
+      if (i.file && i.line && i.state !== 'stale' && i.state !== 'unknown' && (i.depth ?? 0) <= Near && i.src !== null && i.section !== 'other repositories') {
+        if (!text.has(i.file)) text.set(i.file, this.store.lines(i.file));
+        const l = text.get(i.file)?.[i.line - 1]?.trim();
+        if (l) i.code = redact.maskCode(l.replace(/[^\x20-\x7e\u00a0-\uffff]/g, ' ')).slice(0, 140);
+      }
+    }
     return { query, revision: this.store.revision(), items: list, totals, notes, ...more };
   }
 
@@ -210,24 +234,24 @@ export class Retriever {
   }
 
   private down(starts: string[], maxDepth: number, maxNodes: number): { seen: Map<string, Step>; cut: boolean } {
-    const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false }]));
+    const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false, by: null }]));
     let queue = [...starts], cut = false;
     while (queue.length > 0) {
       const next: string[] = [];
       for (const id of queue) {
         const at = seen.get(id)!;
         if (at.depth >= maxDepth) { cut = true; continue; }
-        const add = (to: string, conditional: boolean, background: boolean) => {
+        const add = (to: string, conditional: boolean, background: boolean, by: Edge) => {
           if (seen.has(to)) return;
           const t = this.ent(to);
           if (!t || t.kind === 'external' || TriggerKinds.has(t.kind)) return;
           if (seen.size >= maxNodes) { cut = true; return; }
-          seen.set(to, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background });
+          seen.set(to, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background, by });
           next.push(to);
         };
-        for (const e of this.store.from(id, Walk)) add(e.dst, e.attrs.cond === true, e.attrs.background !== undefined);
+        for (const e of this.store.from(id, Walk)) add(e.dst, e.attrs.cond === true, e.attrs.background !== undefined, e);
         // An event or job this code sends is answered by other code, later.
-        for (const e of this.store.from(id, Emits)) for (const h of this.store.to(e.dst, Answers)) add(h.src, e.attrs.cond === true, true);
+        for (const e of this.store.from(id, Emits)) for (const h of this.store.to(e.dst, Answers)) add(h.src, e.attrs.cond === true, true, h);
       }
       queue = next;
     }
@@ -235,7 +259,7 @@ export class Retriever {
   }
 
   private up(starts: string[], maxDepth: number, maxNodes: number): { seen: Map<string, Step>; cut: boolean } {
-    const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false }]));
+    const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false, by: null }]));
     let queue = [...starts], cut = false;
     while (queue.length > 0) {
       const next: string[] = [];
@@ -245,7 +269,7 @@ export class Retriever {
         const add = (from: string, conditional: boolean, background: boolean) => {
           if (seen.has(from) || !this.ent(from)) return;
           if (seen.size >= maxNodes) { cut = true; return; }
-          seen.set(from, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background });
+          seen.set(from, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background, by: null });
           next.push(from);
         };
         for (const e of this.store.to(id, Walk)) add(e.src, e.attrs.cond === true, e.attrs.background !== undefined);
@@ -265,15 +289,21 @@ export class Retriever {
 
   private stepInfo(seen: Map<string, Step>, id: string): Partial<Item> {
     const s = seen.get(id)!;
-    return { depth: s.depth, through: s.depth > 0 ? this.path(seen, id) : undefined, conditional: s.conditional || undefined, background: s.background || undefined };
+    let top: string | null = null;
+    for (let at: string | null = id; at !== null && (seen.get(at)?.depth ?? 0) > 0; at = seen.get(at)?.parent ?? null) top = at;
+    const first = top ? this.ent(top) : null;
+    return { depth: s.depth, through: s.depth > 0 ? this.path(seen, id) : undefined, conditional: s.conditional || undefined, background: s.background || undefined,
+      under: first && s.depth > 1 ? { name: short(first.name), ref: this.store.ref(first.id) } : undefined };
   }
 
   /** Effects of everything reachable from the starts, nearest first. */
   private effectsOf(starts: string[], maxDepth: number, section: string, base: number, items: Item[], notes: string[]): Map<string, Step> {
     const { seen, cut } = this.down(starts, maxDepth, 600);
+    const below = new Map<string, Record<string, number>>();
     for (const [id] of seen) {
       const info = this.stepInfo(seen, id);
       for (const e of this.store.from(id, Effects)) {
+        for (let at: string | null = id; at !== null; at = seen.get(at)?.parent ?? null) { const b = below.get(at) ?? below.set(at, {}).get(at)!; b[e.rel] = (b[e.rel] ?? 0) + 1; }
         const it = this.fact(e, section, base * Math.pow(0.8, info.depth ?? 0), info);
         if (e.attrs.cond === true) it.conditional = true;
         items.push(it);
@@ -281,6 +311,31 @@ export class Retriever {
       }
     }
     for (const g of this.store.gapsOf([...seen.keys()])) items.push(this.gap(g, base * 0.6 * Math.pow(0.8, seen.get(g.entity!)?.depth ?? 0), seen.get(g.entity!)?.depth));
+    // The calls that lead to those effects, as an outline: each with what lies below it and a handle to ask about that branch alone.
+    const kids = new Map<string, string[]>();
+    for (const [id, s] of seen) if (s.parent !== null) (kids.get(s.parent) ?? kids.set(s.parent, []).get(s.parent)!).push(id);
+    let n = 0;
+    const byLine = (a: string, b: string) => cmp(seen.get(a)!.by?.file ?? null, seen.get(b)!.by?.file ?? null) || (seen.get(a)!.by?.line ?? 0) - (seen.get(b)!.by?.line ?? 0) || cmp(a, b);
+    const outline = (id: string, level: number): void => {
+      const s = seen.get(id)!;
+      let at = id;
+      if (s.by) {
+        // A call of an interface member and the implementation that runs for it are one step: the rule that joined them is said.
+        const impl = (kids.get(id) ?? []).filter(k => seen.get(k)!.by?.rel === 'resolves_to');
+        if (level > 2 && !below.has(id)) return;
+        const it = this.fact(s.by, 'steps', base * 1.5 - ++n * 1e-5, { depth: s.depth, indent: level, conditional: s.conditional || undefined, background: s.background || undefined, below: below.get(id), dst_ref: this.store.ref(id) });
+        if (impl.length === 1 && (kids.get(id) ?? []).length === 1) {
+          const r = seen.get(impl[0])!.by!, to = this.ent(impl[0])!;
+          it.detail = [it.detail, `runs ${short(to.name)} ${to.file ?? ''}${to.line_start ? `:${to.line_start}` : ''}, ${r.provenance === 'parsed' ? 'resolved' : `inferred by ${String(r.attrs.rule ?? 'a rule')}`}`].filter(Boolean).join('; ');
+          it.dst_ref = this.store.ref(to.id);
+          at = impl[0];
+        }
+        items.push(it);
+      }
+      if (seen.get(at)!.depth >= StepDepth + 2) return;
+      for (const k of (kids.get(at) ?? []).sort(byLine)) outline(k, level + 1);
+    };
+    for (const id of starts) outline(id, 0);
     if (cut) notes.push(`The walk down stopped at ${maxDepth} calls or 600 pieces of code: effects further in are not listed.`);
     return seen;
   }

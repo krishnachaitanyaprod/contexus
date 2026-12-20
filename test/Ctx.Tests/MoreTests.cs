@@ -712,7 +712,10 @@ public partial class IndexTests
     {
         var held = Assert.Single(From("Api.Later.Customers.Join", "writes_table"), e => Target(e) == "Invoices");
         Assert.Equal("inferred", held.Provenance);
-        Assert.Equal("saved together with customers, through Customer.Invoices", held.Attrs["via"]);
+        // The reader does not see the list filled here, so the rule gives it as possible, and names itself.
+        Assert.Equal("saved together with customers if Customer.Invoices holds rows: the reader did not see where the row is filled", held.Attrs["via"]);
+        Assert.Equal("ef.saved-with-parent", held.Attrs["rule"]);
+        Assert.Equal(true, held.Attrs["possible"]);
         Assert.Contains("writes the table Invoices (saved together with customers): Customers.Join", Ask("flow", "Api.Later.Customers.Join", "--in", repo.Root).Out);
     }
 

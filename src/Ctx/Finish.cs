@@ -712,9 +712,13 @@ public sealed partial class CoreReader
             if (Site(n.Owner, n.Location) is not var (file, line, src) || Target(n.A!, allowSystem: true) is not { } thrown) continue;
             // Any exception: a check that returns nothing stops the work this way, or not at all.
             if (facts.Entities.TryGetValue(src, out var thrower) && !test) thrower.Attrs["throws"] = true;
-            if (!InRepo(n.A!) && !handled.Contains(thrown)) continue;
+            // A framework's exception is kept when a handler looks for it, or when it is thrown under a condition the code
+            // writes (`if (userCount == 1) throw new InvalidOperationException(...)`): that is a check the method makes.
+            var outside = !InRepo(n.A!) && !handled.Contains(thrown);
+            if (outside && n.More is not [_]) continue;
             _inTests = test;
             var thrownEdge = facts.Edge(src, "throws", thrown, file, line);
+            if (outside) thrownEdge.Attrs["framework"] = true;
             if (n.Extra != null) thrownEdge.Attrs["says"] = n.Extra;
             // The condition it is thrown under, as written; a value written in it is masked.
             if (n.More is [var when] && Redact.Value(when) is var shown) thrownEdge.Attrs["when"] = shown.Length > 80 ? shown[..80] : shown;

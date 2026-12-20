@@ -102,17 +102,23 @@ test('a file changed after the read: its facts are marked stale, the reply says 
   const file = join(dir, 'src', 'app.ts');
   writeFileSync(file, '// moved down\n' + readFileSync(file, 'utf8'));
   writeFileSync(join(dir, 'src', 'added.ts'), 'export const x = 1;\n');
-  const r = ask(dir, 'slice', { entry: 'DELETE /projects/{}' });
-  assert.equal(r.revision.state, 'stale');
-  assert.deepEqual(r.revision.changed_since_read, ['src/app.ts']);
-  assert.deepEqual(r.revision.new_since_read, ['src/added.ts']);
-  assert.ok(r.items.length > 0 && r.items.filter(i => i.file === 'src/app.ts').every(i => i.state === 'stale'));
-  const shown = text(dir, 'slice', { entry: 'DELETE /projects/{}' });
-  assert.match(shown, /THE CODE CHANGED SINCE THE READ/);
-  assert.match(shown, /STALE/);
-  const fresh = ask(dir, 'slice', { entry: 'DELETE /projects/{}', fresh_only: 'true' });
-  assert.ok(fresh.items.every(i => i.state !== 'stale'));
-  assert.ok(fresh.stale_left_out > 0);
+  // By default the facts of a changed file are left out: the reply counts them, names the file and says how to get them.
+  const safe = ask(dir, 'slice', { entry: 'DELETE /projects/{}' });
+  assert.equal(safe.revision.state, 'stale');
+  assert.deepEqual(safe.revision.changed_since_read, ['src/app.ts']);
+  assert.deepEqual(safe.revision.new_since_read, ['src/added.ts']);
+  assert.ok(safe.items.every(i => i.state !== 'stale'));
+  assert.ok(safe.stale_left_out.facts > 0);
+  assert.deepEqual(safe.stale_left_out.files, ['src/app.ts']);
+  const said = text(dir, 'slice', { entry: 'DELETE /projects/{}' });
+  assert.match(said, /THE CODE CHANGED SINCE THE READ/);
+  assert.match(said, /facts were left out because their files changed after the read \(src\/app\.ts\)/);
+  assert.match(said, /include_stale=true/);
+  // Asked for, they come marked.
+  const r = ask(dir, 'slice', { entry: 'DELETE /projects/{}', include_stale: 'true' });
+  assert.ok(r.items.length > safe.items.length && r.items.filter(i => i.file === 'src/app.ts').every(i => i.state === 'stale'));
+  assert.ok(r.items.every(i => i.state !== 'stale' || i.code === undefined), 'a stale fact carries no line of source');
+  assert.match(text(dir, 'slice', { entry: 'DELETE /projects/{}', include_stale: 'true' }), /STALE/);
   // The lines given as evidence are the file as it is now, and the reply says the number may be off.
   const e = ask(dir, 'evidence', { id: r.items.find(i => i.rel === 'writes_table').id });
   assert.equal(e.state, 'stale');
