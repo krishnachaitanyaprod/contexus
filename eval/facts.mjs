@@ -101,14 +101,21 @@ if (cmd === 'citations') {
   const n = Number(opt('files', 6)), seed = Number(opt('seed', 7));
   const root = resolve(rest[0]);
   // Chosen from the code alone: no store is opened here, so the tool cannot steer what it is checked on.
-  const Signs = /@(Get|Post|Put|Patch|Delete)\(|\b(app|router|server|fastify)\.(get|post|put|patch|delete)\(|\[Http(Get|Post|Put|Patch|Delete)|\bMap(Get|Post|Put|Patch|Delete)\(|\.(insert|update|delete|deleteFrom|insertInto|updateTable|destroy|save|create)\(|SaveChanges|\.Add(Async|Range)?\(|\.Remove(Range)?\(|\bfetch\(|axios\.|HttpClient|\.(Get|Post|Put|Delete)Async\(|\.emit\(|Publish(Async)?\(/;
+  // Half the files show signs of routes, half of database writes: plain text patterns any reader would look for.
+  const Routes = /@(Get|Post|Put|Patch|Delete)\(|\b(app|router|server|fastify)\.(get|post|put|patch|delete)\(\s*['"`]|\[Http(Get|Post|Put|Patch|Delete)|\bMap(Get|Post|Put|Patch|Delete)\(/;
+  const Writes = /\.(deleteFrom|insertInto|updateTable)\(|\.(insert|update|destroy|delete)\(\s*[{(\w]|SaveChanges(Async)?\(|Execute(Delete|Update)(Async)?\(|\b(INSERT INTO|UPDATE \w+ SET|DELETE FROM)\b/;
   const all = execFileSync('git', ['-C', root, 'ls-files', '-z'], { maxBuffer: 1 << 28 }).toString().split('\0')
     .filter(f => /\.(cs|ts|tsx|js|mjs)$/.test(f) && !/\.d\.ts$|\.min\.|(^|\/)(tests?|__tests__|specs?|e2e|migrations?|node_modules|dist|wwwroot|generated)\/|\.(test|spec|stories)\.|Tests?\.cs$|Tests?\//i.test(f)).sort();
-  const hit = all.filter(f => { try { const s = statSync(join(root, f)); if (s.size < 400 || s.size > 40000) return false; return Signs.test(readFileSync(join(root, f), 'utf8')); } catch { return false; } });
+  const text = f => { try { const s = statSync(join(root, f)); return s.size < 400 || s.size > 30000 ? '' : readFileSync(join(root, f), 'utf8'); } catch { return ''; } };
   const rand = rng(seed);
   const files = [];
-  while (files.length < n && hit.length > 0) files.push(hit.splice(Math.floor(rand() * hit.length), 1)[0]);
-  console.log(JSON.stringify({ repo: root, seed, candidates: hit.length + files.length, files: files.sort() }, null, 1));
+  let hit = [];
+  for (const [sign, want] of [[Routes, Math.ceil(n / 2)], [Writes, Math.floor(n / 2)]]) {
+    const pool = all.filter(f => !files.includes(f) && sign.test(text(f)));
+    hit = hit.concat(pool);
+    for (let k = 0; k < want && pool.length > 0; k++) files.push(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
+  }
+  console.log(JSON.stringify({ repo: root, seed, candidates: new Set(hit).size, files: files.sort() }, null, 1));
 } else if (cmd === 'score-sample') {
   const by = new Map();
   for (const f of rest) for (const v of JSON.parse(readFileSync(f, 'utf8')).verdicts) {
@@ -141,9 +148,11 @@ if (cmd === 'citations') {
     const used = new Set();
     let found = 0;
     for (const w of want) {
-      const m = have.findIndex((h, i) => !used.has(i) && h.f === w.file && (norm(kind, h.name) === norm(kind, w.name) || (kind === 'route' && norm(kind, h.name).replace(/^any /, w.name.toLowerCase().split(' ')[0] + ' ') === norm(kind, w.name))));
-      // The same fact can be read at more than one line: every store row of the same name in the file is taken as known.
-      if (m >= 0) { found++; have.forEach((h, i) => { if (h.f === w.file && norm(kind, h.name) === norm(kind, have[m].name)) used.add(i); }); }
+      // One store fact per place: same file, same name, within two lines (a statement may be cited at its first line).
+      const same = (h, i) => !used.has(i) && h.f === w.file && Math.abs(h.l - w.line) <= 2 &&
+        (norm(kind, h.name) === norm(kind, w.name) || (kind === 'route' && norm(kind, h.name).replace(/^any /, w.name.toLowerCase().split(' ')[0] + ' ') === norm(kind, w.name)));
+      const m = have.findIndex(same);
+      if (m >= 0) { found++; used.add(m); }
       else misses.push(`${kind}  ${w.name}  ${w.file}:${w.line}`);
     }
     const extra = have.filter((_, i) => !used.has(i));

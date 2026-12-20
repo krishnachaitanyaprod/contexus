@@ -344,7 +344,7 @@ export class Retriever {
           items.push(this.fact(x, handles ? 'handlers' : this.isTest(this.ent(x.src), x) ? 'tests' : 'direct users', 2, handles ? {} : { depth: 1 }));
           this.atCall(x, 1.8, items);
           // What this repository sends from here, another one receives.
-          for (const l of this.links().out.get(`${x.file}:${x.line}`) ?? []) items.push(this.elsewhere(this.fact(x, '', 0), l, 2.4, 'out'));
+          if (/^(publishes|enqueues|calls_)/.test(x.rel)) for (const l of this.links().out.get(`${x.file}:${x.line}`) ?? []) items.push(this.elsewhere(this.fact(x, '', 0), l, 2.4, 'out'));
           starts.add(x.src);
         }
         if (Callable.has(this.ent(id)?.kind ?? '')) starts.add(id);
