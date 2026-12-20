@@ -127,14 +127,23 @@ dotnet tool install -g Contexus --prerelease --add-source ./nupkg
 | `src/Ctx/Env.cs` | Find the .NET the tool runs on |
 | `src/Ctx/CoreReader.cs` | Turn symbols and operations into facts |
 | `src/Ctx/Boundary.cs`, `Routes.cs`, `RouteTables.cs` | Routes, calls, messages and gRPC; routes in a form that can be compared; the application's own route table |
-| `src/Ctx/BoundaryFile.cs`, `Linker.cs`, `Connections.cs` | `boundary.json`, and matching it across and inside repositories |
 | `src/Ctx/Notes.cs`, `Finish.cs` | Registrations, tables, SQL, settings read; values filled in once every project is read |
 | `src/Ctx/ConfigFiles.cs`, `Views.cs`, `Infra.cs` | Settings files, pages and views, deployment files |
 | `src/Ctx/Redact.cs` | Masking of secrets and personal data |
 | `src/Ctx/Dispatch.cs` | Mediator: who handles what is sent |
-| `src/Ctx/Search.cs`, `Query.cs`, `Ask.cs`, `Brief.cs`, `BriefTable.cs`, `History.cs` | The search table; `find`, `show`, `sql`; `callers`, `flow`; `brief` and when its code last changed |
-| `src/Ctx/Fresh.cs`, `Outside.cs`, `Help.cs` | Whether `.ctx/` still matches the code; where the service that answers a call may be; the help pages |
+| `src/Ctx/Search.cs`, `Fresh.cs`, `Words.cs` | The search table's rows; the files and fingerprints the check before each answer compares; check names and masking of code text |
 | `src/Ctx/NullChecks.cs`, `SqlFiles.cs` | Null checks a repository method makes needless; tables and seed data in `.sql` files (names only) |
-| `src/Ctx/Diff.cs` | `diff`: two commits compared |
 | `src/Ctx/Facts.cs`, `Store.cs` | The facts in memory and in SQLite (same tables as the Rails engine) |
-| `src/Ctx/Specs.cs`, `Pages.cs` | The Markdown pages |
+| `src/Ctx/Program.cs`, `Core.cs`, `Fingerprint.cs` | `harvest` and `fingerprint`; every other command handed to the shared core; the build's fingerprint |
+
+The .NET tool reads code and writes one store file. Everything after that is the shared core in `js/src/`, for both languages (see `docs/one-core.md`):
+
+| File | Job |
+|---|---|
+| `js/src/harvest.ts`, `parts.ts`, `indexer.ts` | Running the readers, merging their stores, one read of a folder |
+| `js/src/boundary.ts`, `linker.ts`, `connections.ts`, `outside.ts` | `boundary.json`, and matching it across and inside repositories |
+| `js/src/pages.ts`, `pages-dotnet.ts`, `pages-js.ts` | The Markdown pages |
+| `js/src/query.ts`, `ask.ts`, `names.ts`, `search.ts` | `find`, `show`, `code`, `sql`; `callers`, `flow`; how names are said |
+| `js/src/serve/`, `briefing.ts` | Retrieval (`resolve`, `slice`, `impact`, `context`, `evidence`, `compare`), its MCP server, and `brief` as a rendering of it |
+| `js/src/versions/` | Kept revisions, reading a commit, `compare` and `diff` |
+| `js/src/fresh.ts`, `doctor.ts`, `fingerprint.ts`, `help.ts` | The check before each answer; builds and stores checked against each other; the help pages |

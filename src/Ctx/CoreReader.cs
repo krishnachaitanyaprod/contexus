@@ -961,7 +961,7 @@ public sealed partial class CoreReader(string root, Facts facts)
                 if (u.Rel is "calls" or "references" or "creates" && BodyNotes.Conditional(u.Location)) edge.Attrs["cond"] = true;
                 // What the code does with a check's result: a CanDelete kept on the reply checks nothing.
                 if (u.Rel == "calls" && u.Target is IMethodSymbol { ReturnsVoid: false, ReturnType: var gives } && gives is not INamedTypeSymbol { Name: "Task" or "ValueTask", Arity: 0 }
-                    && Query.IsCheckName(u.Target.Name) && BodyNotes.ResultUse(u.Location) is { } use) edge.Attrs["result"] = use;
+                    && Words.IsCheckName(u.Target.Name) && BodyNotes.ResultUse(u.Location) is { } use) edge.Attrs["result"] = use;
                 // What a controller runs before each action: the conditions each call there is under (Request.Method is "POST" or "PUT").
                 if (u.Rel == "calls" && u.Owner is IMethodSymbol { Name: "OnActionExecuting" or "OnActionExecutionAsync", IsOverride: true } && BodyNotes.Conditions(u.Location) is { } cond)
                     edge.Attrs["when"] = Redact.Value(cond) is var shown && shown.Length > 120 ? shown[..120] + "…" : shown;

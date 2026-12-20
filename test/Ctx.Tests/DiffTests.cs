@@ -321,8 +321,6 @@ public class DiffTests : IDisposable
         file = Path.Combine(_root, "Clinic.cs");
         File.WriteAllText(file, File.ReadAllText(file).Replace("+ p.Email +", "+ p.Email + \"\" +"));
         Assert.Contains("PatientExport.Write has changes not committed yet.", Brief("PatientExport.Write").Replace("\n", " "));
-        Assert.Equal("Merge branch 'main'", History.SubjectOf("Merge branch 'main' of github.com:someone/repo"));
-        Assert.Equal("Call [masked] about card [masked]", History.SubjectOf("Call +1 (415) 555-0123 about card 4111 1111 1111 1111"));
     }
 
     /// <summary>The program itself, as a person or an agent runs it: `dotnet Ctx.dll ...`, with reads in the background on.</summary>
@@ -421,7 +419,6 @@ public class DiffTests : IDisposable
             Assert.True(code == 0, err);
             Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }));
             File.AppendAllText(Path.Combine(_root, "Patient.cs"), "\npublic static class Planted { }\n");
-            Assert.NotNull(Fresh.Check(_root, "test"));
             var (o, e) = (new StringWriter(), new StringWriter());
             Assert.Equal(0, Query.Run("brief", ["PatientExport.Write", "--in", _root], o, e));
             Assert.False(File.Exists(marker), File.Exists(marker) ? File.ReadAllText(marker) : "");
@@ -486,6 +483,6 @@ public class DiffTests : IDisposable
         var (o, e) = (new StringWriter(), new StringWriter());
         Assert.Equal(0, Query.Run("find", ["Masker.Mask", "--in", _root], o, e));
         Assert.Contains("Masker.Mask", o.ToString());
-        Assert.Equal("source", Fresh.Check(_root, "other")?.NoBuild == true ? "source" : "build");
+        Assert.Contains("source", Tool.Run("sql", "select value from meta where key = 'reading'", "--in", _root).Out);
     }
 }

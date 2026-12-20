@@ -471,8 +471,6 @@ public partial class IndexTests
         var both = Ask("code", "Till.Ask", "--in", repo.Root);
         Assert.Equal(2, both.Code);
         Assert.Contains("Till.Ask(String, Int32)", both.Err);
-        Assert.Equal("(Nullable<Int32>, CatalogItem)", global::Ctx.Query.Taking("dotnet:method:P/N.C.Edit(System.Nullable{System.Int32},Shop.Models.CatalogItem)"));
-        Assert.Equal(global::Ctx.Query.Params("(int?, string)"), global::Ctx.Query.Params("(System.Nullable{System.Int32},System.String)"));
     }
 
     [Fact]
@@ -519,31 +517,6 @@ public partial class IndexTests
         // The application comes before its tests, and what matches nothing says so.
         Assert.Equal("Nothing in the context matches \"zebra crossing\".", Ask("find", "zebra", "crossing", "--in", repo.Root).Out.Trim());
     }
-
-    [Theory]
-    [InlineData("PUT /api/orders/cancel", "Cancelling an order")]
-    [InlineData("DELETE /api/websites/{}", "Deleting a website")]
-    [InlineData("POST /api/users.delete", "Deleting a user")]
-    [InlineData("GET /api/orders", "Listing the orders")]
-    [InlineData("GET /notes/new", "The form for a new note")]
-    [InlineData("POST /api/teams/{}/members", "Adding a member to a team")]
-    [InlineData("POST /Admin/Customer/Delete/{}", "Deleting a customer")]
-    [InlineData("GET /Admin/Customer/Edit/{}", "The form to change a customer")]
-    [InlineData("POST /Admin/Customer/List", "Listing the customers")]
-    [InlineData("GET /Basket/Index", "The basket page")]
-    [InlineData("POST /api/v1/identity/token/issue", "Issuing a token")]
-    [InlineData("POST /api/v1/auth/forgot/password", "Asking for a password reset")]
-    [InlineData("PATCH /api/v1/auth/me", "Changing the signed-in user")]
-    [InlineData("POST /api/users/login", "Signing in")]
-    [InlineData("DELETE /api/profiles/{}/follow", "Unfollowing a profile")]
-    [InlineData("DELETE /api/Series/{}", "Deleting a series")]
-    [InlineData("POST /api/v3/Movie", "Creating a movie")]
-    [InlineData("DELETE /api/v3/DownloadClient/{}", "Deleting a download client")]
-    [InlineData("POST /Basket", "Basket")]
-    [InlineData("DELETE /admin/refund-reasons/{}", "Deleting a refund reason")]
-    [InlineData("POST /api/trpc/admin.organisationMember.updateRole", "Changing the role of an organisation member")]
-    [InlineData("POST /Checkout/GetAddressById", "Getting the address by id")]
-    public void Brief_names_the_action_as_the_JavaScript_version_does(string route, string title) => Assert.Equal(title, global::Ctx.Query.TitleOf(route));
 
     [Fact]
     public void Brief_gives_what_is_written_about_who_may_send_a_route_and_what_it_deletes()
@@ -675,12 +648,12 @@ public partial class IndexTests
     [Fact]
     public void Code_is_printed_with_written_out_secrets_masked_and_nothing_else_touched()
     {
-        Assert.Equal("    public const string JWT_SECRET_KEY = \"[masked]\";", global::Ctx.Query.MaskCode("    public const string JWT_SECRET_KEY = \"SecretKeyOfDoomThatMustBeAMinimumNumberOfBytes\";"));
+        Assert.Equal("    public const string JWT_SECRET_KEY = \"[masked]\";", global::Ctx.Words.MaskCode("    public const string JWT_SECRET_KEY = \"SecretKeyOfDoomThatMustBeAMinimumNumberOfBytes\";"));
         // An expression is not a value: the words of the code stay as they are.
         var line = "var credential = new ChainedTokenCredential(new AzureDeveloperCliCredential());";
-        Assert.Equal(line, global::Ctx.Query.MaskCode(line));
+        Assert.Equal(line, global::Ctx.Words.MaskCode(line));
         var keyed = "var connectionString = builder.Configuration[builder.Configuration[\"SQL_CONNECTION_STRING_KEY\"] ?? \"\"];";
-        Assert.Equal(keyed, global::Ctx.Query.MaskCode(keyed));
+        Assert.Equal(keyed, global::Ctx.Words.MaskCode(keyed));
     }
 
     [Fact]
@@ -696,15 +669,20 @@ public partial class IndexTests
     [Fact]
     public void A_page_per_type_is_written_only_when_asked_for()
     {
+        // The read of the fixture asked for a page per type; a read that does not ask writes none.
+        Assert.True(Directory.Exists(Path.Combine(repo.Root, ".ctx", "specs", "types")));
         var dir = Path.Combine(Path.GetTempPath(), "ctx-pages-" + Guid.NewGuid().ToString("N"));
         try
         {
-            Directory.CreateDirectory(dir);
-            new Specs(repo.Facts, dir, "test").Write();
-            Assert.False(Directory.Exists(Path.Combine(dir, "specs", "types")));
+            Directory.CreateDirectory(Path.Combine(dir, "Core"));
+            File.WriteAllText(Path.Combine(dir, "Core", "Core.csproj"), """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>""");
+            File.WriteAllText(Path.Combine(dir, "Core", "Store.cs"), "namespace Shop.Core { public class MemoryOrderStore { public void Save() { } } }");
+            var read = Tool.Run("index", dir, "--force");
+            Assert.True(read.Code == 0, read.Out + read.Err);
+            Assert.False(Directory.Exists(Path.Combine(dir, ".ctx", "specs", "types")));
             // The project page says what each type is, so the map is still there.
-            Assert.Contains("| `MemoryOrderStore` | class |", File.ReadAllText(Path.Combine(dir, "specs", "projects", "Core.md")));
-            Assert.Contains("`contexus flow <route or name>`", File.ReadAllText(Path.Combine(dir, "README.md")));
+            Assert.Contains("| `MemoryOrderStore` | class |", File.ReadAllText(Path.Combine(dir, ".ctx", "specs", "projects", "Core.md")));
+            Assert.Contains("`contexus flow <route or name>`", File.ReadAllText(Path.Combine(dir, ".ctx", "README.md")));
         }
         finally { Directory.Delete(dir, recursive: true); }
     }

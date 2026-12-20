@@ -1257,7 +1257,7 @@ static partial class BodyNotes
                 _ => (null, false),
             };
             if (test == null) continue;
-            var text = Query.MaskCode(Regex.Replace(test.ToString(), @"\s+", " "));
+            var text = Words.MaskCode(Regex.Replace(test.ToString(), @"\s+", " "));
             conditions.Add($"{(not ? "when not" : "if")} ({(text.Length > 140 ? text[..140] + "…" : text)})");
         }
         return conditions.Count > 0 ? [string.Join(", inside ", conditions)] : null;
