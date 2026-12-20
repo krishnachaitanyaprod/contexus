@@ -62,6 +62,9 @@ const Alike = [
   ['page', 'screen', 'view', 'component'],
 ];
 
+// The same lists as the .NET tool has them, for the rows of .NET code: an answer about C# is the same from either tool.
+const AlikeDotnet = Alike.slice(0, 15).map(g => g.filter(w => !['destroy', 'env', 'environment'].includes(w)));
+
 const Filler = new Set(['the', 'a', 'an', 'is', 'are', 'to', 'of', 'in', 'on', 'for', 'and', 'or', 'what', 'where', 'which', 'who', 'how', 'does', 'do', 'when', 'it', 'this', 'that', 'with', 'by', 'from', 'happens', 'happen', 'all']);
 
 const KindWords: Record<string, string> = {
@@ -159,12 +162,14 @@ export function rows(facts: Facts): Row[] {
 
 export interface Hit { id: string; role: number; line: string; matched: number; score: number }
 
-/** Most words matched first; then ways in, code, details; the application before its tests. */
-export function ask(db: Database, text: string, kind: string | null): Hit[] {
+/** Most words matched first; then ways in, code, details; the application before its tests.
+ * dotnet says which rows are of .NET code: those are matched with the word lists of the .NET tool. */
+export function ask(db: Database, text: string, kind: string | null, dotnet: (id: string) => boolean = () => false): Hit[] {
   let asked = [...new Set(split(text).filter(w => !Filler.has(w)).map(stem))];
   if (asked.length === 0) asked = [...new Set(split(text).map(stem))];
   if (asked.length === 0) return [];
-  const alike = new Map(asked.map(w => [w, new Set(Alike.filter(g => g.includes(w)).flat().filter(x => x !== w))]));
+  const same = (lists: string[][]) => new Map(asked.map(w => [w, new Set(lists.filter(g => g.includes(w)).flat().filter(x => x !== w))]));
+  const alikeJs = same(Alike), alikeDotnet = same(AlikeDotnet);
   const sql = kind === null ? 'SELECT id, words, context, role, line FROM search'
     : 'SELECT s.id, s.words, s.context, s.role, s.line FROM search s JOIN entities e ON e.id = s.id WHERE e.kind = ?';
   const raw = (kind === null ? db.prepare(sql).all() : db.prepare(sql).all(kind)) as unknown as Row[];
@@ -177,6 +182,7 @@ export function ask(db: Database, text: string, kind: string | null): Hit[] {
   const hits: Hit[] = [];
   for (const row of rows) {
     let matched = 0, score = 0;
+    const alike = dotnet(row.id) ? alikeDotnet : alikeJs;
     for (const w of asked) {
       const got = row.words.has(w) ? 3 : row.context.has(w) ? 1 : overlaps(alike.get(w)!, row.words) ? 1.5 : overlaps(alike.get(w)!, row.context) ? 0.5 : 0;
       if (got === 0) continue;
