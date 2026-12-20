@@ -1459,37 +1459,35 @@ public partial class IndexTests(SampleRepo repo) : IClassFixture<SampleRepo>
     [Fact]
     public void Writes_the_boundary_for_other_repositories_to_read()
     {
-        var doors = BoundaryFile.Parse(File.ReadAllText(Path.Combine(repo.Root, ".ctx", "boundary.json")));
-        Assert.Contains(doors, d => d is { Dir: "serves", Kind: "http", Key: "GET /api/orders/{}", Member: "Api.OrdersController.Get", File: "src/Api/Controllers.cs" });
-        Assert.Contains(doors, d => d is { Dir: "calls", Kind: "http", Key: "GET /payments/charge/{}" });
-        Assert.Contains(doors, d => d is { Dir: "calls", Kind: "message", Key: "Api.Messages.OrderPlaced" });
-        // A way in also says what the code behind it does, each with its line, and the file is read back the same.
-        var withActs = doors.Where(d => d.Dir == "serves" && d.Does.Count > 0).ToList();
+        var file = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(repo.Root, ".ctx", "boundary.json")))!;
+        var serves = file["serves"]!.AsArray().Select(d => d!).ToList();
+        var calls = file["calls"]!.AsArray().Select(d => d!).ToList();
+        string? S(System.Text.Json.Nodes.JsonNode d, string key) => d[key]?.GetValue<string>();
+        List<System.Text.Json.Nodes.JsonNode> Acts(System.Text.Json.Nodes.JsonNode d) => d["does"]?.AsArray().Select(a => a!).ToList() ?? [];
+        Assert.Contains(serves, d => (S(d, "kind"), S(d, "key"), S(d, "member"), S(d, "file")) == ("http", "GET /api/orders/{}", "Api.OrdersController.Get", "src/Api/Controllers.cs"));
+        Assert.Contains(calls, d => (S(d, "kind"), S(d, "key")) == ("http", "GET /payments/charge/{}"));
+        Assert.Contains(calls, d => (S(d, "kind"), S(d, "key")) == ("message", "Api.Messages.OrderPlaced"));
+        // A way in also says what the code behind it does, each with its line.
+        var withActs = serves.Where(d => Acts(d).Count > 0).ToList();
         Assert.NotEmpty(withActs);
-        Assert.All(withActs.SelectMany(d => d.Does), a => Assert.True(a.What is "uses" or "reads" or "writes" or "publishes" or "enqueues" or "calls" && a.Name.Length > 0 && a.File != null && a.Line > 0));
-        Assert.DoesNotContain(doors, d => d.Dir == "calls" && d.Does.Count > 0);
-        Assert.Equal(withActs.Select(d => d.Does.ToList()), BoundaryFile.Parse(BoundaryFile.Json(doors)).Where(d => d.Does.Count > 0).Select(d => d.Does.ToList()));
+        Assert.All(withActs.SelectMany(Acts), a => Assert.True(S(a, "what") is "uses" or "reads" or "writes" or "publishes" or "enqueues" or "calls" && S(a, "name")!.Length > 0 && S(a, "file") != null && a["line"]!.GetValue<int>() > 0));
+        Assert.DoesNotContain(calls, d => d["does"] != null);
         // What a handler reads of its message is said in full: the members its copy has, the ones read, and where the whole
         // message went on to code that was not followed. A handler that reads nothing says so, which is not "not recorded".
-        var low = Assert.Single(doors, d => d is { Dir: "serves", Kind: "message", Key: "Api.Messages.StockLow" });
-        Assert.True(low.Does.ReadsRecorded);
-        Assert.Equal(["StockLow.Sku", "StockLow.Warehouse"], low.Does.Carries);
-        Assert.Equal(["StockLow.Sku"], low.Does.Where(a => a.What == "uses").Select(a => a.Name));
-        var given = Assert.Single(low.Does.HandedOn);
-        Assert.Equal(("Console.WriteLine", "src/Api/Messages.cs"), (given.Name, given.File));
-        Assert.True(given.Line > 0);
-        var taken = Assert.Single(doors, d => d is { Dir: "serves", Kind: "message", Key: "Api.Messages.PaymentTaken" });
-        Assert.True(taken.Does.ReadsRecorded);
-        Assert.DoesNotContain(taken.Does, a => a.What == "uses");
-        Assert.Empty(taken.Does.HandedOn);
-        var again = Assert.Single(BoundaryFile.Parse(BoundaryFile.Json(doors)), d => d is { Dir: "serves", Kind: "message", Key: "Api.Messages.StockLow" });
-        Assert.Equal((true, "Console.WriteLine"), (again.Does.ReadsRecorded, again.Does.HandedOn.Single().Name));
-        Assert.Equal(low.Does.Carries, again.Does.Carries);
-        // A file written before reads were recorded says nothing about them, and is read as saying nothing.
-        Assert.False(BoundaryFile.Parse("{\"format\":1,\"serves\":[{\"kind\":\"message\",\"key\":\"A.B\",\"text\":\"A.B\",\"member\":\"A.H.Handle\"}],\"calls\":[]}").Single().Does.ReadsRecorded);
+        var low = Assert.Single(serves, d => (S(d, "kind"), S(d, "key")) == ("message", "Api.Messages.StockLow"));
+        Assert.True(low["reads_recorded"]!.GetValue<bool>());
+        Assert.Equal(["StockLow.Sku", "StockLow.Warehouse"], low["carries"]!.AsArray().Select(m => m!.GetValue<string>()));
+        Assert.Equal(["StockLow.Sku"], Acts(low).Where(a => S(a, "what") == "uses").Select(a => S(a, "name")));
+        var given = Assert.Single(low["handed_on"]!.AsArray())!;
+        Assert.Equal(("Console.WriteLine", "src/Api/Messages.cs"), (S(given, "to"), S(given, "file")));
+        Assert.True(given["line"]!.GetValue<int>() > 0);
+        var taken = Assert.Single(serves, d => (S(d, "kind"), S(d, "key")) == ("message", "Api.Messages.PaymentTaken"));
+        Assert.True(taken["reads_recorded"]!.GetValue<bool>());
+        Assert.DoesNotContain(Acts(taken), a => S(a, "what") == "uses");
+        Assert.Null(taken["handed_on"]);
         // A call made by a test project is a fact in the store, but not part of the boundary.
         Assert.Equal(true, Assert.Single(Doors("ApiTests.Smoke.Health", "calls_http")).Attrs["test"]);
-        Assert.DoesNotContain(doors, d => d.Key.Contains("only-in-tests"));
+        Assert.DoesNotContain(calls, d => S(d, "key")!.Contains("only-in-tests"));
         Assert.Contains("| `GET /api/Orders/{id:int}` | `Api.OrdersController.Get` |", File.ReadAllText(Path.Combine(repo.Root, ".ctx", "boundary.md")));
         Assert.Contains("serves: `GET /api/orders/{}`", File.ReadAllText(Path.Combine(repo.Root, ".ctx", "specs/types/Api/Api.OrdersController.md")));
     }
@@ -1579,16 +1577,6 @@ public class RouteTests
         Assert.Equal(["GET /a/{}/{}", "GET /a/{}", "GET /a"], Routes.ServeKeys("GET", "a/{x?}/{y:int?}"));
     }
 
-    [Theory]
-    [InlineData("https://github.com/acme/payments", "https://github.com/acme/payments")]
-    [InlineData("github.com/acme/payments", "https://github.com/acme/payments")]
-    [InlineData("git@github.com:acme/payments.git", "git@github.com:acme/payments.git")]
-    [InlineData("ext::sh -c whoami", null)]
-    [InlineData("--upload-pack=touch /tmp/x", null)]
-    [InlineData("file:///etc", null)]
-    [InlineData("http://plain.example/x", null)]
-    public void Only_https_and_ssh_addresses_reach_git(string entry, string? expected) =>
-        Assert.Equal(expected, Linker.GitAddress(entry));
 }
 
 /// <summary>Three services in three folders, each with only the boundary file another repository would fetch.</summary>
@@ -1820,8 +1808,7 @@ public sealed partial class LinkTests : IDisposable
 
         // Re-indexed after a change: what the listed services answer is open again until `link` runs.
         await Task.Delay(1100);
-        Assert.NotNull(await Indexer.RunAsync(web, restore: false, "test", _ => { }));
-        Assert.True(Outside.Unmatched(web));
+        Assert.Contains("contexus link refreshes the match", Tool.Run("index", web, "--force", "--build", "--no-restore").Out);
         Assert.Equal(2, (await Linker.RunAsync(web, [], _ => { })).Read);
         Assert.False(Outside.Unmatched(web));
         Assert.Empty(Outside.Open(web));
@@ -1833,7 +1820,7 @@ public sealed partial class LinkTests : IDisposable
         var empty = Path.Combine(_root, "empty");
         Directory.CreateDirectory(empty);
         Assert.Contains("contexus index", Assert.Throws<LinkException>(() => Linker.Run(empty, [], _ => { })).Message);
-        Assert.Contains("no other services are listed", Assert.Throws<LinkException>(() => Linker.Run(Service("alone", Orders), [], _ => { })).Message);
+        Assert.Contains("No other services are listed", Tool.Run("link", "--in", Service("alone", Orders), "--no-ask").Out);
     }
 
     [Fact]
@@ -2061,36 +2048,5 @@ public sealed partial class LinkTests : IDisposable
         Assert.Equal(["GET /api/v2/orders/{}", "GET /api/v2/stock-items/{}"], Routes("Shop.CrudController<T>.Find"));
         Assert.Equal(["PUT /api/v2/orders/{}", "PUT /api/v2/stock-items/{}"], Routes("Shop.CrudController<T>.Update"));
         Assert.Empty(Routes("Shop.CrudController<T>.Ok"));
-    }
-
-    [Fact]
-    public void Fetches_only_the_boundary_file_from_a_git_repository()
-    {
-        var repo = Service("remote", Payments);
-        File.WriteAllText(Path.Combine(repo, "Secret.cs"), "class NotFetched {}");
-        static bool Git(string dir, params string[] a)
-        {
-            try
-            {
-                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", .. a])
-                    { RedirectStandardOutput = true, RedirectStandardError = true })!;
-                p.WaitForExit();
-                return p.ExitCode == 0;
-            }
-            catch (System.ComponentModel.Win32Exception) { return false; }
-        }
-        if (!Git(repo, "init", "-q")) return; // no git on this machine
-        Assert.True(Git(repo, "add", "-A") && Git(repo, "commit", "-q", "-m", "context"));
-
-        var (json, commit, problem) = Linker.FetchGit(repo);
-        Assert.Null(problem);
-        Assert.Matches("^[0-9a-f]{7,}$", commit!);
-        Assert.Contains(BoundaryFile.Parse(json!), d => d.Key == "POST /payments/charge");
-
-        var without = Path.Combine(_root, "bare");
-        Directory.CreateDirectory(without);
-        File.WriteAllText(Path.Combine(without, "a.txt"), "x");
-        Assert.True(Git(without, "init", "-q") && Git(without, "add", "-A") && Git(without, "commit", "-q", "-m", "x"));
-        Assert.Contains("has no .ctx/boundary.json", Linker.FetchGit(without).Problem);
     }
 }

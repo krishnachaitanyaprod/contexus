@@ -1,3 +1,4 @@
+import * as harvest from './harvest.js';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -227,13 +228,13 @@ async function readFolder(root: string, folder: string, log: (s: string) => void
   const prefix = `${n.slice(0, 40)}-${hash(resolve(folder)).slice(0, 8)}-`;
   const file = join(cacheDir, prefix + hash(state(folder)).slice(0, 16) + '.json');
   try { if (existsSync(file)) return { doors: parseDoors(readFileSync(file, 'utf8')), problem: null }; } catch { /* read again */ }
-  if (dotnetOnly(folder)) return { doors: null, problem: 'it has no .ctx/boundary.json and holds .NET code: run the .NET version there first (dotnet tool install -g Contexus --prerelease, then contexus index)' };
+  if (dotnetOnly(folder) && harvest.program('dotnet') === null) return { doors: null, problem: `it has no .ctx/boundary.json and holds .NET code, and ${harvest.dotnetMissing()}` };
   if (!readFolderCode) return { doors: null, problem: 'it has no .ctx/boundary.json' };
   log('    it has no context of its own: reading its code here, from the source files (nothing is written into it)');
   let doors: Door[] | null;
   try { doors = await readFolderCode(folder, s => log('    ' + s)); }
   catch (e) { return { doors: null, problem: `its code could not be read (${clean((e as Error).message)})` }; }
-  if (doors === null) return { doors: null, problem: 'it has no .ctx/boundary.json and no JavaScript or TypeScript code to read' };
+  if (doors === null) return { doors: null, problem: 'it has no .ctx/boundary.json and no code that is read here' };
   mkdirSync(cacheDir, { recursive: true });
   writeFileSync(join(root, '.ctx', 'cache', '.gitignore'), '*\n');
   for (const old of readdirSync(cacheDir).filter(f => f.startsWith(prefix) && f.endsWith('.json'))) rmSync(join(cacheDir, old), { force: true });
