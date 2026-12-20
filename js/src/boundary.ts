@@ -45,7 +45,10 @@ function doesOf(facts: Facts, door: Edge, kind: string, from: Map<string, Edge[]
   const start = typeof door.attrs.handler === 'string' ? door.attrs.handler : door.src;
   const depth = new Map<string, number>([[start, 0]]);
   const order = [start];
-  const sorted = (id: string) => (from.get(id) ?? []).filter(e => !e.attrs.test).sort((a, b) => ordinal(a.file, b.file) || (a.line ?? -1) - (b.line ?? -1) || ordinal(a.dst, b.dst));
+  // A route answered by a lambda written in a longer method: only the lambda's own lines are behind it.
+  const lines = start === door.src && typeof door.attrs.body_lines === 'string' ? /^(\d+)-(\d+)$/.exec(door.attrs.body_lines) : null;
+  const inBody = (e: Edge) => lines === null || e.src !== start || (e.line !== null && e.line >= Number(lines[1]) && e.line <= Number(lines[2]));
+  const sorted = (id: string) => (from.get(id) ?? []).filter(e => !e.attrs.test && inBody(e)).sort((a, b) => ordinal(a.file, b.file) || (a.line ?? -1) - (b.line ?? -1) || ordinal(a.dst, b.dst));
   for (let i = 0; i < order.length && order.length < MostReached; i++) {
     const at = depth.get(order[i])!;
     if (at >= Reach) continue;
@@ -72,7 +75,7 @@ function doesOf(facts: Facts, door: Edge, kind: string, from: Map<string, Edge[]
   };
   if (reads) {
     if (kind === 'message' || kind === 'queue') take(door.dst, 0);
-    else for (const u of from.get(start) ?? []) if (u.rel === 'uses_type' && data(u.dst)) take(u.dst, 0);
+    else for (const u of from.get(start) ?? []) if (u.rel === 'uses_type' && data(u.dst) && inBody(u)) take(u.dst, 0);
   }
   const short = (name: string) => name.split('.').slice(-2).join('.');
   const uses: Act[] = [], effects: Act[] = [];
@@ -107,7 +110,7 @@ function doesOf(facts: Facts, door: Edge, kind: string, from: Map<string, Edge[]
   const handed: { to: string; file?: string; line?: number }[] = [];
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => String(x)) : []);
   for (const id of order)
-    for (const e of (from.get(id) ?? []).filter(e => e.rel === 'hands_on' && carried.has(e.dst) && !e.attrs.test).sort((a, b) => ordinal(a.file, b.file) || (a.line ?? -1) - (b.line ?? -1))) {
+    for (const e of (from.get(id) ?? []).filter(e => e.rel === 'hands_on' && carried.has(e.dst) && !e.attrs.test && inBody(e)).sort((a, b) => ordinal(a.file, b.file) || (a.line ?? -1) - (b.line ?? -1))) {
       const followed = new Set(strings(e.attrs.to_ids).filter(i => walked.has(i)).map(i => { const m = facts.entities.get(i); return m ? m.name.split('(')[0].split('.').slice(-2).join('.') : ''; }));
       for (const name of strings(e.attrs.to).filter(n => !followed.has(n)).sort(ordinal))
         if (handed.length < MostHanded && !handed.some(a => a.to === name)) handed.push({ to: name, file: e.file ?? undefined, line: e.line ?? undefined });

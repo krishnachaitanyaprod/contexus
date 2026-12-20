@@ -349,13 +349,13 @@ export class Retriever {
       for (const id of queue) {
         const at = seen.get(id)!;
         if (at.depth >= maxDepth) { cut = true; continue; }
-        const add = (from: string, conditional: boolean, background: boolean) => {
+        const add = (from: string, conditional: boolean, background: boolean, by: Edge | null = null) => {
           if (seen.has(from) || !this.ent(from)) return;
           if (seen.size >= maxNodes) { cut = true; return; }
-          seen.set(from, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background, by: null });
+          seen.set(from, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background, by });
           next.push(from);
         };
-        for (const e of this.store.to(id, Walk)) add(e.src, e.attrs.cond === true, e.attrs.background !== undefined);
+        for (const e of this.store.to(id, Walk)) add(e.src, e.attrs.cond === true, e.attrs.background !== undefined, e);
         for (const h of this.store.from(id, Answers)) for (const e of this.store.to(h.dst, Emits)) add(e.src, e.attrs.cond === true, true);
       }
       queue = next;
@@ -450,6 +450,9 @@ export class Retriever {
       const info = this.stepInfo(seen, id);
       if (info.through) info.through.reverse();
       for (const e of this.store.from(id, Triggers)) {
+        // A route answered by a lambda is a way in only to what its own lines call.
+        const body = range(e.attrs.body_lines), via = seen.get(id)!.by;
+        if (body && (via === null || !within(via.line, body))) continue;
         const it = this.fact(e, 'entry points', base * Math.pow(0.85, info.depth ?? 0), info);
         items.push(it);
         const key = this.ent(e.dst)?.name;
