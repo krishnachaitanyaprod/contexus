@@ -300,9 +300,8 @@ public sealed partial class LinkTests
         // The rules are read, as what the validator checks of the class. Nothing on this path runs them: no step calls Validate.
         Assert.Contains("Signup/Signup.cs:5 validates Signup.Join (rules Email: NotEmpty, EmailAddress; Name: MaximumLength(40); rules from 9)", Said("JoinValidator"));
         Assert.DoesNotContain("Validate", said);
-        // NOT COVERED: the route's brief does not give the rules of the class it takes (JoinValidator validates Join), nor that whether they run for it was not worked out.
-        // Assert.Contains("Its request has validation rules in JoinValidator (Email: NotEmpty, EmailAddress; Name: MaximumLength(40)); whether they run for this request was not worked out.", said);
-        // Assert.Matches(@"check\s+JoinValidator: Email: NotEmpty, EmailAddress; Name: MaximumLength\(40\), whether they run for it not worked out\s+Signup/Signup\.cs:9", said);
+        // The rules written for the class the route takes, with where: that they are written, not that they run for it.
+        Assert.Matches(@"JoinValidator validates \S*Join \(rules Email: NotEmpty, EmailAddress; Name: MaximumLength\(40\); rules from 9\) Signup/Signup\.cs:5", said);
         // A handler that calls Validate runs them: the call is a step of its route.
         Assert.Contains("Signup/Signup.cs:30 IValidator<T>.Validate (runs AbstractValidator<T>.Validate Signup/Fv.cs:8, inferred by di.only-implementation)", Said("POST /api/invite"));
         // NOT COVERED: that the rules this call runs are JoinValidator's: the step names IValidator<T>.Validate and not the validator or its rules.
@@ -357,15 +356,14 @@ public sealed partial class LinkTests
         var said = Said("POST /api/notes");
         // [ApiController] is written on the controller of the route.
         Assert.Contains("Notes.NotesController annotated_with Mvc.ApiControllerAttribute (ApiController) Notes/Notes.cs:16", said);
-        // NOT COVERED: the route's brief does not give the rules of the class it takes (NewNote), nor that a request that breaks one is answered with 400. The rules are in the brief of the class, which names the route.
-        // Assert.Contains("Its request has validation rules in NewNote (Title: Required, MaxLength(200); Stars: Range(1, 5); Tags.Name: Required, StringLength(20)), and ASP.NET Core answers 400 when one fails ([ApiController] on NotesController).", said);
-        // Assert.Matches(@"check\s+NewNote: Title: Required, MaxLength\(200\); Stars: Range\(1, 5\); Tags\.Name: Required, StringLength\(20\), answered with 400 when one fails \(\[ApiController\]\)\s+Notes/Notes\.cs:10", said);
+        // The rules written for the class the route takes. What the framework does when one fails is not said: [ApiController] is given as written.
+        Assert.Matches(@"NewNote validates \S*NewNote \(rules Title: Required, MaxLength\(200\); Stars: Range\(1, 5\)\)", said);
+        Assert.Matches(@"NewNote validates \S*NewNote \([^\n]*rules Tags\.Name: Required, StringLength\(20\)", said);
         var note = Said("NewNote");
         Assert.Contains("Notes/Notes.cs:10 validates Notes.NewNote (rules Title: Required, MaxLength(200); Stars: Range(1, 5))", note);
         Assert.Contains("Notes/Notes.cs:12 validates Notes.NewNote (rules Tags.Name: Required, StringLength(20)) [inferred by validation.nested-type: rules of Tag, the class of a property here", note);
         Assert.Contains("entry points (1) NotesController.Add serves_http POST /api/notes Notes/Notes.cs:20", note);
-        // NOT COVERED: the same for PUT /api/notes/{id} and Rename.
-        // Assert.Contains("Its request has validation rules in Rename (Title: Required), and ASP.NET Core answers 400 when one fails ([ApiController] on NotesController).", Said("PUT /api/notes/{id}"));
+        Assert.Matches(@"Rename validates \S*Rename \(rules Title: Required\)", Said("PUT /api/notes/{id}"));
         Assert.Contains("Notes.NotesController annotated_with Mvc.ApiControllerAttribute (ApiController) Notes/Notes.cs:16", Said("PUT /api/notes/{id}"));
         var rename = Said("Rename");
         Assert.Contains("Notes/Notes.cs:15 validates Notes.Rename (rules Title: Required)", rename);

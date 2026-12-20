@@ -23,6 +23,7 @@ export function roleOf(dir: 'in' | 'out', rel: string, dstKind: string | null): 
 /** Code in another repository that sends a message handled here: upstream of this code, never a user of it. */
 export const DeletedWith = 'with a deleted row, by the database';
 export const Written = 'written on the handler or its type';
+export const Rules = 'rules written for a type the handler uses';
 export const StartedElsewhere = 'started from other repositories';
 export const Triggers = ['serves_http', 'serves_grpc', 'serves_wcf', 'runs_job', 'handles_event', 'consumes'] as const;
 const Emits = ['publishes', 'enqueues'] as const;
@@ -73,6 +74,8 @@ export interface Item {
   through?: string[];
   conditional?: boolean;
   background?: boolean;
+  /** How the work was let go, as the reader recorded it (Task.Run, a discard, a queue). */
+  background_how?: string;
   test?: boolean;
   /** moved: that side's doors are no longer the ones the link was made from (true), still are (false), or cannot be checked from here (null). */
   other_repository?: { dir: 'in' | 'out';
@@ -133,7 +136,7 @@ export class Retriever {
       file, line: e.line ?? src?.line_start ?? null, basis: e.provenance === 'parsed' ? 'resolved' : 'inferred',
       how: typeof a.how === 'string' ? a.how : typeof a.via === 'string' ? a.via : undefined, rule: typeof a.rule === 'string' ? a.rule : undefined,
       possible: a.possible === true || undefined, detail: detail.length > 0 ? detail : undefined,
-      conditional: a.cond === true || undefined, background: a.background !== undefined || undefined,
+      conditional: a.cond === true || undefined, background: a.background !== undefined || undefined, background_how: typeof a.background === 'string' ? a.background : undefined,
       test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, ...extra,
     };
   }
@@ -230,8 +233,12 @@ export class Retriever {
       const sent = /^([A-Za-z]+)\s+(\/\S*)$/.exec(term);
       if (!sent || (kind !== null && kind !== 'http_route')) return none;
       const asked = `${sent[1].toUpperCase()} ${routes.template(sent[2].split('?')[0])}`;
-      const fits = (this.store.db.prepare("SELECT id, name FROM entities WHERE kind = 'http_route'").all() as { id: string; name: string }[])
-        .map(r => ({ id: r.id, score: routes.match(asked, r.name, false) })).filter(r => r.score >= 0).sort((x, y) => y.score - x.score || (x.id < y.id ? -1 : 1));
+      const all = this.store.db.prepare("SELECT id, name FROM entities WHERE kind = 'http_route'").all() as { id: string; name: string }[];
+      const fit = (lower: boolean) => all.map(r => ({ id: r.id, score: lower ? routes.match(lowerPath(asked), lowerPath(r.name), false) : routes.match(asked, r.name, false) }))
+        .filter(r => r.score >= 0).sort((x, y) => y.score - x.score || (x.id < y.id ? -1 : 1));
+      // As written first; then without regard to capitals, as most servers match a path.
+      let fits = fit(false);
+      if (fits.length === 0) fits = fit(true);
       const best = fits.filter(r => r.score === fits[0].score).map(r => this.ent(r.id)!).filter(e => e);
       return best.length === 1 ? { match: best, candidates: [] } : { match: [], candidates: best.slice(0, 20) };
     }
@@ -418,6 +425,16 @@ export class Retriever {
 
   // ---- slice, impact
 
+  /** What is written about the code that answers, beside what it does. */
+  private aboutHandler(method: string, items: Item[]): void {
+    // What is written on the handler and on the type it is in (who may call it, filters, versions): as written, with where.
+    for (const on of [method, ...this.store.to(method, ['has_member']).map(x => x.src)])
+      for (const w of this.store.from(on, ['annotated_with'])) items.push(this.fact(w, Written, 1.5));
+    // The rules written for a type the handler uses (what it takes in): the fact is that they are written for the type, with where.
+    for (const t of new Set(this.store.from(method, ['uses_type']).map(x => x.dst)))
+      for (const v of this.store.to(t, ['validates'])) items.push(this.fact(v, Rules, 1.4));
+  }
+
   slice(term: string, depth = 8): Reply {
     const r = this.find(term);
     if (r.match.length === 0) return this.unknown(`slice ${term}`, term, r.candidates);
@@ -431,13 +448,11 @@ export class Retriever {
           if (mw) it.detail = it.detail ? `${it.detail}; ${mw}` : mw;
           items.push(it);
           starts.push(...this.members(this.ent(h.src)!));
-          // What is written on the handler and on the type it is in (who may call it, filters, versions): as written, with where.
-          for (const on of [h.src, ...this.store.to(h.src, ['has_member']).map(x => x.src)])
-            for (const w of this.store.from(on, ['annotated_with'])) items.push(this.fact(w, Written, 1.5));
+          this.aboutHandler(h.src, items);
         }
         for (const l of this.links().in.get(e.name) ?? [])
           items.push(this.elsewhere(this.thing(e, '', 0), l, 0.9, 'in'));
-      } else { items.push(this.thing(e, 'start', 2)); starts.push(...this.members(e)); }
+      } else { items.push(this.thing(e, 'start', 2)); starts.push(...this.members(e)); if (Callable.has(e.kind) && e.kind !== 'module') this.aboutHandler(e.id, items); }
     }
     if (starts.length === 0) notes.push('The store holds no code that answers this.');
     this.effectsOf([...new Set(starts)], depth, 'effects', 1, items, notes);
@@ -700,6 +715,9 @@ function also(a: Record<string, unknown>): string[] {
   }
   return out;
 }
+
+/** A route key with its path in lower case; the verb stays as it is. */
+const lowerPath = (key: string): string => { const at = key.indexOf(' '); return at < 0 ? key.toLowerCase() : key.slice(0, at) + key.slice(at).toLowerCase(); };
 
 export function short(name: string): string {
   if (/[\s/]/.test(name)) return name;

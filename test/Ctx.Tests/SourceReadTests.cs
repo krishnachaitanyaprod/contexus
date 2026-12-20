@@ -402,15 +402,12 @@ public class SourceReadTests : IDisposable
         Assert.Contains("Shop/Code.cs:34 writes_table Notes (insert) [via Entity Framework]", said);
         Assert.Contains("Shop/Code.cs:35 writes_table Notes (delete) [via Entity Framework]", said);
         Assert.Contains("Shop/Code.cs:33 writes_table Genres (insert) [under a condition; via Entity Framework]", said);
-        // Work let go: the step says nothing waits for it, and so does each change below it.
-        Assert.Contains("Shop/Code.cs:28 references Genres.Refresh [not awaited or run later]", said);
-        Assert.Contains("Shop/Code.cs:29 Genres.SendAsync [not awaited or run later]", said);
+        // Work let go: the step says nothing waits for it and how it was let go, and each change below it says it too.
+        Assert.Contains("Shop/Code.cs:28 references Genres.Refresh [not awaited or run later (Task.Run)]", said);
+        Assert.Contains("Shop/Code.cs:29 Genres.SendAsync [not awaited or run later (_ =)]", said);
         Assert.Contains("Shop/Code.cs:36 writes_table Stales (delete) [not awaited or run later; via Entity Framework]", said);
         Assert.Contains("Shop/Code.cs:37 writes_table Mails (insert) [not awaited or run later; via Entity Framework]", said);
         Assert.DoesNotMatch(@"writes_table (Stales|Mails) \(\w+\) \[(?!not awaited or run later)", said);
-        // NOT COVERED: how each is let go (Task.Run for Refresh, _ = for SendAsync): the step says only that it is not awaited or run later.
-        // Assert.True(said.Contains("Some work runs in the background, and nothing here waits for it: Genres.Get starts Genres.Refresh and Genres.SendAsync (Task.Run and _ =).", StringComparison.Ordinal), output.ToString());
-        // Assert.Matches(@"later\s+Genres\.Refresh, started by Genres\.Get \(Task\.Run\)", output.ToString());
     }
 
     [Fact]
@@ -457,8 +454,8 @@ public class SourceReadTests : IDisposable
         var rules = Said("Signup");
         Assert.Contains("Web/Signups.cs:4 validates Web.Signup (rules Email: Required)", rules);
         Assert.Matches(@"entry points \(4\) ApiSignups\.Post serves_http POST /api/a .* FormSignups\.Post serves_http POST /b .* FormSignups\.Loose serves_http POST /c .* FormSignups\.Valid serves_http POST /d ", rules);
-        // NOT COVERED: the brief of a handler or its route does not give the rules of the class it takes, nor what the framework does when one fails (400 under [ApiController]).
-        // Assert.Contains("Its request has validation rules in Signup (Email: Required), and ASP.NET Core answers 400 when one fails ([ApiController] on ApiSignups).", Said("ApiSignups.Post"));
+        // The rules written for the class the handler takes. What the framework does when one fails is not said.
+        Assert.Matches(@"Signup validates \S*Signup \(rules Email: Required\)", Said("ApiSignups.Post"));
         // [ApiController] is written on the type of the route's handler.
         Assert.Contains("Web.ApiSignups annotated_with Mvc.ApiControllerAttribute (ApiController) Web/Signups.cs:5", Said("POST /api/a"));
         // A handler that looks at ModelState.IsValid stops where it says.

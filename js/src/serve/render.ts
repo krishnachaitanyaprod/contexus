@@ -2,7 +2,7 @@
 import { Item, Reply, Retriever, short } from './retrieve.js';
 import { Revision } from './store.js';
 
-const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'handlers', 'written on the handler or its type', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'with a deleted row, by the database', 'tests', 'unresolved'];
+const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'handlers', 'written on the handler or its type', 'rules written for a type the handler uses', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'with a deleted row, by the database', 'tests', 'unresolved'];
 export const DefaultBudget = 2000, MaxBudget = 12000;
 const tokens = (s: string) => Math.ceil(s.length / 4);
 
@@ -32,7 +32,7 @@ function marks(i: Item, withDepth: boolean): string[] {
   const f: string[] = [];
   if (withDepth && i.depth !== undefined && i.depth > 0) f.push(`${i.depth} ${i.depth === 1 ? 'call' : 'calls'} in${i.through && i.through.length > 2 ? ` via ${i.through.slice(1, -1).join(' > ')}` : ''}`);
   if (i.conditional) f.push('under a condition');
-  if (i.background) f.push('not awaited or run later');
+  if (i.background) f.push(`not awaited or run later${i.background_how ? ` (${i.background_how})` : ''}`);
   if (i.test) f.push('test');
   if (i.basis === 'inferred') f.push(`${i.possible ? 'possible, ' : ''}inferred${i.rule ? ` by ${i.rule}` : ''}${i.how ? `: ${i.how.slice(0, 140)}` : ''}`);
   else if (i.how) f.push(`via ${i.how.slice(0, 80)}`);
@@ -79,7 +79,7 @@ export function line(i: Item): string {
   const at = i.file ? `${i.file}${i.line ? `:${i.line}` : ''}` : 'no file';
   const o = i.other_repository;
   const other = o && i.other_repository !== undefined ? `  ${Role[o.role ?? (o.dir === 'in' ? 'caller' : 'receiver')]} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''})${there(o)}` : '';
-  const detail = i.detail ? ` (${i.detail.slice(0, 160)})` : '';
+  const detail = i.detail ? ` (${i.detail.slice(0, 320)})` : '';
   if (i.rel === 'unresolved') return `${i.src ? short(i.src) : '?'}: ${i.dst}${detail}  ${at}${flags(i)}  ${i.id}`;
   if (i.src === null) return `${i.rel} ${i.dst}${detail}  ${at}${other}${flags(i)}  ${i.id.split('<')[0]}`;
   return `${short(i.src)} ${i.rel} ${i.dst ? short(i.dst) : '?'}${detail}  ${at}${other}${flags(i)}${code(i)}  ${i.id.split('<')[0]}`;
@@ -93,13 +93,13 @@ const Receives = new Set(['consumes', 'handles_event']);
 /** One call on the way down: where it is made, what it reaches, and what lies below it. */
 function step(i: Item, sameFile = false): string {
   const at = i.file ? `${sameFile ? '' : i.file}${i.line ? `:${i.line}` : ''}` : 'no file';
-  const detail = i.detail ? ` (${i.detail.slice(0, 200)})` : '';
+  const detail = i.detail ? ` (${i.detail.slice(0, 320)})` : '';
   const below = i.below ? `  below: ${counts(i.below)}` : '';
   const f = marks({ ...i, how: i.basis === 'inferred' ? undefined : i.how }, false);
   return `${'  '.repeat(Math.max((i.indent ?? 1) - 1, 0))}${at}  ${i.rel === 'calls' ? '' : (Receives.has(i.rel) && i.src ? short(i.src) + ' ' : '') + i.rel + ' '}${i.dst ? short(i.dst) : '?'}${detail}${f.length > 0 ? `  [${f.join('; ')}]` : ''}${below}  ${i.dst_ref ?? ''}`;
 }
 /** A fact said under the code it belongs to: the code and its file are in the heading. */
-const under = (i: Item) => `:${i.line ?? '?'} ${i.rel} ${i.dst ? short(i.dst) : '?'}${i.detail ? ` (${i.detail.slice(0, 160)})` : ''}${flags(i, false)}${code(i)}  ${i.id}`;
+const under = (i: Item) => `:${i.line ?? '?'} ${i.rel} ${i.dst ? short(i.dst) : '?'}${i.detail ? ` (${i.detail.slice(0, 320)})` : ''}${flags(i, false)}${code(i)}  ${i.id}`;
 /** The same, as one of many of its relation on one line: far from what was asked, each still with its line. */
 function brief(i: Item): string {
   const m = marks(i, false).filter(x => !x.startsWith('via ') && x !== 'under a condition');
@@ -135,7 +135,7 @@ function grouped(mine: Item[], out: string[]): void {
 
 const cost = (i: Item) => Grouped.has(i.section) ? ((i.depth ?? 0) <= NearDepth ? tokens(under(i)) + 2 : tokens(brief(i)) + 1) : i.section === 'steps' ? tokens(step(i)) + 1 : tokens(line(i)) + 2;
 /** Said first and whole: what was asked about and the outline that says where everything else is. */
-const First = new Set(['match', 'seeds', 'changed', 'start', 'handlers', 'written on the handler or its type', 'steps']);
+const First = new Set(['match', 'seeds', 'changed', 'start', 'handlers', 'written on the handler or its type', 'rules written for a type the handler uses', 'steps']);
 /** The thing asked about is named even when its file changed; its facts are not. */
 const Named = new Set(['match', 'candidates', 'seeds', 'changed', 'start', 'found by words']);
 
