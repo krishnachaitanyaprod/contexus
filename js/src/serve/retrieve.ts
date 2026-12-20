@@ -8,6 +8,9 @@ import * as routes from '../routes.js';
 import * as search from '../search.js';
 import * as boundary from '../boundary.js';
 import * as contract from '../contract.js';
+import * as past from '../history.js';
+import * as versions from '../versions/db.js';
+import * as compared from '../versions/compare.js';
 import { Edge, Ent, FileState, Gap, Revision, Store } from './store.js';
 
 /** Followed from caller to what it runs. */
@@ -25,6 +28,10 @@ export function roleOf(dir: 'in' | 'out', rel: string, dstKind: string | null): 
 /** Code in another repository that sends a message handled here: upstream of this code, never a user of it. */
 export const DeletedWith = 'with a deleted row, by the database';
 export const SentFrom = 'pages and forms that send it';
+export const Lately = 'changed lately';
+export const ContractsThen = 'what that changed in routes, messages and members';
+/** Words of a task that ask about change over time: only then is history part of a reply nobody asked it of. */
+export const AsksAboutTime = /\b(since|regress\w*|used to|no longer|stopped working|broke|broken by|worked before|previously|history|last (changed|touched|modified)|recently|when (did|was)|after (the )?(upgrade|update|release|deploy\w*|merge|migration)|revert\w*|introduced|what changed)\b/i;
 export const Written = 'written on the handler or its type';
 export const Rules = 'rules written for a type the handler uses';
 export const StartedElsewhere = 'started from other repositories';
@@ -532,7 +539,7 @@ export class Retriever {
     return this.reply(`slice ${term}`, items, notes);
   }
 
-  impact(term: string, depth = 8): Reply {
+  impact(term: string, depth = 8, history = false): Reply {
     const r = this.find(term);
     if (r.match.length === 0) return this.unknown(`impact ${term}`, term, r.candidates);
     const items: Item[] = [], notes: string[] = [];
@@ -570,6 +577,7 @@ export class Retriever {
       if (s.depth > 0 && e && this.isTest(e) && Callable.has(e.kind) && e.kind !== 'module')
         items.push(this.thing(e, 'tests', 1.2 * Math.pow(0.85, s.depth), { depth: s.depth + 1, through: this.path(seen, id).reverse() }));
     }
+    if (history) this.lately(r.match.flatMap(e => this.isTrigger(e) ? this.store.to(e.id, Triggers).map(h => this.ent(h.src)).filter((x): x is Ent => x !== null) : [e]), items, notes);
     notes.push('Uses made through reflection, strings or code the store lists as unresolved are not here.');
     return this.reply(`impact ${term}`, items, notes);
   }
@@ -584,6 +592,38 @@ export class Retriever {
     const c = this.doors.find(d => d.dir === 'calls' && d.key === served.name && d.file === call.file && d.line === call.line);
     const s = this.doors.filter(d => d.dir === 'serves' && d.key === served.name);
     return c && s.length === 1 ? contract.sentences(contract.compare(c, s[0])) : [];
+  }
+
+  /**
+   * The last commits that changed the lines of this code, read from git now: the commit, its day and its subject with
+   * people masked, never who made it. For the newest of them, what it changed in routes, messages and members comes
+   * first, when that commit and the one before it are both kept: a question reads no commit.
+   */
+  private lately(of: Ent[], items: Item[], notes: string[]): void {
+    if (this.store.kept) { notes.push('The last changes are those of the working folder\'s history: for a kept revision, `compare` gives what differs between two commits.'); return; }
+    const ranges = of.filter(e => e.file !== null && e.line_start !== null).slice(0, 12).map(e => ({ file: e.file!, start: e.line_start!, end: Math.max(e.line_end ?? e.line_start!, e.line_start!), name: short(e.name) }));
+    const h = ranges.length > 0 ? past.history(this.store.root, ranges, 3) : null;
+    if (h === null) { notes.push('The last changes could not be read: the folder is not in git, or the code named has no lines of its own.'); return; }
+    const thing = (rel: string, dst: string, detail: string | undefined, file: string | null, line: number | null, id: string, score: number): Item =>
+      ({ section: Lately, id, src: null, src_ref: null, rel, dst, dst_ref: null, dst_kind: null, file, line, basis: 'resolved', detail, state: rel === 'not committed yet' ? 'uncommitted' : 'committed', score });
+    // Read from git now, not from the last read: a file changed since then hides none of it.
+    for (const name of h.uncommitted) items.push(thing('not committed yet', name, undefined, ranges.find(r => r.name === name)?.file ?? null, ranges.find(r => r.name === name)?.start ?? null, `c:working:${name}`, 3.6));
+    h.changes.forEach((c, i) => items.push(thing('commit', `${c.sha.slice(0, 7)} ${past.day(c.time)} "${c.subject}"`, `changed ${[...new Set(c.places.map(p => p.name))].join(', ')}`, c.places[0]?.file ?? null, c.places[0]?.line ?? null, `c:${c.sha.slice(0, 12)}`, 3.5 - i / 100)));
+    if (h.changes.length === 0 && h.uncommitted.length === 0) notes.push('git has no commit that changed these lines.');
+    const newest = h.changes[0];
+    if (!newest) return;
+    const parent = this.store.git('rev-parse', '--verify', '--quiet', `${newest.sha}^`)?.trim() ?? null;
+    const db = versions.openForReading(this.store.root);
+    try {
+      const a = parent && db ? versions.ofCommit(db, parent)[0] : undefined, b = db ? versions.ofCommit(db, newest.sha)[0] : undefined;
+      if (!db || !a || !b) { notes.push(`What ${newest.sha.slice(0, 7)} changed in routes, messages and members, as facts: \`contexus diff ${newest.sha.slice(0, 7)}^ ${newest.sha.slice(0, 7)}\` (it reads the two commits once; they are not both kept, and a question reads none).`); return; }
+      const files = new Set(ranges.map(r => r.file));
+      const c = compared.compare(this.store.root, db, { row: a, commit: parent!, info: compared.sideInfo(a, parent!, false, false, 0) }, { row: b, commit: newest.sha, info: compared.sideInfo(b, newest.sha, false, false, 0) });
+      const mine = c.changes.filter(x => x.group === 'contracts' && !x.minor && (files.has(x.after?.file ?? '') || files.has(x.before?.file ?? '')));
+      mine.slice(0, 12).forEach((x, i) => items.push({ ...thing(x.change, x.statement, [x.detail, x.unsure ? `may be the reading: ${x.unsure}` : null].filter(Boolean).join('; ') || undefined, (x.after ?? x.before)?.file ?? null, (x.after ?? x.before)?.line ?? null, `c:${newest.sha.slice(0, 12)}:${i}`, 3.7 - i / 100), section: ContractsThen, basis: x.basis === 'unresolved' ? 'unresolved' : x.basis }));
+      if (mine.length === 0) notes.push(`${newest.sha.slice(0, 7)} changed no recorded route, message or member signature in these files (compared with the commit before it, both kept).`);
+    } catch { /* the kept revisions could not be compared: the commits are still listed */ }
+    finally { db?.close(); }
   }
 
   // ---- evidence
@@ -626,7 +666,7 @@ export class Retriever {
 
   // ---- context for a task
 
-  context(a: { task?: string; symbols?: string[]; files?: string[]; diff?: string; depth?: number }): Reply {
+  context(a: { task?: string; symbols?: string[]; files?: string[]; diff?: string; depth?: number; history?: boolean }): Reply {
     const items: Item[] = [], notes: string[] = [];
     const seeds = new Map<string, number>();
     const candidates: { asked: string; of: Item[] }[] = [];
@@ -678,6 +718,13 @@ export class Retriever {
         this.atCall(x, 1.5 * w, items);
       }
       this.waysIn(own, depth + 3, 2.2 * w, items, notes);
+    }
+    // History is part of the reply when it was asked for, or when the task's own words are about change over time; never otherwise.
+    const byWords = a.history === undefined && typeof a.task === 'string' && AsksAboutTime.test(a.task);
+    if (a.history === true || byWords) {
+      const named = [...seeds].filter(([, w]) => w >= 0.5).map(([id]) => this.ent(id)).filter((e): e is Ent => e !== null);
+      this.lately(named.length > 0 ? named : [...seeds.keys()].slice(0, 3).map(id => this.ent(id)).filter((e): e is Ent => e !== null), items, notes);
+      if (byWords) notes.push('The last changes are given because the task\'s words are about change over time: history=false leaves them out.');
     }
     if (seeds.size === 0 && candidates.length === 0) notes.push('No seed was found: give symbols, files, a diff, or other words for the task.');
     return this.reply('context', items, [...new Set(notes)], { candidates: candidates.length > 0 ? candidates : undefined, not_found: missing.length > 0 ? missing : undefined });

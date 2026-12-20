@@ -2,7 +2,7 @@
 import { Item, Reply, Retriever, short } from './retrieve.js';
 import { Revision } from './store.js';
 
-const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'handlers', 'written on the handler or its type', 'rules written for a type the handler uses', 'pages and forms that send it', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'with a deleted row, by the database', 'tests', 'unresolved'];
+const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'what that changed in routes, messages and members', 'changed lately', 'handlers', 'written on the handler or its type', 'rules written for a type the handler uses', 'pages and forms that send it', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'with a deleted row, by the database', 'tests', 'unresolved'];
 export const DefaultBudget = 2000, MaxBudget = 12000;
 const tokens = (s: string) => Math.ceil(s.length / 4);
 
@@ -141,7 +141,7 @@ function grouped(mine: Item[], out: string[]): void {
 
 const cost = (i: Item) => Grouped.has(i.section) ? ((i.depth ?? 0) <= NearDepth ? tokens(under(i)) + 2 : tokens(brief(i)) + 1) : i.section === 'steps' ? tokens(step(i)) + 1 : tokens(line(i)) + 2;
 /** Said first and whole: what was asked about and the outline that says where everything else is. */
-const First = new Set(['match', 'seeds', 'changed', 'start', 'handlers', 'written on the handler or its type', 'rules written for a type the handler uses', 'steps']);
+const First = new Set(['match', 'seeds', 'changed', 'start', 'what that changed in routes, messages and members', 'changed lately', 'handlers', 'written on the handler or its type', 'rules written for a type the handler uses', 'steps']);
 /** The thing asked about is named even when its file changed; its facts are not. */
 const Named = new Set(['match', 'candidates', 'seeds', 'changed', 'start', 'found by words']);
 

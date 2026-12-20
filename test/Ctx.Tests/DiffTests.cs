@@ -299,13 +299,21 @@ public class DiffTests : IDisposable
         string Brief(string ask)
         {
             var (o, e) = (new StringWriter(), new StringWriter());
-            Assert.True(Query.Run("brief", [ask, "--in", _root], o, e) == 0, e.ToString());
+            Assert.True(Query.Run("brief", [ask, "--history", "--in", _root], o, e) == 0, e.ToString());
             return o.ToString();
         }
         var text = Brief("PatientExport.Write");
-        Assert.Contains($"in commit {sha} (\"Mask first for [masked], thanks @[masked]\"), which changed PatientExport.Write.", text.Replace("\n", " "));
-        Assert.Matches(@"changed  \d{4}-\d\d-\d\d [0-9a-f]{7} Merge pull request #12 ", text);
+        Assert.Matches($@"changed lately \(\d\)\s+commit {sha} \d{{4}}-\d\d-\d\d ""Mask first for \[masked\], thanks @\[masked\]"" \(changed PatientExport\.Write\)  Patient\.cs:\d+", text);
+        // The history is of the code asked about: a commit that changed another member is under that member, its branch owner left out.
+        Assert.DoesNotContain("Merge pull request #12", text);
+        Assert.Matches(@"commit [0-9a-f]{7} \d{4}-\d\d-\d\d ""Merge pull request #12"" \(changed Legacy\.Stamp\)", Brief("Clinic.Legacy.Stamp"));
+        Assert.DoesNotContain("planted", Brief("Clinic.Legacy.Stamp"), StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("planted", text, StringComparison.OrdinalIgnoreCase);
+        // History is given when asked for, and only then.
+        var (plain, none) = (new StringWriter(), new StringWriter());
+        Assert.True(Query.Run("brief", ["PatientExport.Write", "--in", _root], plain, none) == 0, none.ToString());
+        Assert.DoesNotContain("changed lately", plain.ToString());
+        Assert.DoesNotContain("Mask first", plain.ToString());
 
         // A commit that only takes a line out is a change too; so is one found under the name the file had before a move.
         File.WriteAllText(file, File.ReadAllText(file).Replace("\n            // masked first", ""));
@@ -315,12 +323,13 @@ public class DiffTests : IDisposable
         Commit("Move the clinic code");
         Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }));
         var moved = Brief("PatientExport.Write").Replace("\n", " ");
-        Assert.Contains($"in commit {dropped} (\"Drop the note (CLN-7)\"), which changed PatientExport.Write.", moved);
+        Assert.Contains($"commit {dropped} ", moved);
+        Assert.Contains("\"Drop the note (CLN-7)\" (changed PatientExport.Write)", moved);
 
         // Not committed yet: said, and nothing about the person.
         file = Path.Combine(_root, "Clinic.cs");
         File.WriteAllText(file, File.ReadAllText(file).Replace("+ p.Email +", "+ p.Email + \"\" +"));
-        Assert.Contains("PatientExport.Write has changes not committed yet.", Brief("PatientExport.Write").Replace("\n", " "));
+        Assert.Contains("not committed yet PatientExport.Write", Brief("PatientExport.Write").Replace("\n", " "));
     }
 
     /// <summary>The program itself, as a person or an agent runs it: `dotnet Ctx.dll ...`, with reads in the background on.</summary>

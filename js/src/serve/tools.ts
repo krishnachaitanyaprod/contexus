@@ -39,10 +39,11 @@ export const Tools: Tool[] = [
       symbols: { type: 'array', items: { type: 'string' }, description: 'Names, routes or handles the task is about.' },
       files: { type: 'array', items: { type: 'string' }, description: 'Files the task is about: path, path:line or path:from-to.' },
       diff: { type: 'string', description: '"working" for the uncommitted changes, or a commit or branch to compare the working tree with.' },
-      depth: { type: 'number', description: 'How many calls to follow (default 5).' }, ...common,
+      depth: { type: 'number', description: 'How many calls to follow (default 5).' },
+      history: { type: 'boolean', description: 'The last commits that changed the code named (commit, day, subject; never who). Left out unless true, or unless the task\'s own words are about change over time; false leaves it out always.' }, ...common,
     },
     required: [],
-    run: (r, a) => out(a, r.context({ task: str(a, 'task'), symbols: list(a, 'symbols'), files: list(a, 'files'), diff: a.diff === undefined ? undefined : str(a, 'diff'), depth: num(a, 'depth') })),
+    run: (r, a) => out(a, r.context({ task: str(a, 'task'), symbols: list(a, 'symbols'), files: list(a, 'files'), diff: a.diff === undefined ? undefined : str(a, 'diff'), depth: num(a, 'depth'), history: a.history === undefined ? undefined : flag(a, 'history') })),
   },
   {
     name: 'resolve', example: 'resolve entity=OrderService.place', description: 'What a name stands for in this repository: one match, or every candidate when it fits several. Never guesses.',
@@ -61,8 +62,8 @@ export const Tools: Tool[] = [
   },
   {
     name: 'impact', example: 'impact entity=OrderService.place', description: 'What depends on an entity, for a change to it: direct users, the routes, jobs and events that reach it, tests, and code in other linked repositories that calls its routes or handles its messages.',
-    properties: { entity, depth: { type: 'number', description: 'How many calls to follow upward (default 8).' }, ...common }, required: ['entity'],
-    run: (r, a) => out(a, r.impact(str(a, 'entity'), num(a, 'depth'))),
+    properties: { entity, depth: { type: 'number', description: 'How many calls to follow upward (default 8).' }, history: { type: 'boolean', description: 'Also the last commits that changed it (commit, day, subject; never who). Left out unless true.' }, ...common }, required: ['entity'],
+    run: (r, a) => out(a, r.impact(str(a, 'entity'), num(a, 'depth'), flag(a, 'history'))),
   },
   {
     name: 'evidence', example: 'evidence id=f:3082e91ce7cdd7bb', description: 'The source lines a fact was read from, as the file is now, with whether the file changed since. Takes the id at the end of any line of another reply.',

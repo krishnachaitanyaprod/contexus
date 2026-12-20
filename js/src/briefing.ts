@@ -8,7 +8,7 @@ import * as tools from './serve/tools.js';
 
 interface ReplyJson { items: { section: string; dst_ref: string | null; dst: string | null; dst_kind: string | null }[]; candidates?: unknown[]; not_found?: string[]; totals: Record<string, number> }
 
-export const Usage = 'contexus brief <a route, a method, a table or another name> [--kind <kind>] [--rev <commit>] [--budget <tokens>] [--in <folder>] [--json]';
+export const Usage = 'contexus brief <a route, a method, a table or another name> [--kind <kind>] [--history] [--rev <commit>] [--budget <tokens>] [--in <folder>] [--json]';
 
 /** A reply's text in its three parts: the lines about the revision, the facts, and the closing line about handles and ids. */
 function parts(text: string): { revision: string[]; body: string[]; closing: string } {
@@ -24,6 +24,8 @@ export function run(argv: string[], say: (s: string) => void, tell: (s: string) 
   const flag = (name: string) => { const at = args.indexOf(name); if (at >= 0) args.splice(at, 1); return at >= 0; };
   const option = (name: string) => { const at = args.indexOf(name); if (at < 0) return null; const v = args[at + 1]; args.splice(at, v === undefined ? 1 : 2); return v ?? ''; };
   const json = flag('--json');
+  // The last commits that changed it: only when asked for.
+  const history = flag('--history');
   const folder = resolve(option('--in') ?? '.');
   const kind = option('--kind'), rev = option('--rev'), budgetText = option('--budget');
   const bad = args.find(a => a.startsWith('--'));
@@ -62,7 +64,7 @@ export function run(argv: string[], say: (s: string) => void, tell: (s: string) 
   const down = JSON.parse(does.text) as ReplyJson;
   const tool = Object.keys(down.totals).some(s => s !== 'start') ? 'slice' : 'neighbours';
   if (tool === 'neighbours') does = ask('neighbours', { entity: handle, format: 'json', budget });
-  const depends = ask('impact', { entity: handle, format: 'json', budget: Math.max(400, Math.floor(budget / 2)) });
+  const depends = ask('impact', { entity: handle, format: 'json', history, budget: Math.max(400, Math.floor(budget / 2)) });
   if (does.failed || depends.failed) { tell(`contexus: ${(does.failed ? does : depends).text}`); return 1; }
   if (json) {
     say(JSON.stringify({ about: { name: match[0].dst, kind: match[0].dst_kind, handle }, [tool === 'slice' ? 'does' : 'one_step_from_it']: JSON.parse(does.text), depends_on_it: JSON.parse(depends.text),
@@ -70,7 +72,7 @@ export function run(argv: string[], say: (s: string) => void, tell: (s: string) 
     return 0;
   }
   const a = parts(ask(tool, { entity: handle, budget }).text);
-  const b = parts(ask('impact', { entity: handle, budget: Math.max(400, Math.floor(budget / 2)) }).text);
+  const b = parts(ask('impact', { entity: handle, history, budget: Math.max(400, Math.floor(budget / 2)) }).text);
   say([`${match[0].dst_kind ?? ''} ${match[0].dst ?? term}`.trim(), ...a.revision, '',
     tool === 'slice' ? `WHAT IT DOES  (contexus retrieve slice entity=${handle})` : `ONE STEP FROM IT  (contexus retrieve neighbours entity=${handle})`, ...a.body, '',
     `WHAT DEPENDS ON IT  (contexus retrieve impact entity=${handle})`, ...b.body, '', a.closing || b.closing].join('\n'));

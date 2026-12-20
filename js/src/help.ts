@@ -153,7 +153,7 @@ Reading the result:
 For a repository with .NET code: what the thing does (the \`slice\` of \`contexus retrieve\`, or what is one
 step from a table, a setting or a message) and what depends on it (\`impact\`), each line a fact with its
 file, its line and the id \`contexus retrieve evidence\` takes; a name that fits several things is answered
-with the candidates (--kind narrows it), and --rev <commit> and --budget <tokens> are taken. For a
+with the candidates (--kind narrows it), and --rev <commit> and --budget <tokens> are taken. --history adds the last commits that changed it (commit,\nday and subject, never who made it); without it no history is given. For a
 repository of JavaScript and TypeScript alone, as before:
 
 A route or a function in a few plain sentences: who sends the request, the checks it runs, the tables
