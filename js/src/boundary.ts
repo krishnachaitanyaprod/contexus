@@ -19,6 +19,13 @@ export interface Door {
   /** For a way in: what the code behind it does (and, where the reader records it, which members of what comes in it uses). */
   does?: Act[];
   does_more?: number;
+  /** True when the reader that wrote the door records which members of what comes in are read: only then does an empty list of uses say something. */
+  reads_recorded?: boolean;
+  /** The members of the message (or of the data a route takes) in that repository's own copy of it. */
+  carries?: string[];
+  carries_more?: number;
+  /** Where the whole object is given to code that was not followed. */
+  handed_on?: { to: string; file?: string; line?: number }[];
 }
 
 /** what: uses (a member of the message or request), reads or writes (a table), publishes, enqueues, calls. */
@@ -125,6 +132,9 @@ export function json(doors: Door[]): string {
     if (d.host !== null) o.host = d.host;
     if (d.partial) o.partial = true;
     if (d.inferred) o.inferred = true;
+    if (d.reads_recorded) o.reads_recorded = true;
+    if (d.carries && d.carries.length > 0) { o.carries = d.carries; if (d.carries_more) o.carries_more = d.carries_more; }
+    if (d.handed_on && d.handed_on.length > 0) o.handed_on = d.handed_on;
     if (d.does && d.does.length > 0) { o.does = d.does; if (d.does_more) o.does_more = d.does_more; }
     (d.dir === 'serves' ? out.serves : out.calls).push(o);
   }
@@ -219,6 +229,17 @@ export function parse(text: string): Door[] {
         via: clean(str(o, 'via'), 60), host: host.length > 0 ? host : null, partial: o.partial === true, inferred: o.inferred === true,
       };
       if (does.length > 0) { door.does = does; if (typeof o.does_more === 'number' && Number.isInteger(o.does_more) && o.does_more > 0) door.does_more = o.does_more; }
+      if (o.reads_recorded === true) door.reads_recorded = true;
+      if (Array.isArray(o.carries)) {
+        const c = o.carries.filter((x): x is string => typeof x === 'string').map(x => clean(x, 120)).filter(x => x.length > 0).slice(0, 40);
+        if (c.length > 0) { door.carries = c; if (typeof o.carries_more === 'number' && Number.isInteger(o.carries_more) && o.carries_more > 0) door.carries_more = o.carries_more; }
+      }
+      if (Array.isArray(o.handed_on)) {
+        const h = o.handed_on.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x))
+          .map(x => ({ to: clean(str(x, 'to'), 120), file: clean(str(x, 'file')) || undefined, line: typeof x.line === 'number' && Number.isInteger(x.line) ? x.line : undefined }))
+          .filter(x => x.to.length > 0).slice(0, 8);
+        if (h.length > 0) door.handed_on = h;
+      }
       doors.push(door);
     }
   }

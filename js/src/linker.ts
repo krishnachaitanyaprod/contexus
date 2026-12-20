@@ -325,7 +325,9 @@ function linksJson(services: Service[], hits: Hit[], unmatched: Door[]): string 
     // What the other side's code does with it, as its boundary file says: carried, not worked out here.
     const theirs = out ? h.serve : h.call;
     links.push({ dir: out ? 'out' : 'in', kind: h.call.kind, exact: h.exact, here: side(out ? h.call : h.serve),
-      there: { service: other.name, ...side(theirs), ...(theirs.does?.length ? { does: theirs.does, does_more: theirs.does_more } : {}) } });
+      there: { service: other.name, ...side(theirs), ...(theirs.does?.length ? { does: theirs.does, does_more: theirs.does_more } : {}),
+        ...(theirs.reads_recorded ? { reads_recorded: true } : {}), ...(theirs.carries?.length ? { carries: theirs.carries, carries_more: theirs.carries_more } : {}),
+        ...(theirs.handed_on?.length ? { handed_on: theirs.handed_on } : {}) } });
   }
   return JSON.stringify({
     format: 1,
@@ -422,7 +424,7 @@ function pageText(self: Service, services: Service[], hits: Hit[], unmatched: Do
   section('This repository calls', 'A change in the other service at these places can break this repository.',
     hits.filter(h => h.from.self && !h.to.self), h => h.to, h => `- ${label(h.call)} from ${site(h.call, h.from)} → handled by ${site(h.serve, h.to)}${sure(h)}`);
   section('Calls into this repository', 'A change in this repository at these places can break the other service.',
-    hits.filter(h => h.to.self && !h.from.self), h => h.from, h => `- ${label(h.serve)} handled by ${site(h.serve, h.to)} ← used by ${site(h.call, h.from)}${sure(h)}`);
+    hits.filter(h => h.to.self && !h.from.self), h => h.from, h => `- ${label(h.serve)} handled by ${site(h.serve, h.to)} ← ${h.serve.kind === 'message' || h.serve.kind === 'queue' ? 'sent by' : 'called by'} ${site(h.call, h.from)}${sure(h)}`);
   out.push('', '## Calls from this repository with no match', '');
   if (unmatched.length === 0) out.push('None.');
   else {

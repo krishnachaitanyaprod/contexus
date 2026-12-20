@@ -192,4 +192,23 @@ its own store, so that a repository that has only this file can see more than wh
   seen, so an empty list of `uses` does not mean nothing is read. The JavaScript reader does not record which
   properties are read, so its boundary files carry effects and no `uses`.
 
+What is known about reads is said, not left to an empty list (added 2026-12-20; all optional, an older file has
+none of them):
+
+- `reads_recorded: true`: the reader that wrote the door records which members are read. Without it nothing is
+  known about reads, and retrieval prints "members read there: NOT RECORDED". The .NET reader writes it; the
+  JavaScript reader does not.
+- `carries` (and `carries_more`): the members that repository's own copy of the message has (or the data classes
+  a route takes), at most 40. Retrieval prints the ones with no read seen beside the ones read.
+- `handed_on: [{ "to", "file", "line" }]`: where the whole object is given to a call the walk did not enter
+  (another package, or more than three calls away), at most 8. Retrieval prints these as INCOMPLETE.
+- In the store this comes from a relation `hands_on` (method → data class, `to`: the calls that take it,
+  `to_ids`: those of them in the repository): a parameter whose class has no methods of its own, given whole as
+  an argument. A value copied into a local first is not followed.
+
+In retrieval each connection has a `role`: `caller` (calls a route here) and `receiver` (handles a message sent
+here) depend on this repository's side; `callee` (answers a call made here) and `sender` (sends a message
+handled here) do not. Senders are listed under "started from other repositories", apart from "other
+repositories".
+
 Open: `at` for a folder on this machine carries no commit.

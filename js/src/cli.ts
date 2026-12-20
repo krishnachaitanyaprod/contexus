@@ -147,15 +147,30 @@ function snapshot(args: string[]): number {
   return 0;
 }
 
-/** `contexus retrieve <tool> key=value ...`: the tools of the MCP server from a terminal. A value with commas is a list for list arguments. */
+/**
+ * `contexus retrieve <tool> key=value ...`: the tools of the MCP server from a terminal. A value with commas is a
+ * list for list arguments. A first word that is not key=value is what the tool is about (the task, for context).
+ */
 function retrieve(args: string[]): number {
   const [name, ...rest] = args;
-  if (!name) { say(`contexus retrieve <tool> key=value ...\n\n${tools.Tools.map(t => `  ${t.name}  ${t.description}`).join('\n')}`); return 1; }
+  const all = () => `contexus retrieve <tool> key=value ...   (contexus retrieve <tool> --help for one tool)\n\n${tools.Tools.map(t => `  ${tools.usage(t)}\n    ${t.description.split('. ')[0]}.`).join('\n')}\n\nEvery tool also takes repo=<folder>; asked from a folder inside a repository, the store at its top answers.`;
+  if (!name || name === '--help' || name === 'help') { say(all()); return name ? 0 : 1; }
+  const tool = tools.find(name);
+  if (tool && rest.some(r => r === '--help' || r === '-h' || r === 'help')) {
+    say(`${tools.usage(tool)}\n\n${tool.description}\n\n${Object.entries(tool.properties).map(([k, v]) => `  ${k}${tool.required.includes(k) ? ' (required)' : ''}: ${(v as { description?: string; enum?: string[] }).description ?? ((v as { enum?: string[] }).enum ?? []).join(' or ')}`).join('\n')}`);
+    return 0;
+  }
   const a: Record<string, unknown> = {};
+  const bare: string[] = [];
   for (const r of rest) {
     const eq = r.indexOf('=');
-    if (eq <= 0) { tell(`contexus: ${r} is not key=value`); return 1; }
-    a[r.slice(0, eq)] = r.slice(eq + 1);
+    if (eq <= 0 || /\s/.test(r.slice(0, eq))) bare.push(r); else a[r.slice(0, eq).replace(/^--/, '')] = r.slice(eq + 1);
+  }
+  if (bare.length > 0 && tool) {
+    const first = tool.name === 'context' ? 'task' : tool.name === 'compare' ? 'from' : tool.required[0];
+    if (!first || a[first] !== undefined || (bare.length > 1 && tool.name !== 'compare' && tool.name !== 'context') || (tool.name === 'compare' && bare.length > 2)) { tell(`contexus: ${bare[a[first ?? ''] !== undefined || !first ? 0 : 1]} is not key=value.\n  ${tools.usage(tool)}`); return 1; }
+    if (tool.name === 'context') a[first] = bare.join(' ');
+    else { a[first] = bare[0]; if (bare[1] !== undefined) { if (a.to !== undefined) { tell(`contexus: ${bare[1]} is not key=value.\n  ${tools.usage(tool)}`); return 1; } a.to = bare[1]; } }
   }
   const r = tools.call(name, a, resolve('.'));
   (r.failed ? tell : say)(r.text);

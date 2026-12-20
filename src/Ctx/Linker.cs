@@ -378,6 +378,10 @@ public static partial class Linker
                 }).ToList();
                 if (d.Does.More > 0) o["does_more"] = d.Does.More;
             }
+            if (service != null && d.Does.ReadsRecorded) o["reads_recorded"] = true;
+            if (service != null && d.Does.Carries.Count > 0) { o["carries"] = d.Does.Carries.ToList(); if (d.Does.CarriesMore > 0) o["carries_more"] = d.Does.CarriesMore; }
+            if (service != null && d.Does.HandedOn.Count > 0)
+                o["handed_on"] = d.Does.HandedOn.Select(a => { var h = new Dictionary<string, object?> { ["to"] = a.Name }; if (a.File != null) h["file"] = a.File; if (a.Line != null) h["line"] = a.Line; return h; }).ToList();
             return o;
         }
         var links = new List<object>();
@@ -511,7 +515,7 @@ public static partial class Linker
             h => $"- {Label(h.Call)} from {Site(h.Call, h.From)} → handled by {Site(h.Serve, h.To)}{Sure(h)}");
         Section("Calls into this repository", "A change in this repository at these places can break the other service.",
             hits.Where(h => h.To.Self && !h.From.Self), h => h.From,
-            h => $"- {Label(h.Serve)} handled by {Site(h.Serve, h.To)} ← used by {Site(h.Call, h.From)}{Sure(h)}");
+            h => $"- {Label(h.Serve)} handled by {Site(h.Serve, h.To)} ← {(h.Serve.Kind is "message" or "queue" ? "sent by" : "called by")} {Site(h.Call, h.From)}{Sure(h)}");
 
         sb.AppendLine().AppendLine("## Calls from this repository with no match").AppendLine();
         if (unmatched.Count == 0) sb.AppendLine("None.");

@@ -13,6 +13,14 @@ export const Walk = ['calls', 'creates', 'resolves_to', 'references', 'renders',
 export const Effects = ['writes_table', 'reads_table', 'calls_procedure', 'calls_http', 'calls_grpc', 'calls_wcf', 'publishes', 'enqueues',
   'reads_config', 'binds_config', 'sets', 'guards', 'refuses', 'validates', 'checks_model_state', 'throws', 'writes_cache', 'reads_cache', 'exits'] as const;
 /** From the code that answers to what starts it: a route, a job, an event, a message. */
+/** What code in another repository is to a fact here. Only a caller and a receiver depend on this repository's side. */
+export function roleOf(dir: 'in' | 'out', rel: string, dstKind: string | null): 'caller' | 'sender' | 'callee' | 'receiver' {
+  if (dir === 'out') return /^(publishes|enqueues)$/.test(rel) ? 'receiver' : 'callee';
+  return /^serves_(http|grpc|wcf)$/.test(rel) || /^(http_route|grpc_|wcf_)/.test(dstKind ?? '') ? 'caller' : 'sender';
+}
+
+/** Code in another repository that sends a message handled here: upstream of this code, never a user of it. */
+export const StartedElsewhere = 'started from other repositories';
 export const Triggers = ['serves_http', 'serves_grpc', 'serves_wcf', 'runs_job', 'handles_event', 'consumes'] as const;
 const Emits = ['publishes', 'enqueues'] as const;
 const Answers = ['handles_event', 'consumes', 'runs_job'] as const;
@@ -64,9 +72,15 @@ export interface Item {
   background?: boolean;
   test?: boolean;
   /** moved: that side's doors are no longer the ones the link was made from (true), still are (false), or cannot be checked from here (null). */
-  other_repository?: { dir: 'in' | 'out'; service: string; context_at: string | null; member: string; file: string | null; line: number | null; exact: boolean; moved: boolean | null;
+  other_repository?: { dir: 'in' | 'out';
+    /** What the other side is to this fact: it calls this route (caller), sends the message this code handles (sender), answers a call made here (callee) or handles a message sent here (receiver). A sender or a callee does not depend on this code. */
+    role?: 'caller' | 'sender' | 'callee' | 'receiver'; service: string; context_at: string | null; member: string; file: string | null; line: number | null; exact: boolean; moved: boolean | null;
     /** What the other repository's code does with it, as its own context said when the link was made. */
-    does?: { what: string; name: string; op?: string; file?: string; line?: number; inferred?: boolean }[]; does_more?: number };
+    does?: { what: string; name: string; op?: string; file?: string; line?: number; inferred?: boolean }[]; does_more?: number;
+    /** Whether that repository's context records which members of what comes in its code reads. False: nothing is known about reads, whatever is listed. */
+    reads_recorded?: boolean;
+    /** The members its own copy of the message has; and where the whole object is given to code that was not followed. */
+    carries?: string[]; carries_more?: number; handed_on?: { to: string; file?: string; line?: number }[] };
   state: FileState;
   score: number;
 }
@@ -132,8 +146,11 @@ export class Retriever {
 
   /** The same fact, with the code in another repository at its other end: one item per place there. */
   private elsewhere(of: Item, l: NonNullable<Item['other_repository']>, score: number, dir: 'in' | 'out'): Item {
+    // Which way the dependence runs is read from the fact itself: who calls a route here uses it, who sends a message
+    // handled here only starts this code.
+    const role = roleOf(dir, of.rel, of.dst_kind);
     // A link made from doors that have since changed, on either side, is stale like a fact from a changed file.
-    return { ...of, section: 'other repositories', id: `${of.id}<${dir}:${l.service}:${l.file}:${l.line}`, other_repository: l, score, code: undefined, state: l.moved === true || this.links().ownMoved ? 'stale' : of.state };
+    return { ...of, section: role === 'sender' ? StartedElsewhere : 'other repositories', id: `${of.id}<${dir}:${l.service}:${l.file}:${l.line}`, other_repository: { ...l, role }, score, code: undefined, state: l.moved === true || this.links().ownMoved ? 'stale' : of.state };
   }
 
   private gap(g: Gap, score: number, depth?: number): Item {
@@ -149,7 +166,7 @@ export class Retriever {
     const seen = new Map<string, Item>();
     for (const i of items) {
       const o = i.other_repository;
-      const k = i.section === 'other repositories' && o ? `o\n${o.dir}\n${o.service}\n${o.file}\n${o.line}\n${i.dst}` : i.section + '\n' + i.id;
+      const k = i.other_repository !== undefined && o ? `o\n${o.dir}\n${o.service}\n${o.file}\n${o.line}\n${i.dst}` : i.section + '\n' + i.id;
       const had = seen.get(k);
       if (!had || i.score > had.score || (i.score === had.score && (i.depth ?? 0) < (had.depth ?? 0))) seen.set(k, i);
     }
@@ -161,18 +178,20 @@ export class Retriever {
       // A connection can be stale because the other side's doors moved: that says nothing about this repository's file.
       if (i.state === 'stale' && i.file && this.store.stateOf(i.file) === 'stale') this.store.noteStale(i.file);
       // The line itself, for facts near what was asked: read from the file as it is now, so only when the file is unchanged.
-      if (i.file && i.line && i.state !== 'stale' && i.state !== 'unknown' && (i.depth ?? 0) <= Near && i.src !== null && i.section !== 'other repositories') {
+      if (i.file && i.line && i.state !== 'stale' && i.state !== 'unknown' && (i.depth ?? 0) <= Near && i.src !== null && i.other_repository === undefined) {
         if (!text.has(i.file)) text.set(i.file, this.store.lines(i.file));
         const l = text.get(i.file)?.[i.line - 1]?.trim();
         if (l) i.code = redact.maskCode(l.replace(/[^\x20-\x7e\u00a0-\uffff]/g, ' ')).slice(0, 140);
       }
     }
-    if (list.some(i => i.section === 'other repositories' && i.state === 'stale')) {
+    if (list.some(i => i.other_repository !== undefined && i.state === 'stale')) {
       const l = this.links();
       notes = [...notes, `Connections to other repositories were made from doors that have changed since (${[l.ownMoved ? 'this repository was read again' : '', ...l.moved].filter(Boolean).join(', ')}): they are left out unless asked for. Run \`contexus link\` to match them again.`];
     }
-    if (list.some(i => i.section === 'other repositories' && i.other_repository?.dir === 'out'))
-      notes = [...notes, 'What another repository does with a call or message ("there, by its own context") is what its context listed when the link was made, for its handler and three calls below. A property read through serialisation or reflection, or handed on inside the whole object, is not listed: no "uses" does not mean it is not read, and where nothing is listed nothing is known.'];
+    if (list.some(i => i.other_repository !== undefined && i.other_repository?.dir === 'out'))
+      notes = [...notes, 'What another repository does with a call or message ("there, by its own context") is what its context listed when the link was made, for its handler and three calls below. "members read there" are reads the reader saw; a member read through serialisation or reflection is never seen, so "no read seen" is not "not read". Where a line says NOT RECORDED or INCOMPLETE, that is all that is known: read the cited code there before relying on it.'];
+    if (list.some(i => i.other_repository?.role === 'sender'))
+      notes = [...notes, `"${StartedElsewhere}" lists code elsewhere that sends a message this code handles. It is upstream: it starts this code and receives nothing from it, so a change here does not reach it. What depends on this code elsewhere is under "other repositories".`];
     if (this.store.kept) {
       const l = this.links();
       notes = [...notes, l.recorded
@@ -597,11 +616,15 @@ export class Retriever {
         }
         data.services = (doc.services ?? []).map(s => s.name);
         for (const l of doc.links ?? []) {
-          const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null; does?: unknown; does_more?: unknown };
+          const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null; does?: unknown; does_more?: unknown; reads_recorded?: unknown; carries?: unknown; carries_more?: unknown; handed_on?: unknown };
           const other = { dir: l.dir === 'in' ? 'in' as const : 'out' as const, service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true, moved: moved.get(there.service) ?? null,
             ...(Array.isArray(there.does) && there.does.length > 0 ? { does: (there.does as Record<string, unknown>[]).slice(0, 24).filter(a => a && typeof a.what === 'string' && typeof a.name === 'string')
               .map(a => ({ what: clean(a.what), name: clean(a.name), op: typeof a.op === 'string' ? clean(a.op) : undefined, file: typeof a.file === 'string' ? clean(a.file) : undefined, line: typeof a.line === 'number' ? a.line : undefined, inferred: a.inferred === true || undefined })),
-              does_more: typeof there.does_more === 'number' ? there.does_more : undefined } : {}) };
+              does_more: typeof there.does_more === 'number' ? there.does_more : undefined } : {}),
+            reads_recorded: there.reads_recorded === true,
+            ...(Array.isArray(there.carries) ? { carries: (there.carries as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 40).map(clean), carries_more: typeof there.carries_more === 'number' ? there.carries_more : undefined } : {}),
+            ...(Array.isArray(there.handed_on) ? { handed_on: (there.handed_on as Record<string, unknown>[]).slice(0, 8).filter(h => h && typeof h.to === 'string')
+              .map(h => ({ to: clean(h.to as string), file: typeof h.file === 'string' ? clean(h.file) : undefined, line: typeof h.line === 'number' ? h.line : undefined })) } : {}) };
           if (l.dir === 'in') (data.in.get(here.key) ?? data.in.set(here.key, []).get(here.key)!).push(other);
           else { const k = `${here.file}:${here.line}`; (data.out.get(k) ?? data.out.set(k, []).get(k)!).push(other); }
         }

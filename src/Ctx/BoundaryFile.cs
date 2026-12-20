@@ -26,6 +26,15 @@ public sealed class Acts : List<Act>
     public const int Most = 24;
     public static readonly Acts None = [];
     public int More { get; set; }
+    /// <summary>True when the reader that wrote this records which members of what comes in the code reads. Without it an empty list of uses says nothing.</summary>
+    public bool ReadsRecorded { get; set; }
+    /// <summary>The members the message (or the data a route takes) has in this repository's own copy of it: Type.Member.</summary>
+    public List<string> Carries { get; } = [];
+    public int CarriesMore { get; set; }
+    /// <summary>Where the whole object is given to code that was not followed: what is read there is not known.</summary>
+    public List<Act> HandedOn { get; } = [];
+    public const int MostCarried = 40, MostHanded = 8;
+    public bool Any => Count > 0 || ReadsRecorded || Carries.Count > 0 || HandedOn.Count > 0;
     public override bool Equals(object? other) => other is Acts; // two doors differing only here are one door
     public override int GetHashCode() => 0;
 }
@@ -132,9 +141,25 @@ public static class BoundaryFile
                 }
             }
         var all = uses.Concat(effects).ToList();
-        if (all.Count == 0) return Acts.None;
-        var acts = new Acts { More = Math.Max(0, all.Count - Acts.Most) };
+        var acts = new Acts { More = Math.Max(0, all.Count - Acts.Most), ReadsRecorded = true };
         acts.AddRange(all.Take(Acts.Most));
+        // What its own copy of the message carries: the members a sender may fill, read here or not.
+        var members = carried.OrderBy(t => t, StringComparer.Ordinal).SelectMany(t => from[t].Where(m => m.Rel == "has_member")
+                .Select(m => facts.Entities.TryGetValue(m.Dst, out var member) && member.Kind is "property" or "field" ? Short(member.Name) : null).OfType<string>().Order(StringComparer.Ordinal))
+            .Distinct(StringComparer.Ordinal).ToList();
+        acts.Carries.AddRange(members.Take(Acts.MostCarried));
+        acts.CarriesMore = Math.Max(0, members.Count - Acts.MostCarried);
+        // Given whole to a call that the walk above did not enter (another package, or more than three calls away): unknown from here on.
+        var walked = order.ToHashSet(StringComparer.Ordinal);
+        foreach (var id in order)
+            foreach (var e in from[id].Where(e => e.Rel == "hands_on" && carried.Contains(e.Dst) && !e.Attrs.ContainsKey("test")).OrderBy(e => e.File, StringComparer.Ordinal).ThenBy(e => e.Line))
+            {
+                var names = e.Attrs.GetValueOrDefault("to") as IEnumerable<object> ?? (e.Attrs.GetValueOrDefault("to") as IEnumerable<string>)?.Cast<object>() ?? [];
+                var ids = (e.Attrs.GetValueOrDefault("to_ids") as IEnumerable<string>)?.ToList() ?? (e.Attrs.GetValueOrDefault("to_ids") as IEnumerable<object>)?.Select(x => x.ToString()!).ToList() ?? [];
+                var followed = ids.Where(walked.Contains).Select(i => facts.Entities.TryGetValue(i, out var m) ? string.Join('.', m.Name.Split('(')[0].Split('.').TakeLast(2)) : "").ToHashSet(StringComparer.Ordinal);
+                foreach (var name in names.Select(n => n.ToString()!).Where(n => !followed.Contains(n)).Order(StringComparer.Ordinal))
+                    if (acts.HandedOn.Count < Acts.MostHanded && !acts.HandedOn.Any(a => a.Name == name)) acts.HandedOn.Add(new Act("hands_on", name, null, e.File, e.Line, false));
+            }
         return acts;
     }
 
@@ -169,6 +194,27 @@ public static class BoundaryFile
                     if (d.Host != null) w.WriteString("host", d.Host);
                     if (d.Partial) w.WriteBoolean("partial", true);
                     if (d.Inferred) w.WriteBoolean("inferred", true);
+                    if (d.Does.ReadsRecorded) w.WriteBoolean("reads_recorded", true);
+                    if (d.Does.Carries.Count > 0)
+                    {
+                        w.WriteStartArray("carries");
+                        foreach (var m in d.Does.Carries) w.WriteStringValue(m);
+                        w.WriteEndArray();
+                        if (d.Does.CarriesMore > 0) w.WriteNumber("carries_more", d.Does.CarriesMore);
+                    }
+                    if (d.Does.HandedOn.Count > 0)
+                    {
+                        w.WriteStartArray("handed_on");
+                        foreach (var a in d.Does.HandedOn)
+                        {
+                            w.WriteStartObject();
+                            w.WriteString("to", a.Name);
+                            if (a.File != null) w.WriteString("file", a.File);
+                            if (a.Line != null) w.WriteNumber("line", a.Line.Value);
+                            w.WriteEndObject();
+                        }
+                        w.WriteEndArray();
+                    }
                     if (d.Does.Count > 0)
                     {
                         w.WriteStartArray("does");
@@ -277,10 +323,9 @@ public static class BoundaryFile
                 int? line = o.TryGetProperty("line", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetInt32(out var n) ? n : null;
                 var file = Clean(Str(o, "file"));
                 var host = Clean(Str(o, "host"));
-                var does = Acts.None;
+                var does = new Acts();
                 if (o.TryGetProperty("does", out var list2) && list2.ValueKind == JsonValueKind.Array)
                 {
-                    does = [];
                     foreach (var a in list2.EnumerateArray())
                     {
                         if (does.Count >= Acts.Most) break;
@@ -289,8 +334,19 @@ public static class BoundaryFile
                         does.Add(new Act(Str(a, "what")!, actName, Clean(Str(a, "op"), 40) is { Length: > 0 } op ? op : null, Clean(Str(a, "file")) is { Length: > 0 } af ? af : null, actLine, Flag(a, "inferred")));
                     }
                     if (o.TryGetProperty("does_more", out var dm) && dm.ValueKind == JsonValueKind.Number && dm.TryGetInt32(out var more) && more > 0) does.More = more;
-                    if (does.Count == 0) does = Acts.None;
                 }
+                if (Flag(o, "reads_recorded")) does.ReadsRecorded = true;
+                if (o.TryGetProperty("carries", out var carriesList) && carriesList.ValueKind == JsonValueKind.Array)
+                    foreach (var m in carriesList.EnumerateArray())
+                        if (does.Carries.Count < Acts.MostCarried && m.ValueKind == JsonValueKind.String && Clean(m.GetString(), 120) is { Length: > 0 } carriedName) does.Carries.Add(carriedName);
+                if (o.TryGetProperty("carries_more", out var cm) && cm.ValueKind == JsonValueKind.Number && cm.TryGetInt32(out var carriesMore) && carriesMore > 0) does.CarriesMore = carriesMore;
+                if (o.TryGetProperty("handed_on", out var handedList) && handedList.ValueKind == JsonValueKind.Array)
+                    foreach (var h in handedList.EnumerateArray())
+                    {
+                        if (does.HandedOn.Count >= Acts.MostHanded || h.ValueKind != JsonValueKind.Object || Clean(Str(h, "to"), 120) is not { Length: > 0 } toName) continue;
+                        int? handedLine = h.TryGetProperty("line", out var hl) && hl.ValueKind == JsonValueKind.Number && hl.TryGetInt32(out var hn) ? hn : null;
+                        does.HandedOn.Add(new Act("hands_on", toName, null, Clean(Str(h, "file")) is { Length: > 0 } hf ? hf : null, handedLine, false));
+                    }
                 doors.Add(new Door(dir, kind, key, Clean(Str(o, "text")) is { Length: > 0 } t ? t : key, Clean(Str(o, "member")),
                                    file.Length > 0 ? file : null, line, Clean(Str(o, "via"), 60), host.Length > 0 ? host : null,
                                    Flag(o, "partial"), Flag(o, "inferred")) { Does = does });

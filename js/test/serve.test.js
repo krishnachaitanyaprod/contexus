@@ -118,7 +118,70 @@ test('a connection out says what the other repository does with it, as the conte
   const r = ask(caller, 'context', { files: from.here.file, budget: 6000 });
   const out = r.items.find(i => i.other_repository?.dir === 'out' && i.other_repository.does);
   assert.ok(out, JSON.stringify(r.items.map(i => `${i.section} ${i.rel} ${i.dst}`)));
-  assert.match(text(caller, 'context', { files: from.here.file, budget: 6000 }), /there, by its own context: .*writes projects/);
+  const said = text(caller, 'context', { files: from.here.file, budget: 6000 });
+  assert.match(said, /there, by its own context: [\s\S]*writes projects/);
+  // The API's context was written by the JavaScript reader, which does not record which members a handler reads: said, not left blank.
+  assert.equal(out.other_repository.reads_recorded, false);
+  assert.match(said, /members read there: NOT RECORDED/);
+  assert.equal(out.other_repository.role, 'callee');
+  assert.match(said, /answered by api:/);
+});
+
+test('code in another repository is named by what it is to this code: only a caller or a receiver depends on it', async () => {
+  const { roleOf, StartedElsewhere } = await import('../dist/serve/retrieve.js');
+  assert.equal(roleOf('in', 'serves_http', 'http_route'), 'caller');
+  assert.equal(roleOf('in', 'consumes', 'record'), 'sender', 'who sends a message handled here is upstream of it');
+  assert.equal(roleOf('in', 'record', 'record'), 'sender');
+  assert.equal(roleOf('out', 'publishes', 'record'), 'receiver');
+  assert.equal(roleOf('out', 'calls_http', 'http_route'), 'callee');
+  assert.notEqual(StartedElsewhere, 'other repositories');
+  const r = ask(api, 'impact', { entity: 'DELETE /projects/{}' });
+  const web = r.items.find(i => i.other_repository?.service === 'web');
+  assert.equal(web.other_repository.role, 'caller');
+  assert.equal(web.section, 'other repositories');
+  assert.match(text(api, 'impact', { entity: 'DELETE /projects/{}' }), /called by web:/);
+});
+
+test('a tool takes the names callers reach for, and says what it takes when given something else', () => {
+  const want = ask(api, 'impact', { entity: 'DELETE /projects/{}' }).items.length;
+  for (const k of ['symbols', 'symbol', 'name', 'entry', 'target']) assert.equal(ask(api, 'impact', { [k]: 'DELETE /projects/{}' }).items.length, want, k);
+  assert.equal(JSON.parse(run(api, 'retrieve', 'impact', 'DELETE /projects/{}', 'format=json').stdout).items.length, want, 'the first word alone');
+  assert.ok(ask(api, 'slice', { entity: 'DELETE /projects/{}' }).items.length > 0);
+  assert.ok(ask(api, 'resolve', { entity: 'DELETE /projects/{}' }).items.length > 0);
+  assert.ok(ask(api, 'context', { file: 'src/app.ts', symbol: 'DELETE /projects/{}' }).items.length > 0);
+  const bad = run(api, 'retrieve', 'impact', 'entity=x', 'colour=red');
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /impact does not take "colour"[\s\S]*entity=… \(required\)[\s\S]*example: contexus retrieve impact entity=/);
+  const none = run(api, 'retrieve', 'impact');
+  assert.match(none.stderr, /impact needs entity=…[\s\S]*example:/);
+  const two = run(api, 'retrieve', 'impact', 'symbols=a,b');
+  assert.match(two.stderr, /about one thing and was given 2/);
+  const listing = run(api, 'retrieve');
+  for (const t of ['context', 'resolve', 'neighbours', 'slice', 'impact', 'evidence', 'compare', 'revisions']) assert.match(listing.stdout, new RegExp(`${t} .*\\n    example: contexus retrieve ${t}`), t);
+  assert.match(run(api, 'retrieve', 'compare', '--help').stdout, /from \(required\)/);
+});
+
+test('asked from a folder inside the repository, the store at its top answers and says so', () => {
+  const inside = join(api, 'src');
+  const t = run(inside, 'retrieve', 'slice', 'DELETE /projects/{}');
+  assert.equal(t.status, 0, t.stderr);
+  assert.match(t.stdout, /^repository: .*api \(asked from src; /);
+  assert.ok(JSON.parse(run(inside, 'retrieve', 'slice', 'DELETE /projects/{}', 'format=json').stdout).items.length > 0);
+  // A file named from where the question was asked is the repository's file.
+  assert.ok(JSON.parse(run(inside, 'retrieve', 'context', 'files=app.ts', 'format=json').stdout).items.some(i => i.file === 'src/app.ts'));
+  // The MCP server started in a subfolder answers from the same store.
+  const mcp = spawnSync(process.execPath, [bin, 'mcp'], { cwd: inside, encoding: 'utf8', env,
+    input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'slice', arguments: { entity: 'DELETE /projects/{}' } } }) + '\n' });
+  assert.equal(JSON.parse(mcp.stdout).result.isError, false, mcp.stdout);
+  // Above the top of the work tree is somebody else's: a repository with no store is not answered from its parent's.
+  const bare = join(api, 'nested'); mkdirSync(bare); git(bare, 'init', '-q');
+  const no = run(bare, 'retrieve', 'slice', 'DELETE /projects/{}');
+  assert.equal(no.status, 1);
+  rmSync(bare, { recursive: true, force: true });
+  const lost = mkdtempSync(join(tmpdir(), 'contexus-none-'));
+  git(lost, 'init', '-q'); mkdirSync(join(lost, 'a', 'b'), { recursive: true });
+  assert.match(run(join(lost, 'a', 'b'), 'retrieve', 'slice', 'x').stderr, /There is no Contexus store in .* or in any folder above it up to .*Run `contexus index` at the top/);
+  rmSync(lost, { recursive: true, force: true });
 });
 
 test('context: facts for a task from symbols, files and a diff, cut to a budget that says what it left out', () => {

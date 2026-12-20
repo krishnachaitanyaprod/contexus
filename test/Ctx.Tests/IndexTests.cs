@@ -312,13 +312,13 @@ public sealed class SampleRepo : IAsyncLifetime
 
                 // A team's own event bus, as many services have.
                 public abstract record IntegrationEvent;
-                public record StockLow(int Sku) : IntegrationEvent;
+                public record StockLow(int Sku, string Warehouse = "") : IntegrationEvent;
                 public interface IEventBus { Task PublishAsync(IntegrationEvent @event); }
                 public interface IIntegrationEventHandler<T> { Task Handle(T @event); }
 
                 public class StockLowHandler : IIntegrationEventHandler<StockLow>
                 {
-                    public Task Handle(StockLow @event) => Task.CompletedTask;
+                    public Task Handle(StockLow @event) { System.Console.WriteLine(@event); return @event.Sku > 0 ? Task.CompletedTask : Task.FromResult(0); }
                 }
 
                 public class Stock(IEventBus bus)
@@ -1468,6 +1468,24 @@ public partial class IndexTests(SampleRepo repo) : IClassFixture<SampleRepo>
         Assert.All(withActs.SelectMany(d => d.Does), a => Assert.True(a.What is "uses" or "reads" or "writes" or "publishes" or "enqueues" or "calls" && a.Name.Length > 0 && a.File != null && a.Line > 0));
         Assert.DoesNotContain(doors, d => d.Dir == "calls" && d.Does.Count > 0);
         Assert.Equal(withActs.Select(d => d.Does.ToList()), BoundaryFile.Parse(BoundaryFile.Json(doors)).Where(d => d.Does.Count > 0).Select(d => d.Does.ToList()));
+        // What a handler reads of its message is said in full: the members its copy has, the ones read, and where the whole
+        // message went on to code that was not followed. A handler that reads nothing says so, which is not "not recorded".
+        var low = Assert.Single(doors, d => d is { Dir: "serves", Kind: "message", Key: "Api.Messages.StockLow" });
+        Assert.True(low.Does.ReadsRecorded);
+        Assert.Equal(["StockLow.Sku", "StockLow.Warehouse"], low.Does.Carries);
+        Assert.Equal(["StockLow.Sku"], low.Does.Where(a => a.What == "uses").Select(a => a.Name));
+        var given = Assert.Single(low.Does.HandedOn);
+        Assert.Equal(("Console.WriteLine", "src/Api/Messages.cs"), (given.Name, given.File));
+        Assert.True(given.Line > 0);
+        var taken = Assert.Single(doors, d => d is { Dir: "serves", Kind: "message", Key: "Api.Messages.PaymentTaken" });
+        Assert.True(taken.Does.ReadsRecorded);
+        Assert.DoesNotContain(taken.Does, a => a.What == "uses");
+        Assert.Empty(taken.Does.HandedOn);
+        var again = Assert.Single(BoundaryFile.Parse(BoundaryFile.Json(doors)), d => d is { Dir: "serves", Kind: "message", Key: "Api.Messages.StockLow" });
+        Assert.Equal((true, "Console.WriteLine"), (again.Does.ReadsRecorded, again.Does.HandedOn.Single().Name));
+        Assert.Equal(low.Does.Carries, again.Does.Carries);
+        // A file written before reads were recorded says nothing about them, and is read as saying nothing.
+        Assert.False(BoundaryFile.Parse("{\"format\":1,\"serves\":[{\"kind\":\"message\",\"key\":\"A.B\",\"text\":\"A.B\",\"member\":\"A.H.Handle\"}],\"calls\":[]}").Single().Does.ReadsRecorded);
         // A call made by a test project is a fact in the store, but not part of the boundary.
         Assert.Equal(true, Assert.Single(Doors("ApiTests.Smoke.Health", "calls_http")).Attrs["test"]);
         Assert.DoesNotContain(doors, d => d.Key.Contains("only-in-tests"));
@@ -1629,8 +1647,8 @@ public sealed partial class LinkTests : IDisposable
         Assert.Equal((2, 2, 1), (result.Outgoing, result.Incoming, result.Unmatched));
         var page = File.ReadAllText(result.Page);
         Assert.Contains("- `POST {}/payments/charge` from `Orders.PaymentClient.Charge` (`src/Clients.cs:8`) → handled by `Payments.ChargeController.Charge` (`src/Charge.cs:30` in payments)", page);
-        Assert.Contains("- `GET /api/orders/{id}` handled by `Orders.OrdersController.Get` (`src/Orders.cs:10`) ← used by `Payments.OrderLookup.Find` (`src/Lookup.cs:12` in payments)", page);
-        Assert.Contains("- message `Contracts.PaymentTaken` handled by `Orders.PaymentTakenHandler.Consume` (`src/Handlers.cs:5`) ← used by `Payments.Charger.Done` (`src/Charger.cs:44` in payments)", page);
+        Assert.Contains("- `GET /api/orders/{id}` handled by `Orders.OrdersController.Get` (`src/Orders.cs:10`) ← called by `Payments.OrderLookup.Find` (`src/Lookup.cs:12` in payments)", page);
+        Assert.Contains("- message `Contracts.PaymentTaken` handled by `Orders.PaymentTakenHandler.Consume` (`src/Handlers.cs:5`) ← sent by `Payments.Charger.Done` (`src/Charger.cs:44` in payments)", page);
         // The client's base address is not in the code, so only the end of the path agrees.
         Assert.Contains("(**possible**", page.Split('\n').Single(l => l.Contains("GET shipments/{}")));
         Assert.Contains("- `GET https://rates.example/rates/{}` from `Orders.Rates.Get` (`src/Rates.cs:3`), host `rates.example`", page);

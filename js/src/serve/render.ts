@@ -2,7 +2,7 @@
 import { Item, Reply, Retriever, short } from './retrieve.js';
 import { Revision } from './store.js';
 
-const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'handlers', 'steps', 'entry points', 'other repositories', 'direct users', 'effects', 'tests', 'unresolved'];
+const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'handlers', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'tests', 'unresolved'];
 export const DefaultBudget = 2000, MaxBudget = 12000;
 const tokens = (s: string) => Math.ceil(s.length / 4);
 
@@ -43,22 +43,42 @@ function marks(i: Item, withDepth: boolean): string[] {
 const flags = (i: Item, withDepth = true) => { const f = marks(i, withDepth); return f.length > 0 ? `  [${f.join('; ')}]` : ''; };
 const code = (i: Item) => (i.code ? `  | ${i.code}` : '');
 
-/** What the other repository's code does with it: said by its own context, grouped by kind, each with its line there. */
+/**
+ * What the other repository's code does with what it is sent: said by its own context, each with its line there.
+ * For code that receives (a handler of a message sent here, a route called from here) the reads are spelled out in
+ * full: which members are read, which its copy has and no read was seen of, where the whole object went on unread,
+ * and when none of that was recorded at all.
+ */
 function there(o: NonNullable<Item['other_repository']>): string {
-  if (!o.does || o.does.length === 0) return '';
-  const by = new Map<string, string[]>();
-  for (const a of o.does) {
-    const at = a.line && a.file === o.file ? `:${a.line}` : a.file ? ` ${a.file}${a.line ? `:${a.line}` : ''}` : '';
-    (by.get(a.what) ?? by.set(a.what, []).get(a.what)!).push(`${a.what === 'uses' ? a.name : short(a.name)}${a.op ? ` (${a.op})` : ''}${a.inferred ? ' (inferred)' : ''}${at}`);
+  const lines: string[] = [];
+  const at = (a: { file?: string; line?: number }) => (a.line && a.file === o.file ? `:${a.line}` : a.file ? ` ${a.file}${a.line ? `:${a.line}` : ''}` : '');
+  const uses = (o.does ?? []).filter(a => a.what === 'uses');
+  const receives = o.role === 'receiver' || o.role === 'callee' || (o.role === undefined && o.dir === 'out');
+  if (receives) {
+    if (!o.reads_recorded) lines.push('members read there: NOT RECORDED (its context was written by a reader, or a version, that does not record reads): nothing is known about which members it uses');
+    else {
+      const read = new Set(uses.map(a => a.name));
+      lines.push(uses.length > 0 ? `members read there: ${uses.map(a => `${a.name}${a.inferred ? ' (inferred)' : ''}${at(a)}`).join(', ')}` : 'members read there: none seen');
+      const unread = (o.carries ?? []).filter(m => !read.has(m));
+      if (unread.length > 0) lines.push(`its copy also has, with no read seen: ${unread.join(', ')}${o.carries_more ? ` and ${o.carries_more} more` : ''}`);
+      if (o.handed_on && o.handed_on.length > 0) lines.push(`INCOMPLETE: the whole object is given to ${o.handed_on.map(h => `${h.to}${at(h)}`).join(', ')}, which was not followed: members read there are not known`);
+    }
   }
-  const said = [...by].map(([what, names]) => `${what === 'uses' ? 'uses of what comes in' : what} ${names.join(', ')}`).join('; ');
-  return `\n      there, by its own context: ${said}${o.does_more ? `; ${o.does_more} more not listed` : ''}`;
+  const by = new Map<string, string[]>();
+  for (const a of o.does ?? []) {
+    if (a.what === 'uses' && receives) continue;
+    (by.get(a.what) ?? by.set(a.what, []).get(a.what)!).push(`${a.what === 'uses' ? a.name : short(a.name)}${a.op ? ` (${a.op})` : ''}${a.inferred ? ' (inferred)' : ''}${at(a)}`);
+  }
+  if (by.size > 0) lines.push(`${[...by].map(([what, names]) => `${what === 'uses' ? 'uses of what comes in' : what} ${names.join(', ')}`).join('; ')}${o.does_more ? `; ${o.does_more} more not listed` : ''}`);
+  return lines.length > 0 ? `\n      there, by its own context: ${lines.join('\n        ')}` : '';
 }
+
+const Role = { caller: 'called by', sender: 'sent by (not a consumer)', callee: 'answered by', receiver: 'received by' } as const;
 
 export function line(i: Item): string {
   const at = i.file ? `${i.file}${i.line ? `:${i.line}` : ''}` : 'no file';
   const o = i.other_repository;
-  const other = o && i.section === 'other repositories' ? `  ${o.dir === 'in' ? 'used by' : 'goes to'} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''})${there(o)}` : '';
+  const other = o && i.other_repository !== undefined ? `  ${Role[o.role ?? (o.dir === 'in' ? 'caller' : 'receiver')]} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''})${there(o)}` : '';
   const detail = i.detail ? ` (${i.detail.slice(0, 160)})` : '';
   if (i.rel === 'unresolved') return `${i.src ? short(i.src) : '?'}: ${i.dst}${detail}  ${at}${flags(i)}  ${i.id}`;
   if (i.src === null) return `${i.rel} ${i.dst}${detail}  ${at}${other}${flags(i)}  ${i.id.split('<')[0]}`;
@@ -158,9 +178,9 @@ function pick(r: Reply, budget: number, withStale: boolean): { shown: Item[]; le
 }
 
 function staleNote(hidden: Item[]): string {
-  const links = hidden.filter(i => i.section === 'other repositories').length;
+  const links = hidden.filter(i => i.other_repository !== undefined).length;
   if (links > 0 && links === hidden.length) return `${links} connections to other repositories were left out (see the note below); include_stale=true gives them marked STALE.`;
-  const files = [...new Set(hidden.filter(i => i.section !== 'other repositories').map(i => i.file).filter((f): f is string => f !== null))];
+  const files = [...new Set(hidden.filter(i => i.other_repository === undefined).map(i => i.file).filter((f): f is string => f !== null))];
   return `${hidden.length} facts were left out because their files changed after the read (${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}): ` +
     'they describe the code as it was. Run `contexus index` for the code as it is, or ask with include_stale=true to see them marked STALE.';
 }

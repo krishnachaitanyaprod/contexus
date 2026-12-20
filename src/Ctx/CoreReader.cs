@@ -775,7 +775,7 @@ public sealed partial class CoreReader(string root, Facts facts)
 
     // ---------------------------------------------------------------- bodies: calls, creations, reads and writes
 
-    sealed record Use(ISymbol Owner, string Rel, ISymbol Target, Location Location, bool Write, ImmutableArray<ITypeSymbol> TypeArgs, ISymbol? Constructor = null, bool OnlyCandidate = false);
+    sealed record Use(ISymbol Owner, string Rel, ISymbol Target, Location Location, bool Write, ImmutableArray<ITypeSymbol> TypeArgs, ISymbol? Constructor = null, bool OnlyCandidate = false, ISymbol? To = null);
 
     [DiagnosticAnalyzer(LanguageNames.CSharp, LanguageNames.VisualBasic)]
     sealed class Collector : DiagnosticAnalyzer
@@ -796,10 +796,26 @@ public sealed partial class CoreReader(string root, Facts facts)
             context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze);
             context.RegisterOperationAction(On, OperationKind.Invocation, OperationKind.ObjectCreation,
                 OperationKind.PropertyReference, OperationKind.FieldReference, OperationKind.EventReference,
-                OperationKind.MethodReference, OperationKind.TypeOf, OperationKind.Invalid, OperationKind.SimpleAssignment, OperationKind.EventAssignment, OperationKind.CompoundAssignment,
+                OperationKind.MethodReference, OperationKind.ParameterReference, OperationKind.TypeOf, OperationKind.Invalid, OperationKind.SimpleAssignment, OperationKind.EventAssignment, OperationKind.CompoundAssignment,
                 OperationKind.DynamicInvocation, OperationKind.DynamicMemberReference, OperationKind.DynamicObjectCreation,
                 OperationKind.Throw, OperationKind.IsType, OperationKind.IsPattern, OperationKind.CatchClause, OperationKind.DeclarationPattern, OperationKind.TypePattern, OperationKind.Return);
             context.RegisterSyntaxNodeAction(c => NullChecks.Inspect(c, Owner(c.ContainingSymbol), NullBranches, Returns), SyntaxKind.IfStatement, SyntaxKind.MethodDeclaration);
+        }
+
+        /// <summary>
+        /// A parameter that carries data (a class of the repository with no methods of its own) given whole to a call:
+        /// which of its members are read from there on is not seen from this method. Recorded so that "no read of this
+        /// member was seen" can be told apart from "the whole object went somewhere else".
+        /// </summary>
+        void HandedOn(IParameterReferenceOperation given, ISymbol owner, Location loc)
+        {
+            if (given.Parameter.Type is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, SpecialType: SpecialType.None } type) return;
+            if (!type.Locations.Any(l => l.IsInSource) || type.GetMembers().OfType<IMethodSymbol>().Any(m => m.MethodKind == MethodKind.Ordinary && !m.IsImplicitlyDeclared)) return;
+            IOperation at = given;
+            while (at.Parent is IConversionOperation or IParenthesizedOperation or IArrayInitializerOperation or IArrayCreationOperation) at = at.Parent;
+            if (at.Parent is not IArgumentOperation { Parent: var call }) return;
+            ISymbol? to = call switch { IInvocationOperation i => i.TargetMethod, IObjectCreationOperation o => o.Constructor, _ => null };
+            if (to != null) Uses.Add(new Use(owner, "hands_on", type, loc, false, [], To: to));
         }
 
         void On(OperationAnalysisContext c)
@@ -817,6 +833,7 @@ public sealed partial class CoreReader(string root, Facts facts)
                 else if (op is IInvocationOperation { TargetMethod.Name: "OnDelete" } && owner.ContainingType?.BaseType?.Name == "ModelSnapshot") BodyNotes.Inspect(op, owner, Notes, Unresolved);
                 return;
             }
+            if (op is IParameterReferenceOperation given) { HandedOn(given, owner, loc); return; }
             if (op is IInvocationOperation or IObjectCreationOperation) BodyDoors.Inspect(op, owner, Doors, Unresolved, Notes);
             BodyNotes.Inspect(op, owner, Notes, Unresolved);
             if (op is IEventAssignmentOperation or ICompoundAssignmentOperation) return;
@@ -908,6 +925,23 @@ public sealed partial class CoreReader(string root, Facts facts)
                 if (file == null || !InRepo(u.Owner)) continue; // generated during the build
                 line = u.Location.GetLineSpan().StartLinePosition.Line + 1;
                 src = DeclareSymbol(u.Owner);
+            }
+            if (u.Rel == "hands_on")
+            {
+                if (!InRepo(Canon(u.Target)) || u.To == null) continue;
+                var given = facts.Edge(src, "hands_on", Target(u.Target), file, line);
+                // Several calls may take it: each is kept by name, and the ones in this repository also by id, so a reader of the facts can follow them.
+                var names = given.Attrs.TryGetValue("to", out var hadTo) && hadTo is List<string> knownTo ? knownTo : [];
+                var toName = $"{u.To.ContainingType?.Name}.{(u.To is IMethodSymbol { MethodKind: MethodKind.Constructor } ? "new" : u.To.Name)}";
+                if (!names.Contains(toName)) names.Add(toName);
+                given.Attrs["to"] = names;
+                if (InRepo(Canon(u.To)) && Target(u.To) is { } toId)
+                {
+                    var ids = given.Attrs.TryGetValue("to_ids", out var hadIds) && hadIds is List<string> knownIds ? knownIds : [];
+                    if (!ids.Contains(toId)) ids.Add(toId);
+                    given.Attrs["to_ids"] = ids;
+                }
+                continue;
             }
             // Reads and writes are kept for the repo's own members; calls and creations also for packages.
             var external = u.Rel is "calls" or "creates" or "references";
