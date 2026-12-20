@@ -109,31 +109,30 @@ public sealed partial class LinkTests
         {
             var (output, error) = (new StringWriter(), new StringWriter());
             Query.Run(a[0], [.. a.Skip(1), "--in", dir], output, error, null);
-            // Sentences wrap at the width of a terminal: one space between words is what is compared.
-            return System.Text.RegularExpressions.Regex.Replace(output.ToString() + error.ToString(), @"\s+", " ");
+            return a[0] == "brief" ? BriefText.Flat(output.ToString() + error.ToString()) : System.Text.RegularExpressions.Regex.Replace(output.ToString() + error.ToString(), @"\s+", " ");
         }
 
         // The convention puts v2 before every attribute route; a delete of a soft-deleted entity only marks it.
         var delete = Ask("brief", "DELETE /v2/api/books/7");
-        Assert.True(delete.StartsWith("Deleting a book", StringComparison.Ordinal), delete);
-        Assert.Contains("It marks rows as deleted in the table Book.", delete);
-        Assert.Contains("The rows stay in the table Book: a delete only marks them as deleted (ISoftDeletedEntity).", delete);
-        // A table no mapping names is named after its class; cited where this work changes it.
-        Assert.Equal("Shelf/Books.cs:37", System.Text.RegularExpressions.Regex.Match(delete, @"table\s+Book: marks deleted \(by name\)\s+(\S+)").Groups[1].Value);
-        Assert.Contains("That change is worked out from the name of the repository method it calls (DeleteAsync).", delete);
+        Assert.StartsWith("http_route DELETE /v2/api/books/{} ", delete);
+        Assert.Contains("BooksController.Delete serves_http DELETE /v2/api/books/{} (DELETE /v2/api/books/{id}) Shelf/Books.cs:36", delete);
+        // A table no mapping names is named after its class; cited where this work changes it, with the rule that
+        // worked it out from the repository method it calls.
+        Assert.Contains("Shelf/Books.cs:37 writes_table Book (soft delete; soft ISoftDeletedEntity) [inferred by ef.repository-call: the repository call IRepository<Book>.DeleteAsync (no table mapping found: named after the class Book)]", delete);
         // The mediator hands the request to its handler, which adds a loan.
         var back = Ask("brief", "POST /v2/api/books/7/return");
-        Assert.Contains("ReturnBookHandler.Handle", back);
-        Assert.Contains("adds rows to the table Loan", back);
+        Assert.StartsWith("http_route POST /v2/api/books/{}/return ", back);
+        Assert.Contains("Shelf/Books.cs:39 ReturnBookHandler.Handle [inferred by mediator.handler] below: 1 writes_table", back);
+        Assert.Contains("Shelf/Books.cs:30 writes_table Loan (insert)", back);
         // A POCO controller, an area's conventional route, and a group prefix given to a helper.
-        Assert.Contains("route GET /v2/api/ping Shelf/Books.cs", Ask("brief", "GET /v2/api/ping"));
-        Assert.Contains("route POST /Admin/Shelf/Delete/{id?} Shelf/Books.cs", Ask("brief", "POST /Admin/Shelf/Delete/3"));
-        Assert.DoesNotContain("route POST /Shelf/Delete", Ask("brief", "POST /Shelf/Delete/3"));
-        Assert.Contains("route DELETE /api/shelves/{id} Shelf/GlobalPrefix.cs", Ask("brief", "DELETE /api/shelves/3"));
-        Assert.StartsWith("Returning a book", back);
+        Assert.Contains("PingController.Get serves_http GET /v2/api/ping Shelf/Books.cs:44", Ask("brief", "GET /v2/api/ping"));
+        Assert.Contains("ShelfController.Delete serves_http POST /admin/shelf/delete/{} (POST /Admin/Shelf/Delete/{id?}) Shelf/Books.cs:50", Ask("brief", "POST /Admin/Shelf/Delete/3"));
+        Assert.DoesNotMatch("(?i)serves_http POST /shelf/delete", Ask("brief", "POST /Shelf/Delete/3"));
+        Assert.Contains("Endpoints.MapShelves serves_http DELETE /api/shelves/{} (DELETE /api/shelves/{id}) Shelf/GlobalPrefix.cs:17", Ask("brief", "DELETE /api/shelves/3"));
         // A class that does one thing is told through its Handle.
         var handler = Ask("brief", "ReturnBookHandler");
-        Assert.StartsWith("ReturnBookHandler.Handle", handler);
-        Assert.Contains("adds rows to the table Loan", handler);
+        Assert.StartsWith("class Shelf.ReturnBookHandler ", handler);
+        Assert.Matches(@"ReturnBookHandler\.Handle Shelf/Books\.cs \S+ Shelf/Books\.cs:30 writes_table Loan \(insert\)", handler);
+        Assert.Contains("entry points (1) BooksController.Return serves_http POST /v2/api/books/{}/return", handler);
     }
 }
