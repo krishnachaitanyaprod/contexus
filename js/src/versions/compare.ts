@@ -1,0 +1,340 @@
+// What differs between two kept revisions, fact by fact (docs/schema-v2.md). Nothing here judges a change: each is a
+// fact that one side has and the other has not, or has differently, with where each side read it. A line that moved
+// is not a change. A difference that may come from how completely each side was read is said to be that.
+import { execFileSync } from 'node:child_process';
+import * as gitSafe from '../git.js';
+import { Database } from '../sqlite.js';
+import * as versions from './db.js';
+
+export const Groups = ['contracts', 'database', 'validation', 'flows', 'dependencies', 'architecture', 'settings', 'other', 'unresolved'] as const;
+export type Group = typeof Groups[number];
+
+/** Which kind of change a relation is. A relation not listed is 'other': counted and shown, never dropped. */
+export const GroupOf: Record<string, Group> = {
+  serves_http: 'contracts', serves_grpc: 'contracts', serves_wcf: 'contracts', has_member: 'contracts', consumes: 'contracts', handles_event: 'contracts', runs_job: 'contracts',
+  reads_table: 'database', writes_table: 'database', relates_to: 'database', migrates: 'database', maps_to: 'database', watches_table: 'database', calls_procedure: 'database',
+  uses_model: 'database', reads_cache: 'database', writes_cache: 'database',
+  validates: 'validation', refuses: 'validation', checks_model_state: 'validation', guards: 'validation', annotated_with: 'validation',
+  calls: 'flows', creates: 'flows', references: 'flows', renders: 'flows', includes: 'flows', publishes: 'flows', enqueues: 'flows', throws: 'flows', catches: 'flows',
+  handles_exception: 'flows', exits: 'flows', resolves_to: 'flows',
+  references_package: 'dependencies', calls_http: 'dependencies', calls_grpc: 'dependencies', calls_wcf: 'dependencies', imports: 'dependencies', packages: 'dependencies', depends_on: 'dependencies',
+  contains_project: 'architecture', references_project: 'architecture', inherits: 'architecture', implements: 'architecture', overrides: 'architecture', injects: 'architecture',
+  registered_as: 'architecture', declares: 'architecture', builds: 'architecture', links_to: 'architecture',
+  reads_config: 'settings', binds_config: 'settings', sets: 'settings',
+};
+const KindGroup: Record<string, Group> = {
+  http_route: 'contracts', queue: 'contracts', event: 'contracts', job: 'contracts', grpc_service: 'contracts', grpc_method: 'contracts', enum_member: 'contracts',
+  method: 'contracts', function: 'contracts', property: 'contracts', field: 'contracts',
+  db_table: 'database', db_procedure: 'database', db_trigger: 'database', sql_script: 'database', cache_key: 'database',
+  config_key: 'settings', config_file: 'settings',
+  package: 'dependencies', external: 'dependencies',
+  project: 'architecture', solution: 'architecture', workspace: 'architecture', class: 'architecture', interface: 'architecture', record: 'architecture', struct: 'architecture',
+  enum: 'architecture', module: 'architecture', compose_service: 'architecture', dockerfile: 'architecture', cloud_resource: 'architecture', cloud_template: 'architecture',
+  pipeline: 'architecture', build_file: 'architecture', view: 'architecture', type: 'architecture', delegate: 'architecture',
+};
+/** Follows from another change listed already (a class that is new has new members), or says little alone: counted, listed only when asked for. */
+const Minor = new Set(['uses_type', 'declares', 'has_member', 'imports']);
+const Types = new Set(['class', 'interface', 'record', 'struct', 'enum', 'function', 'module', 'view', 'type', 'delegate']);
+/** Attributes that say where, not what: a fact whose only difference is one of these has moved, not changed. */
+const Where = new Set(['lines', 'line', 'rules_from', 'at', 'span']);
+
+export interface Side { file: string | null; line: number | null; id: string | null; places?: number }
+export interface Change {
+  group: Group; change: 'added' | 'removed' | 'changed'; what: 'fact' | 'entity' | 'unresolved';
+  statement: string; rel: string; src: string | null; dst: string | null; basis: 'resolved' | 'inferred' | 'unresolved';
+  before?: Side; after?: Side; detail?: string;
+  /** Set when this may be a difference in how the two sides were read and not in the code: why. */
+  unsure?: string; minor?: boolean;
+}
+export interface Lineage { from: string; to: string[]; kind: string; name: string; how: 'moved' | 'possible' | 'ambiguous'; rule: string; from_file: string | null; to_file: (string | null)[] }
+export interface Comparison {
+  from: SideInfo; to: SideInfo;
+  /** Set when the two revisions were not read the same way: every difference may then be one of reading. */
+  not_alike: string[];
+  changes: Change[];
+  lineage: Lineage[];
+  /** Facts that are the same and only sit on other lines or in a renamed file. */
+  moved: { facts: number; entities: number };
+  totals: Record<string, { added: number; removed: number; changed: number; unsure: number; minor: number }>;
+  files: { changed: number; renamed: [string, string][] };
+  notes: string[];
+}
+export interface SideInfo { rev: string; commit: string; working: boolean; engine: string; pipeline: string; reading: string; how: string; installed: number; gaps: number; compile_errors: number; read_now: boolean; seconds: number }
+
+interface Ent { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; provenance: string; attrs: string | null }
+interface Edge { id: string; src: string; rel: string; dst: string; attrs: string | null; provenance: string; file: string | null; line: number | null }
+
+const parse = (s: string | null): Record<string, unknown> => { try { return s ? JSON.parse(s) as Record<string, unknown> : {}; } catch { return {}; } };
+/** A value without the places in it: "src/a.ts:41" is "src/a.ts" whatever the line. */
+const placeless = (v: unknown): unknown =>
+  typeof v === 'string' ? v.replace(/^([^\s:]+\.[A-Za-z0-9]{1,8}):\d+(-\d+)?$/, '$1')
+  : Array.isArray(v) ? v.map(placeless)
+  : v !== null && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().filter(k => !Where.has(k)).map(k => [k, placeless((v as Record<string, unknown>)[k])]))
+  : v;
+const what = (attrs: string | null): string => JSON.stringify(placeless(parse(attrs)));
+const show = (v: unknown) => (v === undefined ? 'not set' : typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 100);
+/** How one attribute differs: for two lists, what was put in and taken out; otherwise the value before and after. */
+function differs(k: string, p: unknown, q: unknown): string {
+  if (Array.isArray(p ?? []) && Array.isArray(q ?? []) && (Array.isArray(p) || Array.isArray(q))) {
+    const x = ((p as unknown[]) ?? []).map(v => JSON.stringify(v)), y = ((q as unknown[]) ?? []).map(v => JSON.stringify(v));
+    const put = y.filter(v => !x.includes(v)), took = x.filter(v => !y.includes(v));
+    if (put.length + took.length > 0) return `${k}: ${[...took.slice(0, 3).map(v => 'no longer ' + v.slice(0, 90)), ...put.slice(0, 3).map(v => 'now ' + v.slice(0, 90))].join(', ')}${put.length + took.length > 6 ? ', …' : ''}`;
+    return `${k}: same entries in another order`;
+  }
+  return `${k}: ${show(p)} -> ${show(q)}`;
+}
+const keysThatDiffer = (p: Record<string, unknown>, q: Record<string, unknown>) =>
+  [...new Set([...Object.keys(p), ...Object.keys(q)])].filter(k => !Where.has(k) && JSON.stringify(placeless(p[k])) !== JSON.stringify(placeless(q[k]))).sort();
+
+export function sideInfo(row: versions.RevisionRow, commit: string, working: boolean, read_now: boolean, seconds: number): SideInfo {
+  return { rev: row.id, commit, working, engine: row.engine, pipeline: row.pipeline, reading: row.reading, how: working || row.states.some(s => s.commit === commit && s.as_commit) ? 'export' : row.how, installed: row.environment.length,
+    gaps: row.analysis.gaps, compile_errors: row.analysis.compile_errors, read_now, seconds };
+}
+
+/** Files git says were renamed between the two states (old -> new). Null when git cannot say. */
+function renames(root: string, from: string, to: string | null): [string, string][] | null {
+  try {
+    const out = execFileSync('git', gitSafe.args(root, ['-c', 'core.quotepath=off', 'diff', '-M', '--name-status', '-z', '--relative', from, ...(to ? [to] : [])]),
+      { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 }).toString('utf8').split('\0');
+    const pairs: [string, string][] = [];
+    for (let i = 0; i < out.length; i++) if (/^R\d*$/.test(out[i])) { pairs.push([out[i + 1], out[i + 2]]); i += 2; } else if (/^[A-Z]\d*$/.test(out[i])) i += 1;
+    return pairs;
+  } catch { return null; }
+}
+
+/**
+ * Compares two kept revisions. `db` is the versioned store; a and b name the revision and the commit each is read as.
+ * `scope`: only changes whose file starts with it, or whose statement names it.
+ */
+export function compare(root: string, db: Database, a: { row: versions.RevisionRow; commit: string; info: SideInfo }, b: { row: versions.RevisionRow; commit: string; info: SideInfo }, scope: string | null = null): Comparison {
+  for (const p of ['a_', 'b_']) for (const t of ['files', 'entities', 'edges', 'gaps', 'search']) db.exec(`DROP VIEW IF EXISTS temp.${p}${t}`);
+  for (const p of ['a_', 'b_']) for (const t of ['ru', 'meta']) db.exec(`DROP TABLE IF EXISTS temp.${p}${t}`);
+  versions.views(db, a.row.id, a.commit, 'a_');
+  versions.views(db, b.row.id, b.commit, 'b_');
+  const notes: string[] = [];
+  const not_alike: string[] = [];
+  if (a.row.engine !== b.row.engine) not_alike.push(`read by different readers (${a.row.engine}, ${b.row.engine})`);
+  if (a.row.pipeline !== b.row.pipeline) not_alike.push(`read by different versions of the reader (${a.row.pipeline}, ${b.row.pipeline})`);
+  if (a.row.reading !== b.row.reading) not_alike.push(`read in different ways (${a.row.reading}, ${b.row.reading})`);
+  if (JSON.stringify(a.row.environment) !== JSON.stringify(b.row.environment)) not_alike.push('read with different things installed beside the code');
+  if (a.info.how !== b.info.how) not_alike.push(`one read from the commit's files alone, the other in a working folder that held more`);
+
+  // Only the groups one side has and the other has not can hold a difference: a group both have is the same rows.
+  const only = (x: string, y: string) => `SELECT unit FROM ${x}ru WHERE unit NOT IN (SELECT unit FROM ${y}ru)`;
+  const ents = (x: string, y: string) => db.prepare(`SELECT id, kind, name, file, line_start, line_end, provenance, attrs FROM v_entities WHERE unit IN (${only(x, y)})`).all() as unknown as Ent[];
+  const edges = (x: string, y: string) => db.prepare(`SELECT id, src, rel, dst, attrs, provenance, evidence_file AS file, evidence_line AS line FROM v_edges WHERE unit IN (${only(x, y)})`).all() as unknown as Edge[];
+  const gaps = (x: string, y: string) => db.prepare(`SELECT id, entity, reason, file, line, attrs FROM v_gaps WHERE unit IN (${only(x, y)})`).all() as { id: string; entity: string | null; reason: string; file: string | null; line: number | null; attrs: string | null }[];
+  const entA = new Map(ents('a_', 'b_').map(e => [e.id, e])), entB = new Map(ents('b_', 'a_').map(e => [e.id, e]));
+  const name = new Map<string, Ent | null>();
+  const look = (side: 'a_' | 'b_', id: string): Ent | null => {
+    const k = side + id;
+    if (!name.has(k)) name.set(k, (db.prepare(`SELECT id, kind, name, file, line_start, line_end, provenance, attrs FROM ${side}entities WHERE id = ?`).get(id) as unknown as Ent | undefined) ?? null);
+    return name.get(k)!;
+  };
+  const changedFiles = (db.prepare(`SELECT COUNT(DISTINCT path) AS n FROM units WHERE file_hash IS NOT NULL AND (id IN (${only('a_', 'b_')}) OR id IN (${only('b_', 'a_')}))`).get() as { n: number }).n;
+
+  // ---- how completely each side was read, by file and by project
+  const gapKey = (side: string) => {
+    const m = new Map<string, Set<string>>();
+    for (const g of db.prepare(`SELECT g.file AS file, g.reason AS reason, g.entity AS entity, e.kind AS kind, e.file AS pfile, g.attrs AS attrs FROM ${side}gaps g LEFT JOIN ${side}entities e ON e.id = g.entity`).all() as { file: string | null; reason: string; entity: string | null; kind: string | null; pfile: string | null; attrs: string | null }[]) {
+      // A gap about a whole project speaks for every file under the project's folder.
+      const at = g.kind === 'project' && g.pfile ? 'dir:' + (g.pfile.includes('/') ? g.pfile.slice(0, g.pfile.lastIndexOf('/') + 1) : '') : g.file ? 'file:' + g.file : null;
+      if (at === null) continue;
+      const detail = g.kind === 'project' ? String(parse(g.attrs).detail ?? '') : '';
+      (m.get(at) ?? m.set(at, new Set()).get(at)!).add(g.reason + (detail ? ` (${detail})` : ''));
+    }
+    return m;
+  };
+  const gapsA = gapKey('a_'), gapsB = gapKey('b_');
+  const dirs = [...new Set([...gapsA.keys(), ...gapsB.keys()].filter(k => k.startsWith('dir:')))];
+  const uneven = (file: string | null): string | undefined => {
+    if (not_alike.length > 0) return `the two revisions were ${not_alike[0]}`;
+    if (file === null) return undefined;
+    for (const k of ['file:' + file, ...dirs.filter(d => file.startsWith(d.slice(4)))]) {
+      const x = gapsA.get(k) ?? new Set<string>(), y = gapsB.get(k) ?? new Set<string>();
+      const one = [...x].filter(r => !y.has(r)), other = [...y].filter(r => !x.has(r));
+      if (one.length > 0 || other.length > 0)
+        return `the reader left different things unresolved ${k.startsWith('dir:') ? `in the project at ${k.slice(4) || 'the root'}` : `in ${file}`} on the two sides (${[...one.map(r => 'before: ' + r), ...other.map(r => 'after: ' + r)].slice(0, 2).join('; ').slice(0, 220)})`;
+    }
+    return undefined;
+  };
+
+  // ---- entities: which are new, gone, changed, or the same thing in a renamed file
+  const renamed = renames(root, a.commit, b.info.working ? null : b.commit);
+  if (renamed === null) notes.push('git could not say which files were renamed between the two: a thing in a renamed file shows as removed and added.');
+  const lineage: Lineage[] = [];
+  const same = new Map<string, string>();          // id before -> id after, for a thing whose file git says was renamed
+  for (const [from, to] of renamed ?? []) {
+    for (const x of entA.values()) {
+      if (x.file !== from || entB.has(x.id)) continue;
+      const y = entB.get(x.id.split(from).join(to));
+      if (y && y.kind === x.kind && y.name === x.name && y.file === to) { same.set(x.id, y.id); lineage.push({ from: x.id, to: [y.id], kind: x.kind, name: x.name, how: 'moved', rule: 'lineage.git-rename', from_file: from, to_file: [to] }); }
+    }
+  }
+  // Things of one name declared more than once in a file carry their line in their id (name@41): the same
+  // declarations in the same order, on other lines, are the same things.
+  const numbered = (m: Map<string, Ent>) => {
+    const g = new Map<string, Ent[]>();
+    for (const e of m.values()) { const r = /^(.*)@\d+$/.exec(e.id); if (r) (g.get(r[1]) ?? g.set(r[1], []).get(r[1])!).push(e); }
+    for (const l of g.values()) l.sort((p, q) => (p.line_start ?? 0) - (q.line_start ?? 0));
+    return g;
+  };
+  const numA = numbered(entA), numB = numbered(entB);
+  for (const [base, xs] of numA) {
+    const ys = numB.get(base);
+    if (!ys || ys.length !== xs.length) continue;
+    xs.forEach((x, i) => { if (x.id !== ys[i].id && !entB.has(x.id) && !same.has(x.id) && x.kind === ys[i].kind) same.set(x.id, ys[i].id); });
+  }
+  const taken = new Set(same.values());
+  const goneE = [...entA.values()].filter(e => !entB.has(e.id) && !same.has(e.id) && look('b_', e.id) === null);
+  const newE = [...entB.values()].filter(e => !entA.has(e.id) && !taken.has(e.id) && look('a_', e.id) === null);
+  // Same kind and name, gone on one side and new on the other, with no rename to tie them: one of each may be the
+  // same thing, and is said to be possible; several are listed as they are, and none is chosen.
+  const byName = (list: Ent[]) => { const m = new Map<string, Ent[]>(); for (const e of list) if (Types.has(e.kind)) (m.get(e.kind + '\0' + e.name) ?? m.set(e.kind + '\0' + e.name, []).get(e.kind + '\0' + e.name)!).push(e); return m; };
+  const goneBy = byName(goneE), newBy = byName(newE);
+  for (const [k, xs] of goneBy) {
+    const ys = newBy.get(k);
+    if (!ys) continue;
+    if (xs.length === 1 && ys.length === 1) lineage.push({ from: xs[0].id, to: [ys[0].id], kind: xs[0].kind, name: xs[0].name, how: 'possible', rule: 'lineage.same-name', from_file: xs[0].file, to_file: [ys[0].file] });
+    else for (const x of xs) lineage.push({ from: x.id, to: ys.map(y => y.id), kind: x.kind, name: x.name, how: 'ambiguous', rule: 'lineage.same-name', from_file: x.file, to_file: ys.map(y => y.file) });
+  }
+
+  const changes: Change[] = [];
+  const moved = { facts: 0, entities: 0 };
+  const basisOf = (p: string): 'resolved' | 'inferred' => (p === 'parsed' ? 'resolved' : 'inferred');
+  const entGroup = (e: Ent): Group => (e.kind === 'constructor' ? 'contracts' : Object.hasOwn(KindGroup, e.kind) ? KindGroup[e.kind] : 'other');
+  const goneIds = new Set(goneE.map(e => e.id)), newIds = new Set(newE.map(e => e.id));
+  const ownerGone = (e: Ent, side: 'a_' | 'b_', set: Set<string>): boolean =>
+    (db.prepare(`SELECT src FROM ${side}edges WHERE dst = ? AND rel IN ('has_member', 'declares')`).all(e.id) as { src: string }[]).some(o => set.has(o.src) && Types.has((side === 'a_' ? entA : entB).get(o.src)?.kind ?? ''));
+  for (const e of goneE) {
+    if (e.kind === 'external') continue;
+    changes.push({ group: entGroup(e), change: 'removed', what: 'entity', statement: `${e.kind} ${e.name}`, rel: e.kind, src: null, dst: e.name, basis: basisOf(e.provenance),
+      before: { file: e.file, line: e.line_start, id: null }, unsure: uneven(e.file), minor: ownerGone(e, 'a_', goneIds) || undefined });
+  }
+  for (const e of newE) {
+    if (e.kind === 'external') continue;
+    changes.push({ group: entGroup(e), change: 'added', what: 'entity', statement: `${e.kind} ${e.name}`, rel: e.kind, src: null, dst: e.name, basis: basisOf(e.provenance),
+      after: { file: e.file, line: e.line_start, id: null }, unsure: uneven(e.file), minor: ownerGone(e, 'b_', newIds) || undefined });
+  }
+  for (const x of entA.values()) {
+    const y = entB.get(same.get(x.id) ?? x.id);
+    if (!y) continue;
+    if (x.kind === y.kind && x.name === y.name && what(x.attrs) === what(y.attrs)) { if (x.file !== y.file || x.line_start !== y.line_start || x.line_end !== y.line_end) moved.entities++; continue; }
+    if (x.kind === 'external') continue;
+    const p = parse(x.attrs), q = parse(y.attrs);
+    const keys = keysThatDiffer(p, q);
+    changes.push({ group: entGroup(y), change: 'changed', what: 'entity', statement: `${y.kind} ${y.name}`, rel: y.kind, src: null, dst: y.name, basis: basisOf(y.provenance),
+      before: { file: x.file, line: x.line_start, id: null }, after: { file: y.file, line: y.line_start, id: null },
+      detail: [x.kind !== y.kind ? `kind: ${x.kind} -> ${y.kind}` : '', x.name !== y.name ? `name: ${x.name} -> ${y.name}` : '', ...keys.slice(0, 4).map(k => differs(k, p[k], q[k])), keys.length > 4 ? `and ${keys.length - 4} more` : ''].filter(Boolean).join('; '),
+      unsure: uneven(y.file) ?? uneven(x.file) });
+  }
+
+  // ---- facts: the same source, relation and target on both sides is one fact, in however many places
+  const key = (e: Edge, map: boolean) => [map ? same.get(e.src) ?? e.src : e.src, e.rel, map ? same.get(e.dst) ?? e.dst : e.dst, e.provenance].join('\0');
+  const groupA = new Map<string, Edge[]>(), groupB = new Map<string, Edge[]>();
+  for (const e of edges('a_', 'b_')) (groupA.get(key(e, true)) ?? groupA.set(key(e, true), []).get(key(e, true))!).push(e);
+  for (const e of edges('b_', 'a_')) (groupB.get(key(e, false)) ?? groupB.set(key(e, false), []).get(key(e, false))!).push(e);
+  const total = (side: 'a_' | 'b_', src: string, rel: string, dst: string, prov: string) =>
+    (db.prepare(`SELECT COUNT(*) AS n FROM ${side}edges WHERE src = ? AND rel = ? AND dst = ? AND provenance = ?`).get(src, rel, dst, prov) as { n: number }).n;
+  const back = new Map([...same].map(([x, y]) => [y, x]));
+  const say = (side: 'a_' | 'b_', e: Edge): { text: string; src: string; dst: string } => {
+    const s = look(side, e.src), d = look(side, e.dst), at = parse(e.attrs);
+    const detail = [at.op, at.text !== d?.name ? at.text : null, at.error, at.message ? `"${String(at.message)}"` : null].filter(x => typeof x === 'string' && x.length > 0).join('; ');
+    return { text: `${s?.name ?? e.src} ${e.rel} ${d?.name ?? e.dst}${detail ? ` (${detail.slice(0, 120)})` : ''}`, src: s?.name ?? e.src, dst: d?.name ?? e.dst };
+  };
+  const first = (list: Edge[]) => [...list].sort((p, q) => (p.file ?? '') < (q.file ?? '') ? -1 : (p.file ?? '') > (q.file ?? '') ? 1 : (p.line ?? 0) - (q.line ?? 0))[0];
+  for (const k of new Set([...groupA.keys(), ...groupB.keys()])) {
+    const xs = groupA.get(k) ?? [], ys = groupB.get(k) ?? [];
+    const sx = xs.map(e => what(e.attrs)).sort(), sy = ys.map(e => what(e.attrs)).sort();
+    if (sx.length === sy.length && sx.every((s, i) => s === sy[i])) { moved.facts += xs.length; continue; }
+    const [src, rel, dst, prov] = k.split('\0');
+    const group: Group = rel === 'serves_http' && sx.length === sy.length ? 'contracts' : (Object.hasOwn(GroupOf, rel) ? GroupOf[rel] : 'other');
+    const minor = Minor.has(rel) || undefined;
+    const x = xs.length > 0 ? first(xs) : null, y = ys.length > 0 ? first(ys) : null;
+    // Places in groups both sides share are the same on both: the counts are of the whole fact on each side.
+    const tA = total('a_', back.get(src) ?? src, rel, back.get(dst) ?? dst, prov), tB = total('b_', src, rel, dst, prov);
+    const said = y ? say('b_', y) : say('a_', x!);
+    const file = (y ?? x)!.file ?? look(y ? 'b_' : 'a_', (y ?? x)!.src)?.file ?? null;
+    const unsure = uneven(file) ?? (x && y ? uneven(x.file) : undefined);
+    const base = { group, what: 'fact' as const, statement: said.text, rel, src: said.src, dst: said.dst, basis: basisOf(prov), unsure, minor };
+    const sideOf = (e: Edge | null, n: number): Side | undefined => (e ? { file: e.file, line: e.line, id: 'f:' + e.id, places: n } : undefined);
+    if (tA === 0 && tB > 0) changes.push({ ...base, change: 'added', after: sideOf(y, tB) });
+    else if (tA > 0 && tB === 0) changes.push({ ...base, change: 'removed', before: sideOf(x, tA) });
+    else {
+      const details: string[] = [];
+      if (tA !== tB) details.push(`in ${tA} ${tA === 1 ? 'place' : 'places'} before, ${tB} after`);
+      if (xs.length === 1 && ys.length === 1) {
+        const p = parse(xs[0].attrs), q = parse(ys[0].attrs);
+        const keys = keysThatDiffer(p, q);
+        details.push(...keys.slice(0, 4).map(c => differs(c, p[c], q[c])), ...(keys.length > 4 ? [`and ${keys.length - 4} more`] : []));
+        if (rel === 'serves_http' && keys.includes('validates')) base.group = 'validation';
+      } else if (tA === tB) details.push('how it is done differs in at least one place');
+      changes.push({ ...base, change: 'changed', before: sideOf(x, tA), after: sideOf(y, tB), detail: details.join('; ') });
+    }
+  }
+
+  // ---- what the reader could not resolve, on one side only
+  const gkey = (g: { entity: string | null; reason: string; file: string | null }) => [g.reason, same.get(g.entity ?? '') ?? g.entity ?? '', g.file ?? ''].join('\0');
+  const ga = new Map(gaps('a_', 'b_').map(g => [gkey(g), g])), gb = new Map(gaps('b_', 'a_').map(g => [[g.reason, g.entity ?? '', g.file ?? ''].join('\0'), g]));
+  for (const [k, g] of ga) if (!gb.has(k)) changes.push({ group: 'unresolved', change: 'removed', what: 'unresolved', statement: `unresolved: ${g.reason}`, rel: 'unresolved', src: null, dst: null, basis: 'unresolved', before: { file: g.file, line: g.line, id: 'g:' + g.id }, unsure: not_alike.length > 0 ? `the two revisions were ${not_alike[0]}` : undefined });
+  for (const [k, g] of gb) if (!ga.has(k)) changes.push({ group: 'unresolved', change: 'added', what: 'unresolved', statement: `unresolved: ${g.reason}`, rel: 'unresolved', src: null, dst: null, basis: 'unresolved', after: { file: g.file, line: g.line, id: 'g:' + g.id }, unsure: not_alike.length > 0 ? `the two revisions were ${not_alike[0]}` : undefined });
+
+  const inScope = (c: Change) => scope === null || [c.before?.file, c.after?.file].some(f => f != null && f.startsWith(scope)) || c.statement.toLowerCase().includes(scope.toLowerCase());
+  const kept = changes.filter(inScope);
+  const totals: Comparison['totals'] = {};
+  for (const c of kept) {
+    const t = totals[c.group] ??= { added: 0, removed: 0, changed: 0, unsure: 0, minor: 0 };
+    if (c.minor) t.minor++; else { t[c.change]++; if (c.unsure) t.unsure++; }
+  }
+  const rank = (c: Change) => Groups.indexOf(c.group) * 8 + (c.minor ? 4 : 0) + (c.unsure ? 2 : 0) + (c.what === 'fact' ? 0 : 1);
+  kept.sort((p, q) => rank(p) - rank(q) || ((p.after ?? p.before)?.file ?? '').localeCompare((q.after ?? q.before)?.file ?? '') || ((p.after ?? p.before)?.line ?? 0) - ((q.after ?? q.before)?.line ?? 0) || p.statement.localeCompare(q.statement));
+  if (a.row.analysis.gaps > 0 || b.row.analysis.gaps > 0)
+    notes.push(`The reader left ${a.row.analysis.gaps} things unresolved before and ${b.row.analysis.gaps} after. A difference in a file where that differs is marked "may be the reading"; code reached only through what is unresolved is in neither side.`);
+  notes.push('Only facts the reader records are compared: a change inside a method that alters none of them (a different calculation, a changed constant) is not here. Read the diff for those.');
+  return { from: a.info, to: b.info, not_alike, changes: kept, lineage, moved, totals, files: { changed: changedFiles, renamed: renamed ?? [] }, notes };
+}
+
+// ---- as text
+
+const tokens = (s: string) => Math.ceil(s.length / 4);
+
+export function text(c: Comparison, budget = 3000, all = false, only: readonly string[] = []): string {
+  const sha = (s: SideInfo) => (s.working ? `the working folder (on ${s.commit.slice(0, 10)}, with uncommitted edits)` : `commit ${s.commit.slice(0, 10)}`);
+  const how = (s: SideInfo) => `${s.engine} reader ${s.pipeline}, ${s.how === 'export' ? 'from the files alone' : 'in the working folder'}, ${s.installed > 0 ? 'packages installed' : 'nothing installed beside them'}${s.read_now ? `, read now in ${s.seconds.toFixed(1)} s` : ', kept from before'}`;
+  const out = [`compare: ${sha(c.from)} -> ${sha(c.to)}`, `before: revision ${c.from.rev} (${how(c.from)})`, `after:  revision ${c.to.rev} (${how(c.to)})`];
+  if (c.not_alike.length > 0) out.push(`! THE TWO SIDES WERE NOT READ ALIKE: ${c.not_alike.join('; ')}. Every difference below may be a difference in the reading, not in the code.`);
+  out.push(`${c.files.changed} files hold a difference${c.files.renamed.length > 0 ? `; ${c.files.renamed.length} renamed` : ''}. ${c.moved.facts} facts and ${c.moved.entities} things only moved (other lines, or a renamed file): not listed.`, '');
+  const groups = Groups.filter(g => c.totals[g] && (only.length === 0 || only.includes(g)));
+  out.push('totals (added / removed / changed; of those, may be the reading; minor not listed):');
+  for (const g of groups) { const t = c.totals[g]; out.push(`  ${g}: +${t.added} -${t.removed} ~${t.changed}${t.unsure > 0 ? `; ${t.unsure} may be the reading` : ''}${t.minor > 0 ? `; ${t.minor} minor` : ''}`); }
+  if (groups.length === 0) out.push('  no fact differs');
+  let used = tokens(out.join('\n'));
+  const tail: string[] = [];
+  if (c.lineage.length > 0) {
+    tail.push('', 'same thing, other place:');
+    const m = c.lineage.filter(l => l.how === 'moved');
+    if (m.length > 0) tail.push(`  ${m.length} things are in a file git says was renamed, and are compared as the same thing (${[...new Set(m.map(l => `${l.from_file} -> ${l.to_file[0]}`))].slice(0, 4).join(', ')}${new Set(m.map(l => l.from_file)).size > 4 ? ', …' : ''})`);
+    for (const l of c.lineage.filter(l => l.how === 'possible').slice(0, 8)) tail.push(`  possible, inferred by ${l.rule}: ${l.kind} ${l.name} at ${l.from_file ?? '?'} and at ${l.to_file[0] ?? '?'} may be one thing that moved. They are compared as two.`);
+    for (const l of c.lineage.filter(l => l.how === 'ambiguous').slice(0, 8)) tail.push(`  not decided: ${l.kind} ${l.name} at ${l.from_file ?? '?'} is gone and ${l.to.length} of that name are new (${l.to_file.join(', ').slice(0, 160)}). None is taken for it.`);
+  }
+  for (const n of c.notes) tail.push(`note: ${n}`);
+  tail.push('Source for a line: `evidence id=<f:…> rev=<commit>` with the commit of that side.');
+  used += tokens(tail.join('\n'));
+  const at = (s: Side | undefined, label: string) => (s ? ` ${label} ${s.file ?? '?'}${s.line ? `:${s.line}` : ''}${s.id ? ` [${s.id}]` : ''}` : '');
+  let left = 0;
+  const cut: Record<string, number> = {};
+  for (const g of groups) {
+    const list = c.changes.filter(x => x.group === g && (all || !x.minor));
+    if (list.length === 0) continue;
+    const head = `\n${g}:`;
+    let wrote = false;
+    for (const x of list) {
+      const line = `  ${x.change === 'added' ? '+' : x.change === 'removed' ? '-' : '~'} ${x.statement}${x.detail ? ` — ${x.detail}` : ''}${x.basis === 'inferred' ? ' (inferred)' : ''}${at(x.before, 'was')}${at(x.after, 'now')}${x.unsure ? `  ?may be the reading: ${x.unsure}` : ''}`;
+      if (used + tokens(line) + (wrote ? 0 : tokens(head)) > budget) { left++; cut[g] = (cut[g] ?? 0) + 1; continue; }
+      if (!wrote) { out.push(head); used += tokens(head); wrote = true; }
+      out.push(line); used += tokens(line) + 1;
+    }
+  }
+  if (left > 0) out.push('', `not shown, to stay within ${budget} tokens: ${Object.entries(cut).map(([g, n]) => `${n} in ${g}`).join(', ')}. Ask again with groups=<group>, scope=<folder or name>, or a larger budget.`);
+  return [...out, ...tail].join('\n');
+}

@@ -1,10 +1,11 @@
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import { DatabaseSync } from './sqlite.js';
-import { Facts, attrsJson, sha, ordinal } from './facts.js';
+import { Facts, attrsJson, sha, ordinal, storedEdgeIds } from './facts.js';
 import * as search from './search.js';
 
 // Same tables and columns as the .NET version (meta, files, entities, edges, gaps, search), so the same queries read either.
-export const SchemaVersion = '3';
+// 4: an edge's id no longer holds its line (see storedEdgeIds), and meta says what was installed beside the code (environment).
+export const SchemaVersion = '4';
 
 const Schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -56,9 +57,11 @@ export function write(path: string, facts: Facts, meta: Record<string, string>, 
     }
     const ed = db.prepare(`INSERT INTO edges(id, src, rel, dst, disc, attrs, provenance, origin, evidence_file, evidence_line, commit_sha, content_hash)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const stored = storedEdgeIds(facts);
+    // Written in the order they always were (by the id they have while read), so a query with no order of its own answers as before.
     for (const e of [...facts.edges.values()].sort((a, b) => ordinal(a.id, b.id))) {
       const attrs = attrsJson(e.attrs);
-      ed.run(e.id, e.src, e.rel, e.dst, e.disc, attrs, e.provenance, e.origin, e.file, e.line, commit,
+      ed.run(stored.get(e.id)![0], e.src, e.rel, e.dst, stored.get(e.id)![1], attrs, e.provenance, e.origin, e.file, e.line, commit,
              sha(e.file ?? '', e.line?.toString() ?? '', attrs));
     }
     const g = db.prepare(`INSERT INTO gaps(id, entity, reason, file, line, commit_sha, attrs, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);

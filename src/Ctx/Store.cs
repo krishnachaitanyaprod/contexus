@@ -11,7 +11,8 @@ namespace Ctx;
 /// </summary>
 public static class Store
 {
-    public const string SchemaVersion = "3";
+    /// <summary>4: an edge's id no longer holds its line (Facts.StoredEdgeIds), and meta says what was installed beside the code.</summary>
+    public const string SchemaVersion = "4";
 
     const string Schema = """
         CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -58,6 +59,7 @@ public static class Store
             // A new file, swapped in only when complete: it needs no journal.
             Run(db, "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;");
             Run(db, Schema);
+            var stored = facts.StoredEdgeIds();
             using var tx = db.BeginTransaction();
 
             Insert(db, tx, "INSERT INTO meta(key, value) VALUES ($a, $b)",
@@ -87,7 +89,7 @@ public static class Store
                     var attrs = Attrs(e.Attrs);
                     return new object?[]
                     {
-                        e.Id, e.Src, e.Rel, e.Dst, e.Disc, attrs, e.Provenance, e.Origin, e.File, e.Line, commit,
+                        stored[e.Id].Id, e.Src, e.Rel, e.Dst, stored[e.Id].Disc, attrs, e.Provenance, e.Origin, e.File, e.Line, commit,
                         Facts.Sha(e.File ?? "", e.Line?.ToString() ?? "", attrs),
                     };
                 }));

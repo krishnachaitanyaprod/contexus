@@ -144,6 +144,16 @@ function stopsRequest(n: ts.SignatureDeclaration): boolean {
   return stops;
 }
 
+const timingOn = process.env.CONTEXUS_TIMING === '1';
+let lastMark = Date.now();
+/** Prints how long a phase of the read took, when CONTEXUS_TIMING=1. */
+export function mark(phase: string): void {
+  if (!timingOn) return;
+  const now = Date.now();
+  process.stderr.write(`[timing] ${phase}: ${((now - lastMark) / 1000).toFixed(1)}s\n`);
+  lastMark = now;
+}
+
 export class Reader {
   private readonly sourceOf = new Map<string, string>();          // absolute program file name -> repo-relative file
   // <form method="post"> in templates (Svelte, Vue, JSX, and server templates: EJS, Pug, Handlebars, Nunjucks, HTML):
@@ -232,17 +242,21 @@ export class Reader {
     this.log(`  ${roots.length} source files in ${this.ws.projects.length} project${this.ws.projects.length === 1 ? '' : 's'}`);
     this.program = this.createProgram(roots);
     this.checker = this.program.getTypeChecker();
+    mark('program');
     const files = roots.map(r => this.program.getSourceFile(r)).filter((s): s is ts.SourceFile => !!s);
     this.prismaSchema();
     this.sqlFiles();
     for (const sf of files) this.declare(sf);
+    mark('declare');
     this.madeRouters();
     this.libs = new Libraries({
       facts: this.facts, checker: () => this.checker, rel: sf => this.rel(sf), line: (sf, n) => this.line(sf, n),
       declarations: n => this.declarations(n), importsOf: sf => this.importsOf(sf), idOf: fn => this.bodyToId.get(fn),
     });
     for (const sf of files) this.libs.collect(sf);
+    mark('collect');
     for (const sf of files) this.walk(sf);
+    mark('walk');
     this.libs.finish(this.sqlTexts);
     for (const u of this.unresolvedAliases.values())
       this.facts.gap(`imports through the path alias ${u.prefix} that the reader could not resolve: what they import is not followed`, u.project, u.file, u.line, `${u.count} import${u.count === 1 ? '' : 's'}, for example ${u.example}`);
@@ -270,6 +284,7 @@ export class Reader {
     for (const e of this.facts.entities.values()) if (e.kind === 'config_key' && this.configVars.has(e.name)) e.attrs.env = this.configVars.get(e.name);
     this.serverTemplates();
     this.formSends();
+    mark('finish passes');
     this.joinLooseCalls();
     this.dropUnservedGuesses();
     this.joinGraphql();

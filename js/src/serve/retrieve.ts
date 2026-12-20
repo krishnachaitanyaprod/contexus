@@ -173,6 +173,12 @@ export class Retriever {
     }
     if (list.some(i => i.section === 'other repositories' && i.other_repository?.dir === 'out'))
       notes = [...notes, 'What another repository does with a call or message ("there, by its own context") is what its context listed when the link was made, for its handler and three calls below. A property read through serialisation or reflection, or handed on inside the whole object, is not listed: no "uses" does not mean it is not read, and where nothing is listed nothing is known.'];
+    if (this.store.kept) {
+      const l = this.links();
+      notes = [...notes, l.recorded
+        ? 'Connections to other repositories are the ones kept with this revision: the other side is as its own context was when they were made, and is not checked against what it is now.'
+        : 'No connections to other repositories were kept with this revision: none are shown, whatever is linked now.'];
+    }
     return { query, revision: this.store.revision(), items: list, totals, notes, ...more };
   }
 
@@ -465,6 +471,12 @@ export class Retriever {
     const state = this.store.stateOf(file);
     const lines: { n: number; text: string }[] = [];
     const text = file ? this.store.lines(file) : null;
+    if (this.store.kept && file && state !== 'committed') {
+      // A fact of a kept revision is shown only against the file its commit has, and only when that is the file it was read from.
+      notes.push(text === null ? `The file is not in commit ${this.store.kept.commit.slice(0, 10)} as git has it here (a shallow clone, or the fact names a file the commit does not hold): no source is shown.`
+        : `The file in commit ${this.store.kept.commit.slice(0, 10)} is not the file this revision was read from: no source is shown.`);
+      return { revision: this.store.revision(), id, statement, basis, how, file, line: from, state: 'stale', lines: [], notes };
+    }
     if (file && state === 'stale') {
       this.store.noteStale(file);
       notes.push(text ? 'This file changed after it was read: the fact may no longer hold, and the lines below are the file as it is now, so the line number may be off.' : 'This file is gone since it was read.');
@@ -535,6 +547,7 @@ export class Retriever {
 
   /** The code a change touches. The store's line numbers are those of the code as it was read, so each file is mapped on the side that is the same as what was read. */
   private diffSeeds(base: string, seed: (id: string, w: number) => void, notes: string[]): void {
+    if (this.store.kept) { notes.push('"diff" is about the working folder, and this reply is about a kept revision of a commit: use `compare` for what changed between two revisions.'); return; }
     const read = this.store.meta.snapshot ?? '';
     const ref = base === '' || base === 'working' ? read : base;
     if (!/^[\w./~^@{}-]+$/.test(ref)) { notes.push(`"${base}" is not a commit, branch or "working".`); return; }
@@ -564,16 +577,20 @@ export class Retriever {
     if (this.linkData) return this.linkData;
     const data: Links = { in: new Map(), out: new Map(), services: [], ownMoved: false, moved: [] };
     const path = join(this.store.root, '.ctx', 'links.json');
-    if (existsSync(path)) {
+    // A kept revision has the links that were made from its own ways in and out, when any were kept with it; never today's.
+    const kept = this.store.kept ? (this.store.db.prepare('SELECT json FROM link_sets WHERE rev = ?').get(this.store.kept.row.id) as { json: string } | undefined)?.json ?? null : null;
+    data.recorded = this.store.kept ? kept !== null : null;
+    if (this.store.kept ? kept !== null : existsSync(path)) {
       try {
-        const doc = JSON.parse(readFileSync(path, 'utf8')) as { made_from?: string | null; services?: { name: string; at: string | null; source?: string; boundary?: string; folder?: boolean }[]; links?: Record<string, unknown>[] };
+        const doc = JSON.parse(kept ?? readFileSync(path, 'utf8')) as { made_from?: string | null; services?: { name: string; at: string | null; source?: string; boundary?: string; folder?: boolean }[]; links?: Record<string, unknown>[] };
         const at = new Map((doc.services ?? []).map(s => [s.name, s.at]));
         const doors = (folder: string) => { try { return createHash('sha256').update(readFileSync(join(folder, '.ctx', 'boundary.json'), 'utf8'), 'utf8').digest('hex'); } catch { return null; } };
         // This repository's doors, and each neighbour's that is a folder here, against what the link was made from.
-        data.ownMoved = typeof doc.made_from === 'string' && doors(this.store.root) !== doc.made_from;
+        data.ownMoved = !this.store.kept && typeof doc.made_from === 'string' && doors(this.store.root) !== doc.made_from;
         const moved = new Map<string, boolean | null>();
         for (const s of doc.services ?? []) {
-          const now = s.folder && s.boundary && s.source ? doors(resolve(this.store.root, s.source)) : null;
+          // For a kept revision the other side is as its context was then: what it is now says nothing about then.
+          const now = !this.store.kept && s.folder && s.boundary && s.source ? doors(resolve(this.store.root, s.source)) : null;
           // A neighbour whose folder is not here (the store was moved, or it never was a folder): not known, which is not "changed".
           moved.set(s.name, s.folder && s.boundary && now !== null ? now !== s.boundary : null);
           if (moved.get(s.name) === true) data.moved.push(clean(s.name));
@@ -596,6 +613,8 @@ export class Retriever {
 }
 
 interface Links {
+  /** For a kept revision: whether links were kept with it. Null for the working folder's store. */
+  recorded?: boolean | null;
   in: Map<string, NonNullable<Item['other_repository']>[]>;
   out: Map<string, NonNullable<Item['other_repository']>[]>;
   services: string[];

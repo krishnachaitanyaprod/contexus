@@ -115,6 +115,46 @@ public sealed class Facts
         return g;
     }
 
+    /// <summary>
+    /// The ids edges are stored under. A relation that can hold in several places (a method calls another on three
+    /// lines) is told apart by its order among the same source, relation and target, never by its line: a line added
+    /// above moves every line below it, and the facts are still the same facts. In-memory id to (stored id, disc).
+    /// </summary>
+    public Dictionary<string, (string Id, string Disc)> StoredEdgeIds()
+    {
+        var stored = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
+        foreach (var e in Edges.Values.Where(e => e.Disc.Length == 0)) stored[e.Id] = (e.Id, "");
+        foreach (var g in Edges.Values.Where(e => e.Disc.Length > 0).GroupBy(e => (e.Src, e.Rel, e.Dst, e.Provenance)))
+        {
+            var n = 0;
+            foreach (var e in g.OrderBy(e => e.File ?? "", StringComparer.Ordinal).ThenBy(e => e.Line ?? 0).ThenBy(e => e.Id, StringComparer.Ordinal))
+            {
+                var disc = n++.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                stored[e.Id] = (Sha(e.Src, e.Rel, e.Dst, disc, e.Provenance), disc);
+            }
+        }
+        return stored;
+    }
+
+    /// <summary>
+    /// What a read found installed beside the code, which shapes how much of the code resolves: the package folders
+    /// (node_modules) and restore results (obj/project.assets.json) of the repository's projects. Part of which
+    /// revision a store is (docs/schema-v2.md); the JavaScript tool computes the same.
+    /// </summary>
+    public static List<string> Environment(string root, IEnumerable<string> manifests)
+    {
+        var dirs = new SortedSet<string>(StringComparer.Ordinal) { "" };
+        foreach (var m in manifests) dirs.Add((Path.GetDirectoryName(m) ?? "").Replace('\\', '/'));
+        var found = new List<string>();
+        foreach (var d in dirs)
+        {
+            if (Directory.Exists(Path.Combine(root, d, "node_modules"))) found.Add($"node_modules@{d}");
+            var assets = Path.Combine(root, d, "obj", "project.assets.json");
+            if (System.IO.File.Exists(assets)) { try { found.Add($"assets@{d}:{FileHash(assets)}"); } catch (IOException) { } }
+        }
+        return found;
+    }
+
     /// <summary>Same hash as the Rails engine: SHA1 of the parts joined by NUL, first 16 hex digits.</summary>
     public static string Sha(params string[] parts)
     {

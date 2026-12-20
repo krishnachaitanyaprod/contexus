@@ -36,6 +36,7 @@ public static class Indexer
             ["reading"] = noBuild ? "source" : "build",
             ["watched"] = System.Text.Json.JsonSerializer.Serialize(Fresh.Watched(root, facts.Files)),
             ["uncommitted"] = System.Text.Json.JsonSerializer.Serialize(Fresh.Uncommitted(root, commit, facts.Files)),
+            ["environment"] = System.Text.Json.JsonSerializer.Serialize(Facts.Environment(root, facts.Entities.Values.Where(e => e.Kind == "project" && e.File != null).Select(e => e.File!))),
         }, commit);
         Timing.Mark("store");
         BoundaryFile.Write(outDir, BoundaryFile.From(facts));
@@ -54,6 +55,7 @@ public static class Indexer
         root = Path.GetFullPath(root);
         using var load = await Loader.LoadAsync(root, restore, log, sourceOnly);
         if (load.Projects.Count == 0 && load.Skipped.Count == 0) return null;
+        var started = Stopwatch.StartNew();
         var facts = new Facts();
         await new CoreReader(root, facts).ReadAsync(load);
         Redact.Apply(facts, root);
@@ -61,7 +63,10 @@ public static class Indexer
         Store.Write(store, facts, new Dictionary<string, string>
         {
             ["schema_version"] = Store.SchemaVersion, ["engine"] = "dotnet", ["pipeline_version"] = version, ["snapshot"] = commit,
-            ["reading"] = sourceOnly ? "source" : "build",
+            ["reading"] = sourceOnly ? "source" : "build", ["branch"] = "", ["uncommitted"] = "[]",
+            ["read_seconds"] = started.Elapsed.TotalSeconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture),
+            ["watched"] = System.Text.Json.JsonSerializer.Serialize(Fresh.Watched(root, facts.Files)),
+            ["environment"] = System.Text.Json.JsonSerializer.Serialize(Facts.Environment(root, facts.Entities.Values.Where(e => e.Kind == "project" && e.File != null).Select(e => e.File!))),
         }, commit);
         return facts;
     }

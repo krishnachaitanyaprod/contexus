@@ -6,6 +6,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { openReadOnly, Database } from '../sqlite.js';
 import * as gitSafe from '../git.js';
+import * as versions from '../versions/db.js';
 
 export interface Ent { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; provenance: string; attrs: Record<string, unknown> }
 export interface Edge { id: string; src: string; rel: string; dst: string; attrs: Record<string, unknown>; provenance: string; file: string | null; line: number | null }
@@ -30,9 +31,15 @@ export interface Revision {
   /** False when git could not say which files changed: only the files a reply cites were compared. */
   whole_tree_checked: boolean;
   state: 'current' | 'stale';
+  /** Set when the facts come from a kept revision of a commit and not from the working folder as last read. */
+  kept?: { rev: string; asked: string; how: string; pipeline: string; reading: string; installed: number; gaps: number; compile_errors: number; read_now: boolean; seconds: number };
 }
 
-export const SupportedSchema = '3';
+/** A kept revision to read in place of .ctx/store.db: the facts of `commit`, whose files are read from git. */
+export interface Kept { row: versions.RevisionRow; commit: string; asked: string; read_now: boolean; seconds: number }
+
+/** 3: as Milestone 1 wrote it. 4: edge ids hold no line. Both are read; only 4 can be kept as a revision. */
+export const SupportedSchema = ['3', '4'];
 const CodeFile = /\.(cs|vb|cshtml|razor|ts|tsx|js|jsx|mjs|cjs|mts|cts|vue|svelte|sql|prisma)$/i;
 const sha1 = (b: Buffer) => createHash('sha1').update(b).digest('hex');
 const json = (s: string | null): Record<string, unknown> => { try { return s ? JSON.parse(s) as Record<string, unknown> : {}; } catch { return {}; } };
@@ -49,18 +56,43 @@ export class Store {
   private refs: Map<string, string> | null = null;
   private rev: Revision | null = null;
 
-  constructor(root: string) {
+  /** Set when this reads a kept revision: every file is then the file as that commit has it, never the working folder's. */
+  readonly kept: Kept | null;
+  private prefix: string | null = null;
+  private readonly text = new Map<string, Buffer | null>();
+
+  constructor(root: string, kept: Kept | null = null) {
     this.root = resolve(root);
-    const path = join(this.root, '.ctx', 'store.db');
-    if (!existsSync(path)) throw new StoreError(`${path} is not there: run \`contexus index\` in ${this.root} first`);
-    this.db = openReadOnly(path);
+    this.kept = kept;
+    if (kept) {
+      const db = versions.openForReading(this.root);
+      if (!db) throw new StoreError(`${versions.pathOf(this.root)} is not there`);
+      try { versions.views(db, kept.row.id, kept.commit); } catch (e) { db.close(); throw new StoreError((e as Error).message); }
+      this.db = db;
+    } else {
+      const path = join(this.root, '.ctx', 'store.db');
+      if (!existsSync(path)) throw new StoreError(`${path} is not there: run \`contexus index\` in ${this.root} first`);
+      this.db = openReadOnly(path);
+    }
     this.meta = Object.fromEntries((this.db.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
-    if (this.meta.schema_version !== SupportedSchema)
-      throw new StoreError(`the store has schema ${this.meta.schema_version ?? 'unknown'} and this version reads schema ${SupportedSchema}: run \`contexus index\` again`);
+    if (!SupportedSchema.includes(this.meta.schema_version ?? ''))
+      throw new StoreError(`the store has schema ${this.meta.schema_version ?? 'unknown'} and this version reads schema ${SupportedSchema.join(' and ')}: run \`contexus index\` again`);
     for (const r of this.db.prepare('SELECT path, hash FROM files').all() as { path: string; hash: string }[]) this.files.set(r.path, r.hash);
     let edited: string[] = [];
     try { edited = JSON.parse(this.meta.uncommitted ?? '[]') as string[]; } catch { /* none recorded */ }
-    this.edited = new Set(edited);
+    this.edited = new Set(kept ? [] : edited);
+  }
+
+  /** A file's bytes as the kept revision's commit has them: null when it is not in that commit, or the commit is not in this clone. */
+  private atCommit(file: string): Buffer | null {
+    if (this.text.has(file)) return this.text.get(file)!;
+    this.prefix ??= (this.git('rev-parse', '--show-prefix') ?? '').trim();
+    let b: Buffer | null = null;
+    try {
+      b = execFileSync('git', gitSafe.args(this.root, ['cat-file', 'blob', `${this.kept!.commit}:${this.prefix}${file}`]), { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 });
+    } catch { /* not there */ }
+    this.text.set(file, b);
+    return b;
   }
 
   close(): void { this.db.close(); }
@@ -123,7 +155,8 @@ export class Store {
   private fingerprint(file: string): string | null {
     if (this.now.has(file)) return this.now.get(file)!;
     let h: string | null = null;
-    try { const abs = join(this.root, file); if (statSync(abs).isFile()) h = sha1(readFileSync(abs)); } catch { /* gone */ }
+    if (this.kept) { const b = this.atCommit(file); h = b ? sha1(b) : null; }
+    else try { const abs = join(this.root, file); if (statSync(abs).isFile()) h = sha1(readFileSync(abs)); } catch { /* gone */ }
     this.now.set(file, h);
     return h;
   }
@@ -131,13 +164,22 @@ export class Store {
   stateOf(file: string | null): FileState {
     if (file === null) return 'unknown';
     const read = this.files.get(file);
-    if (read === undefined) return existsSync(join(this.root, file)) ? 'unknown' : 'stale';
+    if (read === undefined) return this.kept ? 'unknown' : existsSync(join(this.root, file)) ? 'unknown' : 'stale';
     if (this.fingerprint(file) !== read) return 'stale';
     return this.edited.has(file) ? 'uncommitted' : 'committed';
   }
 
   revision(): Revision {
     if (this.rev) return this.rev;
+    if (this.kept) {
+      const k = this.kept, head = this.git('rev-parse', 'HEAD')?.trim() || null;
+      return this.rev = {
+        engine: k.row.engine, read_at_commit: k.commit, read_at_branch: null, read_with_uncommitted: 0, head, head_is_read_commit: head === null ? null : head === k.commit,
+        changed_since_read: [], new_since_read: [], whole_tree_checked: true, state: 'current',
+        kept: { rev: k.row.id, asked: k.asked, how: k.row.how, pipeline: k.row.pipeline, reading: k.row.reading, installed: k.row.environment.length,
+          gaps: k.row.analysis.gaps, compile_errors: k.row.analysis.compile_errors, read_now: k.read_now, seconds: k.seconds },
+      };
+    }
     const commit = this.meta.snapshot && this.meta.snapshot.length > 0 ? this.meta.snapshot : null;
     const head = this.git('rev-parse', 'HEAD')?.trim() || null;
     const changed = new Set<string>();
@@ -175,8 +217,9 @@ export class Store {
     } catch { return null; }
   }
 
-  /** Lines of a file as it is now, or null. */
+  /** Lines of a file as it is now (for a kept revision: as its commit has it, never the working folder's), or null. */
   lines(file: string): string[] | null {
+    if (this.kept) return this.atCommit(file)?.toString('utf8').split(/\r?\n/) ?? null;
     try { return readFileSync(join(this.root, file), 'utf8').split(/\r?\n/); } catch { return null; }
   }
 }

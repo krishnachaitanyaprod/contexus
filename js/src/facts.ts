@@ -99,6 +99,27 @@ export class Facts {
   }
 }
 
+/**
+ * The ids edges are stored under. A relation that can hold in several places (a method calls another on three lines)
+ * is told apart by its order among the same source, relation and target, never by its line: a line added above
+ * moves every line below it, and the facts are still the same facts. Returns in-memory id -> [stored id, disc].
+ */
+export function storedEdgeIds(facts: Facts): Map<string, [string, string]> {
+  const groups = new Map<string, Edge[]>();
+  const out = new Map<string, [string, string]>();
+  for (const e of facts.edges.values()) {
+    if (e.disc === '') { out.set(e.id, [e.id, '']); continue; }
+    const k = [e.src, e.rel, e.dst, e.provenance].join('\0');
+    const g = groups.get(k);
+    if (g) g.push(e); else groups.set(k, [e]);
+  }
+  for (const g of groups.values()) {
+    g.sort((a, b) => ordinal(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0) || ordinal(a.id, b.id));
+    g.forEach((e, n) => out.set(e.id, [sha(e.src, e.rel, e.dst, String(n), e.provenance), String(n)]));
+  }
+  return out;
+}
+
 export function ordinal(a: string | null | undefined, b: string | null | undefined): number {
   const x = a ?? '', y = b ?? '';
   return x < y ? -1 : x > y ? 1 : 0;

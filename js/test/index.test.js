@@ -48,7 +48,7 @@ test('writes the same .ctx layout as the .NET version', () => {
   assert.ok(existsSync(ctx('specs', 'projects', 'api.md')));
   const r = run(shop, 'sql', "select value from meta where key = 'schema_version'");
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /\n3\n?$/);
+  assert.match(r.stdout, /\n4\n?$/);
   assert.equal(boundary().format, 1);
 });
 

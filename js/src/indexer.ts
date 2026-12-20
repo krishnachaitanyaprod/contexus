@@ -4,9 +4,10 @@ import { join, resolve } from 'node:path';
 import { Facts } from './facts.js';
 import * as boundary from './boundary.js';
 import * as connections from './connections.js';
+import { environment } from './environment.js';
 import * as fresh from './fresh.js';
 import { Pages } from './pages.js';
-import { Reader } from './reader.js';
+import { Reader, mark } from './reader.js';
 import * as redact from './redact.js';
 import { openReadOnly } from './sqlite.js';
 import * as store from './store.js';
@@ -32,6 +33,7 @@ export function read(root: string, log: (s: string) => void): { facts: Facts; ws
   const facts = new Facts();
   const reader = new Reader(root, ws, facts, log);
   reader.read();
+  mark('rest of read');
   return { facts, ws, reader };
 }
 
@@ -77,11 +79,31 @@ export function run(root: string, version: string, log: (s: string) => void): In
     // For the check before each answer: how long a read takes, and the files that shape the facts besides the code.
     read_seconds: ((Date.now() - started) / 1000).toFixed(1), watched: JSON.stringify(fresh.watched(root, ws, facts.files)),
     uncommitted: JSON.stringify(fresh.uncommitted(root, commit)),
+    environment: JSON.stringify(environment(root, ws.projects.map(p => p.file).filter((f): f is string => f !== null))),
   }, commit);
+  mark('store');
   boundary.write(outDir, boundary.doorsOf(facts));
   const conn = connections.write(outDir, facts);
   const pages = new Pages(facts, outDir, version).write() + 2;
   return { facts, pages, projects: ws.projects.length, files: reader.stats.files, skipped: reader.stats.skipped, outDir, masked, connections: conn, workspaces: ws.workspaces };
+}
+
+/**
+ * The facts of a folder as one store file and nothing else: no pages, nothing written into the folder. What the
+ * history of a repository is read with: the folder is a commit's files, and `commit` is that commit.
+ */
+export function snapshot(root: string, out: string, version: string, commit: string, log: (s: string) => void): boolean {
+  root = resolve(root);
+  const started = Date.now();
+  const got = read(root, log);
+  if (!got) return false;
+  redact.apply(got.facts, root);
+  store.write(out, got.facts, {
+    schema_version: store.SchemaVersion, engine: 'js', pipeline_version: version, snapshot: commit, branch: '',
+    read_seconds: ((Date.now() - started) / 1000).toFixed(1), watched: JSON.stringify(fresh.watched(root, got.ws, got.facts.files)),
+    uncommitted: '[]', environment: JSON.stringify(environment(root, got.ws.projects.map(p => p.file).filter((f): f is string => f !== null))),
+  }, commit);
+  return true;
 }
 
 /** For link: the ways in and out of a folder with no .ctx of its own, read without writing into it. */

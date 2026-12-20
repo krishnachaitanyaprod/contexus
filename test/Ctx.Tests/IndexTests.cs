@@ -1474,6 +1474,44 @@ public partial class IndexTests(SampleRepo repo) : IClassFixture<SampleRepo>
         Assert.Contains("| `GET /api/Orders/{id:int}` | `Api.OrdersController.Get` |", File.ReadAllText(Path.Combine(repo.Root, ".ctx", "boundary.md")));
         Assert.Contains("serves: `GET /api/orders/{}`", File.ReadAllText(Path.Combine(repo.Root, ".ctx", "specs/types/Api/Api.OrdersController.md")));
     }
+
+    [Fact]
+    public void A_fact_keeps_its_stored_id_when_lines_above_it_move()
+    {
+        // Two calls of the same method from the same method, on lines 10 and 20, and one call of another.
+        Facts Read(int shift)
+        {
+            var f = new Facts();
+            f.Entity("m:a", "method", "A"); f.Entity("m:b", "method", "B"); f.Entity("m:c", "method", "C");
+            f.Edge("m:a", "calls", "m:b", "src/A.cs", 20 + shift);
+            f.Edge("m:a", "calls", "m:b", "src/A.cs", 10 + shift);
+            f.Edge("m:a", "calls", "m:c", "src/A.cs", 15 + shift);
+            f.Edge("m:a", "implements", "m:c", "src/A.cs", 3 + shift);
+            return f;
+        }
+        var before = Read(0); var after = Read(7);
+        // While read, an edge is told apart by its line; stored, by its order among the same source, relation and target.
+        Assert.DoesNotContain(before.Edges.Keys.Intersect(after.Edges.Keys), k => before.Edges[k].Rel == "calls");
+        string[] Stored(Facts f) => f.Edges.Values.OrderBy(e => e.Rel).ThenBy(e => e.Dst).ThenBy(e => e.Line).Select(e => f.StoredEdgeIds()[e.Id].Id + ":" + f.StoredEdgeIds()[e.Id].Disc).ToArray();
+        Assert.Equal(Stored(before), Stored(after));
+        var ids = before.StoredEdgeIds();
+        Assert.Equal(4, ids.Values.Select(v => v.Id).Distinct().Count());
+        Assert.Equal(new[] { "0", "1" }, before.Edges.Values.Where(e => e.Dst == "m:b").OrderBy(e => e.Line).Select(e => ids[e.Id].Disc));
+        Assert.Equal("", ids[before.Edges.Values.Single(e => e.Rel == "implements").Id].Disc);
+        // A third call put in between is a new fact; the first keeps its id.
+        var more = Read(0); more.Edge("m:a", "calls", "m:b", "src/A.cs", 12);
+        var first = before.Edges.Values.Single(e => e.Dst == "m:b" && e.Line == 10);
+        Assert.Equal(ids[first.Id].Id, more.StoredEdgeIds()[more.Edges.Values.Single(e => e.Dst == "m:b" && e.Line == 10).Id].Id);
+        // The store says which schema it is and what was installed beside the code.
+        using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(repo.Root, ".ctx", "store.db")};Mode=ReadOnly;Pooling=False");
+        db.Open();
+        string Meta(string key) { using var c = db.CreateCommand(); c.CommandText = "SELECT value FROM meta WHERE key = $k"; c.Parameters.AddWithValue("$k", key); return (string)c.ExecuteScalar()!; }
+        Assert.Equal("4", Meta("schema_version"));
+        Assert.StartsWith("[", Meta("environment"));
+        using var q = db.CreateCommand();
+        q.CommandText = "SELECT COUNT(*) FROM edges WHERE disc LIKE '%:%'";
+        Assert.Equal(0L, q.ExecuteScalar());
+    }
 }
 
 public class RouteTests

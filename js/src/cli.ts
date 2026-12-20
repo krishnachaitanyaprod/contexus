@@ -13,6 +13,8 @@ import * as query from './query.js';
 import * as redact from './redact.js';
 import * as mcp from './serve/mcp.js';
 import * as tools from './serve/tools.js';
+import * as versions from './versions/db.js';
+import * as history from './versions/history.js';
 
 function version(): string {
   try {
@@ -38,6 +40,9 @@ export async function main(argv: string[]): Promise<number> {
   if (command === 'link') return link(rest);
   if (command === 'mcp') return mcp.serve(resolve(option(rest, '--in') ?? '.'), version());
   if (command === 'retrieve') return retrieve(rest);
+  if (command === 'snapshot') return snapshot(rest);
+  if (command === 'revisions') return revisions(rest);
+  if (command === 'compare') return compare(rest);
   if (command !== 'index') { tell(`contexus: unknown command ${command}\n\n${help.Main}`); return 1; }
   return index(rest);
 }
@@ -45,6 +50,101 @@ export async function main(argv: string[]): Promise<number> {
 function option(args: string[], name: string): string | null {
   const at = args.indexOf(name);
   return at >= 0 && at + 1 < args.length ? args[at + 1] : null;
+}
+
+const RevisionsHelp = `contexus revisions [--in <folder>]                 the states of the code whose facts are kept
+contexus revisions read <commit>...               read a commit (its files alone) and keep it
+contexus revisions pin <revision or commit> [note]   never prune it
+contexus revisions unpin <revision or commit>
+contexus revisions keep revisions=<n|none> megabytes=<n|none> days=<n|none>   what prune keeps
+contexus revisions prune [<revision>...]          what would be dropped: the named ones, or what the settings say
+contexus revisions prune --apply [<revision>...]  drop them. Pinned revisions and the one in use are never dropped.`;
+
+/** `contexus revisions ...`: what is kept in .ctx/versions.db, and keeping, pinning and pruning it. Nothing is ever pruned unless asked for here. */
+function revisions(args: string[]): number {
+  const at = args.indexOf('--in');
+  const root = resolve(at >= 0 && at + 1 < args.length ? args[at + 1] : '.');
+  const rest = args.filter((a, i) => a !== '--in' && (at < 0 || i !== at + 1));
+  const [sub, ...more] = rest;
+  if (sub === undefined || sub === 'list') { const r = tools.call('revisions', { repo: root }, root); (r.failed ? tell : say)(r.text); return r.failed ? 1 : 0; }
+  if (sub === 'help' || sub === '--help' || sub === '-h') { say(RevisionsHelp); return 0; }
+  let db;
+  try { db = versions.open(root); } catch (e) { tell(`contexus: ${(e as Error).message}`); return 1; }
+  try {
+    const named = (x: string): string | null => {
+      const all = versions.revisions(db);
+      const byId = all.filter(r => r.id.startsWith(x));
+      if (byId.length === 1) return byId[0].id;
+      const commit = history.commitOf(root, x);
+      const of = commit ? all.filter(r => r.states.some(s => s.commit === commit)) : [];
+      if (of.length === 1) return of[0].id;
+      tell(of.length > 1 || byId.length > 1 ? `contexus: "${x}" fits ${Math.max(of.length, byId.length)} kept revisions: name one by its id (contexus revisions)` : `contexus: no kept revision is named "${x}"`);
+      return null;
+    };
+    if (sub === 'read') {
+      if (more.length === 0) { tell(RevisionsHelp); return 1; }
+      for (const ref of more) {
+        const commit = history.commitOf(root, ref);
+        if (commit === null) { tell(`contexus: git knows no commit named "${ref}" here`); return 1; }
+        const got = history.ofCommit(root, db, commit);
+        say(`${commit.slice(0, 10)}: revision ${got.rev}, ${got.harvested ? `read in ${got.seconds.toFixed(1)} s` : 'kept already'}`);
+      }
+      return 0;
+    }
+    if (sub === 'pin' || sub === 'unpin') {
+      if (more.length === 0) { tell(RevisionsHelp); return 1; }
+      const id = named(more[0]);
+      if (id === null) return 1;
+      versions.pin(db, id, sub === 'pin', sub === 'pin' && more.length > 1 ? more.slice(1).join(' ') : null);
+      say(`${id} is ${sub === 'pin' ? 'pinned: it is never pruned' : 'no longer pinned'}`);
+      return 0;
+    }
+    if (sub === 'keep') {
+      for (const m of more) {
+        const r = /^(revisions|megabytes|days)=(\d+|none)$/.exec(m);
+        if (!r) { tell(`contexus: ${m} is not revisions=<n|none>, megabytes=<n|none> or days=<n|none>`); return 1; }
+        versions.set(db, `keep_${r[1]}` as keyof versions.Settings, r[2] === 'none' ? null : Number(r[2]));
+      }
+      const s = versions.settings(db);
+      say(`prune keeps: ${s.keep_revisions ?? 'any number of'} revisions, ${s.keep_megabytes ?? 'any number of'} MB, used within ${s.keep_days ?? 'any number of'} days; pinned revisions and the one in use always.`);
+      return 0;
+    }
+    if (sub === 'prune') {
+      const apply = more.includes('--apply');
+      const ids: string[] = [];
+      for (const x of more.filter(m => m !== '--apply' && m !== '--dry-run')) { const id = named(x); if (id === null) return 1; ids.push(id); }
+      const inUse = history.keepCurrent(root)?.rev;
+      const r = versions.prune(db, versions.pathOf(root), inUse ? [inUse] : [], apply, ids.length > 0 ? ids : null);
+      if (r.removed.length === 0) { say(`Nothing to prune: ${r.kept} revisions kept, ${(r.bytes_before / 1_048_576).toFixed(1)} MB.`); return 0; }
+      for (const x of r.removed) say(`${apply ? 'dropped' : 'would drop'} ${x.id}  ${x.states.slice(0, 2).map(s => s.commit.slice(0, 10) + (s.dirty ? ' + edits' : '')).join(', ')}  last used ${x.used_at.slice(0, 10)}`);
+      say(apply ? `${r.removed.length} revisions dropped, ${r.kept} kept: ${(r.bytes_before / 1_048_576).toFixed(1)} MB -> ${(r.bytes_after / 1_048_576).toFixed(1)} MB.`
+        : `${r.removed.length} revisions would be dropped, ${r.kept} kept. Nothing was removed: add --apply to drop them.`);
+      return 0;
+    }
+    tell(`contexus: revisions has no "${sub}"\n\n${RevisionsHelp}`);
+    return 1;
+  } catch (e) { tell(`contexus: ${(e as Error).message}`); return 1; }
+  finally { db.close(); }
+}
+
+/** `contexus compare <from> [<to>] [key=value ...]`: the compare tool from a terminal. */
+function compare(args: string[]): number {
+  const refs = args.filter(a => !a.includes('='));
+  if (refs.length === 0 || refs.length > 2) { tell('contexus compare <from> [<to, default: the working folder>] [scope=<folder or name>] [groups=<a,b>] [all=true] [budget=<tokens>] [repo=<folder>]'); return 1; }
+  const a: Record<string, unknown> = { from: refs[0], ...(refs[1] ? { to: refs[1] } : {}) };
+  for (const r of args.filter(x => x.includes('='))) a[r.slice(0, r.indexOf('='))] = r.slice(r.indexOf('=') + 1);
+  const r = tools.call('compare', a, resolve('.'));
+  (r.failed ? tell : say)(r.text);
+  return r.failed ? 1 : 0;
+}
+
+/** `contexus snapshot <folder> --out <store> [--commit <sha>]`: the facts of a folder as one store file, nothing written into the folder. Used to read a repository's history. */
+function snapshot(args: string[]): number {
+  const out = option(args, '--out');
+  const folder = args[0];
+  if (!folder || folder.startsWith('-') || !out) { tell('contexus snapshot <folder> --out <store file> [--commit <sha>]'); return 1; }
+  if (!indexer.snapshot(resolve(folder), resolve(out), version(), option(args, '--commit') ?? '', () => {})) { tell(`contexus: no JavaScript or TypeScript code to read in ${resolve(folder)}`); return 1; }
+  return 0;
 }
 
 /** `contexus retrieve <tool> key=value ...`: the tools of the MCP server from a terminal. A value with commas is a list for list arguments. */

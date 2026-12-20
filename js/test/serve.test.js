@@ -208,7 +208,7 @@ test('the MCP server lists the tools and answers a call with text', () => {
   assert.equal(out.length, 4, r.stdout + r.stderr);
   assert.equal(out[0].result.protocolVersion, '2025-06-18');
   assert.match(out[0].result.instructions, /STALE/);
-  assert.deepEqual(out[1].result.tools.map(t => t.name), ['context', 'resolve', 'neighbours', 'slice', 'impact', 'evidence']);
+  assert.deepEqual(out[1].result.tools.map(t => t.name), ['context', 'resolve', 'neighbours', 'slice', 'impact', 'evidence', 'compare', 'revisions']);
   assert.match(out[2].result.content[0].text, /^revision: read at /);
   assert.match(out[2].result.content[0].text, /writes_table projects/);
   assert.equal(out[2].result.structuredContent, undefined);

@@ -19,6 +19,18 @@ if (args[0] is "find" or "show" or "callers" or "flow" or "brief" or "code" or "
     return Query.Run(args[0], asked, Console.Out, Console.Error, stale);
 }
 if (args[0] == "diff") return await Diff.RunAsync(args.Skip(1).ToList(), version, Console.Out, Console.Error, Console.Error.WriteLine);
+if (args[0] == "snapshot")
+{
+    // contexus snapshot <folder> --out <store> [--commit <sha>]: the facts of a folder as one store file, nothing
+    // written into the folder, read without the build. What a repository's history is read with.
+    var a = args.Skip(1).ToList();
+    var outAt = a.IndexOf("--out");
+    var commitAt = a.IndexOf("--commit");
+    if (a.Count == 0 || a[0].StartsWith('-') || outAt < 0 || outAt + 1 >= a.Count) { Console.Error.WriteLine("contexus snapshot <folder> --out <store file> [--commit <sha>]"); return 1; }
+    var got = await Indexer.SnapshotAsync(a[0], Path.GetFullPath(a[outAt + 1]), restore: false, version, _ => { }, sourceOnly: true, commitAt >= 0 && commitAt + 1 < a.Count ? a[commitAt + 1] : "");
+    if (got == null) { Console.Error.WriteLine($"contexus: no .NET code to read in {Path.GetFullPath(a[0])}"); return 1; }
+    return 0;
+}
 if (args[0] is not ("index" or "link")) { Console.Error.WriteLine($"contexus: unknown command {args[0]}\n\n{Help.Main}"); return 1; }
 
 var rest = args.Skip(1).ToList();
