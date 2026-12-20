@@ -1065,6 +1065,8 @@ export class Libraries {
       list.push({ line, text });
     }
     for (const u of sqlUses(text).uses) {
+      // The name is a value put into the text (`DELETE FROM ${sql.identifier([this.tableName])}`): which table is not in the code.
+      if (u.name === '_v_') { this.h.facts.gap('SQL whose table is not in the code', owner, file, line); continue; }
       if (u.what === 'calls') { this.h.facts.edge(owner, 'calls_procedure', this.h.facts.entity(`db:procedure:${u.name.toLowerCase()}`, 'db_procedure', u.name).id, file, line).attrs.via = 'SQL in code'; continue; }
       if (Ddl.test(text)) continue;
       this.use(owner, { table: u.name, via: 'SQL in code', file, line, model: u.name }, u.what === 'reads' ? Read : u.op ?? 'update', file, line);
