@@ -360,7 +360,9 @@ async function index(args: string[]): Promise<number> {
     return 0;
   }
   const both = dn !== null && js !== null;
-  if (dn) say(`${both ? '.NET:     ' : 'Projects: '}${dn.projects_read} ${both ? `project${dn.projects_read === 1 ? '' : 's'} ` : ''}read (${dn.projects_full} fully, ${dn.projects_read - dn.projects_full} without the build), ${dn.projects_not_read} not read`);
+  // Kept from an earlier read, when the reader is not here now: said as that, not as read.
+  const earlier = h.not_read.some(n => n.engine === 'dotnet') ? 'kept from an earlier read: ' : '';
+  if (dn) say(`${both ? '.NET:     ' : 'Projects: '}${earlier}${dn.projects_read} ${both ? `project${dn.projects_read === 1 ? '' : 's'} ` : ''}read (${dn.projects_full} fully, ${dn.projects_read - dn.projects_full} without the build), ${dn.projects_not_read} not read`);
   if (js) {
     const ws = js.workspaces.map(w => `${w.tools.join(', ')}${w.packageManager ? ` with ${w.packageManager}` : ''}`);
     say(`${both ? 'JS/TS:    ' : 'Projects: '}${js.projects} package${js.projects === 1 ? '' : 's'}${ws.length > 0 ? ` (workspace: ${ws.join('; ')})` : ''}`);

@@ -34,3 +34,10 @@ over the `search` table. A port to another runtime re-implements about 900 lines
 Keep one copy. Stay on TypeScript until the agent benchmark says the layer is worth keeping at all, then ask
 two or three .NET teams about Node. If it is a blocker, port to C# and retire the TypeScript copy, or move to a
 native binary if a third harvester language is planned by then. Do not maintain two copies.
+
+## Decided in Milestone 3
+
+One copy, in TypeScript: the second implementation in C# (linking, pages, questions, diff) is removed and the
+.NET tool hands those commands to the core. The .NET tool therefore needs Node.js 22.13 or newer. Whether .NET
+teams accept that is still a question for users; the reader stays a program of its own (`contexus harvest`), so
+a core in another runtime would need no change to it. docs/one-core.md has the layout and the dependencies.

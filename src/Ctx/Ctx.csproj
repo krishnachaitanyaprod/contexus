@@ -59,6 +59,24 @@
     <None Include="..\..\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" />
   </ItemGroup>
 
+  <!-- Everything after reading the code is the shared core (js/), run with Node.js: the package carries its built
+       files beside each build of this tool, with the one package it loads to read JavaScript and TypeScript.
+       Build it first: npm ci and npm run build in js/. Nothing is copied into bin/, so a build in a checkout
+       always runs the checkout's own core and never an older copy. -->
+  <Target Name="BundleCore" BeforeTargets="_GetPackageFiles">
+    <Error Condition="!Exists('..\..\js\dist\build.json') Or !Exists('..\..\js\node_modules\typescript\lib\typescript.js')" Text="The shared core is not built: run `npm ci` and `npm run build` in js/ before packing." />
+    <ItemGroup>
+      <_CoreDist Include="..\..\js\dist\**" />
+      <_CoreLib Include="..\..\js\node_modules\typescript\lib\typescript.js;..\..\js\node_modules\typescript\lib\lib*.d.ts" />
+      <_CoreTs Include="..\..\js\node_modules\typescript\package.json;..\..\js\node_modules\typescript\LICENSE.txt;..\..\js\node_modules\typescript\ThirdPartyNoticeText.txt" />
+      <None Include="@(_CoreDist)" Pack="true" PackagePath="tools/net8.0/any/core/dist/;tools/net10.0/any/core/dist/" />
+      <None Include="..\..\js\bin\contexus.js" Pack="true" PackagePath="tools/net8.0/any/core/bin;tools/net10.0/any/core/bin" />
+      <None Include="..\..\js\package.json" Pack="true" PackagePath="tools/net8.0/any/core;tools/net10.0/any/core" />
+      <None Include="@(_CoreTs)" Pack="true" PackagePath="tools/net8.0/any/core/node_modules/typescript;tools/net10.0/any/core/node_modules/typescript" />
+      <None Include="@(_CoreLib)" Pack="true" PackagePath="tools/net8.0/any/core/node_modules/typescript/lib;tools/net10.0/any/core/node_modules/typescript/lib" />
+    </ItemGroup>
+  </Target>
+
   <PropertyGroup>
     <RoslynVersion Condition="'$(TargetFramework)' == 'net8.0'">5.6.0</RoslynVersion>
     <RoslynVersion Condition="'$(TargetFramework)' != 'net8.0'">5.13.0</RoslynVersion>

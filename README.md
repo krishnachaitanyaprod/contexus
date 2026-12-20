@@ -12,7 +12,9 @@ route or a message is handled. Every fact names its file and line. Nothing leave
 dotnet tool install -g Contexus --prerelease
 ```
 
-Needs the .NET 8, 9 or 10 SDK.
+Needs the .NET 8, 9 or 10 SDK and Node.js 22.13 or later: the tool reads .NET code itself, and everything after
+that (pages, links, answers, history) is one core shared with the JavaScript version, which runs on Node.js
+(docs/one-core.md). A repository that also holds JavaScript or TypeScript is read in the same run.
 
 ## Use
 
@@ -20,12 +22,13 @@ Needs the .NET 8, 9 or 10 SDK.
 contexus index            # read the repository and write .ctx/
 contexus link             # connect it to the other services of the system
 contexus find <words>     # find code by what it does: "place order"
-contexus brief <route>    # a route or method in a few plain sentences, and where each part is
-contexus brief <table>    # what adds, changes and deletes its rows, and from which routes and pages
-contexus brief            # the whole repository: projects, database, main parts, services, settings
+contexus brief <route>    # what a route or method does and what depends on it, each fact with file and line
+contexus brief <table>    # what reads and changes its rows, and from which routes
+contexus brief            # the overview page of the repository
 contexus flow <route>     # what happens when a route, method or message runs
 contexus callers <name>   # who calls a method (--up: back to the routes)
-contexus diff <commit>    # what changed in the code since a commit
+contexus diff <commit>    # what changed since a commit, as facts: contracts, flows, data, settings
+contexus doctor           # which builds are installed, and whether the store was written by them
 ```
 
 Every command takes `--json`, so AI tools can use it directly. `contexus --help` lists them all.
