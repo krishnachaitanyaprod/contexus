@@ -158,7 +158,8 @@ export class Retriever {
     const text = new Map<string, string[] | null>();
     for (const i of list) {
       totals[i.section] = (totals[i.section] ?? 0) + 1;
-      if (i.state === 'stale' && i.file) this.store.noteStale(i.file);
+      // A connection can be stale because the other side's doors moved: that says nothing about this repository's file.
+      if (i.state === 'stale' && i.file && this.store.stateOf(i.file) === 'stale') this.store.noteStale(i.file);
       // The line itself, for facts near what was asked: read from the file as it is now, so only when the file is unchanged.
       if (i.file && i.line && i.state !== 'stale' && i.state !== 'unknown' && (i.depth ?? 0) <= Near && i.src !== null && i.section !== 'other repositories') {
         if (!text.has(i.file)) text.set(i.file, this.store.lines(i.file));
@@ -170,6 +171,8 @@ export class Retriever {
       const l = this.links();
       notes = [...notes, `Connections to other repositories were made from doors that have changed since (${[l.ownMoved ? 'this repository was read again' : '', ...l.moved].filter(Boolean).join(', ')}): they are left out unless asked for. Run \`contexus link\` to match them again.`];
     }
+    if (list.some(i => i.section === 'other repositories' && i.other_repository?.dir === 'out'))
+      notes = [...notes, 'What another repository does with a call or message ("there, by its own context") is what its context listed when the link was made, for its handler and three calls below. A property read through serialisation or reflection, or handed on inside the whole object, is not listed: no "uses" does not mean it is not read, and where nothing is listed nothing is known.'];
     return { query, revision: this.store.revision(), items: list, totals, notes, ...more };
   }
 
@@ -571,7 +574,8 @@ export class Retriever {
         const moved = new Map<string, boolean | null>();
         for (const s of doc.services ?? []) {
           const now = s.folder && s.boundary && s.source ? doors(resolve(this.store.root, s.source)) : null;
-          moved.set(s.name, s.folder && s.boundary ? now !== s.boundary : null);
+          // A neighbour whose folder is not here (the store was moved, or it never was a folder): not known, which is not "changed".
+          moved.set(s.name, s.folder && s.boundary && now !== null ? now !== s.boundary : null);
           if (moved.get(s.name) === true) data.moved.push(clean(s.name));
         }
         data.services = (doc.services ?? []).map(s => s.name);

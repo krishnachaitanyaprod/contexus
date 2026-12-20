@@ -842,6 +842,7 @@ public sealed partial class CoreReader
         Wrappers(notes);
         Dispatches(notes);
         Resolve();
+        GenericDispatch();
         DropDeadBranches();
         // ---- the policy of every endpoint that sets none of its own, on the routes of its application: those of its project
         // and of the projects it references (the host's policy covers the controllers of a library it loads).
@@ -979,6 +980,60 @@ public sealed partial class CoreReader
     /// registrations: interface member --resolves_to--> the member of the class registered for the interface.
     /// With no registration found, a single implementing class outside the tests is taken to be the one.
     /// </summary>
+    /// <summary>
+    /// A dispatcher of the repository's own: a call binds a generic method to a type (PublishAsync of UserDeleted), and
+    /// that method, or the one registered behind it, calls a member of a generic interface of the repository
+    /// (IEventConsumer of T, OnEvent). What runs is then the implementations that close the interface with the same
+    /// type, not every implementation. Recognised by this shape, not by any name. Inferred: that the method passes its
+    /// own type parameter to the interface is not checked.
+    /// </summary>
+    static readonly System.Text.RegularExpressions.Regex TypeParameter = new("^T([A-Z][A-Za-z0-9]*)?$");
+
+    void GenericDispatch()
+    {
+        static string? One(Edge e) => e.Attrs.GetValueOrDefault("type_arguments") is List<string> { Count: 1 } a ? a[0] : null;
+        var typeOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var e in facts.Edges.Values.Where(e => e.Rel == "has_member")) typeOf.TryAdd(e.Dst, e.Src);
+        var closed = facts.Edges.Values.Where(e => e.Rel == "implements" && One(e) != null && facts.Entities.TryGetValue(e.Src, out var c) && c.Kind is "class" or "record" or "struct" && facts.Entities.TryGetValue(e.Dst, out var i) && i.Kind == "interface" && i.File != null)
+            .ToLookup(e => e.Dst, e => (Class: e.Src, Arg: One(e)!), StringComparer.Ordinal);
+        if (closed.Count == 0) return;
+        var behind = facts.Edges.Values.Where(e => e.Rel is "implements" or "resolves_to" && typeOf.ContainsKey(e.Src) && typeOf.ContainsKey(e.Dst))
+            .ToLookup(e => e.Rel == "implements" ? e.Dst : e.Src, e => e.Rel == "implements" ? e.Src : e.Dst, StringComparer.Ordinal);
+        var calls = facts.Edges.Values.Where(e => e.Rel == "calls").ToLookup(e => e.Src, StringComparer.Ordinal);
+        var found = new List<(Edge Call, string Member, string Via)>();
+        foreach (var c in facts.Edges.Values.Where(e => e.Rel == "calls" && e.Provenance == "parsed" && One(e) is { } t && !TypeParameter.IsMatch(t))
+                     .OrderBy(e => e.File, StringComparer.Ordinal).ThenBy(e => e.Line).ThenBy(e => e.Dst, StringComparer.Ordinal))
+        {
+            var bound = One(c)!;
+            // The method called, what is registered behind it, and the methods those hand their type parameter on to (Publish<T> calling Send<T>), three steps at most.
+            var bodies = behind[c.Dst].Prepend(c.Dst).Distinct().Order(StringComparer.Ordinal).ToList();
+            var step = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var b in bodies) step[b] = 0;
+            for (var k = 0; k < bodies.Count && bodies.Count < 40; k++)
+            {
+                if (step[bodies[k]] >= 3) continue;
+                foreach (var on in calls[bodies[k]].Where(x => One(x) is { } passed && passed != bound && TypeParameter.IsMatch(passed) && facts.Entities.TryGetValue(x.Dst, out var to) && to.File != null).OrderBy(x => x.Dst, StringComparer.Ordinal))
+                    foreach (var next in behind[on.Dst].Prepend(on.Dst).Distinct().Order(StringComparer.Ordinal))
+                        if (step.TryAdd(next, step[bodies[k]] + 1)) bodies.Add(next);
+            }
+            foreach (var body in bodies)
+                foreach (var inner in calls[body].Where(x => typeOf.TryGetValue(x.Dst, out var iface) && closed.Contains(iface)).OrderBy(x => x.Dst, StringComparer.Ordinal))
+                {
+                    var iface = typeOf[inner.Dst];
+                    foreach (var (cls, _) in closed[iface].Where(k => k.Arg == bound).OrderBy(k => k.Class, StringComparer.Ordinal))
+                        foreach (var member in behind[inner.Dst].Where(m => typeOf[m] == cls).Distinct().Order(StringComparer.Ordinal))
+                            found.Add((c, member, $"{facts.Entities[c.Dst].Name} runs {facts.Entities[inner.Dst].Name} of what implements {facts.Entities[iface].Name}; the type here is {bound}, and {facts.Entities[cls].Name} implements it for {bound}"));
+                }
+        }
+        foreach (var (call, member, via) in found)
+        {
+            if (call.Src == member) continue;
+            var edge = facts.Edge(call.Src, "calls", member, call.File, call.Line, "inferred").Rule("generic.dispatch-by-type-argument");
+            edge.Attrs["via"] = via;
+            if (call.Attrs.ContainsKey("test")) edge.Attrs["test"] = true;
+        }
+    }
+
     void Resolve()
     {
         var typeOf = new Dictionary<string, string>(StringComparer.Ordinal);

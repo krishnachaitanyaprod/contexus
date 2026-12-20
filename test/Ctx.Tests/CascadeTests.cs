@@ -1141,4 +1141,48 @@ public sealed partial class LinkTests
         Assert.True(said.Contains("It sends email with System.Net.Mail (AccountMails.ConfirmEmailAsync)."), said);
         Assert.Contains("mail SmtpClient.SendMailAsync in Mailer.SendAsync, from AccountMails.ConfirmEmailAsync Accounts/Mail.cs:5", said);
     }
+
+    [Fact]
+    public async Task A_dispatcher_of_the_repository_runs_only_the_handlers_of_the_type_it_is_called_with()
+    {
+        var dir = Path.Combine(_root, "dispatch");
+        var web = Path.Combine(dir, "Hub");
+        Write(web, "Hub.csproj", WebProject);
+        Write(web, "Program.cs", """
+            using Hub;
+            var builder = WebApplication.CreateBuilder(args);
+            builder.Services.AddScoped<IRelay, Relay>();
+            builder.Services.AddScoped<IListener<Joined>, Welcome>();
+            builder.Services.AddScoped<IListener<Joined>, Count>();
+            builder.Services.AddScoped<IListener<Left>, Farewell>();
+            var app = builder.Build();
+            app.MapPost("/join", async (IRelay relay) => { await relay.Tell(new Joined("a")); });
+            app.Run();
+            """);
+        Write(web, "Hub.cs", """
+            namespace Hub;
+            public record Joined(string Name);
+            public record Left(string Name);
+            public interface IListener<T> { Task On(T what); }
+            public interface IRelay { Task Tell<T>(T what); }
+            public class Relay(IServiceProvider services) : IRelay
+            {
+                public Task Tell<T>(T what) => Pass(what);
+                async Task Pass<T>(T what)
+                {
+                    foreach (var listener in services.GetServices<IListener<T>>()) await listener.On(what);
+                }
+            }
+            public class Welcome : IListener<Joined> { public Task On(Joined what) => Task.CompletedTask; }
+            public class Count : IListener<Joined> { public Task On(Joined what) => Task.CompletedTask; }
+            public class Farewell : IListener<Left> { public Task On(Left what) => Task.CompletedTask; }
+            """);
+        var read = await Indexer.RunAsync(dir, restore: false, "test", _ => { });
+        Assert.NotNull(read);
+        var facts = read!.Facts;
+        var run = facts.Edges.Values.Where(e => e.Rel == "calls" && e.Attrs.GetValueOrDefault("rule") as string == "generic.dispatch-by-type-argument").ToList();
+        // The two listeners of Joined, at the call that tells it; the listener of Left is not among them.
+        Assert.Equal(["Hub.Count.On", "Hub.Welcome.On"], run.Select(e => facts.Entities[e.Dst].Name).Order().ToList());
+        Assert.All(run, e => { Assert.Equal("inferred", e.Provenance); Assert.Equal("Hub/Program.cs", e.File); Assert.Equal(8, e.Line); Assert.Contains("the type here is Joined", (string)e.Attrs["via"]); });
+    }
 }

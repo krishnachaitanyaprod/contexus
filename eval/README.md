@@ -33,10 +33,17 @@ table reads and writes, outgoing HTTP calls, messages, each with its line. `scor
 place by place (same file, same name, within two lines) and lists both differences. Each difference is then read
 against the code, because inventories are wrong too.
 
-## 4. Retrieval relevance (not run yet)
+## 4. Retrieval relevance
 
-From merged pull requests of real projects: given the base commit and the files or issue text, does `context`
-return the places the change touched, within its budget, and how much else? Compared with plain search.
+From the changes merged into real projects: given the state before the change and its title, does `context`
+return the places the change touched, within its budget, and how much else? Compared with a plain word search
+of the same size.
+
+```
+node eval/prs.mjs <copy of a repository with history> --n 20 --index "<command that reads it>"
+```
+
+It moves the checkout, so it runs on a copy. First results are in `pilot-2026-12-19-c.md`.
 
 ## 5. Agent outcome
 

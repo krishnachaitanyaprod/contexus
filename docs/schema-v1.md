@@ -97,6 +97,7 @@ line the rule read, which is not always a line of the subject.
 | `config.settings-class` | .NET | `reads_config` | A property of a settings class read here; the key is the class and property name. |
 | `http.address-from-config` | .NET | `calls_http` | The address of the request comes from a setting whose value was read from a settings file. |
 | `host.project-by-name` | .NET | `runs` | An app host names a project the build did not resolve: taken to be the project of that name. |
+| `generic.dispatch-by-type-argument` | .NET | `calls` | A call binds a generic method to a type, and that method (or the one registered behind it) calls a member of a generic interface of the repository: the implementations that close the interface with that type are run. Not checked: that the method passes its own type parameter on. Cited: the call. |
 | `validation.nested-type` | .NET | `validates` | DataAnnotations rules of the class of a property: they apply where the framework validates nested objects. Cited: the property. |
 
 A rule the two harvesters share gets one id when the second one adds it.

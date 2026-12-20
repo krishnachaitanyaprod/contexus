@@ -59,6 +59,7 @@ const RuleMeaning = {
   'config.settings-class': 'A property of a settings class read here; the key is the class and property name.',
   'http.address-from-config': 'The address of the request comes from a setting whose value was read from a settings file.',
   'host.project-by-name': 'An app host names a project the build did not resolve: taken to be the project of that name.',
+  'generic.dispatch-by-type-argument': 'The cited call binds a generic method to a type; that method (or the one registered behind it) calls a member of a generic interface of the repository, and the object is the implementation that closes the interface with the same type. Cited: the call.',
   'validation.nested-type': 'DataAnnotations rules of the class of a property: they apply where the framework validates nested objects. Cited: the property.',
 };
 

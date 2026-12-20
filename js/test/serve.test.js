@@ -95,6 +95,12 @@ test('a connection to another repository is left out once that repository has ch
     const asked = ask(dir, 'impact', { entity: 'DELETE /projects/{}', include_stale: 'true' });
     assert.equal(asked.items.find(i => i.section === 'other repositories').state, 'stale');
   } finally { writeFileSync(doors, was); }
+  // The other repository is not on this machine at all: whether its doors changed is not known, and that is not "changed".
+  const alone = join(work, 'alone', 'api');
+  cpSync(api, alone, { recursive: true });
+  const far = ask(alone, 'impact', { entity: 'DELETE /projects/{}' });
+  assert.equal(far.items.find(i => i.section === 'other repositories').other_repository.moved, null);
+  assert.equal(far.revision.state, 'current');
 });
 
 test('a connection out says what the other repository does with it, as the context of that repository gave it', () => {
