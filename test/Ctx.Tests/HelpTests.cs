@@ -7,19 +7,19 @@ public class HelpTests
     [Fact]
     public void One_short_page_and_a_page_per_command_with_examples()
     {
-        var main = new StringWriter();
-        Assert.Equal(0, Help.Run(["--help"], main, new StringWriter()));
-        Assert.Contains("contexus help <command>", main.ToString());
-        foreach (var c in new[] { "index", "link", "find", "flow", "callers", "show", "code", "diff", "sql" })
+        // The help is the core's: the .NET tool prints it for every command but its own.
+        var main = Tool.Run("--help");
+        Assert.Equal(0, main.Code);
+        Assert.Contains("contexus help <command>", main.Out);
+        foreach (var c in new[] { "index", "link", "find", "flow", "callers", "show", "code", "diff", "doctor", "brief", "sql" })
         {
-            StringWriter a = new(), b = new();
-            Assert.Equal(0, Help.Run(["help", c], a, new StringWriter()));
-            Assert.Equal(0, Help.Run([c, "x", "--help"], b, new StringWriter()));
-            Assert.StartsWith($"Usage: contexus {c} ", a.ToString());
-            Assert.Contains("\nExamples:\n", a.ToString().ReplaceLineEndings("\n"));
-            Assert.Equal(a.ToString(), b.ToString());
+            var (a, b) = (Tool.Run("help", c), Tool.Run(c, "x", "--help"));
+            Assert.Equal((0, 0), (a.Code, b.Code));
+            Assert.StartsWith($"Usage: contexus {c} ", a.Out);
+            Assert.Contains("\nExamples:\n", a.Out.ReplaceLineEndings("\n"));
+            Assert.Equal(a.Out, b.Out);
         }
-        Assert.Equal(1, Help.Run(["help", "nope"], new StringWriter(), new StringWriter()));
-        Assert.Null(Help.Run(["find", "basket"], new StringWriter(), new StringWriter()));
+        Assert.Equal(1, Tool.Run("help", "nope").Code);
+        Assert.Contains("--build", Tool.Run("help", "index").Out);
     }
 }

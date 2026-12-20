@@ -14,6 +14,8 @@ Commands:
   callers   who calls a function, and from which routes and pages
   show      everything known about one thing
   code      the lines of one function or class
+  diff      what changed between two commits, or since one, as facts
+  doctor    which builds are installed, and whether a store was written by them
   sql       a read-only query on .ctx/store.db
 
 Every answer first checks the code against the last read. If files changed (after a pull, say) and that
@@ -33,28 +35,47 @@ const Ask = `  --project <name>   only in this package, for a name that is in se
   --json             print the result as JSON`;
 
 const Pages: Record<string, string> = {
-  index: `Usage: contexus index [folder] [--force] [--json]
+  index: `Usage: contexus index [folder] [--build [--no-restore]] [--pages full] [--force] [--json]
 
-Reads every JavaScript and TypeScript package under the folder (default: this one) and writes what it
-finds to <folder>/.ctx/: Markdown pages you can commit, and store.db (ignored by git) for the questions.
-The code is read by the TypeScript compiler and never run; nothing is installed.
+Reads the code under the folder (default: this one) and writes what it finds to <folder>/.ctx/: Markdown
+pages you can commit, and store.db (ignored by git) for the questions. JavaScript and TypeScript are read
+by the TypeScript compiler. C#, Visual Basic and their project files are read by the .NET reader (the
+Contexus .NET tool), when it is installed; if it is not, that code is said to be not read. A repository
+with both is read by both, each keeping its own facts. The code is never run: sources and project files
+are read as text and compiled in memory, nothing is installed, and nothing goes over the network. Tables
+come from the mappings and SQL in the code and from .sql files; a database is never connected to, and
+database files are never opened.
+
+With --build, MSBuild loads the .NET projects as \`dotnet build\` and IDEs do, which runs the build steps
+and source generators their project files name and restores packages from the feeds they name: use it
+only for a repository you trust.
 
 Examples:
-  # Read the repository you are in
+  # Read the repository you are in: nothing it defines is run
   contexus index
 
   # Read one folder of a bigger repository
   contexus index apps/web
 
+  # A .NET repository you trust, read as its build sees it
+  contexus index --build
+
 Options:
-  --force    read everything again, even when nothing changed since the last read
-  --json     print the summary as JSON
+  --build        load the .NET projects through MSBuild: runs the build steps and source generators they
+                 define, restores packages (writes obj/ and empty bin/ folders). A store read so is
+                 never read again by itself: run \`contexus index --build\` again after a change
+  --no-restore   with --build: do not run \`dotnet restore\` first
+  --no-build     the default; still taken
+  --pages full   also write a page per type; \`contexus show\` prints the same on request
+  --force        read everything again, even when nothing changed since the last read
+  --json         print the summary as JSON
 
 Reading the result:
-  The summary says what was read, how many facts were found and where they were written. "Masked"
-  counts values left out because they looked like secrets or personal data. "Outside" lists the calls
-  nothing in this repository answers: \`contexus link\` finds the services behind them.
-  Run it again after the code changes; when nothing changed it says so and reads nothing.`,
+  The summary says what each reader read, how many facts were found and where they were written. "Not
+  read" names code that is there and was not read, with why. "Masked" counts values left out because
+  they looked like secrets or personal data. "Outside" lists the calls nothing in this repository
+  answers: \`contexus link\` finds the services behind them. Run it again after the code changes; when
+  nothing changed it says so and reads nothing, and only the reader whose files changed reads again.`,
 
   link: `Usage: contexus link [address or folder ...] [--open] [--external place ...] [--no-ask] [--in folder] [--json]
 
@@ -128,6 +149,12 @@ Reading the result:
   (callbacks, untyped objects) are not on the path: .ctx/gaps.md lists them.`,
 
   brief: `Usage: contexus brief [<route, name, table or id>] [--project name] [--in folder] [--json]
+
+For a repository with .NET code: what the thing does (the \`slice\` of \`contexus retrieve\`, or what is one
+step from a table, a setting or a message) and what depends on it (\`impact\`), each line a fact with its
+file, its line and the id \`contexus retrieve evidence\` takes; a name that fits several things is answered
+with the candidates (--kind narrows it), and --rev <commit> and --budget <tokens> are taken. For a
+repository of JavaScript and TypeScript alone, as before:
 
 A route or a function in a few plain sentences: who sends the request, the checks it runs, the tables
 it changes, the settings it reads, the services it calls and what else does the same work. A table (or
@@ -245,6 +272,53 @@ ${Ask}
 
 Reading the result:
   The first line names the function, its file and its lines; then the lines, numbered as in the file.`,
+
+  diff: `Usage: contexus diff <from> [<to>] [--about <folder or name>] [--all] [--json] [--in folder]
+
+What differs between two states of the code, as facts: routes and members (contracts), tables, checks,
+calls and messages (flows), packages and outside calls, projects, types and registrations, settings.
+<from> and <to> are commits, branches or tags; without <to>, the working folder with its uncommitted
+edits. Each commit is read once, from its files alone, and kept in .ctx/versions.db; asked again,
+nothing is read. A difference that may come from how completely one side was read is marked as that.
+Only facts the reader records are compared: a change inside a method that alters none of them is named
+as "other text and the same recorded facts" and left to \`git diff\`.
+
+Examples:
+  # What changed since the last commit, with the edits not committed yet
+  contexus diff HEAD
+
+  # Between two commits, only what names the orders code
+  contexus diff v1.4 v1.5 --about Orders
+
+Options:
+  --about <folder or name>   only differences in files under this folder, or that name this
+  --all                      also list minor differences (members of a type that is itself new, imports)
+  --json                     the same as JSON
+  --in <folder>              the repository (default: this folder)
+
+Reading the result:
+  + added, - removed, ~ changed, each with file and line on the side it is on and the id of the fact.
+  \`contexus retrieve evidence id=<f:…> rev=<commit>\` gives the lines a fact was read from on that side.
+  \`contexus compare\` is the same with key=value options (groups=, rels=, budget=).`,
+
+  doctor: `Usage: contexus doctor [--in folder] [--source <checkout>] [--json]
+
+Which builds of the tool are on this machine (the core with the JavaScript reader, and the .NET reader),
+and whether the store in a folder and its kept revisions were written by them. With --source, also
+whether each build is the build of that checkout's source. Exit code 1 when something would make
+results unreliable: a build older than its source, a store written by another build.
+
+Examples:
+  # Before trusting a comparison or a benchmark
+  contexus doctor --source ~/src/contexus
+
+  # Was this repository's context written by the tools installed now?
+  contexus doctor --in .
+
+Options:
+  --in <folder>         the repository whose store to check (default: this folder, when it has one)
+  --source <checkout>   a checkout of Contexus to compare the builds with
+  --json                the same as JSON`,
 
   sql: `Usage: contexus sql "<select ...>" [--in folder] [--json]
 
