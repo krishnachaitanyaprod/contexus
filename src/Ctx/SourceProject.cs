@@ -87,13 +87,15 @@ public static partial class SourceProject
         var assets = Path.Combine(dir, "obj", "project.assets.json");
         // Two project files can share a folder, and then obj/ belongs to only one of them.
         if (!AssetsBelongTo(assets, project)) assets = Shadow(project, tfm, netfx, packages, restore, log) ?? "";
-        var (packageDlls, frameworkDir) = ReadAssets(assets);
-        foreach (var dll in packageDlls) Add(dll);
-        var fromPackages = refs.Count;
+        var (packageDlls, frameworkDir, aspnetFromPackages) = ReadAssets(assets);
+        // With no restore output, a package named for ASP.NET Core (Serilog.AspNetCore, Microsoft.AspNetCore.Identity) stands in.
+        if (!File.Exists(assets)) aspnetFromPackages = packages.Keys.Any(id => id.Contains("AspNetCore", StringComparison.OrdinalIgnoreCase));
+        // Nor a restore here: the packages this machine already has, read from the NuGet cache.
+        var cached = !File.Exists(assets) && packages.Count > 0 ? FromCache(packages, tfm) : default;
+        if (cached.Dlls is { Count: > 0 }) packageDlls = cached.Dlls;
 
-        foreach (var hint in own?.Descendants().Where(e => e.Name.LocalName == "HintPath").Select(e => e.Value.Trim()) ?? [])
-            if (!hint.Contains("$(") && disk.Find(dir, hint) is { } found) Add(found);
-
+        // The framework first: the first assembly of a name wins, and a package's old copy of a framework assembly
+        // (System.Runtime 4.3.0 for netstandard1.5) would hide the real one, as the build's conflict resolution prevents.
         string framework;
         frameworkDir ??= netfx ? InstalledFrameworkDir(tfm) : null;
         if (netfx && frameworkDir == null) frameworkDir = ReadAssets(Shadow(project, tfm, true, [], restore, log) ?? "").FrameworkDir;
@@ -106,22 +108,29 @@ public static partial class SourceProject
         }
         else
         {
-            foreach (var dll in ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-                Add(dll);
-            var aspnet = web || aspnetInherited || All("FrameworkReference").Any(e => e.Attribute("Include")?.Value == "Microsoft.AspNetCore.App") ? AspNetDir() : null;
+            foreach (var dll in RuntimeAssemblies()) Add(dll);
+            var aspnet = web || aspnetInherited || aspnetFromPackages || All("FrameworkReference").Any(e => e.Attribute("Include")?.Value == "Microsoft.AspNetCore.App") ? AspNetDir() : null;
             if (aspnet != null) foreach (var dll in Directory.GetFiles(aspnet, "*.dll")) Add(dll);
             framework = netfx
                 ? $"the running .NET {Environment.Version.Major} in place of .NET Framework, whose reference assemblies were not found, so System.Web and other .NET Framework-only names are unresolved"
                 : $"the running .NET {Environment.Version.Major}{(aspnet != null ? " with ASP.NET Core" : "")}";
         }
+        var fromFramework = refs.Count;
+        foreach (var dll in packageDlls) Add(dll);
+        var fromPackages = refs.Count - fromFramework;
+
+        foreach (var hint in own?.Descendants().Where(e => e.Name.LocalName == "HintPath").Select(e => e.Value.Trim()) ?? [])
+            if (!hint.Contains("$(") && disk.Find(dir, hint) is { } found) Add(found);
 
         var references = refs.Values.Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
         var projectRefs = 0;
         foreach (var r in closure)
             if (compiled.TryGetValue(r, out var c)) { references.Add(c.ToMetadataReference()); projectRefs++; }
 
-        var missing = packages.Count > 0 && fromPackages == 0
-            ? $"; none of its {packages.Count} packages could be resolved{(restore ? "" : " (--no-restore)")}, so their names are unresolved"
+        var missing = cached.Dlls is { Count: > 0 }
+            ? $"; with no restore output, {packages.Count - cached.Missing.Count} of its {packages.Count} packages were read from the NuGet cache on this machine{(cached.Near ? " (some in a version near the one asked for)" : "")}{(cached.Missing.Count > 0 ? $", and {string.Join(", ", cached.Missing.Take(5))}{(cached.Missing.Count > 5 ? $" and {cached.Missing.Count - 5} more" : "")} {(cached.Missing.Count == 1 ? "is" : "are")} not there, so {(cached.Missing.Count == 1 ? "its" : "their")} names are unresolved" : "")}"
+            : packages.Count > 0 && fromPackages == 0
+            ? $"; none of its {packages.Count} packages could be resolved{(restore ? "" : " (no restore output, and none in the NuGet cache on this machine)")}, so their names are unresolved"
             : "";
         var note = $"read from {files.Count} source files against {framework}, {fromPackages} package assemblies and {projectRefs} project references{missing}; conditions in the project file are not evaluated";
 
@@ -177,12 +186,20 @@ public static partial class SourceProject
         return new Result(compilation, note);
     }
 
+    /// <summary>The assemblies of the running .NET: its shared framework, not the tool's own (Roslyn, SQLite), which
+    /// the process also has loaded.</summary>
+    static IEnumerable<string> RuntimeAssemblies()
+    {
+        var own = Path.GetFullPath(AppContext.BaseDirectory);
+        return ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => !Path.GetFullPath(p).StartsWith(own, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Source files that belong to no project (scripts, Unity assets, samples): compiled together
     /// against the running .NET so their types and calls to each other are still read.</summary>
     public static Compilation Loose(string name, string language, IEnumerable<string> files)
     {
-        var refs = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-            .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
+        var refs = RuntimeAssemblies().Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
         if (language == LanguageNames.VisualBasic)
             return VisualBasicCompilation.Create(name, files.Select(f => VisualBasicSyntaxTree.ParseText(Read(f), path: f)), refs,
                 new VisualBasicCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
@@ -457,21 +474,33 @@ public static partial class SourceProject
 
     /// <summary>From project.assets.json: the compile-time assembly of every package, and the folder of
     /// .NET Framework reference assemblies when the restore brought one.</summary>
-    static (List<string> Dlls, string? FrameworkDir) ReadAssets(string assets)
+    /// <summary>Package compile assemblies, a .NET Framework reference folder if a package brings one, and whether
+    /// ASP.NET Core comes in: a package such as Serilog.AspNetCore brings it without the project file naming it.</summary>
+    static (List<string> Dlls, string? FrameworkDir, bool AspNet) ReadAssets(string assets)
     {
         var dlls = new List<string>();
         string? frameworkDir = null;
-        if (!File.Exists(assets)) return (dlls, null);
+        var aspnet = false;
+        static bool Names(JsonElement e) => e.ValueKind switch
+        {
+            JsonValueKind.Array => e.EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String && x.GetString() == "Microsoft.AspNetCore.App"),
+            JsonValueKind.Object => e.TryGetProperty("Microsoft.AspNetCore.App", out _),
+            _ => false,
+        };
+        if (!File.Exists(assets)) return (dlls, null, false);
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllBytes(assets));
             var root = doc.RootElement;
             var folders = root.TryGetProperty("packageFolders", out var pf) ? pf.EnumerateObject().Select(f => f.Name).ToList() : [];
-            if (!root.TryGetProperty("targets", out var targets) || !root.TryGetProperty("libraries", out var libraries)) return (dlls, null);
+            if (root.TryGetProperty("project", out var proj) && proj.TryGetProperty("frameworks", out var fws) && fws.ValueKind == JsonValueKind.Object)
+                aspnet = fws.EnumerateObject().Any(f => f.Value.TryGetProperty("frameworkReferences", out var fr) && Names(fr));
+            if (!root.TryGetProperty("targets", out var targets) || !root.TryGetProperty("libraries", out var libraries)) return (dlls, null, aspnet);
             var target = targets.EnumerateObject().FirstOrDefault(t => !t.Name.Contains('/'));
-            if (target.Value.ValueKind != JsonValueKind.Object) return (dlls, null);
+            if (target.Value.ValueKind != JsonValueKind.Object) return (dlls, null, aspnet);
             foreach (var lib in target.Value.EnumerateObject().OrderBy(l => l.Name, StringComparer.Ordinal))
             {
+                if (lib.Value.TryGetProperty("frameworkReferences", out var libFr) && Names(libFr)) aspnet = true;
                 if (!libraries.TryGetProperty(lib.Name, out var info) || !info.TryGetProperty("path", out var path)) continue;
                 if (info.TryGetProperty("type", out var type) && type.GetString() != "package") continue;
                 var home = folders.Select(f => Path.Combine(f, path.GetString()!)).FirstOrDefault(Directory.Exists);
@@ -489,7 +518,7 @@ public static partial class SourceProject
             }
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { /* read without packages */ }
-        return (dlls, frameworkDir);
+        return (dlls, frameworkDir, aspnet);
     }
 
     /// <summary>.NET Framework reference assemblies already on the machine: the targeting pack on Windows,
@@ -508,6 +537,76 @@ public static partial class SourceProject
             foreach (var v in Directory.GetDirectories(package).OrderDescending(StringComparer.Ordinal))
                 candidates.Add(Path.Combine(v, "build", ".NETFramework", version));
         return candidates.FirstOrDefault(c => File.Exists(Path.Combine(c, "mscorlib.dll")));
+    }
+
+    /// <summary>
+    /// With no restore output: each package, and the packages it depends on, from the NuGet cache on this machine
+    /// when it is there. Only files are read: nothing is downloaded and nothing runs (a package's analyzers and
+    /// build files are left alone). A version the cache does not have is stood in for by the nearest one it has.
+    /// </summary>
+    static (List<string> Dlls, List<string> Missing, bool Near) FromCache(Dictionary<string, string> packages, string tfm)
+    {
+        var root = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } set ? set
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        var dlls = new List<string>();
+        var missing = new List<string>();
+        var near = false;
+        if (!Directory.Exists(root)) return (dlls, packages.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList(), false);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<(string Id, string Version, bool Asked)>(packages.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => (p.Key, p.Value, true)));
+        while (queue.Count > 0 && seen.Count < 500)
+        {
+            var (id, version, asked) = queue.Dequeue();
+            if (!seen.Add(id)) continue;
+            var folder = Path.Combine(root, id.ToLowerInvariant());
+            var versions = Directory.Exists(folder) ? Directory.GetDirectories(folder).Select(Path.GetFileName).OfType<string>().Where(v => VersionOf(v) != null).ToList() : [];
+            if (versions.Count == 0) { if (asked) missing.Add(id); continue; }
+            var want = VersionOf(version);
+            var pick = versions.FirstOrDefault(v => string.Equals(v, version, StringComparison.OrdinalIgnoreCase))
+                ?? (want == null ? null : versions.Where(v => VersionOf(v)!.CompareTo(want) >= 0).MinBy(v => VersionOf(v)))
+                ?? versions.MaxBy(v => VersionOf(v))!;
+            if (asked && !string.Equals(pick, version, StringComparison.OrdinalIgnoreCase)) near = true;
+            var at = Path.Combine(folder, pick);
+            // The reference assemblies when the package has them, else its libraries, for the nearest framework.
+            foreach (var kind in new[] { "ref", "lib" })
+            {
+                var best = Directory.Exists(Path.Combine(at, kind)) ? Directory.GetDirectories(Path.Combine(at, kind)).Select(d => (Dir: d, Rank: Fits(Path.GetFileName(d), tfm))).Where(x => x.Rank > 0).OrderByDescending(x => x.Rank).Select(x => x.Dir).FirstOrDefault() : null;
+                if (best == null) continue;
+                dlls.AddRange(Directory.GetFiles(best, "*.dll"));
+                break;
+            }
+            if (Loader.Xml(Path.Combine(at, id.ToLowerInvariant() + ".nuspec")) is not { } spec) continue;
+            var deps = spec.Descendants().FirstOrDefault(e => e.Name.LocalName == "dependencies");
+            if (deps == null) continue;
+            var groups = deps.Elements().Where(e => e.Name.LocalName == "group").ToList();
+            var chosen = groups.Count == 0 ? deps : groups.Select(g => (G: g, Rank: Fits(ShortTfm(g.Attribute("targetFramework")?.Value ?? ""), tfm))).Where(x => x.Rank > 0).OrderByDescending(x => x.Rank).Select(x => x.G).FirstOrDefault();
+            foreach (var d in chosen?.Elements().Where(e => e.Name.LocalName == "dependency") ?? [])
+                if (d.Attribute("id")?.Value is { Length: > 0 } dep) queue.Enqueue((dep, d.Attribute("version")?.Value ?? "", false));
+        }
+        return (dlls, missing, near);
+
+        static Version? VersionOf(string text) => Regex.Match(text, @"\d+(\.\d+){0,3}") is { Success: true } m && Version.TryParse(m.Value.Contains('.') ? m.Value : m.Value + ".0", out var v) ? v : null;
+        // .NETStandard2.0 is netstandard2.0, .NETCoreApp3.1 netcoreapp3.1, .NETFramework4.7.2 net472.
+        static string ShortTfm(string name) => Regex.Replace(name, @"^\.NETStandard", "netstandard", RegexOptions.IgnoreCase) is var s1 && Regex.Replace(s1, @"^\.NETCoreApp", "netcoreapp", RegexOptions.IgnoreCase) is var s2
+            && Regex.Match(s2, @"^\.NETFramework(\d)\.(\d)(?:\.(\d))?$", RegexOptions.IgnoreCase) is { Success: true } fx ? $"net{fx.Groups[1].Value}{fx.Groups[2].Value}{fx.Groups[3].Value}" : s2.ToLowerInvariant();
+        // How well a package's framework folder fits the project's: higher is nearer, 0 does not fit.
+        static int Fits(string folder, string project)
+        {
+            static (string Family, Version V)? Parse(string t)
+            {
+                if (t.Contains('-')) return null; // net8.0-windows: a platform of its own
+                if (Regex.Match(t, @"^netstandard(\d+\.\d+)$") is { Success: true } ns) return ("standard", Version.Parse(ns.Groups[1].Value));
+                if (Regex.Match(t, @"^netcoreapp(\d+\.\d+)$") is { Success: true } nc) return ("core", Version.Parse(nc.Groups[1].Value));
+                if (Regex.Match(t, @"^net(\d+\.\d+)$") is { Success: true } n5) return ("core", Version.Parse(n5.Groups[1].Value));
+                if (Regex.Match(t, @"^net(\d)(\d)(\d)?$") is { Success: true } fx) return ("fx", new Version(int.Parse(fx.Groups[1].Value), int.Parse(fx.Groups[2].Value), fx.Groups[3].Success ? int.Parse(fx.Groups[3].Value) : 0));
+                return null;
+            }
+            if (Parse(folder.ToLowerInvariant()) is not var (family, v) || Parse(project.ToLowerInvariant().Split('-')[0]) is not var (mine, wanted)) return 0;
+            if (family == mine && v <= wanted) return 1000 + v.Major * 10 + v.Minor;
+            // .NET Standard fits both; 2.1 not .NET Framework.
+            if (family == "standard" && (mine == "core" || v < new Version(2, 1))) return 100 + v.Major * 10 + v.Minor;
+            return 0;
+        }
     }
 
     /// <summary>The ASP.NET Core assemblies that ship next to the running .NET.</summary>

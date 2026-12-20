@@ -141,13 +141,15 @@ public static partial class Fresh
     public static string? ReadInBackground(string root, bool noBuild = false)
     {
         if (Environment.GetEnvironmentVariable("CONTEXUS_NO_BACKGROUND") == "1") return null;
+        // A read with the build runs what the repository defines: only when a person asks, never by itself.
+        if (!noBuild) return "build";
         if (Reading(root)) return "going";
         try
         {
             var exe = Environment.ProcessPath;
             if (exe == null) return null;
             // Run as `dotnet Ctx.dll`: the host, then the program.
-            string[] index = noBuild ? ["index", root, "--background", "--no-build"] : ["index", root, "--background"];
+            string[] index = ["index", root, "--background"];
             string[] how = Path.GetFileNameWithoutExtension(exe) == "dotnet" ? [Environment.GetCommandLineArgs()[0], .. index] : index;
             var psi = new ProcessStartInfo(exe, how) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
             return Process.Start(psi) != null ? "started" : null;
@@ -193,7 +195,8 @@ public static partial class Fresh
         var took = s.ReadSeconds is { } t ? $" (the last read took {Math.Max(1, (int)Math.Round(t))} s)" : "";
         var again = s.Reading == "started" ? $"The code is being read again in the background{took}: ask again after that."
             : s.Reading == "going" ? "The code is being read again in the background: ask again after that."
-            : "Run `contexus index` to read the code again.";
+            : s.Reading == "build" ? "The last read used the build, which is never run by itself: run `contexus index --build` to read the code again."
+            : s.NoBuild ? "Run `contexus index` to read the code again." : "Run `contexus index --build` to read the code again.";
         var version = s.Version != null ? $"The last read was made by Contexus {s.Version}. " : "";
         if (s.Changed.Count == 0) return $"Note: {version}{again}";
         var shown = string.Join(", ", inAnswer.Take(3)) + (inAnswer.Count > 3 ? $" and {inAnswer.Count - 3} more" : "");
@@ -208,8 +211,8 @@ public static partial class Fresh
     {
         var o = new JsonObject { ["files"] = s.Changed.Count, ["in_this_answer"] = new JsonArray([.. inAnswer.Select(p => (JsonNode)JsonValue.Create(p))]) };
         if (s.Version != null) o["read_by_version"] = s.Version;
-        if (s.Reading != null) o["reading_again"] = "in the background";
-        o["read_again_with"] = "contexus index";
+        if (s.Reading is "started" or "going") o["reading_again"] = "in the background";
+        o["read_again_with"] = s.NoBuild ? "contexus index" : "contexus index --build";
         return o;
     }
 }

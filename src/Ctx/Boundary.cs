@@ -701,6 +701,8 @@ public sealed partial class CoreReader
                        facts.Edges.Values.Any(e => e.Rel == "references_package" && e.Src == id && facts.Entities[e.Dst].Name is { } package &&
                                                    TestPackages.Any(t => package.Equals(t, StringComparison.OrdinalIgnoreCase) ||
                                                                          package.StartsWith(t + ".", StringComparison.OrdinalIgnoreCase))) ||
+                       Loader.RestoredPackages(p.Path).Any(package => TestPackages.Any(t => package.Equals(t, StringComparison.OrdinalIgnoreCase) ||
+                                                                                       package.StartsWith(t + ".", StringComparison.OrdinalIgnoreCase))) ||
                        // Only from the build: a project read without it borrows the references of the process that reads it.
                        p.Mode == "msbuild" && p.Compilation.ReferencedAssemblyNames.Any(a => TestAssemblies.Contains(a.Name, StringComparer.OrdinalIgnoreCase));
             _testProjects[id] = _inTests;

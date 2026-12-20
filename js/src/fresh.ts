@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { fileHash, plural } from './facts.js';
 import { openReadOnly } from './sqlite.js';
 import { SkipDirs, SourceExt, walk, Workspace } from './workspace.js';
+import * as gitSafe from './git.js';
 
 /** A last read that took less than this is done again before answering; a longer one is only reported. */
 export const AutoSeconds = 5;
@@ -113,7 +114,7 @@ function candidates(root: string, commit: string): string[] {
 
 function git(root: string, ...args: string[]): string | null {
   try {
-    return execFileSync('git', ['-C', root, '-c', 'core.quotepath=off', ...args], { maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8');
+    return execFileSync('git', gitSafe.args(root, ['-c', 'core.quotepath=off', ...args]), { maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8');
   } catch {
     return null;
   }

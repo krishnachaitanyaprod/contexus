@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { value } from './redact.js';
+import * as gitSafe from './git.js';
 
 // When the code an answer names last changed, read from git when asked, never stored. The commit, its date and its
 // subject are read out, the subject masked like a value in code; never who made it.
@@ -148,6 +149,6 @@ export function day(time: number): string {
 }
 
 function git(root: string, args: string[], timeout = 10_000): string | null {
-  const r = spawnSync('git', ['-C', root, '-c', 'core.quotepath=off', ...args], { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'], timeout });
+  const r = spawnSync('git', gitSafe.args(root, ['-c', 'core.quotepath=off', ...args]), { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'], timeout });
   return r.status === 0 ? r.stdout.toString('utf8') : null;
 }

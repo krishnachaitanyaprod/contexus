@@ -85,8 +85,8 @@ public static class Indexer
     {
         try
         {
-            var psi = new ProcessStartInfo("git", ["-C", root, .. gitArgs]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            using var p = Process.Start(psi)!;
+            var psi = new ProcessStartInfo("git", GitSafe.Args(root, gitArgs)) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            using var p = Process.Start(psi)!; p.StandardInput.Close();
             p.ErrorDataReceived += (_, _) => { };
             p.BeginErrorReadLine();
             var text = p.StandardOutput.ReadToEnd();
@@ -100,8 +100,8 @@ public static class Indexer
     {
         try
         {
-            var psi = new ProcessStartInfo("git", ["-C", root, .. gitArgs]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            using var p = Process.Start(psi)!;
+            var psi = new ProcessStartInfo("git", GitSafe.Args(root, gitArgs)) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            using var p = Process.Start(psi)!; p.StandardInput.Close();
             var text = p.StandardOutput.ReadToEnd().Trim();
             p.WaitForExit();
             return p.ExitCode == 0 && text.Length > 0 ? text : null;

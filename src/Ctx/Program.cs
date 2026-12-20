@@ -92,13 +92,16 @@ if (args[0] == "link")
     catch (Exception e) when (e is UnauthorizedAccessException or IOException) { Console.Error.WriteLine($"contexus: {e.Message}"); return 1; }
 }
 var restore = !rest.Remove("--no-restore");
-// Started by a question (Fresh.ReadInBackground): reads quietly, without restoring packages, and only if no other read is going on.
+// Started by a question (Fresh.ReadInBackground): reads quietly, without the build, and only if no other read is going on.
 var background = rest.Remove("--background");
-// A repository not trusted: project files and sources are read as text, and MSBuild, which runs the build steps
-// project files define, is never started.
-var noBuild = rest.Remove("--no-build");
+// Nothing the repository defines runs unless asked: project files and sources are read as text. --build loads the
+// projects through MSBuild, as IDEs do, which runs the build steps and source generators they name, and a restore.
+var build = rest.Remove("--build");
+var askedNoBuild = rest.Remove("--no-build");   // the default; still taken, for scripts that say it
+if (build && (askedNoBuild || background)) { Console.Error.WriteLine($"contexus: --build and --no-build are opposites: give one. {Help.Hint("index")}"); return 1; }
+var noBuild = !build;
 if (noBuild) restore = false;
-if (background) { Console.SetOut(TextWriter.Null); Console.SetError(TextWriter.Null); restore = false; }
+if (background) { Console.SetOut(TextWriter.Null); Console.SetError(TextWriter.Null); }
 var json = rest.Remove("--json");
 var force = rest.Remove("--force");
 // With --json the summary is the only thing on standard output; what happens on the way goes to standard error.
@@ -187,7 +190,8 @@ if (result.Connections.Outside > 0)
     }
 }
 if (noBuild)
-    Console.WriteLine("\nRead without the build, as asked: project files and sources were read as text, and nothing the repository defines was run.");
+    Console.WriteLine("\nRead without the build: project files and sources were read as text, and nothing the repository defines was run.\n" +
+                      "For a repository you trust, `contexus index --build` loads the projects through MSBuild, as IDEs do: more exact, and it runs the build steps they define.");
 else if (result.ProjectsRead > result.ProjectsFull)
     Console.WriteLine("\nSome projects could not be loaded by the build on this machine and were read from their project file and source files instead (see .ctx/gaps.md).");
 // A project that loaded fully can still produce build warnings (an outdated package, say): not our news to report.

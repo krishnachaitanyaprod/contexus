@@ -313,12 +313,12 @@ public static partial class Linker
     {
         try
         {
-            var psi = new ProcessStartInfo("git", arguments) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            var psi = new ProcessStartInfo("git", GitSafe.Args(workingDir, arguments, at: false)) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
             if (workingDir != null) psi.WorkingDirectory = workingDir;
             // Never stop to ask for a password: a repository the user cannot reach is reported, not waited on.
             psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
             psi.Environment["LC_ALL"] = "C";
-            using var proc = Process.Start(psi)!;
+            using var proc = Process.Start(psi)!; proc.StandardInput.Close();
             var stdout = proc.StandardOutput.ReadToEndAsync();
             var stderr = proc.StandardError.ReadToEndAsync();
             if (!proc.WaitForExit(TimeSpan.FromMinutes(2))) { proc.Kill(true); return (-1, "", "timed out after two minutes"); }

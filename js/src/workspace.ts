@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, posix, sep } from 'node:path';
+import * as gitSafe from './git.js';
 
 // Files are the ones git would show (tracked, or new and not ignored), so build output and installed packages stay out.
 
@@ -73,7 +74,7 @@ function lineOf(text: string, needle: string): number | null {
 
 function gitFiles(root: string): string[] | null {
   try {
-    const out = execFileSync('git', ['-C', root, '-c', 'core.quotepath=off', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    const out = execFileSync('git', gitSafe.args(root, ['-c', 'core.quotepath=off', 'ls-files', '-z', '--cached', '--others', '--exclude-standard']),
       { maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8');
     // A folder inside a bigger checkout: git answers for the folder only, paths relative to it.
     return out.split('\0').filter(f => f.length > 0);

@@ -88,9 +88,11 @@ public static class Diff
         var root = Path.GetFullPath(Option("--in") ?? ".");
         var about = Search.Split(Option("--about") ?? "").Select(Search.Stem).Distinct().ToList();
         var json = args.Remove("--json");
-        var sourceOnly = args.Remove("--no-build");
+        // Both sides are read without the build unless asked, as `index` reads: an old commit's build steps run too.
+        var build = args.Remove("--build");
+        var sourceOnly = args.Remove("--no-build") || !build;
         var everything = args.Remove("--all");
-        var restore = !args.Remove("--no-restore");
+        var restore = !args.Remove("--no-restore") && build;
         if (args.FirstOrDefault(a => a.StartsWith("--", StringComparison.Ordinal)) is { } bad) { error.WriteLine($"contexus: unknown option {bad}. {Help.Hint("diff")}"); return 1; }
         if (args.Count is 0 or > 2) { error.WriteLine("contexus: diff needs the commit to compare from, and takes a second one to compare to (default: the files as they are now)"); return 1; }
         if (!Directory.Exists(root)) { error.WriteLine($"contexus: {root} is not a folder"); return 1; }

@@ -11,6 +11,7 @@ import * as redact from './redact.js';
 import { openReadOnly } from './sqlite.js';
 import * as store from './store.js';
 import * as workspace from './workspace.js';
+import * as gitSafe from './git.js';
 
 export interface IndexResult {
   facts: Facts;
@@ -93,7 +94,7 @@ export async function boundaryOf(root: string, log: (s: string) => void): Promis
 
 function git(root: string, ...args: string[]): string | null {
   try {
-    const out = execFileSync('git', ['-C', root, ...args], { stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').trim();
+    const out = execFileSync('git', gitSafe.args(root, args), { stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').trim();
     return out.length > 0 ? out : null;
   } catch {
     return null;

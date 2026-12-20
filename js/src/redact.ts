@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import type { Facts, Attrs } from './facts.js';
 
 // Keeps secrets and personal data out of .ctx: what looks like a credential or identifies a person becomes [masked]
@@ -38,8 +39,10 @@ const Ssn = /(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)/g;
 const Phone = /(?<![\w.])(\+?1[-. ])?\(?\d{3}\)?[-. ]\d{3}[-. ]\d{4}(?![\w.])/g;
 const CardLike = /(?<!\d)(?:\d[ \-]?){12,18}\d(?!\d)/g;
 const LongToken = /[A-Za-z0-9+/_\-]{24,}={0,2}/g;
-// A folder that carries a person's account name: /Users/jane, /home/jane, C:\Users\jane.
-const HomeDir = /(?:\/Users\/|\/home\/|[A-Za-z]:[\\/]+Users[\\/]+)[^/\\\s"'`)\]]+/g;
+// A folder that carries a person's account name: /Users/jane, /home/jane, C:\Users\jane. Not a route (POST /Users/Password,
+// https://host/home/x, /Users/{id}): this machine's own home folder is masked wherever it is.
+const HomeDir = /(?<!\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ANY) )(?<!:\/\/[^\s/]*)(?:\/Users\/|\/home\/|[A-Za-z]:[\\/]+Users[\\/]+)(?![{:[])[^/\\\s"'`)\]]+/g;
+const OwnHome = (() => { try { const h = homedir().replace(/[\\/]+$/, ''); return h.length > 3 ? h : null; } catch { return null; } })();
 
 const Trivial = new Set(['null', 'default', 'true', 'false', 'string.empty', '""', "''", 'new()', 'nothing', 'undefined']);
 const Numeric = /^\s*[+-]?(\d[\d,]*)?\.?\d+\s*$/;
@@ -74,6 +77,7 @@ export function text(s: string | null | undefined, root?: string): string {
   s = s.replace(AuthHeader, (_m, scheme: string) => scheme + ' ' + Mark);
   if (s.includes('@')) s = s.replace(Email, Mark);
   if (s.includes('-')) s = s.replace(Ssn, Mark);
+  if (OwnHome && s.includes(OwnHome)) s = s.split(OwnHome).join('~');
   if (s.includes('Users') || s.includes('/home/')) s = s.replace(HomeDir, '~');
   return s;
 }

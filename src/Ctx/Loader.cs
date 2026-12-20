@@ -317,15 +317,74 @@ public static class Loader
         return values.Distinct().ToList();
     }
 
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<string>> _projectRefs = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The projects a project file references, and those its last restore recorded: a reference added by a
+    /// rule in Directory.Build.targets (`..\Application\*.csproj` for every *Infrastructure project) is only there.</summary>
     public static List<string> ProjectReferencesFromFile(string project)
     {
-        var doc = Xml(project);
+        var assets = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(project)!, "obj", "project.assets.json");
+        var key = $"{project}|{File.GetLastWriteTimeUtc(project).Ticks}|{File.GetLastWriteTimeUtc(assets).Ticks}";
+        return _projectRefs.GetOrAdd(key, _ => ReadProjectReferences(project));
+    }
+
+    static List<string> ReadProjectReferences(string p)
+    {
+        var doc = Xml(p);
         if (doc == null) return [];
-        var dir = System.IO.Path.GetDirectoryName(project)!;
-        return doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference")
-            .Select(e => e.Attribute("Include")?.Value).Where(v => !string.IsNullOrWhiteSpace(v))
+        var dir = System.IO.Path.GetDirectoryName(p)!;
+        var refs = doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference")
+            .Select(e => e.Attribute("Include")?.Value).Where(v => !string.IsNullOrWhiteSpace(v) && !v.Contains('*') && !v.Contains("$("))
             .Select(v => System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, v!.Replace('\\', System.IO.Path.DirectorySeparatorChar))))
             .ToList();
+        foreach (var r in RestoredReferences(p)) if (!refs.Contains(r, StringComparer.OrdinalIgnoreCase)) refs.Add(r);
+        return refs;
+    }
+
+    /// <summary>The packages a project's last restore says it asked for itself (obj/project.assets.json): with
+    /// Directory.Build.targets adding them by rule, the project file may name none.</summary>
+    public static List<string> RestoredPackages(string project)
+    {
+        var assets = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(project)!, "obj", "project.assets.json");
+        if (!File.Exists(assets)) return [];
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(assets));
+            var proj = doc.RootElement.GetProperty("project");
+            var recorded = proj.GetProperty("restore").GetProperty("projectPath").GetString();
+            if (recorded == null || !string.Equals(System.IO.Path.GetFileName(recorded), System.IO.Path.GetFileName(project), StringComparison.OrdinalIgnoreCase)) return [];
+            return proj.GetProperty("frameworks").EnumerateObject()
+                .SelectMany(fw => fw.Value.TryGetProperty("dependencies", out var d) ? d.EnumerateObject().Select(x => x.Name) : [])
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or IOException or KeyNotFoundException or InvalidOperationException) { return []; }
+    }
+
+    /// <summary>Project references in obj/project.assets.json, written by an earlier restore, moved with the folder if the
+    /// repository was restored somewhere else. Read as data; nothing is run.</summary>
+    static List<string> RestoredReferences(string project)
+    {
+        var assets = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(project)!, "obj", "project.assets.json");
+        if (!File.Exists(assets)) return [];
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(assets));
+            var restore = doc.RootElement.GetProperty("project").GetProperty("restore");
+            var recorded = restore.GetProperty("projectPath").GetString();
+            if (recorded == null || !string.Equals(System.IO.Path.GetFileName(recorded), System.IO.Path.GetFileName(project), StringComparison.OrdinalIgnoreCase)) return [];
+            var from = System.IO.Path.GetDirectoryName(recorded)!;
+            var to = System.IO.Path.GetDirectoryName(project)!;
+            var found = new List<string>();
+            foreach (var fw in restore.GetProperty("frameworks").EnumerateObject())
+                if (fw.Value.TryGetProperty("projectReferences", out var pr))
+                    foreach (var r in pr.EnumerateObject())
+                    {
+                        var path = System.IO.Path.GetFullPath(System.IO.Path.Combine(to, System.IO.Path.GetRelativePath(from, r.Name)));
+                        if (File.Exists(path) && !found.Contains(path, StringComparer.OrdinalIgnoreCase)) found.Add(path);
+                    }
+            return found;
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or IOException or KeyNotFoundException or InvalidOperationException or ArgumentException) { return []; }
     }
 
     static List<string> DependencyOrder(List<string> projects)

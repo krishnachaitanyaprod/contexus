@@ -7,6 +7,7 @@ import { Door, Name as BoundaryName, parse as parseDoors, clean, json as doorsJs
 import { ordinal } from './facts.js';
 import * as routes from './routes.js';
 import * as outside from './outside.js';
+import * as gitSafe from './git.js';
 
 // `contexus link`: matches this repository's calls with the services listed in .ctx/services.txt.
 // Only each service's committed .ctx/boundary.json is fetched, never its code.
@@ -282,7 +283,7 @@ function lastLine(text: string): string {
 }
 
 function git(cwd: string | null, args: string[]): { code: number; out: string; err: string } | null {
-  const r = spawnSync('git', args, {
+  const r = spawnSync('git', gitSafe.args(cwd, args, false), {
     cwd: cwd ?? undefined, encoding: 'utf8', timeout: 120_000, maxBuffer: 1 << 28,
     // Never stop to ask for a password: a repository the user cannot reach is reported, not waited on.
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },

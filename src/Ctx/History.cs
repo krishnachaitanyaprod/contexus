@@ -159,8 +159,8 @@ static partial class History
     {
         try
         {
-            var psi = new ProcessStartInfo("git", ["-C", root, "-c", "core.quotepath=off", .. args]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-            using var p = Process.Start(psi)!;
+            var psi = new ProcessStartInfo("git", GitSafe.Args(root, ["-c", "core.quotepath=off", .. args])) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+            using var p = Process.Start(psi)!; p.StandardInput.Close();
             p.ErrorDataReceived += (_, _) => { };
             p.BeginErrorReadLine();
             var read = p.StandardOutput.ReadToEndAsync();

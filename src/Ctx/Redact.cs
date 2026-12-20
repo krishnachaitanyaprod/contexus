@@ -82,9 +82,12 @@ public static partial class Redact
     [GeneratedRegex(@"[A-Za-z0-9+/_\-]{24,}={0,2}")]
     private static partial Regex LongToken();
 
-    // A folder that carries a person's account name: /Users/jane, /home/jane, C:\Users\jane.
-    [GeneratedRegex(@"(?:/Users/|/home/|[A-Za-z]:[\\/]+Users[\\/]+)[^/\\\s""'`)\]]+")]
+    // A folder that carries a person's account name: /Users/jane, /home/jane, C:\Users\jane. Not a route (POST /Users/Password,
+    // https://host/home/x, /Users/{id}): this machine's own home folder is masked wherever it is.
+    [GeneratedRegex(@"(?<!\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ANY) )(?<!://[^\s/]*)(?:/Users/|/home/|[A-Za-z]:[\\/]+Users[\\/]+)(?![{:\[])[^/\\\s""'`)\]]+")]
     private static partial Regex HomeDir();
+
+    static readonly string? OwnHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('/', '\\') is { Length: > 3 } h ? h : null;
 
     static readonly HashSet<string> Trivial = new(StringComparer.OrdinalIgnoreCase)
         { "null", "default", "true", "false", "string.Empty", "\"\"", "''", "new()", "nothing" };
@@ -121,6 +124,7 @@ public static partial class Redact
         s = AuthHeader().Replace(s, m => m.Groups[1].Value + " " + Mark);
         if (s.Contains('@')) s = Email().Replace(s, Mark);
         if (s.Contains('-')) s = Ssn().Replace(s, Mark);
+        if (OwnHome != null && s.Contains(OwnHome, StringComparison.Ordinal)) s = s.Replace(OwnHome, "~");
         if (s.Contains("Users", StringComparison.Ordinal) || s.Contains("/home/", StringComparison.Ordinal)) s = HomeDir().Replace(s, "~");
         return s;
     }

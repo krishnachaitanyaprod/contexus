@@ -1,0 +1,57 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dotnet:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: dotnet test test/Ctx.Tests -c Release
+      # The package as people get it: installed as a tool, then asked for help and to read a small project.
+      - run: dotnet pack src/Ctx -c Release -o out
+      - run: dotnet tool install --tool-path tools --add-source out Contexus --prerelease
+      - run: tools/contexus help
+        shell: bash
+      - run: tools/contexus index src/Ctx && tools/contexus brief --in src/Ctx
+        shell: bash
+
+  js:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm test
+      # The package as people get it: packed, installed elsewhere, then asked for help and to read this folder.
+      - run: npm pack --pack-destination ..
+      - run: |
+          mkdir ../try && cd ../try && npm init -y > /dev/null && npm install ../contexus-*.tgz
+          npx contexus help
+          npx contexus index ../js && npx contexus brief --in ../js
+        shell: bash

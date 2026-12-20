@@ -38,12 +38,14 @@ the build does, and writes:
 | `.ctx/services.txt` | The other services of the system, one git address or folder per line, and the places outside it | commit |
 | `.ctx/neighbours.md` | Written by `link`: what this repository calls, who calls it, what each service offers | ignored by default |
 
-The program is compiled in memory and never run. To see each project as `dotnet build` does (its references,
-packages and generated code), MSBuild loads it, and that runs the build steps its project file defines, as opening
-it in an IDE does. Projects whose packages are not on disk are restored first (`dotnet restore`, which writes to
-`obj/` only); `--no-restore` skips that. For a repository you do not trust, `--no-build` reads project files and
-sources as text: no MSBuild, no restore, nothing the repository defines is run, at the cost of types that come
-from packages. A read started in the background by a question reads the same way the last one did. Two runs over the same code write
+Nothing the repository defines is run, and nothing goes over the network: project files and sources are read as
+text and compiled in memory, against the running .NET and the package assemblies NuGet already put on disk
+(`obj/project.assets.json`). git is run with the repository's own commands turned off: an fsmonitor, clean and
+smudge filters, diff drivers and hooks named in its `.git/config` (a folder copied or unpacked keeps them).
+`contexus index --build` is for a repository you trust: MSBuild then loads each project as `dotnet build` and IDEs
+do, which runs the build steps and source generators its project file names, restores packages first from the
+feeds it names (`--no-restore` skips that), and writes `obj/` and empty `bin/` folders. A store read with
+`--build` is never read again by itself. Two runs over the same code write
 the same files, so the Markdown diffs cleanly.
 
 Nothing leaves the machine, no database is opened and no data file is read. Names and structure are written,
@@ -54,7 +56,7 @@ Every answer first checks the code against the last read: git names the files th
 commit that was read, and only those are compared. When something changed (a pull, a branch switch, an edit), the
 JavaScript version reads again before answering if the last read took 5 seconds or less. Otherwise the answer comes
 from the last read with a note naming what changed, and a read starts in the background (`index --background`, one
-at a time, without a package restore in .NET); its store replaces the old one in one step, so the next question has
+at a time, never with the build in .NET); its store replaces the old one in one step, so the next question has
 it. `CONTEXUS_NO_BACKGROUND=1` turns that off.
 
 `brief` ends with when the code it names last changed: the newest commit that touched those lines (lines taken
