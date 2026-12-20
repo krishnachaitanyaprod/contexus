@@ -1,0 +1,514 @@
+// The queries. Each returns facts as the store holds them, with where each was read, how it was established and which
+// revision of the code it is about. Nothing here decides what a fact means: order is by distance in the graph.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import * as search from '../search.js';
+import { Edge, Ent, FileState, Gap, Revision, Store } from './store.js';
+
+/** Followed from caller to what it runs. */
+export const Walk = ['calls', 'creates', 'resolves_to', 'references', 'renders', 'includes'] as const;
+/** What code does besides calling its own code. */
+export const Effects = ['writes_table', 'reads_table', 'calls_procedure', 'calls_http', 'calls_grpc', 'calls_wcf', 'publishes', 'enqueues',
+  'reads_config', 'binds_config', 'sets', 'guards', 'refuses', 'validates', 'checks_model_state', 'throws', 'writes_cache', 'reads_cache', 'exits'] as const;
+/** From the code that answers to what starts it: a route, a job, an event, a message. */
+export const Triggers = ['serves_http', 'serves_grpc', 'serves_wcf', 'runs_job', 'handles_event', 'consumes'] as const;
+const Emits = ['publishes', 'enqueues'] as const;
+const Answers = ['handles_event', 'consumes', 'runs_job'] as const;
+/** Every way one piece of code depends on another, for impact. */
+const Uses = [...Walk, 'uses_type', 'uses', 'inherits', 'implements', 'overrides', 'injects', 'uses_model', 'registered_as'] as const;
+const Data = ['writes_table', 'reads_table', 'relates_to', 'migrates', 'maps_to', 'watches_table', 'reads_config', 'binds_config', 'sets',
+  'calls_http', 'calls_grpc', 'publishes', 'enqueues', 'reads_cache', 'writes_cache', 'calls_procedure', ...Triggers] as const;
+const TriggerKinds = new Set(['http_route', 'job', 'event', 'queue', 'record', 'grpc_service', 'grpc_method', 'wcf_service', 'ui_event']);
+const Callable = new Set(['function', 'method', 'constructor', 'module', 'view', 'property']);
+const TestPath = /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright)\/|\.(test|spec|e2e)\.[a-z]+$|Tests?\.(cs|vb)$|(^|\/)[^/]*Tests?\//i;
+
+export type Basis = 'resolved' | 'inferred' | 'unresolved';
+
+export interface Item {
+  section: string;
+  /** f:<edge id>, g:<gap id> or the entity's handle: pass it to `evidence`. */
+  id: string;
+  src: string | null;
+  src_ref: string | null;
+  rel: string;
+  dst: string | null;
+  dst_ref: string | null;
+  dst_kind: string | null;
+  file: string | null;
+  line: number | null;
+  basis: Basis;
+  /** How an inferred fact was worked out, in the harvester's words. */
+  how?: string;
+  detail?: string;
+  depth?: number;
+  through?: string[];
+  conditional?: boolean;
+  background?: boolean;
+  test?: boolean;
+  other_repository?: { service: string; context_at: string | null; member: string; file: string | null; line: number | null; exact: boolean };
+  state: FileState;
+  score: number;
+}
+
+export interface Reply {
+  query: string;
+  revision: Revision;
+  /** Set when a name fits several things: nothing is guessed. */
+  candidates?: { asked: string; of: Item[] }[];
+  not_found?: string[];
+  items: Item[];
+  /** Per section: how many items there are in all (a reply may show fewer). */
+  totals: Record<string, number>;
+  notes: string[];
+}
+
+interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean }
+
+export class Retriever {
+  private readonly ents = new Map<string, Ent | null>();
+  private linkData: Links | null = null;
+  constructor(readonly store: Store) {}
+
+  // ---- helpers
+
+  private ent(id: string): Ent | null {
+    if (!this.ents.has(id)) this.ents.set(id, this.store.entity(id));
+    return this.ents.get(id)!;
+  }
+  private isTest(e: Ent | null, edge?: Edge): boolean {
+    return edge?.attrs.test === true || (e?.file != null && TestPath.test(e.file)) || (edge?.file != null && TestPath.test(edge.file));
+  }
+
+  private fact(e: Edge, section: string, score: number, extra: Partial<Item> = {}): Item {
+    const src = this.ent(e.src), dst = this.ent(e.dst);
+    const a = e.attrs;
+    const detail = [a.op, a.text !== dst?.name ? a.text : null, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null]
+      .filter(x => typeof x === 'string' && x.length > 0).join('; ');
+    const file = e.file ?? src?.file ?? null;
+    return {
+      section, id: 'f:' + e.id, src: src?.name ?? e.src, src_ref: src ? this.store.ref(src.id) : null, rel: e.rel,
+      dst: dst?.name ?? e.dst, dst_ref: dst ? this.store.ref(dst.id) : null, dst_kind: dst?.kind ?? null,
+      file, line: e.line ?? src?.line_start ?? null, basis: e.provenance === 'parsed' ? 'resolved' : 'inferred',
+      how: typeof a.via === 'string' ? a.via : undefined, detail: detail.length > 0 ? detail : undefined,
+      conditional: a.cond === true || undefined, background: a.background !== undefined || undefined,
+      test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, ...extra,
+    };
+  }
+
+  private thing(e: Ent, section: string, score: number, extra: Partial<Item> = {}): Item {
+    const sig = typeof e.attrs.signature === 'string' ? e.attrs.signature : undefined;
+    return {
+      section, id: this.store.ref(e.id), src: null, src_ref: null, rel: e.kind, dst: e.name, dst_ref: this.store.ref(e.id), dst_kind: e.kind,
+      file: e.file, line: e.line_start, basis: e.provenance === 'parsed' ? 'resolved' : 'inferred', detail: sig,
+      test: this.isTest(e) || undefined, state: e.file ? this.store.stateOf(e.file) : 'unknown', score, ...extra,
+    };
+  }
+
+  private gap(g: Gap, score: number, depth?: number): Item {
+    const of = g.entity ? this.ent(g.entity) : null;
+    return {
+      section: 'unresolved', id: 'g:' + g.id, src: of?.name ?? g.entity, src_ref: of ? this.store.ref(of.id) : null, rel: 'unresolved', dst: g.reason, dst_ref: null, dst_kind: null,
+      file: g.file, line: g.line, basis: 'unresolved', detail: typeof g.attrs.detail === 'string' ? g.attrs.detail : undefined, depth,
+      state: this.store.stateOf(g.file), score,
+    };
+  }
+
+  private reply(query: string, items: Item[], notes: string[] = [], more: Partial<Reply> = {}): Reply {
+    const seen = new Map<string, Item>();
+    for (const i of items) {
+      const k = i.section + '\n' + i.id;
+      const had = seen.get(k);
+      if (!had || i.score > had.score || (i.score === had.score && (i.depth ?? 0) < (had.depth ?? 0))) seen.set(k, i);
+    }
+    const list = [...seen.values()].sort((a, b) => b.score - a.score || (a.depth ?? 0) - (b.depth ?? 0) || cmp(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0) || cmp(a.id, b.id));
+    const totals: Record<string, number> = {};
+    for (const i of list) { totals[i.section] = (totals[i.section] ?? 0) + 1; if (i.state === 'stale' && i.file) this.store.noteStale(i.file); }
+    return { query, revision: this.store.revision(), items: list, totals, notes, ...more };
+  }
+
+  // ---- resolve
+
+  /** The entities a name, handle, route or file:line stands for. One match, or the candidates: never a guess. */
+  find(term: string, kind: string | null = null): { match: Ent[]; candidates: Ent[] } {
+    term = term.trim();
+    const none = { match: [], candidates: [] };
+    if (term.length === 0) return none;
+    if (/^e:[0-9a-f]{12}$/.test(term)) { const id = this.store.fromRef(term); const e = id ? this.ent(id) : null; return e ? { match: [e], candidates: [] } : none; }
+    const direct = this.ent(term);
+    if (direct) return { match: [direct], candidates: [] };
+    const at = /^(.+?):(\d+)$/.exec(term);
+    if (at && existsSync(join(this.store.root, at[1]))) {
+      const line = Number(at[2]);
+      const here = this.store.inFile(at[1]).filter(e => e.line_start !== null && e.line_start <= line && (e.line_end ?? e.line_start) >= line);
+      const inner = here.sort((a, b) => ((a.line_end ?? a.line_start!) - a.line_start!) - ((b.line_end ?? b.line_start!) - b.line_start!))[0];
+      return inner ? { match: [inner], candidates: [] } : none;
+    }
+    let found = this.store.byName(term, kind);
+    if (found.some(e => e.kind !== 'external')) found = found.filter(e => e.kind !== 'external');
+    const exact = found.filter(e => e.name.toLowerCase() === term.toLowerCase());
+    const pool = exact.length > 0 ? exact : found;
+    if (pool.length === 0) return none;
+    // Overloads and the parts of one declaration share a name and a file: they are asked about together.
+    if (pool.every(e => e.name === pool[0].name && e.file === pool[0].file && e.kind === pool[0].kind)) return { match: pool, candidates: [] };
+    return { match: [], candidates: pool.slice(0, 20) };
+  }
+
+  resolve(term: string, kind: string | null = null): Reply {
+    const r = this.find(term, kind);
+    const items = [...r.match, ...r.candidates].map((e, i) => this.thing(e, r.match.length > 0 ? 'match' : 'candidates', 1 - i / 1000));
+    if (items.length === 0) {
+      for (const [i, h] of search.ask(this.store.db, term, kind).slice(0, 10).entries()) { const e = this.ent(h.id); if (e) items.push(this.thing(e, 'found by words', 0.5 - i / 1000)); }
+    }
+    return this.reply(`resolve ${term}`, items, items.length === 0 ? [`Nothing in the store is named or described like "${term}".`] : []);
+  }
+
+  // ---- neighbours
+
+  neighbours(term: string, rels: string[] | null, direction: 'out' | 'in' | 'both' = 'both'): Reply {
+    const r = this.find(term);
+    if (r.match.length === 0) return this.unknown(`neighbours ${term}`, term, r.candidates);
+    const items: Item[] = [];
+    for (const e of r.match) {
+      if (direction !== 'in') for (const x of this.store.from(e.id, rels ?? undefined)) if (rels || x.rel !== 'has_member') items.push(this.fact(x, `out: ${x.rel}`, 1));
+      if (direction !== 'out') for (const x of this.store.to(e.id, rels ?? undefined)) if (rels || x.rel !== 'has_member') items.push(this.fact(x, `in: ${x.rel}`, 1));
+      for (const g of this.store.gapsOf([e.id])) items.push(this.gap(g, 1));
+    }
+    return this.reply(`neighbours ${term}`, items);
+  }
+
+  private unknown(query: string, term: string, candidates: Ent[]): Reply {
+    if (candidates.length === 0) return this.reply(query, [], [], { not_found: [term] });
+    return this.reply(query, [], [`"${term}" fits ${candidates.length} things. Ask again with one of the handles.`],
+      { candidates: [{ asked: term, of: candidates.map((e, i) => this.thing(e, 'candidates', 1 - i / 1000)) }] });
+  }
+
+  // ---- walking
+
+  private members(e: Ent): string[] {
+    if (Callable.has(e.kind) && e.kind !== 'module') return [e.id];
+    const own = this.store.from(e.id, ['has_member', 'declares']).map(x => x.dst).filter(id => { const m = this.ent(id); return m !== null && Callable.has(m.kind); });
+    return [e.id, ...own];
+  }
+
+  private down(starts: string[], maxDepth: number, maxNodes: number): { seen: Map<string, Step>; cut: boolean } {
+    const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false }]));
+    let queue = [...starts], cut = false;
+    while (queue.length > 0) {
+      const next: string[] = [];
+      for (const id of queue) {
+        const at = seen.get(id)!;
+        if (at.depth >= maxDepth) { cut = true; continue; }
+        const add = (to: string, conditional: boolean, background: boolean) => {
+          if (seen.has(to)) return;
+          const t = this.ent(to);
+          if (!t || t.kind === 'external' || TriggerKinds.has(t.kind)) return;
+          if (seen.size >= maxNodes) { cut = true; return; }
+          seen.set(to, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background });
+          next.push(to);
+        };
+        for (const e of this.store.from(id, Walk)) add(e.dst, e.attrs.cond === true, e.attrs.background !== undefined);
+        // An event or job this code sends is answered by other code, later.
+        for (const e of this.store.from(id, Emits)) for (const h of this.store.to(e.dst, Answers)) add(h.src, e.attrs.cond === true, true);
+      }
+      queue = next;
+    }
+    return { seen, cut };
+  }
+
+  private up(starts: string[], maxDepth: number, maxNodes: number): { seen: Map<string, Step>; cut: boolean } {
+    const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false }]));
+    let queue = [...starts], cut = false;
+    while (queue.length > 0) {
+      const next: string[] = [];
+      for (const id of queue) {
+        const at = seen.get(id)!;
+        if (at.depth >= maxDepth) { cut = true; continue; }
+        const add = (from: string, conditional: boolean, background: boolean) => {
+          if (seen.has(from) || !this.ent(from)) return;
+          if (seen.size >= maxNodes) { cut = true; return; }
+          seen.set(from, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background });
+          next.push(from);
+        };
+        for (const e of this.store.to(id, Walk)) add(e.src, e.attrs.cond === true, e.attrs.background !== undefined);
+        for (const h of this.store.from(id, Answers)) for (const e of this.store.to(h.dst, Emits)) add(e.src, e.attrs.cond === true, true);
+      }
+      queue = next;
+    }
+    return { seen, cut };
+  }
+
+  private path(seen: Map<string, Step>, id: string): string[] {
+    const names: string[] = [];
+    for (let at: string | null = id; at !== null; at = seen.get(at)?.parent ?? null) names.push(short(this.ent(at)?.name ?? at));
+    names.reverse();
+    return names.length > 4 ? [names[0], names[1], `(${names.length - 3} more)`, names[names.length - 1]] : names;
+  }
+
+  private stepInfo(seen: Map<string, Step>, id: string): Partial<Item> {
+    const s = seen.get(id)!;
+    return { depth: s.depth, through: s.depth > 0 ? this.path(seen, id) : undefined, conditional: s.conditional || undefined, background: s.background || undefined };
+  }
+
+  /** Effects of everything reachable from the starts, nearest first. */
+  private effectsOf(starts: string[], maxDepth: number, section: string, base: number, items: Item[], notes: string[]): Map<string, Step> {
+    const { seen, cut } = this.down(starts, maxDepth, 600);
+    for (const [id] of seen) {
+      const info = this.stepInfo(seen, id);
+      for (const e of this.store.from(id, Effects)) {
+        const it = this.fact(e, section, base * Math.pow(0.8, info.depth ?? 0), info);
+        if (e.attrs.cond === true) it.conditional = true;
+        const out = this.links().out.get(`${e.file}:${e.line}`);
+        if (out) it.other_repository = out;
+        items.push(it);
+      }
+    }
+    for (const g of this.store.gapsOf([...seen.keys()])) items.push(this.gap(g, base * 0.6 * Math.pow(0.8, seen.get(g.entity!)?.depth ?? 0), seen.get(g.entity!)?.depth));
+    if (cut) notes.push(`The walk down stopped at ${maxDepth} calls or 600 pieces of code: effects further in are not listed.`);
+    return seen;
+  }
+
+  /** What starts the code: routes, jobs, events and messages that reach the starts, nearest first. */
+  private waysIn(starts: string[], maxDepth: number, base: number, items: Item[], notes: string[]): Map<string, Step> {
+    const { seen, cut } = this.up(starts, maxDepth, 3000);
+    for (const [id] of seen) {
+      const info = this.stepInfo(seen, id);
+      if (info.through) info.through.reverse();
+      for (const e of this.store.from(id, Triggers)) {
+        const it = this.fact(e, 'entry points', base * Math.pow(0.85, info.depth ?? 0), info);
+        items.push(it);
+        const key = this.ent(e.dst)?.name;
+        for (const l of key ? this.links().in.get(key) ?? [] : [])
+          items.push({ ...it, section: 'other repositories', id: `${it.id}<${l.service}:${l.file}:${l.line}`, other_repository: l, score: base * 0.9 * Math.pow(0.85, info.depth ?? 0) });
+      }
+    }
+    if (cut) notes.push(`The walk up stopped at ${maxDepth} calls or 3000 pieces of code: ways in further out are not listed.`);
+    return seen;
+  }
+
+  /** Facts the reader placed on the line of a call: what the caller does through this call (a write known from the called method). */
+  private atCall(x: Edge, score: number, items: Item[]): void {
+    if (!x.file || x.line === null || !(Walk as readonly string[]).includes(x.rel)) return;
+    for (const e of this.store.from(x.src, Effects)) if (e.file === x.file && e.line === x.line) items.push(this.fact(e, 'effects', score, { depth: 1 }));
+  }
+
+  // ---- slice, impact
+
+  slice(term: string, depth = 8): Reply {
+    const r = this.find(term);
+    if (r.match.length === 0) return this.unknown(`slice ${term}`, term, r.candidates);
+    const items: Item[] = [], notes: string[] = [];
+    const starts: string[] = [];
+    for (const e of r.match) {
+      if (TriggerKinds.has(e.kind)) {
+        for (const h of this.store.to(e.id, Triggers)) {
+          const mw = Array.isArray(h.attrs.middleware) ? `runs first: ${(h.attrs.middleware as unknown[]).join(', ')}` : undefined;
+          const it = this.fact(h, 'handlers', 2);
+          if (mw) it.detail = it.detail ? `${it.detail}; ${mw}` : mw;
+          items.push(it);
+          starts.push(...this.members(this.ent(h.src)!));
+        }
+        for (const l of this.links().in.get(e.name) ?? [])
+          items.push({ ...this.thing(e, 'other repositories', 0.9), id: `${this.store.ref(e.id)}<${l.service}:${l.file}:${l.line}`, other_repository: l });
+      } else { items.push(this.thing(e, 'start', 2)); starts.push(...this.members(e)); }
+    }
+    if (starts.length === 0) notes.push('The store holds no code that answers this.');
+    this.effectsOf([...new Set(starts)], depth, 'effects', 1, items, notes);
+    return this.reply(`slice ${term}`, items, notes);
+  }
+
+  impact(term: string, depth = 8): Reply {
+    const r = this.find(term);
+    if (r.match.length === 0) return this.unknown(`impact ${term}`, term, r.candidates);
+    const items: Item[] = [], notes: string[] = [];
+    const starts = new Set<string>();
+    for (const e of r.match) {
+      items.push(this.thing(e, 'changed', 3));
+      const own = Callable.has(e.kind) || TriggerKinds.has(e.kind) ? [e.id] : this.members(e);
+      for (const id of own) {
+        for (const x of this.store.to(id, [...Uses, ...Data])) {
+          if (x.src === e.id) continue;
+          items.push(this.fact(x, this.isTest(this.ent(x.src), x) ? 'tests' : 'direct users', 2, { depth: 1 }));
+          this.atCall(x, 1.8, items);
+          starts.add(x.src);
+        }
+        if (Callable.has(this.ent(id)?.kind ?? '')) starts.add(id);
+      }
+      if (TriggerKinds.has(e.kind))
+        for (const l of this.links().in.get(e.name) ?? [])
+          items.push({ ...this.thing(e, 'other repositories', 2.5), id: `${this.store.ref(e.id)}<${l.service}:${l.file}:${l.line}`, other_repository: l });
+      for (const g of this.store.gapsOf(own)) items.push(this.gap(g, 1.5));
+    }
+    const seen = this.waysIn([...starts], depth, 1.5, items, notes);
+    for (const [id, s] of seen) {
+      const e = this.ent(id);
+      if (s.depth > 0 && e && this.isTest(e) && Callable.has(e.kind) && e.kind !== 'module')
+        items.push(this.thing(e, 'tests', 1.2 * Math.pow(0.85, s.depth), { depth: s.depth + 1, through: this.path(seen, id).reverse() }));
+    }
+    notes.push('Uses made through reflection, strings or code the store lists as unresolved are not here.');
+    return this.reply(`impact ${term}`, items, notes);
+  }
+
+  // ---- evidence
+
+  evidence(id: string, around = 3): { revision: Revision; id: string; statement: string; basis: Basis | null; how?: string; file: string | null; line: number | null; state: FileState; lines: { n: number; text: string }[]; notes: string[] } {
+    const notes: string[] = [];
+    let statement = '', file: string | null = null, from: number | null = null, to: number | null = null, basis: Basis | null = null, how: string | undefined;
+    const edge = /^f:/.test(id) ? this.store.edgeById(id.slice(2)) : null;
+    if (edge) {
+      const it = this.fact(edge, '', 0);
+      statement = `${it.src} ${it.rel} ${it.dst}${it.detail ? ` (${it.detail})` : ''}`;
+      file = it.file; from = to = it.line; basis = it.basis; how = it.how;
+    } else if (/^g:/.test(id)) {
+      const g = this.store.db.prepare('SELECT * FROM gaps WHERE id = ?').get(id.slice(2)) as Record<string, unknown> | undefined;
+      if (g) { statement = `unresolved: ${g.reason as string}`; file = g.file as string | null; from = to = g.line as number | null; basis = 'unresolved'; }
+    } else {
+      const r = this.find(id);
+      const e = r.match[0];
+      if (e) { statement = `${e.kind} ${e.name}`; file = e.file; from = e.line_start; to = Math.min(e.line_end ?? e.line_start ?? 0, (e.line_start ?? 0) + 60); basis = e.provenance === 'parsed' ? 'resolved' : 'inferred'; }
+      else if (r.candidates.length > 0) notes.push(`"${id}" fits ${r.candidates.length} things: ask \`resolve\` first.`);
+    }
+    if (statement.length === 0) { if (notes.length === 0) notes.push(`Nothing in the store has the id "${id}".`); return { revision: this.store.revision(), id, statement, basis, file, line: from, state: 'unknown', lines: [], notes }; }
+    const state = this.store.stateOf(file);
+    const lines: { n: number; text: string }[] = [];
+    const text = file ? this.store.lines(file) : null;
+    if (file && state === 'stale') {
+      this.store.noteStale(file);
+      notes.push(text ? 'This file changed after it was read: the fact may no longer hold, and the lines below are the file as it is now, so the line number may be off.' : 'This file is gone since it was read.');
+    }
+    if (text && from !== null) for (let n = Math.max(1, from - around); n <= Math.min(text.length, (to ?? from) + around); n++) lines.push({ n, text: text[n - 1].slice(0, 240) });
+    if (!file) notes.push('The store holds no file and line for this.');
+    return { revision: this.store.revision(), id, statement, basis, how, file, line: from, state, lines, notes };
+  }
+
+  // ---- context for a task
+
+  context(a: { task?: string; symbols?: string[]; files?: string[]; diff?: string; depth?: number }): Reply {
+    const items: Item[] = [], notes: string[] = [];
+    const seeds = new Map<string, number>();
+    const candidates: { asked: string; of: Item[] }[] = [];
+    const missing: string[] = [];
+    const seed = (id: string, w: number) => { if ((seeds.get(id) ?? 0) < w) seeds.set(id, w); };
+
+    for (const s of a.symbols ?? []) {
+      const r = this.find(s);
+      if (r.match.length > 0) for (const e of r.match) seed(e.id, 1);
+      else if (r.candidates.length > 0) candidates.push({ asked: s, of: r.candidates.map((e, i) => this.thing(e, 'candidates', 1 - i / 1000)) });
+      else missing.push(s);
+    }
+    for (const f of a.files ?? []) {
+      const m = /^(.+?):(\d+)(?:-(\d+))?$/.exec(f);
+      const file = m ? m[1] : f;
+      const here = this.store.inFile(file);
+      if (here.length === 0) { missing.push(f); continue; }
+      const picked = m ? innermost(here, [[Number(m[2]), Number(m[3] ?? m[2])]]) : here.filter(e => Callable.has(e.kind) || e.kind === 'class').slice(0, 40);
+      for (const e of picked) seed(e.id, m ? 1 : 0.7);
+    }
+    if (a.diff !== undefined) this.diffSeeds(a.diff, seed, notes);
+    if (a.task && a.task.trim().length > 0) {
+      const hits = search.ask(this.store.db, a.task, null).slice(0, 8);
+      const top = hits[0]?.score ?? 1;
+      for (const h of hits) seed(h.id, 0.25 + 0.3 * (h.score / top));
+      if (hits.length > 0) notes.push('Seeds taken from the task\'s words are matches of names, not of meaning: check them.');
+    }
+
+    const depth = a.depth ?? 5;
+    for (const [id, w] of [...seeds].sort((x, y) => y[1] - x[1] || cmp(x[0], y[0]))) {
+      const e = this.ent(id);
+      if (!e) continue;
+      items.push(this.thing(e, 'seeds', 4 * w));
+      if (TriggerKinds.has(e.kind)) {
+        const handlers = this.store.to(id, Triggers);
+        for (const h of handlers) items.push(this.fact(h, 'entry points', 3 * w));
+        this.effectsOf([...new Set(handlers.flatMap(h => this.members(this.ent(h.src)!)))], depth, 'effects', 2 * w, items, notes);
+        for (const l of this.links().in.get(e.name) ?? []) items.push({ ...this.thing(e, 'other repositories', 2.5 * w), id: `${this.store.ref(e.id)}<${l.service}:${l.file}:${l.line}`, other_repository: l });
+        continue;
+      }
+      if (e.kind === 'db_table' || e.kind === 'config_key') {
+        for (const x of this.store.to(id, Data)) items.push(this.fact(x, 'direct users', 2 * w, { depth: 1 }));
+        continue;
+      }
+      const own = this.members(e);
+      this.effectsOf(own, depth, 'effects', 2 * w, items, notes);
+      for (const m of own) for (const x of this.store.to(m, Uses)) {
+        items.push(this.fact(x, this.isTest(this.ent(x.src), x) ? 'tests' : 'direct users', 1.6 * w, { depth: 1 }));
+        this.atCall(x, 1.5 * w, items);
+      }
+      this.waysIn(own, depth + 3, 2.2 * w, items, notes);
+    }
+    if (seeds.size === 0 && candidates.length === 0) notes.push('No seed was found: give symbols, files, a diff, or other words for the task.');
+    return this.reply('context', items, [...new Set(notes)], { candidates: candidates.length > 0 ? candidates : undefined, not_found: missing.length > 0 ? missing : undefined });
+  }
+
+  /** The code a change touches. The store's line numbers are those of the code as it was read, so each file is mapped on the side that is the same as what was read. */
+  private diffSeeds(base: string, seed: (id: string, w: number) => void, notes: string[]): void {
+    const read = this.store.meta.snapshot ?? '';
+    const ref = base === '' || base === 'working' ? read : base;
+    if (!/^[\w./~^@{}-]+$/.test(ref)) { notes.push(`"${base}" is not a commit, branch or "working".`); return; }
+    const text = this.store.git('diff', '-U0', '--no-renames', '--relative', '--no-color', ref);
+    if (text === null) { notes.push(`git could not compare the working tree with ${ref}.`); return; }
+    const sameAsRead = (this.store.git('rev-parse', ref)?.trim() ?? ref) === read;
+    let file: string | null = null, unmapped = 0, mapped = 0;
+    const ranges = new Map<string, [number, number][]>();
+    for (const l of text.split('\n')) {
+      const f = /^\+\+\+ (?:b\/)?(.+)$/.exec(l) ?? /^--- (?:a\/)?(.+)$/.exec(l);
+      if (f) { if (f[1] !== '/dev/null') file = f[1]; continue; }
+      const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l);
+      if (!h || file === null) continue;
+      const stale = this.store.stateOf(file) === 'stale';
+      if (stale && !sameAsRead) { unmapped++; continue; }
+      const [start, count] = stale ? [Number(h[1]), Number(h[2] ?? 1)] : [Number(h[3]), Number(h[4] ?? 1)];
+      (ranges.get(file) ?? ranges.set(file, []).get(file)!).push([start, start + Math.max(count, 1) - 1]);
+    }
+    for (const [f, rs] of ranges) for (const e of innermost(this.store.inFile(f), rs)) { seed(e.id, 1); mapped++; }
+    if (unmapped > 0) notes.push(`${unmapped} changed places are in files that differ both from ${ref} and from what the store read: they could not be placed. Run \`contexus index\` and ask again.`);
+    if (mapped === 0 && unmapped === 0) notes.push(`No code the store knows is changed against ${ref}.`);
+  }
+
+  // ---- other repositories
+
+  private links(): Links {
+    if (this.linkData) return this.linkData;
+    const data: Links = { in: new Map(), out: new Map(), services: [] };
+    const path = join(this.store.root, '.ctx', 'links.json');
+    if (existsSync(path)) {
+      try {
+        const doc = JSON.parse(readFileSync(path, 'utf8')) as { services?: { name: string; at: string | null }[]; links?: Record<string, unknown>[] };
+        const at = new Map((doc.services ?? []).map(s => [s.name, s.at]));
+        data.services = (doc.services ?? []).map(s => s.name);
+        for (const l of doc.links ?? []) {
+          const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null };
+          const other = { service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true };
+          if (l.dir === 'in') (data.in.get(here.key) ?? data.in.set(here.key, []).get(here.key)!).push(other);
+          else data.out.set(`${here.file}:${here.line}`, other);
+        }
+      } catch { /* not readable: as if not linked */ }
+    }
+    return this.linkData = data;
+  }
+  linked(): string[] { return this.links().services; }
+}
+
+interface Links {
+  in: Map<string, NonNullable<Item['other_repository']>[]>;
+  out: Map<string, NonNullable<Item['other_repository']>>;
+  services: string[];
+}
+
+/** Text from another repository's context is data: kept to one line of plain characters. */
+const clean = (s: unknown) => String(s ?? '').replace(/[^\x20-\x7e\u00a0-\uffff]/g, ' ').slice(0, 200);
+const cmp = (a: string | null, b: string | null) => (a ?? '') < (b ?? '') ? -1 : (a ?? '') > (b ?? '') ? 1 : 0;
+
+/** Class.member of a dotted name; routes, tables and paths are left whole. */
+export function short(name: string): string {
+  if (/[\s/]/.test(name)) return name;
+  const open = name.indexOf('(');
+  const parts = (open >= 0 ? name.slice(0, open) : name).split('.');
+  return parts.slice(-2).join('.');
+}
+
+/** The entities whose lines overlap the ranges, leaving out any that only contain another one picked. */
+function innermost(here: Ent[], ranges: [number, number][]): Ent[] {
+  const hit = here.filter(e => e.line_start !== null && ranges.some(([s, t]) => e.line_start! <= t && (e.line_end ?? e.line_start!) >= s));
+  return hit.filter(e => !hit.some(o => o !== e && o.line_start! >= e.line_start! && (o.line_end ?? o.line_start!) <= (e.line_end ?? e.line_start!) &&
+    ((o.line_end ?? o.line_start!) - o.line_start! < (e.line_end ?? e.line_start!) - e.line_start!)));
+}

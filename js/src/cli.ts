@@ -11,6 +11,8 @@ import * as linker from './linker.js';
 import * as outside from './outside.js';
 import * as query from './query.js';
 import * as redact from './redact.js';
+import * as mcp from './serve/mcp.js';
+import * as tools from './serve/tools.js';
 
 function version(): string {
   try {
@@ -34,8 +36,30 @@ export async function main(argv: string[]): Promise<number> {
   const rest = argv.slice(1);
   if (['find', 'show', 'callers', 'flow', 'brief', 'code', 'sql'].includes(command)) return ask(command, rest);
   if (command === 'link') return link(rest);
+  if (command === 'mcp') return mcp.serve(resolve(option(rest, '--in') ?? '.'), version());
+  if (command === 'retrieve') return retrieve(rest);
   if (command !== 'index') { tell(`contexus: unknown command ${command}\n\n${help.Main}`); return 1; }
   return index(rest);
+}
+
+function option(args: string[], name: string): string | null {
+  const at = args.indexOf(name);
+  return at >= 0 && at + 1 < args.length ? args[at + 1] : null;
+}
+
+/** `contexus retrieve <tool> key=value ...`: the tools of the MCP server from a terminal. A value with commas is a list for list arguments. */
+function retrieve(args: string[]): number {
+  const [name, ...rest] = args;
+  if (!name) { say(`contexus retrieve <tool> key=value ...\n\n${tools.Tools.map(t => `  ${t.name}  ${t.description}`).join('\n')}`); return 1; }
+  const a: Record<string, unknown> = {};
+  for (const r of rest) {
+    const eq = r.indexOf('=');
+    if (eq <= 0) { tell(`contexus: ${r} is not key=value`); return 1; }
+    a[r.slice(0, eq)] = r.slice(eq + 1);
+  }
+  const r = tools.call(name, a, resolve('.'));
+  (r.failed ? tell : say)(r.text);
+  return r.failed ? 1 : 0;
 }
 
 /**

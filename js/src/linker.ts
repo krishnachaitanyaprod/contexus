@@ -15,7 +15,8 @@ export class LinkError extends Error {}
 
 export const ListName = 'services.txt';
 export const PageName = 'neighbours.md';
-export const IgnoreNeighbours = "# Written by `contexus link` from the other services' context: it changes when they do, not when this code does.\nneighbours.md\n";
+export const LinksName = 'links.json';
+export const IgnoreNeighbours = "# Written by `contexus link` from the other services' context: it changes when they do, not when this code does.\nneighbours.md\nlinks.json\n";
 
 interface Service { name: string; source: string; at: string | null; doors: Door[]; problem: string | null; self: boolean }
 interface Hit { from: Service; call: Door; to: Service; serve: Door; exact: boolean }
@@ -51,6 +52,7 @@ export async function run(root: string, add: string[], log: (s: string) => void)
   const page = join(ctx, PageName);
   const external = externals(ctx);
   writeFileSync(page, pageText(self, services, hits, unmatched, external));
+  writeFileSync(join(ctx, LinksName), linksJson(services, hits, unmatched));
   ignore(ctx);
   return {
     page, listed: list.length, read: services.filter(s => !s.self && s.problem === null).length,
@@ -296,8 +298,30 @@ function git(cwd: string | null, args: string[]): { code: number; out: string; e
 function ignore(ctx: string): void {
   const path = join(ctx, '.gitignore');
   const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
-  if (text.split('\n').some(l => l.trim() === PageName)) return;
-  writeFileSync(path, text + (text.length > 0 && !text.endsWith('\n') ? '\n' : '') + IgnoreNeighbours);
+  const has = (name: string) => text.split('\n').some(l => l.trim() === name);
+  const end = text.length > 0 && !text.endsWith('\n') ? '\n' : '';
+  if (!has(PageName)) writeFileSync(path, text + end + IgnoreNeighbours);
+  else if (!has(LinksName)) writeFileSync(path, text + end + LinksName + '\n');
+}
+
+/**
+ * The same matches as the page, as data for the retrieval layer: which calls of this repository another one answers
+ * (out), which of its routes and messages another one uses (in), and the commit of each neighbour's context.
+ */
+function linksJson(services: Service[], hits: Hit[], unmatched: Door[]): string {
+  const side = (d: Door) => ({ key: d.key, text: d.text, member: d.member, file: d.file, line: d.line, inferred: d.inferred || undefined });
+  const links: object[] = [];
+  for (const h of hits) {
+    if (h.from.self === h.to.self) continue;
+    const out = h.from.self;
+    const other = out ? h.to : h.from;
+    links.push({ dir: out ? 'out' : 'in', kind: h.call.kind, exact: h.exact, here: side(out ? h.call : h.serve), there: { service: other.name, ...side(out ? h.serve : h.call) } });
+  }
+  return JSON.stringify({
+    format: 1,
+    services: services.filter(s => !s.self).map(s => ({ name: s.name, source: s.source, at: s.at, problem: s.problem ?? undefined })),
+    links, unmatched: unmatched.map(d => ({ kind: d.kind, ...side(d) })),
+  }, null, 1) + '\n';
 }
 
 const short = (name: string) => name.slice(name.lastIndexOf('.') + 1);

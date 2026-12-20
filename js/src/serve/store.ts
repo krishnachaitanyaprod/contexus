@@ -1,0 +1,184 @@
+// The retrieval layer reads what a harvester wrote and nothing else: .ctx/store.db (schema in docs/schema-v1.md),
+// .ctx/links.json, and the files of the working tree. It imports no reader code, so either harvester can feed it.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { openReadOnly, Database } from '../sqlite.js';
+import * as gitSafe from '../git.js';
+
+export interface Ent { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; provenance: string; attrs: Record<string, unknown> }
+export interface Edge { id: string; src: string; rel: string; dst: string; attrs: Record<string, unknown>; provenance: string; file: string | null; line: number | null }
+export interface Gap { id: string; entity: string | null; reason: string; file: string | null; line: number | null; attrs: Record<string, unknown> }
+
+/** committed: as in the commit that was read. uncommitted: read from an edited file that is still the same.
+ *  stale: the file changed after it was read, or is gone. unknown: the store kept no fingerprint of the file. */
+export type FileState = 'committed' | 'uncommitted' | 'stale' | 'unknown';
+
+export interface Revision {
+  engine: string;
+  read_at_commit: string | null;
+  read_at_branch: string | null;
+  /** Files that already differed from that commit when they were read. */
+  read_with_uncommitted: number;
+  head: string | null;
+  head_is_read_commit: boolean | null;
+  /** Files the store read that are different now, or gone. Facts from them are marked stale. */
+  changed_since_read: string[];
+  /** Code files that did not exist when the store was read: nothing in the store is about them. */
+  new_since_read: string[];
+  /** False when git could not say which files changed: only the files a reply cites were compared. */
+  whole_tree_checked: boolean;
+  state: 'current' | 'stale';
+}
+
+export const SupportedSchema = '3';
+const CodeFile = /\.(cs|vb|cshtml|razor|ts|tsx|js|jsx|mjs|cjs|mts|cts|vue|svelte|sql|prisma)$/i;
+const sha1 = (b: Buffer) => createHash('sha1').update(b).digest('hex');
+const json = (s: string | null): Record<string, unknown> => { try { return s ? JSON.parse(s) as Record<string, unknown> : {}; } catch { return {}; } };
+
+export class StoreError extends Error {}
+
+export class Store {
+  readonly root: string;
+  readonly db: Database;
+  readonly meta: Record<string, string>;
+  private readonly files = new Map<string, string>();
+  private readonly edited: Set<string>;
+  private readonly now = new Map<string, string | null>();
+  private refs: Map<string, string> | null = null;
+  private rev: Revision | null = null;
+
+  constructor(root: string) {
+    this.root = resolve(root);
+    const path = join(this.root, '.ctx', 'store.db');
+    if (!existsSync(path)) throw new StoreError(`${path} is not there: run \`contexus index\` in ${this.root} first`);
+    this.db = openReadOnly(path);
+    this.meta = Object.fromEntries((this.db.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
+    if (this.meta.schema_version !== SupportedSchema)
+      throw new StoreError(`the store has schema ${this.meta.schema_version ?? 'unknown'} and this version reads schema ${SupportedSchema}: run \`contexus index\` again`);
+    for (const r of this.db.prepare('SELECT path, hash FROM files').all() as { path: string; hash: string }[]) this.files.set(r.path, r.hash);
+    let edited: string[] = [];
+    try { edited = JSON.parse(this.meta.uncommitted ?? '[]') as string[]; } catch { /* none recorded */ }
+    this.edited = new Set(edited);
+  }
+
+  close(): void { this.db.close(); }
+
+  // ---- rows
+
+  private ent(r: Record<string, unknown> | undefined): Ent | null {
+    if (!r) return null;
+    return { id: r.id as string, kind: r.kind as string, name: r.name as string, file: r.file as string | null, line_start: r.line_start as number | null,
+      line_end: r.line_end as number | null, provenance: r.provenance as string, attrs: json(r.attrs as string | null) };
+  }
+  private edge(r: Record<string, unknown>): Edge {
+    return { id: r.id as string, src: r.src as string, rel: r.rel as string, dst: r.dst as string, attrs: json(r.attrs as string | null),
+      provenance: r.provenance as string, file: r.evidence_file as string | null, line: r.evidence_line as number | null };
+  }
+
+  entity(id: string): Ent | null {
+    return this.ent(this.db.prepare('SELECT * FROM entities WHERE id = ?').get(id) as Record<string, unknown> | undefined);
+  }
+  edgeById(id: string): Edge | null {
+    const r = this.db.prepare('SELECT * FROM edges WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return r ? this.edge(r) : null;
+  }
+  from(id: string, rels?: readonly string[]): Edge[] { return this.edges('src', id, rels); }
+  to(id: string, rels?: readonly string[]): Edge[] { return this.edges('dst', id, rels); }
+  private edges(col: 'src' | 'dst', id: string, rels?: readonly string[]): Edge[] {
+    const where = rels && rels.length > 0 ? ` AND rel IN (${rels.map(() => '?').join(',')})` : '';
+    const rows = this.db.prepare(`SELECT * FROM edges WHERE ${col} = ?${where} ORDER BY rel, evidence_file, evidence_line, id`).all(id, ...(rels ?? [])) as Record<string, unknown>[];
+    return rows.map(r => this.edge(r));
+  }
+  inFile(file: string): Ent[] {
+    return (this.db.prepare('SELECT * FROM entities WHERE file = ? ORDER BY line_start, id').all(file) as Record<string, unknown>[]).map(r => this.ent(r)!);
+  }
+  byName(name: string, kind: string | null): Ent[] {
+    const rows = (kind
+      ? this.db.prepare('SELECT * FROM entities WHERE kind = ? AND (name = ? COLLATE NOCASE OR name LIKE ? ESCAPE \'\\\') ORDER BY length(name), id LIMIT 200').all(kind, name, '%.' + like(name))
+      : this.db.prepare('SELECT * FROM entities WHERE name = ? COLLATE NOCASE OR name LIKE ? ESCAPE \'\\\' ORDER BY length(name), id LIMIT 200').all(name, '%.' + like(name))) as Record<string, unknown>[];
+    return rows.map(r => this.ent(r)!);
+  }
+  gapsOf(ids: readonly string[]): Gap[] {
+    const out: Gap[] = [];
+    const q = this.db.prepare('SELECT * FROM gaps WHERE entity = ? ORDER BY file, line, id');
+    for (const id of ids) for (const r of q.all(id) as Record<string, unknown>[])
+      out.push({ id: r.id as string, entity: r.entity as string | null, reason: r.reason as string, file: r.file as string | null, line: r.line as number | null, attrs: json(r.attrs as string | null) });
+    return out;
+  }
+
+  /** A short handle for an entity: ids of .NET members are whole signatures. */
+  ref(id: string): string { return 'e:' + createHash('sha1').update(id).digest('hex').slice(0, 12); }
+  fromRef(ref: string): string | null {
+    if (!this.refs) {
+      this.refs = new Map();
+      for (const r of this.db.prepare('SELECT id FROM entities').all() as { id: string }[]) this.refs.set(this.ref(r.id), r.id);
+    }
+    return this.refs.get(ref) ?? null;
+  }
+
+  // ---- which revision of the code a fact is about
+
+  private fingerprint(file: string): string | null {
+    if (this.now.has(file)) return this.now.get(file)!;
+    let h: string | null = null;
+    try { const abs = join(this.root, file); if (statSync(abs).isFile()) h = sha1(readFileSync(abs)); } catch { /* gone */ }
+    this.now.set(file, h);
+    return h;
+  }
+
+  stateOf(file: string | null): FileState {
+    if (file === null) return 'unknown';
+    const read = this.files.get(file);
+    if (read === undefined) return existsSync(join(this.root, file)) ? 'unknown' : 'stale';
+    if (this.fingerprint(file) !== read) return 'stale';
+    return this.edited.has(file) ? 'uncommitted' : 'committed';
+  }
+
+  revision(): Revision {
+    if (this.rev) return this.rev;
+    const commit = this.meta.snapshot && this.meta.snapshot.length > 0 ? this.meta.snapshot : null;
+    const head = this.git('rev-parse', 'HEAD')?.trim() || null;
+    const changed = new Set<string>();
+    const fresh: string[] = [];
+    let whole = false;
+    const split = (s: string) => s.split('\0').filter(x => x.length > 0);
+    const diff = commit ? this.git('diff', '--name-only', '-z', '--no-renames', '--relative', commit) : null;
+    const untracked = diff !== null ? this.git('ls-files', '-z', '--others', '--exclude-standard') : null;
+    if (diff !== null && untracked !== null) {
+      whole = true;
+      for (const p of new Set([...split(diff), ...split(untracked), ...this.edited])) {
+        if (p.startsWith('.ctx/')) continue;
+        if (this.files.has(p)) { if (this.stateOf(p) === 'stale') changed.add(p); }
+        else if (CodeFile.test(p) && !/(^|\/)(node_modules|bin|obj|dist)\//.test(p) && existsSync(join(this.root, p))) fresh.push(p);
+      }
+    }
+    this.rev = {
+      engine: this.meta.engine ?? 'unknown', read_at_commit: commit, read_at_branch: this.meta.branch ?? null, read_with_uncommitted: this.edited.size,
+      head, head_is_read_commit: head !== null && commit !== null ? head === commit : null,
+      changed_since_read: [...changed].sort(), new_since_read: fresh.sort(), whole_tree_checked: whole,
+      state: changed.size > 0 || fresh.length > 0 ? 'stale' : 'current',
+    };
+    return this.rev;
+  }
+
+  /** A file a reply cites turned out stale though git did not name it (no git here): the revision says so too. */
+  noteStale(file: string): void {
+    const r = this.revision();
+    if (!r.changed_since_read.includes(file)) { r.changed_since_read.push(file); r.changed_since_read.sort(); r.state = 'stale'; }
+  }
+
+  git(...args: string[]): string | null {
+    try {
+      return execFileSync('git', gitSafe.args(this.root, ['-c', 'core.quotepath=off', ...args]), { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString('utf8');
+    } catch { return null; }
+  }
+
+  /** Lines of a file as it is now, or null. */
+  lines(file: string): string[] | null {
+    try { return readFileSync(join(this.root, file), 'utf8').split(/\r?\n/); } catch { return null; }
+  }
+}
+
+const like = (s: string) => s.replace(/[\\%_]/g, c => '\\' + c);
