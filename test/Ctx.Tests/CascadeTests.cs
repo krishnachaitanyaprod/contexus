@@ -1040,7 +1040,7 @@ public sealed partial class LinkTests
 
         var refreshing = Brief("POST /api/v3/film/{}/refresh");
         Assert.Contains("Films/Films.cs:27 IManageCommandQueue.Push<TCommand> (of RefreshCreditsCommand)", refreshing);
-        Assert.Contains("Films/Films.cs:27 CreditService.Execute (queued RefreshCreditsCommand) [inferred by mediator.handler]", refreshing);
+        Assert.Contains("Films/Films.cs:27 CreditService.Execute (queued RefreshCreditsCommand) [not awaited or run later; inferred by mediator.handler]", refreshing);
         // What the queued command changes when it runs later is not a change this request makes: if given, it is marked as run later.
         Assert.DoesNotMatch(@"writes_table Credits \(delete\) \[(?!not awaited or run later)", refreshing);
         // NOT COVERED: RestBase.OnActionExecuting calls ValidateBody for a POST or PUT (Films/RestBase.cs:8): not in the route's brief.

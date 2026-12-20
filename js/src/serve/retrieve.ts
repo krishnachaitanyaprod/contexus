@@ -22,6 +22,7 @@ export function roleOf(dir: 'in' | 'out', rel: string, dstKind: string | null): 
 
 /** Code in another repository that sends a message handled here: upstream of this code, never a user of it. */
 export const DeletedWith = 'with a deleted row, by the database';
+export const SentFrom = 'pages and forms that send it';
 export const Written = 'written on the handler or its type';
 export const Rules = 'rules written for a type the handler uses';
 export const StartedElsewhere = 'started from other repositories';
@@ -103,7 +104,11 @@ export interface Reply {
   notes: string[];
 }
 
-interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null }
+interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null; how?: string }
+/** What a walk down is held to: the lines of a start that answers from part of a method (a lambda), and the type arguments its type is closed with. */
+interface Bounds { lines?: Map<string, [number, number]>; closed?: Set<string> }
+const range = (v: unknown): [number, number] | null => { const m = typeof v === 'string' ? /^(\d+)-(\d+)$/.exec(v) : null; return m ? [Number(m[1]), Number(m[2])] : null; };
+const within = (line: number | null, r: [number, number] | undefined | null): boolean => !r || (line !== null && line >= r[0] && line <= r[1]);
 
 export class Retriever {
   private readonly ents = new Map<string, Ent | null>();
@@ -292,7 +297,7 @@ export class Retriever {
     return [e.id, ...own];
   }
 
-  private down(starts: string[], maxDepth: number, maxNodes: number): { seen: Map<string, Step>; cut: boolean } {
+  private down(starts: string[], maxDepth: number, maxNodes: number, bounds: Bounds = {}): { seen: Map<string, Step>; cut: boolean } {
     const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false, by: null }]));
     let queue = [...starts], cut = false;
     while (queue.length > 0) {
@@ -300,21 +305,35 @@ export class Retriever {
       for (const id of queue) {
         const at = seen.get(id)!;
         if (at.depth >= maxDepth) { cut = true; continue; }
-        const add = (to: string, conditional: boolean, background: boolean, by: Edge) => {
-          if (seen.has(to)) return;
+        const only = at.depth === 0 ? bounds.lines?.get(id) : undefined;
+        const add = (to: string, conditional: boolean, background: boolean, by: Edge, how?: string) => {
+          if (seen.has(to) || !within(by.line, only)) return;
           const t = this.ent(to);
           if (!t || t.kind === 'external' || TriggerKinds.has(t.kind)) return;
           if (seen.size >= maxNodes) { cut = true; return; }
-          seen.set(to, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background, by });
+          seen.set(to, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background, by, how: how ?? at.how });
           next.push(to);
         };
-        for (const e of this.store.from(id, Walk)) add(e.dst, e.attrs.cond === true, e.attrs.background !== undefined, e);
+        // A call handed to a queue runs later, like one that is not awaited: both are said with how.
+        for (const e of this.store.from(id, Walk)) {
+          const queued = typeof e.attrs.queued === 'string' ? `queued ${e.attrs.queued}` : undefined;
+          add(e.dst, e.attrs.cond === true, e.attrs.background !== undefined || queued !== undefined, e, queued ?? (typeof e.attrs.background === 'string' ? e.attrs.background : undefined));
+        }
         // An event or job this code sends is answered by other code, later.
-        for (const e of this.store.from(id, Emits)) for (const h of this.store.to(e.dst, Answers)) add(h.src, e.attrs.cond === true, true, h);
+        for (const e of this.store.from(id, Emits)) if (within(e.line, only)) for (const h of this.store.to(e.dst, Answers)) seen.has(h.src) || this.reach(seen, next, at, id, h, e.attrs.cond === true, maxNodes) || (cut = true);
       }
       queue = next;
     }
     return { seen, cut };
+  }
+
+  private reach(seen: Map<string, Step>, next: string[], at: Step, from: string, by: Edge, conditional: boolean, maxNodes: number): boolean {
+    const t = this.ent(by.src);
+    if (!t || t.kind === 'external' || TriggerKinds.has(t.kind)) return true;
+    if (seen.size >= maxNodes) return false;
+    seen.set(by.src, { depth: at.depth + 1, parent: from, conditional: at.conditional || conditional, background: true, by, how: at.how });
+    next.push(by.src);
+    return true;
   }
 
   private up(starts: string[], maxDepth: number, maxNodes: number): { seen: Map<string, Step>; cut: boolean } {
@@ -351,20 +370,25 @@ export class Retriever {
     let top: string | null = null;
     for (let at: string | null = id; at !== null && (seen.get(at)?.depth ?? 0) > 0; at = seen.get(at)?.parent ?? null) top = at;
     const first = top ? this.ent(top) : null;
-    return { depth: s.depth, through: s.depth > 0 ? this.path(seen, id) : undefined, conditional: s.conditional || undefined, background: s.background || undefined,
+    return { depth: s.depth, through: s.depth > 0 ? this.path(seen, id) : undefined, conditional: s.conditional || undefined, background: s.background || undefined, background_how: s.background ? s.how : undefined,
       under: first && s.depth > 1 ? { name: short(first.name), ref: this.store.ref(first.id) } : undefined };
   }
 
   /** Effects of everything reachable from the starts, nearest first. */
-  private effectsOf(starts: string[], maxDepth: number, section: string, base: number, items: Item[], notes: string[]): Map<string, Step> {
-    const { seen, cut } = this.down(starts, maxDepth, 600);
+  private effectsOf(starts: string[], maxDepth: number, section: string, base: number, items: Item[], notes: string[], bounds: Bounds = {}): Map<string, Step> {
+    const { seen, cut } = this.down(starts, maxDepth, 600, bounds);
     const below = new Map<string, Record<string, number>>();
     for (const [id] of seen) {
       const info = this.stepInfo(seen, id);
       for (const e of this.store.from(id, Effects)) {
+        if (seen.get(id)!.depth === 0 && !within(e.line, bounds.lines?.get(id))) continue;
+        // A fact the reader worked out for one closing of a generic type is of that closing alone.
+        if (bounds.closed && typeof e.attrs.closed_with === 'string' && !bounds.closed.has(e.attrs.closed_with)) continue;
         for (let at: string | null = id; at !== null; at = seen.get(at)?.parent ?? null) { const b = below.get(at) ?? below.set(at, {}).get(at)!; b[e.rel] = (b[e.rel] ?? 0) + 1; }
         const it = this.fact(e, section, base * Math.pow(0.8, info.depth ?? 0), info);
         if (e.attrs.cond === true) it.conditional = true;
+        if (e.attrs.background !== undefined && typeof e.attrs.background === 'string') it.background_how = e.attrs.background;
+        if (e.rel === 'throws') { const c = this.caught(seen, id, e); if (c) it.detail = [it.detail, c].filter(Boolean).join('; '); }
         items.push(it);
         for (const l of this.links().out.get(`${e.file}:${e.line}`) ?? []) items.push(this.elsewhere(it, l, it.score * 0.95, 'out'));
       }
@@ -397,6 +421,21 @@ export class Retriever {
     for (const id of starts) outline(id, 0);
     if (cut) notes.push(`The walk down stopped at ${maxDepth} calls or 600 pieces of code: effects further in are not listed.`);
     return seen;
+  }
+
+  /** Where a thrown exception is caught on the way up to the start: a catch written for its type, or a type it extends, around the call or the throw. */
+  private caught(seen: Map<string, Step>, id: string, thrown: Edge): string | null {
+    const types = new Set<string>([thrown.dst]);
+    for (const queue = [thrown.dst]; queue.length > 0;) for (const b of this.store.from(queue.shift()!, ['inherits'])) if (!types.has(b.dst)) { types.add(b.dst); queue.push(b.dst); }
+    let line = thrown.line;
+    for (let at: string | null = id; at !== null; at = seen.get(at)?.parent ?? null) {
+      const c = this.store.from(at, ['catches']).find(x => types.has(x.dst) && range(x.attrs.try_lines) !== null && within(line, range(x.attrs.try_lines)));
+      if (c) { const e = this.ent(at); return `caught in ${short(e?.name ?? at)} ${c.file ?? e?.file ?? ''}${c.line !== null ? `:${c.line}` : ''}${c.attrs.throws_again === true ? ', which throws it again' : ''}`; }
+      const s = seen.get(at);
+      if (!s || s.by === null || s.by.src !== s.parent) return null;
+      line = s.by.line;
+    }
+    return null;
   }
 
   /** What starts the code: routes, jobs, events and messages that reach the starts, nearest first. */
@@ -440,6 +479,7 @@ export class Retriever {
     if (r.match.length === 0) return this.unknown(`slice ${term}`, term, r.candidates);
     const items: Item[] = [], notes: string[] = [];
     const starts: string[] = [];
+    const bounds: Bounds = {};
     for (const e of r.match) {
       if (this.isTrigger(e)) {
         for (const h of this.store.to(e.id, Triggers)) {
@@ -447,15 +487,20 @@ export class Retriever {
           const it = this.fact(h, 'handlers', 2);
           if (mw) it.detail = it.detail ? `${it.detail}; ${mw}` : mw;
           items.push(it);
-          starts.push(...this.members(this.ent(h.src)!));
+          // A lambda answers from its own lines of the method it is written in; a generic controller answers as the closing its route is of.
+          const body = range(h.attrs.body_lines);
+          if (body) { starts.push(h.src); (bounds.lines ??= new Map()).set(h.src, body); } else starts.push(...this.members(this.ent(h.src)!));
+          if (typeof h.attrs.controller === 'string')
+            for (const b of this.store.from(h.attrs.controller, ['inherits'])) if (Array.isArray(b.attrs.type_argument_ids)) for (const t of b.attrs.type_argument_ids) if (typeof t === 'string' && t) (bounds.closed ??= new Set()).add(t);
           this.aboutHandler(h.src, items);
+          for (const l of this.store.to(h.src, ['links_to'])) items.push(this.fact(l, SentFrom, 1.3));
         }
         for (const l of this.links().in.get(e.name) ?? [])
           items.push(this.elsewhere(this.thing(e, '', 0), l, 0.9, 'in'));
       } else { items.push(this.thing(e, 'start', 2)); starts.push(...this.members(e)); if (Callable.has(e.kind) && e.kind !== 'module') this.aboutHandler(e.id, items); }
     }
     if (starts.length === 0) notes.push('The store holds no code that answers this.');
-    this.effectsOf([...new Set(starts)], depth, 'effects', 1, items, notes);
+    this.effectsOf([...new Set(starts)], depth, 'effects', 1, items, notes, r.match.length === 1 ? bounds : {});
     // What the database is told to do with the rows that belong to a deleted row: the relations into each table
     // rows are deleted from here that say it, and, where they say cascade, the relations into those tables too.
     const seen = new Set<string>(), queue: string[] = [];
@@ -492,6 +537,7 @@ export class Retriever {
           starts.add(x.src);
         }
         if (Callable.has(this.ent(id)?.kind ?? '')) starts.add(id);
+        for (const l of this.store.to(id, ['links_to'])) items.push(this.fact(l, SentFrom, 2, { depth: 1 }));
       }
       if (this.isTrigger(e))
         for (const l of this.links().in.get(e.name) ?? [])

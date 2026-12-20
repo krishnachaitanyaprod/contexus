@@ -405,8 +405,8 @@ public class SourceReadTests : IDisposable
         // Work let go: the step says nothing waits for it and how it was let go, and each change below it says it too.
         Assert.Contains("Shop/Code.cs:28 references Genres.Refresh [not awaited or run later (Task.Run)]", said);
         Assert.Contains("Shop/Code.cs:29 Genres.SendAsync [not awaited or run later (_ =)]", said);
-        Assert.Contains("Shop/Code.cs:36 writes_table Stales (delete) [not awaited or run later; via Entity Framework]", said);
-        Assert.Contains("Shop/Code.cs:37 writes_table Mails (insert) [not awaited or run later; via Entity Framework]", said);
+        Assert.Contains("Shop/Code.cs:36 writes_table Stales (delete) [not awaited or run later (Task.Run); via Entity Framework]", said);
+        Assert.Contains("Shop/Code.cs:37 writes_table Mails (insert) [not awaited or run later (_ =); via Entity Framework]", said);
         Assert.DoesNotMatch(@"writes_table (Stales|Mails) \(\w+\) \[(?!not awaited or run later)", said);
     }
 

@@ -254,9 +254,10 @@ ${Ask}
 Reading the result:
   One heading per part. When a name fits several things, they are listed with their ids: give the id.`,
 
-  code: `Usage: contexus code <name or id> [--lines from-to] [--about words] [--limit lines] [--project name] [--in folder] [--json]
+  code: `Usage: contexus code <name or id> [--lines from-to] [--about words] [--at commit [--vs commit|now]] [--limit lines] [--project name] [--in folder] [--json]
 
-The lines of one function or class, as the file is now. Values that look like secrets are masked.
+The lines of one function or class, as the file is now, or as a commit has it. Values that look like
+secrets are masked.
 
 Examples:
   contexus code deleteOrder
@@ -264,9 +265,16 @@ Examples:
   # Only the lines about the cache
   contexus code deleteOrder --about "cache"
 
+  # As it was two commits ago, and what changed in it since
+  contexus code deleteOrder --at HEAD~2
+  contexus code deleteOrder --at HEAD~2 --vs now
+
 Options:
   --lines <from-to>  only these lines of the file
   --about "words"    only the lines that have these words
+  --at <commit>      as that commit has it: looked up in the facts kept of the commit (read once, from its
+                     files alone), with the lines from git
+  --vs <commit|now>  with --at: the lines that went (-) and came (+) between that commit and this one
   --limit <lines>    at most this many lines (default: 150)
 ${Ask}
 

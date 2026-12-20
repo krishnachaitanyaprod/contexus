@@ -10,6 +10,8 @@ import { brief, overview } from './brief.js';
 import * as fresh from './fresh.js';
 import * as names from './names.js';
 import * as ask from './ask.js';
+import * as history from './versions/history.js';
+import * as versions from './versions/db.js';
 
 // find, show, callers, flow, brief, code and sql, answered from .ctx/store.db opened read-only.
 export interface Row { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; attrs: string | null; provenance: string }
@@ -33,6 +35,8 @@ const Runnable = new Set(['function', 'method', 'constructor']);
 export class Ctx {
   project: string | null = null;
   folders: string[] | null = null;
+  /** Set when the facts are those of a commit: its files are read from git, not from the folder. */
+  commit: string | null = null;
   constructor(readonly db: Database, readonly out: Out, readonly err: Out, readonly json: boolean, readonly root: string) {}
 
   rows(where: string, ...params: (string | number)[]): Row[] {
@@ -166,6 +170,8 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
   const only = option('--only')?.split(',').map(s => s.trim()).filter(s => s.length > 0) ?? null;
   const range = option('--lines');
   const about = option('--about');
+  const at = option('--at');
+  const vs = option('--vs');
   const pageText = option('--page');
   const page = pageText === null ? 1 : Number(pageText);
   const json = remove(args, '--json');
@@ -176,11 +182,20 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
   if ((range || about) && command !== 'code') { err('contexus: --lines and --about go with `code`: part of a long function'); return 1; }
   if (pageText !== null && (command !== 'callers' || !Number.isInteger(page) || page < 1)) { err('contexus: --page goes with `callers`, and takes a page number from 1'); return 1; }
   if (args.length === 0 && command !== 'brief') { err(`contexus: ${command} needs ${command === 'sql' ? 'a query' : 'a name'}`); return 1; }
+  if (at !== null && command !== 'code') { err('contexus: --at goes with `code`: the lines of one member as they were at a commit'); return 1; }
+  if (vs !== null && (command !== 'code' || at === null)) { err('contexus: --vs goes with `code <name> --at <commit>`: what changed in one member between that commit and another (or `--vs now`, the files as they are)'); return 1; }
   const path = join(folder, '.ctx', 'store.db');
-  if (!existsSync(path)) { err(`contexus: ${path} is not there: run \`contexus index\` in this repository first`); return 1; }
-  const db = openReadOnly(path);
+  // A member as it was at a commit: looked up in the facts kept of that commit (read now, from its files alone, when it never was), read from git.
+  let db: Database, commit: string | null = null;
+  if (at !== null) {
+    try { ({ db, commit } = atCommit(folder, at)); } catch (e) { err(`contexus: ${(e as Error).message}`); return 1; }
+  } else {
+    if (!existsSync(path)) { err(`contexus: ${path} is not there: run \`contexus index\` in this repository first`); return 1; }
+    db = openReadOnly(path);
+  }
   try {
     const c = new Ctx(db, out, err, json, folder);
+    c.commit = commit;
     if (project) {
       c.project = project;
       const p = project.replace(/\\/g, '/').replace(/^\.\/|\/+$/g, '');
@@ -211,7 +226,7 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
       case 'show': { const r = one(c, term, kind, 'show'); return typeof r === 'number' ? r : c.dotnet(r) ? showDotnet(c, r, limit ?? Number.MAX_SAFE_INTEGER, only) : show(c, r, limit ?? Number.MAX_SAFE_INTEGER, only); }
       case 'callers': { const r = one(c, term, kind, 'callers'); return typeof r === 'number' ? r : c.dotnet(r) ? ask.callers(c, r, up, limitText === '0' ? 0 : limit, page, steps) : callers(c, r, up, limitText === '0' ? 0 : limit, page, steps); }
       case 'flow': { const r = one(c, term, kind, 'flow'); return typeof r === 'number' ? r : c.dotnet(r) ? ask.flow(c, r, steps) : flow(c, r, steps); }
-      case 'code': { const r = one(c, term, kind, 'code'); return typeof r === 'number' ? r : code(c, r, limit ?? 150, range, about); }
+      case 'code': { const r = one(c, term, kind, 'code'); return typeof r === 'number' ? r : vs !== null ? codeVs(c, r, term, kind, vs) : code(c, r, limit ?? 150, range, about); }
       case 'brief': { if (term === '') return overview(c); const r = pick(c, term, kind, 'brief'); return typeof r === 'number' ? r : brief(c, r); }
       default: return sql(c, term, limit ?? 200);
     }
@@ -1157,8 +1172,9 @@ function code(c: Ctx, target: Row, limit: number, range: string | null, about: s
   const net = c.dotnet(target);
   if (!target.file || target.line_start === null || !(net ? DotnetCodeKinds : CodeKinds).has(target.kind)) { c.err(`contexus: ${target.kind} ${target.name} has no code of its own to print (try: contexus show)`); return 1; }
   const file = resolve(c.root, target.file);
-  if (!file.startsWith(resolve(c.root) + sep) || !existsSync(file)) { c.err(`contexus: ${target.file} is not in this folder any more: run \`contexus index\` again`); return 1; }
-  const all = readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n');
+  const then = c.commit ? history.blob(c.root, c.commit, target.file) : null;
+  if (c.commit ? then === null : !file.startsWith(resolve(c.root) + sep) || !existsSync(file)) { c.err(c.commit ? `contexus: ${target.file} is not in commit ${c.commit.slice(0, 10)} as git has it here` : `contexus: ${target.file} is not in this folder any more: run \`contexus index\` again`); return 1; }
+  const all = (then ? then.toString('utf8') : readFileSync(file, 'utf8')).replace(/\r\n/g, '\n').split('\n');
   if (net) {
     // As the .NET tool reads a file: the mark at its start is not text, and the end of the last line is not one more line.
     if (all[0].startsWith('\uFEFF')) all[0] = all[0].slice(1);
@@ -1185,16 +1201,93 @@ function code(c: Ctx, target: Row, limit: number, range: string | null, about: s
   const more = picked.length > lines.length ? `${picked.length - lines.length} more lines (raise --limit, ${net ? 'ask for one member of it, or for part of it' : 'or ask for part of it'} with --lines from-to or --about words)` : null;
   const last = lines.length > 0 ? lines[lines.length - 1].n : from;
   if (c.json) {
-    c.out(JSON.stringify({ id: target.id, name: target.name, file: target.file, ...(net ? { at_commit: null } : {}), from, to: last, code: lines.map(l => l.text).join('\n'), more }, null, 2));
+    c.out(JSON.stringify({ id: target.id, name: target.name, file: target.file, ...(net || c.commit ? { at_commit: c.commit } : {}), from, to: last, code: lines.map(l => l.text).join('\n'), more }, null, 2));
     return 0;
   }
-  c.out(`${target.kind} ${name} (${target.file}:${from}-${last}), as the file is now${about ? `, the lines with "${asked}"` : ''}:`);
+  c.out(`${target.kind} ${name} (${target.file}:${from}-${last}), ${c.commit ? `as it was at commit ${c.commit.slice(0, 10)}` : 'as the file is now'}${about ? `, the lines with "${asked}"` : ''}:`);
   lines.forEach((l, i) => {
     if (i > 0 && l.n > lines[i - 1].n + 1) c.out('  ...');
     c.out(`${String(l.n).padStart(5)}  ${l.text}`);
   });
   if (more) c.out(`… ${more}`);
   return 0;
+}
+
+/** The facts kept of a commit, as the tables a question is asked of. */
+function atCommit(folder: string, ref: string): { db: Database; commit: string } {
+  const commit = history.commitOf(folder, ref);
+  if (commit === null) throw new Error(`git knows no commit named "${ref}" here`);
+  const w = versions.open(folder);
+  let rev: string;
+  try { rev = history.ofCommit(folder, w, commit, true).row.id; } finally { w.close(); }
+  const db = versions.openForReading(folder);
+  if (!db) throw new Error(`${versions.pathOf(folder)} is not there`);
+  try { versions.views(db, rev, commit); } catch (e) { db.close(); throw e; }
+  return { db, commit };
+}
+
+/** The lines of a member, masked: from git when the facts are a commit's, else from the folder. Null when it has none there. */
+function body(c: Ctx, target: Row): string[] | null {
+  if (!target.file || target.line_start === null) return null;
+  let text: string;
+  if (c.commit) { const b = history.blob(c.root, c.commit, target.file); if (b === null) return null; text = b.toString('utf8'); }
+  else { const file = resolve(c.root, target.file); if (!file.startsWith(resolve(c.root) + sep) || !existsSync(file)) return null; text = readFileSync(file, 'utf8'); }
+  const all = text.replace(/\r\n/g, '\n').split('\n');
+  const net = c.dotnet(target);
+  return all.slice(target.line_start - 1, Math.min(all.length, Math.max(target.line_end ?? target.line_start, target.line_start))).map(l => net ? redact.maskCodeDotnet(l) : redact.maskCode(l));
+}
+
+/** One member between a commit and another, or the files as they are: the lines that went and the lines that came. */
+function codeVs(c: Ctx, target: Row, term: string, kind: string | null, vs: string): number {
+  const commit = c.commit!;
+  const before = body(c, target);
+  if (before === null) { c.err(`contexus: ${target.kind} ${target.name} has no code of its own to print at commit ${commit.slice(0, 10)}`); return 1; }
+  let db: Database, other: string | null = null;
+  if (vs === 'now' || vs === 'working') {
+    const path = join(c.root, '.ctx', 'store.db');
+    if (!existsSync(path)) { c.err(`contexus: ${path} is not there: run \`contexus index\` in this repository first`); return 1; }
+    db = openReadOnly(path);
+  } else {
+    try { ({ db, commit: other } = atCommit(c.root, vs)); } catch (e) { c.err(`contexus: ${(e as Error).message}`); return 1; }
+  }
+  try {
+    const d = new Ctx(db, () => {}, () => {}, false, c.root);
+    d.commit = other;
+    let there: Row | null = d.row(target.id) ?? null;
+    if (!there) { const r = one(d, term, kind, 'code'); there = typeof r === 'number' ? null : r; }
+    const after = there ? body(d, there) : null;
+    const then = `commit ${commit.slice(0, 10)}`, later = other ? `commit ${other.slice(0, 10)}` : 'the files as they are now';
+    const name = (c.dotnet(target) ? names.brief(target.kind, target.name) + (target.kind === 'method' || target.kind === 'constructor' ? names.taking(target.id) : '') : target.name);
+    if (after === null || there === null) {
+      if (c.json) { c.out(JSON.stringify({ id: target.id, name: target.name, from: commit, to: other, gone: true, before: before.join('\n') }, null, 2)); return 0; }
+      c.out(`${target.kind} ${name} (${target.file}) is in ${then} and not in ${later}. As it was:`);
+      for (const l of before) c.out(`- ${l}`);
+      return 0;
+    }
+    // The longest run of lines both sides share, and around it what went (-) and what came (+).
+    const n = before.length, m = after.length;
+    const common = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
+      common[i][j] = before[i].trim() === after[j].trim() ? common[i + 1][j + 1] + 1 : Math.max(common[i + 1][j], common[i][j + 1]);
+    const lines: { sign: string; text: string }[] = [];
+    for (let i = 0, j = 0; i < n || j < m;) {
+      if (i < n && j < m && before[i].trim() === after[j].trim()) { lines.push({ sign: ' ', text: after[j] }); i++; j++; }
+      else if (i < n && (j === m || common[i + 1][j] >= common[i][j + 1])) lines.push({ sign: '-', text: before[i++] });
+      else lines.push({ sign: '+', text: after[j++] });
+    }
+    const gone = lines.filter(l => l.sign === '-').length, came = lines.filter(l => l.sign === '+').length;
+    if (c.json) {
+      c.out(JSON.stringify({ id: target.id, name: target.name, file: there.file, from: commit, to: other, removed: gone, added: came, changes: lines.filter(l => l.sign !== ' ').map(l => `${l.sign} ${l.text}`).join('\n') }, null, 2));
+      return 0;
+    }
+    if (gone + came === 0) { c.out(`${target.kind} ${name} (${there.file}) reads the same in ${then} and in ${later} (${n} lines).`); return 0; }
+    c.out(`${target.kind} ${name} (${there.file}${there.file !== target.file ? `, was ${target.file}` : ''}), from ${then} to ${later}: ${plural(gone, 'line', 'lines')} went (-), ${plural(came, 'line', 'lines')} came (+).`);
+    // Lines that did not change are shown only next to ones that did.
+    const keep = lines.map(() => false);
+    lines.forEach((l, i) => { if (l.sign !== ' ') for (let k = Math.max(0, i - 2); k <= Math.min(lines.length - 1, i + 2); k++) keep[k] = true; });
+    lines.forEach((l, i) => { if (keep[i]) c.out(`${l.sign} ${l.text}`); else if (i === 0 || keep[i - 1]) c.out('  …'); });
+    return 0;
+  } finally { db.close(); }
 }
 
 function sql(c: Ctx, text: string, limit: number): number {

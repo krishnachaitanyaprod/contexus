@@ -643,10 +643,9 @@ public partial class IndexTests
         Assert.Contains("reads", Ask("show", "Api.Data.Ledgers.Get", "--only", "tables", "--in", repo.Root).Out + Ask("show", "Api.Data.Ledgers.Get", "--in", repo.Root).Out);
         // A repository of something that has no table says nothing about tables.
         Assert.DoesNotContain("repository call", Ask("show", "Api.Data.Ledgers.Keep", "--in", repo.Root).Out);
-        // Only the method's name says it adds: brief says so, and marks the table's line.
-        var brief = System.Text.RegularExpressions.Regex.Replace(Ask("brief", "Api.Data.Ledgers.Post", "--in", repo.Root).Out, @"(?<=\S)\n(?=\S)", " ");
-        Assert.Contains("worked out from the name of the repository method it calls (Add).", brief);
-        Assert.Contains("Invoices: adds (by name)", brief);
+        // Only the method's name says it adds: brief gives the write as inferred, with the rule and the call it was inferred from.
+        var brief = Ask("brief", "Api.Data.Ledgers.Post", "--in", repo.Root).Out;
+        Assert.Contains(":44 writes_table Invoices (insert)  [inferred by ef.repository-call: the repository call IRepository<Invoice>.Add]", brief);
     }
 
     [Fact]
@@ -757,8 +756,7 @@ public partial class IndexTests
         Assert.Equal("posts to the page src/Api/Pages/Invoices/Detail.cshtml, handler Pay", link.Attrs["via"]);
         // And said as what sends that handler's request.
         var pay = System.Text.RegularExpressions.Regex.Replace(Ask("brief", "POST /Invoices/Detail/Pay", "--in", repo.Root).Out, @"\s+", " ");
-        Assert.Contains("The form in src/Api/Views/Shared/_Frame.cshtml in Api sends it.", pay);
-        Assert.DoesNotContain("found no code in this repository that sends it", pay);
+        Assert.Contains("pages and forms that send it (1) src/Api/Views/Shared/_Frame.cshtml links_to DetailModel.OnPostPay src/Api/Views/Shared/_Frame.cshtml:2 [inferred: posts to the page src/Api/Pages/Invoices/Detail.cshtml, handler Pay]", pay);
         // A type from a package that a component asks for is named, though it has no page of its own.
         // With the name the component gives it, as in "@inject NavigationManager Nav".
         Assert.Equal(["Microsoft.AspNetCore.Components.NavigationManager Nav"], Strings(repo.Facts.Entities["view:src/Api/Components/Counter.razor"].Attrs["injects_from_packages"]));
@@ -1067,8 +1065,9 @@ public partial class IndexTests
         Assert.DoesNotContain("LimitMiddleware", app);
         // brief: one caught on the way does not stop the work, and is listed as caught.
         var pay = Ask("brief", "Api.SevenTwo.Checkout.Pay", "--in", repo.Root).Out;
-        Assert.DoesNotContain("It stops with", pay);
-        Assert.Matches(@"throws\s+DuplicateNoteException: caught in Checkout\.Pay\s+src/Api/SevenOne\.cs:62", pay);
+        Assert.Contains(":62 throws SevenOne.DuplicateNoteException (when cache.Find(id) != null; caught in Checkout.Pay src/Api/SevenTwo.cs:12)", pay);
+        // One caught and thrown again is said as that.
+        Assert.Contains("caught in Checkout.Retry src/Api/SevenTwo.cs:17, which throws it again)", Ask("brief", "Api.SevenTwo.Checkout.Retry", "--in", repo.Root).Out);
     }
 
     [Fact]
