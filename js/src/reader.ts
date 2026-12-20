@@ -2857,8 +2857,11 @@ export class Reader {
         if (ts.isIdentifier(x)) root = x;
       }
       // A type written as stripe.Stripe or nodemailer.Transporter names its package by its first part.
-      if (!root && (ts.isParameter(d) || ts.isPropertyDeclaration(d)) && d.type && ts.isTypeReferenceNode(d.type)) {
-        let t: ts.EntityName = d.type.typeName;
+      // So does a variable declared first and made later (let redis: Redis | undefined; redis = new Redis(...)).
+      const typed = !root && (ts.isParameter(d) || ts.isPropertyDeclaration(d) || ts.isVariableDeclaration(d)) && d.type ? d.type : null;
+      const refs = typed && ts.isUnionTypeNode(typed) ? typed.types.filter(t => !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword) && t.kind !== ts.SyntaxKind.UndefinedKeyword) : typed ? [typed] : [];
+      if (refs.length === 1 && ts.isTypeReferenceNode(refs[0])) {
+        let t: ts.EntityName = refs[0].typeName;
         while (ts.isQualifiedName(t)) t = t.left;
         root = t;
       }
@@ -3074,7 +3077,9 @@ export class Reader {
 
   private axiosOf(expr: ts.Expression, sf: ts.SourceFile): AxiosInstance | null {
     const e = stripExpr(expr);
-    if (ts.isIdentifier(e) && this.importsOf(sf).get(e.text)?.spec === 'axios') return { base: null };
+    // The client itself, not a helper beside it (isAxiosError, isCancel, AxiosError).
+    const imp = ts.isIdentifier(e) ? this.importsOf(sf).get(e.text) : undefined;
+    if (imp?.spec === 'axios' && /^(default|\*|axios|Axios)$/.test(imp.imported)) return { base: null };
     const nameNode = ts.isPropertyAccessExpression(e) ? e.name : ts.isIdentifier(e) ? e : null;
     if (!nameNode) return null;
     for (const d of this.declarations(nameNode)) {

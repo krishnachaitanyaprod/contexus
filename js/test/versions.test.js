@@ -422,3 +422,29 @@ export function label(): string { return String.raw\`C:\\\\temp\`; }
     assert.deepEqual(got, ['names reads_table accounts', 'purge writes_table users']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a client declared first and made later is followed like one made where it is declared; a helper of a client package is not a call out', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-client-'));
+  try {
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'clients', version: '1.0.0', dependencies: { ioredis: '5', axios: '1' } }));
+    writeFileSync(join(dir, 'src', 'a.ts'), `import { Redis } from 'ioredis';
+import { isAxiosError } from 'axios';
+export async function one(url: string) { const redis = new Redis(url, {}); await redis.ping(); }
+export async function two(url: string) {
+  let redis: Redis | undefined;
+  try { redis = new Redis(url, {}); await redis.ping(); }
+  catch (e) { if (isAxiosError(e)) return; }
+  finally { redis?.disconnect(); }
+}
+`);
+    const r = run(dir, 'index', '.');
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const db = new DatabaseSync(join(dir, '.ctx', 'store.db'), { readOnly: true });
+    const calls = db.prepare("SELECT s.name || ' ' || d.name AS f FROM edges e JOIN entities s ON s.id = e.src JOIN entities d ON d.id = e.dst WHERE e.rel = 'calls' AND d.name LIKE 'redis.%'").all().map(x => x.f).sort();
+    const gaps = db.prepare('SELECT reason FROM gaps').all();
+    db.close();
+    assert.deepEqual(calls, ['one redis.ping', 'two redis.disconnect', 'two redis.ping']);
+    assert.deepEqual(gaps, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

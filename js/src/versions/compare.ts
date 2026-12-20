@@ -323,7 +323,9 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
     const t = totals[c.group] ??= { added: 0, removed: 0, changed: 0, unsure: 0, minor: 0 };
     if (c.minor) t.minor++; else { t[c.change]++; if (c.unsure) t.unsure++; }
   }
-  const rank = (c: Change) => Groups.indexOf(c.group) * 8 + (c.minor ? 4 : 0) + (c.unsure ? 2 : 0) + (c.what === 'fact' ? 0 : 1);
+  // Inside a group, what crosses a boundary comes first (a route served, a table written, a message, a package): with a
+  // small budget those are listed before attributes and calls.
+  const rank = (c: Change) => Groups.indexOf(c.group) * 16 + (c.minor ? 8 : 0) + (c.unsure ? 4 : 0) + (Lead.has(c.rel) ? 0 : 2) + (c.what === 'fact' ? 0 : 1);
   kept.sort((p, q) => rank(p) - rank(q) || ((p.after ?? p.before)?.file ?? '').localeCompare((q.after ?? q.before)?.file ?? '') || ((p.after ?? p.before)?.line ?? 0) - ((q.after ?? q.before)?.line ?? 0) || p.statement.localeCompare(q.statement));
   if (a.row.analysis.gaps > 0 || b.row.analysis.gaps > 0)
     notes.push(`The reader left ${a.row.analysis.gaps} things unresolved before and ${b.row.analysis.gaps} after${a.row.analysis.compile_errors + b.row.analysis.compile_errors > 0 ? ` (compile errors: ${a.row.analysis.compile_errors} and ${b.row.analysis.compile_errors})` : ''}. A fact one side lacks is marked "may be the reading" when that side could not resolve code in the same member, or did not read the project; code reached only through what is unresolved is in neither side.`);
@@ -336,7 +338,10 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
 
 const tokens = (s: string) => Math.ceil(s.length / 4);
 
-export function text(c: Comparison, budget = 3000, all = false, only: readonly string[] = []): string {
+/** Relations that say what crosses a boundary of the code. */
+const Lead = new Set(['serves_http', 'calls_http', 'publishes', 'consumes', 'reads_table', 'writes_table', 'calls_procedure', 'validates', 'references_package', 'references_project', 'sets', 'reads_config']);
+
+export function text(c: Comparison, budget = 3000, all = false, only: readonly string[] = [], rels: readonly string[] = []): string {
   const sha = (s: SideInfo) => (s.working ? `the working folder (on ${s.commit.slice(0, 10)}, with uncommitted edits)` : `commit ${s.commit.slice(0, 10)}`);
   const how = (s: SideInfo) => `${s.engine} reader ${s.pipeline}, ${s.how === 'export' ? 'from the files alone' : 'in the working folder'}, ${s.installed > 0 ? 'packages installed' : 'nothing installed beside them'}${s.read_now ? `, read now in ${s.seconds.toFixed(1)} s` : ', kept from before'}`;
   const out = [`compare: ${sha(c.from)} -> ${sha(c.to)}`, `before: revision ${c.from.rev} (${how(c.from)})`, `after:  revision ${c.to.rev} (${how(c.to)})`];
@@ -362,7 +367,7 @@ export function text(c: Comparison, budget = 3000, all = false, only: readonly s
   let left = 0;
   const cut: Record<string, number> = {};
   for (const g of groups) {
-    const list = c.changes.filter(x => x.group === g && (all || !x.minor));
+    const list = c.changes.filter(x => x.group === g && (all || !x.minor) && (rels.length === 0 || rels.includes(x.rel)));
     if (list.length === 0) continue;
     const head = `\n${g}:`;
     let wrote = false;

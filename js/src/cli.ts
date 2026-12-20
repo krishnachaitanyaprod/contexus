@@ -130,7 +130,7 @@ function revisions(args: string[]): number {
 /** `contexus compare <from> [<to>] [key=value ...]`: the compare tool from a terminal. */
 function compare(args: string[]): number {
   const refs = args.filter(a => !a.includes('='));
-  if (refs.length === 0 || refs.length > 2) { tell('contexus compare <from> [<to, default: the working folder>] [scope=<folder or name>] [groups=<a,b>] [all=true] [budget=<tokens>] [repo=<folder>]'); return 1; }
+  if (refs.length === 0 || refs.length > 2) { tell('contexus compare <from> [<to, default: the working folder>] [scope=<folder or name>] [groups=<a,b>] [rels=<relation,relation>] [all=true] [budget=<tokens>] [repo=<folder>]'); return 1; }
   const a: Record<string, unknown> = { from: refs[0], ...(refs[1] ? { to: refs[1] } : {}) };
   for (const r of args.filter(x => x.includes('='))) a[r.slice(0, r.indexOf('='))] = r.slice(r.indexOf('=') + 1);
   const r = tools.call('compare', a, resolve('.'));

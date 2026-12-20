@@ -70,7 +70,7 @@ export const Tools: Tool[] = [
   {
     name: 'compare', description: 'What differs between two states of the code, as facts: routes and members (contracts), tables (database), checks (validation), calls and messages (flows), packages and outside calls (dependencies), projects, types and registrations (architecture), settings. Both sides are read the same way (each commit\'s files alone), so a difference is in the code; one that may come from how completely a side was read is marked. A line that only moved is not a change. Reads a commit the first time it is named (as long as one read of the repository) and keeps it.',
     properties: { from: { type: 'string', description: 'The earlier side: a commit, branch or tag.' }, to: { type: 'string', description: 'The later side: a commit, branch or tag, or "working" (default) for the working folder with its uncommitted edits.' },
-      scope: { type: 'string', description: 'Only differences in files under this folder, or that name this.' }, groups: { type: 'array', items: { type: 'string', enum: [...cmp.Groups] }, description: 'Only these groups.' },
+      scope: { type: 'string', description: 'Only differences in files under this folder, or that name this.' }, groups: { type: 'array', items: { type: 'string', enum: [...cmp.Groups] }, description: 'Only these groups.' }, rels: { type: 'array', items: { type: 'string' }, description: 'Only facts of these relations, e.g. serves_http, writes_table, calls. The totals still count everything.' },
       all: { type: 'boolean', description: 'Also list minor differences (members of a type that is itself new, type uses, imports).' }, repo: common.repo, budget: common.budget, format: common.format },
     required: ['from'], run: () => '',
     raw: (root, a) => {
@@ -86,7 +86,7 @@ export const Tools: Tool[] = [
         const working = to === null && y.row.states.some(s => s.commit === y.commit && s.dirty !== '') && !y.row.states.some(s => s.commit === y.commit && s.dirty === '');
         const c = cmp.compare(root, db, { row: x.row, commit: x.commit, info: cmp.sideInfo(x.row, x.commit, false, x.harvested, x.seconds) },
           { row: y.row, commit: y.commit, info: cmp.sideInfo(y.row, y.commit, working, y.harvested, y.seconds) }, str(a, 'scope') || null);
-        return str(a, 'format') === 'json' ? JSON.stringify(c) : cmp.text(c, Math.min(num(a, 'budget') ?? 3000, render.MaxBudget), flag(a, 'all'), list(a, 'groups'));
+        return str(a, 'format') === 'json' ? JSON.stringify(c) : cmp.text(c, Math.min(num(a, 'budget') ?? 3000, render.MaxBudget), flag(a, 'all'), list(a, 'groups'), list(a, 'rels'));
       } finally { db.close(); }
     },
   },
