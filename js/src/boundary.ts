@@ -36,10 +36,12 @@ const Effects: Record<string, string> = { writes_table: 'writes', reads_table: '
 
 /**
  * What the code behind a way in does, from the facts already read: the handler and what it calls, to three calls away.
- * This reader does not record which properties of a message a handler reads, so there are no "uses" here: the .NET
- * reader writes them into the same list.
+ * "uses" are members of the message (or of the data classes the handler takes) that this code reads. A member handed
+ * on as a whole object, or read by reflection or serialisation, is not seen: an empty list is not "nothing is read".
+ * The same for every reader: what a reader does not record (member reads, say) is simply not in its facts, and
+ * `reads` says whether it records them.
  */
-function doesOf(facts: Facts, door: Edge, from: Map<string, Edge[]>): { does?: Act[]; does_more?: number } {
+function doesOf(facts: Facts, door: Edge, kind: string, from: Map<string, Edge[]>, ownerOf: Map<string, string>, reads: boolean): Partial<Door> {
   const start = typeof door.attrs.handler === 'string' ? door.attrs.handler : door.src;
   const depth = new Map<string, number>([[start, 0]]);
   const order = [start];
@@ -53,19 +55,69 @@ function doesOf(facts: Facts, door: Edge, from: Map<string, Edge[]>): { does?: A
       if (to && to.file !== null && to.kind !== 'external' && !depth.has(c.dst)) { depth.set(c.dst, at + 1); order.push(c.dst); }
     }
   }
-  const acts: Act[] = [];
+  // The classes that carry what comes in: the message, or the data classes the handler takes; then their bases and the classes of their members.
+  const data = (type: string): boolean => {
+    const t = facts.entities.get(type);
+    return !!t && t.file !== null && DataKinds.has(t.kind) && !(from.get(type) ?? []).some(m => m.rel === 'has_member' && facts.entities.get(m.dst)?.kind === 'method');
+  };
+  const carried = new Set<string>();
+  const take = (type: string, level: number): void => {
+    const t = facts.entities.get(type);
+    if (level > 3 || !t || t.file === null || carried.has(type)) return;
+    carried.add(type);
+    for (const x of from.get(type) ?? []) {
+      if (x.rel === 'inherits') take(x.dst, level + 1);
+      if (x.rel === 'has_member') for (const u of from.get(x.dst) ?? []) if (u.rel === 'uses_type' && data(u.dst)) take(u.dst, level + 1);
+    }
+  };
+  if (reads) {
+    if (kind === 'message' || kind === 'queue') take(door.dst, 0);
+    else for (const u of from.get(start) ?? []) if (u.rel === 'uses_type' && data(u.dst)) take(u.dst, 0);
+  }
+  const short = (name: string) => name.split('.').slice(-2).join('.');
+  const uses: Act[] = [], effects: Act[] = [];
   for (const id of order)
     for (const e of sorted(id)) {
-      const what = Effects[e.rel], dst = facts.entities.get(e.dst);
-      if (!what || !dst || e.id === door.id) continue;
-      const name = e.rel === 'calls_http' && typeof e.attrs.text === 'string' ? e.attrs.text : dst.name;
-      const op = typeof e.attrs.op === 'string' ? e.attrs.op : undefined;
-      if (acts.some(a => a.what === what && a.name === name && a.op === op)) continue;
-      acts.push({ what, name, op, file: e.file ?? undefined, line: e.line ?? undefined, inferred: e.provenance === 'inferred' || undefined });
+      const dst = facts.entities.get(e.dst);
+      if (!dst) continue;
+      const what = Effects[e.rel];
+      if (e.rel === 'uses' && carried.has(ownerOf.get(e.dst) ?? '')) {
+        if (!uses.some(a => a.name === short(dst.name))) uses.push({ what: 'uses', name: short(dst.name), file: e.file ?? undefined, line: e.line ?? undefined, inferred: e.provenance === 'inferred' || undefined });
+      } else if (what && e.id !== door.id) {
+        const name = e.rel === 'calls_http' && typeof e.attrs.text === 'string' ? e.attrs.text : dst.name;
+        const op = typeof e.attrs.op === 'string' ? e.attrs.op : undefined;
+        if (!effects.some(a => a.what === what && a.name === name && a.op === op))
+          effects.push({ what, name, op, file: e.file ?? undefined, line: e.line ?? undefined, inferred: e.provenance === 'inferred' || undefined });
+      }
     }
-  if (acts.length === 0) return {};
-  return acts.length > MostActs ? { does: acts.slice(0, MostActs), does_more: acts.length - MostActs } : { does: acts };
+  const all = [...uses, ...effects];
+  const out: Partial<Door> = {};
+  if (all.length > 0) { out.does = all.slice(0, MostActs); if (all.length > MostActs) out.does_more = all.length - MostActs; }
+  if (!reads) return out;
+  out.reads_recorded = true;
+  // What its own copy of the message carries: the members a sender may fill, read here or not.
+  const members: string[] = [];
+  for (const t of [...carried].sort(ordinal)) {
+    const names = (from.get(t) ?? []).filter(m => m.rel === 'has_member').map(m => facts.entities.get(m.dst)).filter(m => m && (m.kind === 'property' || m.kind === 'field')).map(m => short(m!.name)).sort(ordinal);
+    for (const n of names) if (!members.includes(n)) members.push(n);
+  }
+  if (members.length > 0) { out.carries = members.slice(0, MostCarried); if (members.length > MostCarried) out.carries_more = members.length - MostCarried; }
+  // Given whole to a call that the walk above did not enter (another package, or more than three calls away): unknown from here on.
+  const walked = new Set(order);
+  const handed: { to: string; file?: string; line?: number }[] = [];
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => String(x)) : []);
+  for (const id of order)
+    for (const e of (from.get(id) ?? []).filter(e => e.rel === 'hands_on' && carried.has(e.dst) && !e.attrs.test).sort((a, b) => ordinal(a.file, b.file) || (a.line ?? -1) - (b.line ?? -1))) {
+      const followed = new Set(strings(e.attrs.to_ids).filter(i => walked.has(i)).map(i => { const m = facts.entities.get(i); return m ? m.name.split('(')[0].split('.').slice(-2).join('.') : ''; }));
+      for (const name of strings(e.attrs.to).filter(n => !followed.has(n)).sort(ordinal))
+        if (handed.length < MostHanded && !handed.some(a => a.to === name)) handed.push({ to: name, file: e.file ?? undefined, line: e.line ?? undefined });
+    }
+  if (handed.length > 0) out.handed_on = handed;
+  return out;
 }
+
+const DataKinds = new Set(['class', 'record', 'struct', 'interface']);
+const MostCarried = 40, MostHanded = 8;
 
 export const Name = 'boundary.json';
 
@@ -79,17 +131,29 @@ function doorKey(d: Door): string {
   return JSON.stringify([d.dir, d.kind, d.key, d.text, d.member, d.file, d.line, d.via, d.host, d.partial, d.inferred]);
 }
 
-export function doorsOf(facts: Facts): Door[] {
+/** Whether a reader records which members of an object the code reads. The .NET reader does; a store says so itself from schema 5 on. */
+export function recordsReads(meta: Record<string, string> | undefined): boolean {
+  if (!meta) return false;
+  if (typeof meta.records === 'string') return meta.records.split(',').includes('member_reads');
+  return meta.engine === 'dotnet';
+}
+
+export function doorsOf(facts: Facts, reads: boolean | ((e: Edge) => boolean) = false): Door[] {
   const seen = new Map<string, Door>();
   const from = new Map<string, Edge[]>();
-  for (const e of facts.edges.values()) (from.get(e.src) ?? from.set(e.src, []).get(e.src)!).push(e);
+  const ownerOf = new Map<string, string>();
+  for (const e of facts.edges.values()) {
+    (from.get(e.src) ?? from.set(e.src, []).get(e.src)!).push(e);
+    if (e.rel === 'has_member' && !ownerOf.has(e.dst)) ownerOf.set(e.dst, e.src);
+  }
   for (const e of facts.edges.values()) {
     const d = doorOf(facts, e);
     if (!d) continue;
-    if (d.dir === 'serves') Object.assign(d, doesOf(facts, e, from));
+    if (d.dir === 'serves') Object.assign(d, doesOf(facts, e, d.kind, from, ownerOf, typeof reads === 'function' ? reads(e) : reads));
     // One door from two edges keeps the fuller account.
     const had = seen.get(doorKey(d));
-    if (!had || (d.does?.length ?? 0) > (had.does?.length ?? 0)) seen.set(doorKey(d), d);
+    const size = (x: Door) => (x.does?.length ?? 0) + (x.does_more ?? 0);
+    if (!had || size(d) > size(had)) seen.set(doorKey(d), d);
   }
   return sortDoors([...seen.values()]);
 }

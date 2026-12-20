@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import * as gitSafe from '../git.js';
 import { Database, openReadOnly } from '../sqlite.js';
 import { beside, environment, machineStill } from '../environment.js';
+import * as harvest from '../harvest.js';
 import * as versions from './db.js';
 
 export class HistoryError extends Error {}
@@ -45,43 +46,22 @@ export function blob(root: string, commit: string, file: string): Buffer | null 
   return git(root, ['cat-file', 'blob', `${commit}:${prefix}${file}`], true) as Buffer | null;
 }
 
-// ---- the harvester, as a program
-
-interface Harvester { engine: string; command: string; args: string[]; version: string }
-const found = new Map<string, Harvester | null>();
+// ---- the readers, as a program
 
 /**
- * The program that reads a repository of this engine. The JavaScript reader is this package. The .NET reader is
- * looked for where the person put it (CONTEXUS_DOTNET: its dll or its command) or where `dotnet tool install -g`
- * puts it; never taken from a file in the repository, which could name any program.
+ * Reads a folder that holds a commit's files with every reader that has code there, as a program of its own, and
+ * writes one store. The same step `contexus index` takes, so a commit read for history and the working folder read
+ * today are read alike.
  */
-export function harvester(engine: string): Harvester | null {
-  if (found.has(engine)) return found.get(engine)!;
-  let h: Harvester | null = null;
-  if (engine === 'js') {
-    const bin = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'contexus.js');
-    h = { engine, command: process.execPath, args: [bin], version: '' };
-  } else if (engine === 'dotnet') {
-    const named = process.env.CONTEXUS_DOTNET;
-    const tool = join(homedir(), '.dotnet', 'tools', process.platform === 'win32' ? 'contexus.exe' : 'contexus');
-    if (named && existsSync(named)) h = /\.dll$/i.test(named) ? { engine, command: 'dotnet', args: [resolve(named)], version: '' } : { engine, command: resolve(named), args: [], version: '' };
-    else if (existsSync(tool)) h = { engine, command: tool, args: [], version: '' };
-  }
-  if (h) {
-    const v = spawnSync(h.command, [...h.args, '--version'], { encoding: 'utf8', timeout: 60_000 });
-    const m = /contexus (\S+)/.exec(v.stdout ?? '');
-    if (v.status === 0 && m) h.version = m[1]; else h = null;
-  }
-  found.set(engine, h);
-  return h;
+function snapshot(engines: string[], folder: string, out: string, commit: string): void {
+  if (engines.includes('dotnet') && harvest.program('dotnet') === null)
+    throw new HistoryError(`Reading another commit needs the .NET reader as a program, and ${harvest.dotnetMissing()}.`);
+  const h = harvest.program('js')!;
+  const r = spawnSync(h.command, [...h.args, 'snapshot', folder, '--out', out, '--commit', commit], { encoding: 'utf8', timeout: 6 * 3_600_000, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (r.status !== 0 || !existsSync(out)) throw new HistoryError(`the files of ${commit.slice(0, 10)} could not be read: ${(r.stderr || r.stdout || 'no output').trim().split('\n').slice(-2).join(' ')}`);
 }
 
-function snapshot(h: Harvester, folder: string, out: string, commit: string): void {
-  const r = spawnSync(h.command, [...h.args, 'snapshot', folder, '--out', out, '--commit', commit], { encoding: 'utf8', timeout: 3_600_000, stdio: ['ignore', 'pipe', 'pipe'] });
-  if (r.status !== 0 || !existsSync(out)) throw new HistoryError(`the ${h.engine} reader could not read the files of ${commit.slice(0, 10)}: ${(r.stderr || r.stdout || 'no output').trim().split('\n').slice(-2).join(' ')}`);
-}
-
-/** The engine that reads this repository: the one that wrote .ctx/store.db. */
+/** The readers that read this repository: the ones that wrote .ctx/store.db ("dotnet", "js", "dotnet+js"). */
 export function engineOf(root: string): string | null {
   const path = join(root, '.ctx', 'store.db');
   if (!existsSync(path)) return null;
@@ -89,6 +69,11 @@ export function engineOf(root: string): string | null {
     const db = openReadOnly(path);
     try { return (db.prepare("SELECT value FROM meta WHERE key = 'engine'").get() as { value?: string } | undefined)?.value ?? null; } finally { db.close(); }
   } catch { return null; }
+}
+
+/** A kept revision can stand for a read made now only when the same builds of the same readers wrote it. */
+function sameReaders(r: versions.RevisionRow, engine: string): boolean {
+  return r.engine === engine && r.pipeline === harvest.pipelineNow(engine.split('+'));
 }
 
 export interface Got { rev: string; commit: string; harvested: boolean; seconds: number; row: versions.RevisionRow }
@@ -119,19 +104,14 @@ export function ofCommit(root: string, db: Database, commit: string, inPlace = f
   const started = Date.now();
   const engine = engineOf(root);
   if (engine === null) throw new HistoryError(`${join(root, '.ctx', 'store.db')} is not there: run \`contexus index\` in ${root} first`);
-  const h = harvester(engine);
-  const kept = versions.ofCommit(db, commit).filter(r => r.engine === engine);
+  const kept = versions.ofCommit(db, commit).filter(r => sameReaders(r, engine));
   const alone = (r: versions.RevisionRow) => r.states.some(s => s.commit === commit && s.dirty === '' && s.as_commit) && machineStill(r.environment);
-  const use = (inPlace ? kept.find(r => !alone(r) && (h === null || r.pipeline === h.version)) : undefined)
-    ?? kept.find(r => alone(r) && (h === null || r.pipeline === h.version));
+  const use = (inPlace ? kept.find(r => !alone(r)) : undefined) ?? kept.find(r => alone(r));
   if (use) { versions.touch(db, use.id); return { rev: use.id, commit, harvested: false, seconds: (Date.now() - started) / 1000, row: use }; }
-  if (h === null) throw new HistoryError(engine === 'dotnet'
-    ? 'Reading another commit needs the .NET reader as a program, and none was found: set CONTEXUS_DOTNET to its dll or command, or install it with `dotnet tool install -g Contexus`.'
-    : `Reading another commit needs the ${engine} reader, which this tool cannot run.`);
   const dir = exportTo(root, commit);
   try {
     const out = join(dir, 'store.db');
-    snapshot(h, join(dir, 'tree'), out, commit);
+    snapshot(engine.split('+'), join(dir, 'tree'), out, commit);
     const r = versions.ingest(db, out, 'export');
     return { rev: r.rev, commit, harvested: true, seconds: (Date.now() - started) / 1000, row: versions.revision(db, r.rev)! };
   } finally {
@@ -151,8 +131,7 @@ export function ofWorking(root: string, db: Database): Got {
   if (edited === null) throw new HistoryError('git could not say which files are uncommitted');
   if (edited.length === 0) return ofCommit(root, db, at);
   const engine = engineOf(root);
-  const h = engine ? harvester(engine) : null;
-  if (!h) throw new HistoryError('Reading the working folder for a comparison needs the reader as a program, and none was found.');
+  if (!engine) throw new HistoryError(`${join(root, '.ctx', 'store.db')} is not there: run \`contexus index\` in ${root} first`);
   const dir = exportTo(root, at);
   try {
     for (const p of edited) {
@@ -162,7 +141,7 @@ export function ofWorking(root: string, db: Database): Got {
       if (isFile) { mkdirSync(dirname(to), { recursive: true }); copyFileSync(from, to); } else rmSync(to, { force: true });
     }
     const out = join(dir, 'store.db');
-    snapshot(h, join(dir, 'tree'), out, at);
+    snapshot(engine.split('+'), join(dir, 'tree'), out, at);
     const r = versions.ingest(db, out, 'export', null, edited);
     return { rev: r.rev, commit: at, harvested: true, seconds: (Date.now() - started) / 1000, row: versions.revision(db, r.rev)! };
   } finally {
@@ -201,7 +180,7 @@ export function keepCurrent(root: string): { rev: string; known: boolean; second
     let commit: string;
     try {
       const meta = Object.fromEntries((src.prepare("SELECT key, value FROM meta WHERE key IN ('schema_version', 'snapshot')").all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
-      if (meta.schema_version !== '4') return null;
+      if (!versions.KeptSchemas.includes(meta.schema_version ?? '')) return null;
       commit = meta.snapshot ?? '';
     } finally { src.close(); }
     const listed = commit ? git(root, ['ls-tree', '-r', '--name-only', '-z', commit]) as string | null : null;
@@ -231,7 +210,7 @@ export function keptForNow(root: string, db: Database, engine: string): { row: v
   const edited = uncommitted(root);
   if (edited === null || edited.length > 0) return null;
   for (const r of versions.ofCommit(db, at)) {
-    if (r.engine !== engine) continue;
+    if (!sameReaders(r, engine)) continue;
     const projects = (db.prepare("SELECT e.file FROM v_entities e JOIN revision_units ru ON ru.unit = e.unit AND ru.rev = ? WHERE e.kind = 'project' AND e.file IS NOT NULL").all(r.id) as { file: string }[]).map(p => p.file);
     if (JSON.stringify(environment(root, projects)) === JSON.stringify(beside(r.environment)) && machineStill(r.environment)) return { row: r, commit: at };
   }

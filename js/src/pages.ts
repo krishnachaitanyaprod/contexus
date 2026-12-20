@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { Facts, Entity, Edge, ordinal, sha } from './facts.js';
 import * as graph from './graph.js';
-import * as search from './search.js';
 import * as redact from './redact.js';
 import { IgnoreNeighbours } from './linker.js';
 
@@ -15,11 +14,13 @@ export class Pages {
   private readonly used = new Set<string>();
   private readonly extra: [string, string][] = [];
 
-  constructor(private readonly facts: Facts, private readonly outDir: string, private readonly version: string) {
+  /** `what`: a line on what each thing is, as the store has it (the search table). */
+  constructor(private readonly facts: Facts, private readonly outDir: string, private readonly version: string, what: Map<string, string>,
+              private readonly meta: Record<string, string> = {}, private readonly typePages = false) {
     const g = graph.index(facts);
     this.out = g.out;
     this.into = g.in;
-    this.what = new Map(search.rows(facts).filter(r => r.line.length > 0).map(r => [r.id, r.line]));
+    this.what = what;
   }
 
   write(): number {

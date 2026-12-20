@@ -13,6 +13,8 @@ export interface Entity {
   /** parsed: the compiler resolved it. inferred: worked out, not written in the code as such. */
   provenance: string;
   attrs: Attrs;
+  /** In a store put together from parts: the reader, or readers, this row came from. */
+  engine?: string;
 }
 
 export interface Edge {
@@ -26,6 +28,7 @@ export interface Edge {
   file: string | null;
   line: number | null;
   attrs: Attrs;
+  engine?: string;
 }
 
 export interface Gap {

@@ -39,7 +39,7 @@ export interface Revision {
 export interface Kept { row: versions.RevisionRow; commit: string; asked: string; read_now: boolean; seconds: number }
 
 /** 3: as Milestone 1 wrote it. 4: edge ids hold no line. Both are read; only 4 can be kept as a revision. */
-export const SupportedSchema = ['3', '4'];
+export const SupportedSchema = ['3', '4', '5'];
 const CodeFile = /\.(cs|vb|cshtml|razor|ts|tsx|js|jsx|mjs|cjs|mts|cts|vue|svelte|sql|prisma)$/i;
 const sha1 = (b: Buffer) => createHash('sha1').update(b).digest('hex');
 const json = (s: string | null): Record<string, unknown> => { try { return s ? JSON.parse(s) as Record<string, unknown> : {}; } catch { return {}; } };

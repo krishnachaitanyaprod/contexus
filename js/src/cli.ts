@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +6,9 @@ import { plural } from './facts.js';
 import * as boundary from './boundary.js';
 import * as fresh from './fresh.js';
 import * as help from './help.js';
+import * as harvest from './harvest.js';
 import * as indexer from './indexer.js';
+import { partsOf } from './parts.js';
 import * as linker from './linker.js';
 import * as outside from './outside.js';
 import * as query from './query.js';
@@ -138,12 +140,19 @@ function compare(args: string[]): number {
   return r.failed ? 1 : 0;
 }
 
-/** `contexus snapshot <folder> --out <store> [--commit <sha>]`: the facts of a folder as one store file, nothing written into the folder. Used to read a repository's history. */
-function snapshot(args: string[]): number {
+/** `contexus snapshot <folder> --out <store> [--commit <sha>]`: the facts of a folder as one store file, by every reader that has code there; nothing written into the folder. Used to read a repository's history. */
+async function snapshot(args: string[]): Promise<number> {
   const out = option(args, '--out');
   const folder = args[0];
   if (!folder || folder.startsWith('-') || !out) { tell('contexus snapshot <folder> --out <store file> [--commit <sha>]'); return 1; }
-  if (!indexer.snapshot(resolve(folder), resolve(out), version(), option(args, '--commit') ?? '', () => {})) { tell(`contexus: no JavaScript or TypeScript code to read in ${resolve(folder)}`); return 1; }
+  const parts = resolve(out) + '.parts';
+  try {
+    const got = await indexer.snapshot(resolve(folder), resolve(out), parts, version(), option(args, '--commit') ?? '', () => {});
+    if (got === null || got.engines.length === 0) { tell(`contexus: no code to read in ${resolve(folder)}${got ? `: ${got.not_read.map(n => n.why).join('; ')}` : ''}`); return 1; }
+  } catch (e) {
+    if (e instanceof harvest.HarvestError) { tell(`contexus: ${e.message}`); return 1; }
+    throw e;
+  } finally { rmSync(parts, { recursive: true, force: true }); }
   return 0;
 }
 
@@ -181,7 +190,7 @@ function retrieve(args: string[]): number {
  * A question, answered from the code as it is now: when files changed since the last read and that read was quick,
  * the code is read again first; otherwise the answer says what changed and which of it is in the answer.
  */
-function ask(command: string, args: string[]): number {
+async function ask(command: string, args: string[]): Promise<number> {
   const at = args.indexOf('--in');
   const folder = resolve(at >= 0 && at + 1 < args.length ? args[at + 1] : '.');
   let stale: fresh.Stale | null = null;
@@ -192,7 +201,7 @@ function ask(command: string, args: string[]): number {
       try {
         const what = stale.version !== null ? `the last read was made by Contexus ${stale.version}` : `${plural(stale.changed.length, 'file')} changed since the last read`;
         tell(`contexus: ${what}; reading the code again first.`);
-        if (indexer.run(folder, version(), () => {}) !== null) stale = null;
+        if (await indexer.run(folder, version(), () => {}, { only: stale.engines }) !== null) stale = null;
       } catch { /* answered from the last read, with the note */ } finally {
         release();
       }
@@ -210,73 +219,108 @@ function take(args: string[], flag: string): boolean {
   return true;
 }
 
-function background(folder: string): number {
+async function background(folder: string): Promise<number> {
   const root = resolve(folder);
   const release = fresh.lock(root);
   if (release === null) return 0;
-  try { indexer.run(root, version(), () => {}); } catch { /* the next question says the context is out of date */ } finally { release(); }
+  try {
+    let only: string[] | undefined;
+    try { only = fresh.check(root)?.engines; } catch { /* read everything */ }
+    await indexer.run(root, version(), () => {}, { only });
+  } catch { /* the next question says the context is out of date */ } finally { release(); }
   return 0;
 }
 
-function index(args: string[]): number {
+async function index(args: string[]): Promise<number> {
   const json = take(args, '--json');
   const force = take(args, '--force');
+  // Nothing the repository defines runs unless asked: project files and sources are read as text. --build loads the
+  // .NET projects through MSBuild, as IDEs do, which runs the build steps and source generators they name, and a restore.
+  const build = take(args, '--build'), noBuild = take(args, '--no-build'), noRestore = take(args, '--no-restore');
   // Started by a question (fresh.readInBackground): reads quietly, and only if no other read is going on.
-  if (take(args, '--background')) return background(args[0] ?? '.');
+  if (take(args, '--background')) return background(args.find(a => !a.startsWith('-')) ?? '.');
+  if (build && noBuild) { tell(`contexus: --build and --no-build are opposites: give one. ${help.hint('index')}`); return 1; }
+  let typePages = false;
+  const pagesAt = args.indexOf('--pages');
+  if (pagesAt >= 0) {
+    if (args[pagesAt + 1] !== 'full' && args[pagesAt + 1] !== 'summary') { tell('contexus: --pages takes full or summary'); return 1; }
+    typePages = args[pagesAt + 1] === 'full';
+    args.splice(pagesAt, 2);
+  }
   const unknown = args.find(a => a.startsWith('-'));
   if (unknown) { tell(`contexus: unknown option ${unknown}. ${help.hint('index')}`); return 1; }
   const root = resolve(args[0] ?? '.');
   if (!existsSync(root) || !statSync(root).isDirectory()) { tell(`contexus: ${root} is not a folder`); return 1; }
-  const held = indexer.heldByDotnet(root);
-  if (held !== null) {
-    const here = (p: string) => { const r = relative(process.cwd(), p) || '.'; return /\s/.test(r) ? `"${r}"` : r; };
-    tell(`contexus: ${here(join(root, '.ctx'))} was written by the .NET version of Contexus, and indexing this folder with the JavaScript version would replace what it found.`);
-    if (held.length > 0) tell(`     Index the JavaScript code in its own folder instead: ${held.map(d => `contexus index ${here(join(root, d))}`).join(', or ')}`);
-    tell(`     To replace the .NET results with the JavaScript ones, delete ${here(join(root, '.ctx'))} and run contexus index again.`);
-    return 1;
-  }
-  // Nothing changed since the last read: reading again would give the same context.
-  let same = false;
-  if (!force) try { same = fresh.upToDate(root, version()); } catch { /* read again */ }
-  if (same) {
-    if (json) say(JSON.stringify({ up_to_date: true, wrote: null }));
-    else say('Nothing changed since the last read: the context is up to date. To read everything again anyway: contexus index --force');
-    return 0;
+  // Nothing changed since the last read: reading again would give the same context. Only the readers whose files changed read again.
+  let only: string[] | undefined;
+  if (!force && !typePages && !build && existsSync(join(root, '.ctx', 'store.db'))) {
+    try {
+      const stale = fresh.check(root);
+      const kept = harvest.metaOf(join(root, '.ctx', 'store.db'));
+      // The other readers are asked which build they are: a part written by another build is read again.
+      const builds = (kept.engine ?? '').split('+').filter(e => kept.schema_version === harvest.MergedSchema && e.length > 0);
+      const otherBuild = builds.filter(e => !kept.pipeline_version.split(', ').includes(harvest.pipelineNow([e])));
+      const more = kept.not_read !== undefined || (!builds.includes('dotnet') && harvest.hasDotnet(root)) ;
+      if (stale === null && otherBuild.length === 0 && !more) {
+        if (json) say(JSON.stringify({ up_to_date: true, wrote: null }));
+        else say('Nothing changed since the last read: the context is up to date. To read everything again anyway: contexus index --force');
+        return 0;
+      }
+      if (kept.schema_version === harvest.MergedSchema && !more) only = [...new Set([...(stale?.engines ?? []), ...otherBuild])];
+    } catch { /* read again */ }
   }
   const log = json ? tell : say;
   const started = Date.now();
   log(`Reading ${root}`);
   let result: indexer.IndexResult | null;
   try {
-    result = indexer.run(root, version(), log);
+    result = await indexer.run(root, version(), log, { build, noRestore, only, typePages });
   } catch (e) {
     const err = e as NodeJS.ErrnoException;
+    if (e instanceof harvest.HarvestError) { tell(`contexus: ${err.message}`); return 2; }
     if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS') { tell(`contexus: could not write the context folder under ${root}: ${err.message}`); return 1; }
     if (process.env.CTX_TRACE === '1') throw e;
     tell(`contexus: stopped by an error in the tool itself: ${err.name}: ${redact.text(err.message, root)}`);
     tell('     Run it again with CTX_TRACE=1 to see where, and report it with that output.');
     return 2;
   }
-  if (result === null) { tell('contexus: no JavaScript or TypeScript code found under this folder, so there is nothing to read'); return 1; }
+  if (result === null) { tell('contexus: no code that Contexus reads (C#, Visual Basic, JavaScript, TypeScript) was found under this folder, so there is nothing to read'); return 1; }
+  const h = result.harvest;
+  if (h.engines.length === 0) { tell(`contexus: the code under this folder was not read: ${h.not_read.map(n => n.why).join('; ')}`); return 1; }
   const f = result.facts;
   const open = outside.open(root);
   const seconds = Math.round((Date.now() - started) / 100) / 10;
+  // A reader that did not run this time (its files had not changed) is told from what it wrote last time.
+  const parts = partsOf(h.meta);
+  const dn = h.dotnet ?? (parts.dotnet?.summary as harvest.DotnetStats | null | undefined) ?? null;
+  const js = h.js ?? (parts.js?.summary as harvest.JsStats | null | undefined) ?? null;
+  const masked = (dn?.masked ?? 0) + (js?.masked ?? 0);
+  const withoutBuild = dn !== null && parts.dotnet?.reading !== 'build';
   if (json) {
+    const projects = dn && js ? { dotnet: { read: dn.projects_read, fully: dn.projects_full, not_read: dn.projects_not_read }, js: js.projects }
+      : dn ? { read: dn.projects_read, fully: dn.projects_full, not_read: dn.projects_not_read } : js!.projects;
     say(JSON.stringify({
-      projects: result.projects, workspaces: result.workspaces.map(w => ({ file: w.file, tools: w.tools, package_manager: w.packageManager, members: w.members.length })),
-      facts: { entities: f.entities.size, edges: f.edges.size, gaps: f.gaps.size, files: f.files.size }, files_left_out: result.skipped,
-      wrote: '.ctx', seconds, masked: result.masked, connections_inside: result.connections.inside, calls_nothing_here_answers: result.connections.outside,
+      engines: h.engines, projects, workspaces: js ? js.workspaces.map(w => ({ file: w.file, tools: w.tools, package_manager: w.packageManager, members: w.members.length })) : undefined,
+      facts: { entities: f.entities.size, edges: f.edges.size, gaps: f.gaps.size, files: f.files.size }, files_left_out: js ? js.skipped : undefined,
+      wrote: '.ctx', seconds, masked, connections_inside: result.connections.inside, calls_nothing_here_answers: result.connections.outside,
+      not_read: h.not_read.length > 0 ? h.not_read : undefined,
       open: outside.toJson(open), how_to_answer: open.length > 0 ? outside.HowToAnswer : undefined,
       listed_services_not_matched: open.length > 0 && outside.unmatched(root) ? outside.RunLinkFirst : undefined,
+      problems: dn && dn.projects_read > dn.projects_full && dn.problems.length > 0 ? dn.problems.slice(0, 10) : undefined,
     }, null, 2));
     return 0;
   }
-  const ws = result.workspaces.map(w => `${w.tools.join(', ')}${w.packageManager ? ` with ${w.packageManager}` : ''}`);
-  say(`Projects: ${result.projects} package${result.projects === 1 ? '' : 's'}${ws.length > 0 ? ` (workspace: ${ws.join('; ')})` : ''}`);
-  say(`Facts:    ${f.entities.size} entities, ${f.edges.size} edges, ${f.gaps.size} gaps, from ${f.files.size} files${result.skipped > 0 ? ` (${result.skipped} left out: bundled or minified, see .ctx/gaps.md)` : ''}`);
+  const both = dn !== null && js !== null;
+  if (dn) say(`${both ? '.NET:     ' : 'Projects: '}${dn.projects_read} ${both ? `project${dn.projects_read === 1 ? '' : 's'} ` : ''}read (${dn.projects_full} fully, ${dn.projects_read - dn.projects_full} without the build), ${dn.projects_not_read} not read`);
+  if (js) {
+    const ws = js.workspaces.map(w => `${w.tools.join(', ')}${w.packageManager ? ` with ${w.packageManager}` : ''}`);
+    say(`${both ? 'JS/TS:    ' : 'Projects: '}${js.projects} package${js.projects === 1 ? '' : 's'}${ws.length > 0 ? ` (workspace: ${ws.join('; ')})` : ''}`);
+  }
+  say(`Facts:    ${f.entities.size} entities, ${f.edges.size} edges, ${f.gaps.size} gaps, from ${f.files.size} files${js && js.skipped > 0 ? ` (${js.skipped} left out: bundled or minified, see .ctx/gaps.md)` : ''}`);
   say(`Wrote:    ${result.outDir} (${result.pages} Markdown pages and store.db) in ${seconds.toFixed(1)}s`);
-  if (result.masked > 0) say(`Masked:   ${result.masked} values that looked like secrets or personal data were left out (listed in .ctx/gaps.md)`);
-  if (result.connections.inside > 0) say(`Inside:   ${result.connections.inside} connections between the packages of this repository (see .ctx/connections.md)`);
+  if (masked > 0) say(`Masked:   ${masked} values that looked like secrets or personal data were left out (listed in .ctx/gaps.md)`);
+  for (const n of h.not_read) say(`Not read: ${n.engine === 'dotnet' ? 'the C# and Visual Basic code here' : `the ${n.engine} code here`}, because ${n.why}. What is in .ctx/ is the rest of the repository only.`);
+  if (result.connections.inside > 0) say(`Inside:   ${result.connections.inside} connections between the ${dn ? 'projects' : 'packages'} of this repository (see .ctx/connections.md)`);
   if (result.connections.outside > 0) {
     say(`\nOutside:  ${result.connections.outside} calls that nothing in this repository answers (see .ctx/connections.md)`);
     if (open.length === 0) say('  Each is answered by a service listed in .ctx/services.txt or marked as outside the system (contexus link refreshes the match).');
@@ -286,6 +330,16 @@ function index(args: string[]): number {
       say('  ' + (outside.unmatched(root) ? outside.RunLinkFirst : outside.HowToAnswer));
       if (!outside.unmatched(root)) say('  At a terminal, contexus link with nothing after it asks about each one.');
     }
+  }
+  if (dn && withoutBuild)
+    say('\nRead without the build: project files and sources were read as text, and nothing the repository defines was run.\n' +
+        'For a repository you trust, `contexus index --build` loads the projects through MSBuild, as IDEs do: more exact, and it runs the build steps they define.');
+  else if (dn && dn.projects_read > dn.projects_full)
+    say('\nSome projects could not be loaded by the build on this machine and were read from their project file and source files instead (see .ctx/gaps.md).');
+  // A project that loaded fully can still produce build warnings (an outdated package, say): not our news to report.
+  if (dn && dn.problems.length > 0 && dn.projects_read > dn.projects_full) {
+    say('\nProblems reported while loading:');
+    for (const p of dn.problems.slice(0, 10)) say(`  - ${p.length > 300 ? p.slice(0, 300) + '…' : p}`);
   }
   return 0;
 }

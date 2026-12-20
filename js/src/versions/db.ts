@@ -8,6 +8,8 @@ import { beside } from '../environment.js';
 import { Database, DatabaseSync, openReadOnly } from '../sqlite.js';
 
 export const Format = 1;
+/** The store schemas a revision can be made from: a reader's own file (4) and the store put together from the readers' files (5). */
+export const KeptSchemas = ['4', '5'];
 export const FileName = 'versions.db';
 /** Rows that name no file (a package, a settings key) are spread over this many groups, so one new row rewrites one small group. */
 const Buckets = 256;
@@ -27,9 +29,9 @@ CREATE INDEX revision_states_commit ON revision_states(commit_sha);
 CREATE TABLE units (id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, path TEXT NOT NULL, file_hash TEXT, n INT NOT NULL, bytes INT NOT NULL);
 CREATE TABLE revision_units (rev TEXT NOT NULL, unit INT NOT NULL, PRIMARY KEY (rev, unit)) WITHOUT ROWID;
 CREATE INDEX revision_units_unit ON revision_units(unit);
-CREATE TABLE v_entities (unit INT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, file TEXT, line_start INT, line_end INT, provenance TEXT NOT NULL, attrs TEXT);
-CREATE TABLE v_edges (unit INT NOT NULL, id TEXT NOT NULL, src TEXT NOT NULL, rel TEXT NOT NULL, dst TEXT NOT NULL, disc TEXT, attrs TEXT, provenance TEXT NOT NULL, origin TEXT, evidence_file TEXT, evidence_line INT);
-CREATE TABLE v_gaps (unit INT NOT NULL, id TEXT NOT NULL, entity TEXT, reason TEXT, file TEXT, line INT, attrs TEXT);
+CREATE TABLE v_entities (unit INT NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, file TEXT, line_start INT, line_end INT, provenance TEXT NOT NULL, attrs TEXT, engine TEXT);
+CREATE TABLE v_edges (unit INT NOT NULL, id TEXT NOT NULL, src TEXT NOT NULL, rel TEXT NOT NULL, dst TEXT NOT NULL, disc TEXT, attrs TEXT, provenance TEXT NOT NULL, origin TEXT, evidence_file TEXT, evidence_line INT, engine TEXT);
+CREATE TABLE v_gaps (unit INT NOT NULL, id TEXT NOT NULL, entity TEXT, reason TEXT, file TEXT, line INT, attrs TEXT, engine TEXT);
 CREATE TABLE v_search (unit INT NOT NULL, id TEXT NOT NULL, words TEXT NOT NULL, context TEXT NOT NULL, role INT NOT NULL, line TEXT NOT NULL);
 CREATE INDEX v_entities_id ON v_entities(id);
 CREATE INDEX v_entities_kind ON v_entities(kind, name);
@@ -83,6 +85,9 @@ export function open(root: string): Database {
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 60000;');
   const format = (db.prepare("SELECT value FROM info WHERE key = 'format'").get() as { value?: string } | undefined)?.value;
   if (format !== String(Format)) { db.close(); throw new VersionsError(`${path} has format ${format ?? 'unknown'} and this version keeps format ${Format}: it was left as it is. Move it away to start a new one.`); }
+  // Made before a row said which reader it came from: the column is added, and the rows kept so far are their revision's one reader's.
+  for (const t of ['v_entities', 'v_edges', 'v_gaps'])
+    if (!(db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some(c => c.name === 'engine')) db.exec(`ALTER TABLE ${t} ADD COLUMN engine TEXT`);
   return db;
 }
 
@@ -137,7 +142,7 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
   const src = openReadOnly(snapshot);
   try {
     const meta = Object.fromEntries((src.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
-    if (meta.schema_version !== '4') throw new VersionsError(`the store has schema ${meta.schema_version ?? 'unknown'}: only schema 4 can be kept as a revision (its fact ids do not move with the lines). Run \`contexus index --force\` first.`);
+    if (!KeptSchemas.includes(meta.schema_version ?? '')) throw new VersionsError(`the store has schema ${meta.schema_version ?? 'unknown'}: only schema 4 and 5 can be kept as a revision (its fact ids do not move with the lines). Run \`contexus index --force\` first.`);
     const files = src.prepare('SELECT path, hash FROM files').all() as { path: string; hash: string }[];
     // `edited`: the files of the folder read that were uncommitted edits laid over the commit's files (the store itself cannot know).
     const uncommitted = (edited ?? parse<string[]>(meta.uncommitted, [])).slice().sort();
@@ -154,22 +159,23 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
     for (const f of files) unit(f.path);
     const entFile = new Map<string, string | null>();
     let inferred = 0;
-    for (const r of src.prepare('SELECT id, kind, name, file, line_start, line_end, provenance, attrs FROM entities').all() as Record<string, unknown>[]) {
-      const row = [r.id, r.kind, r.name, r.file, r.line_start, r.line_end, r.provenance, r.attrs];
+    const col = meta.schema_version === '5' ? ', engine' : ', NULL AS engine';
+    for (const r of src.prepare(`SELECT id, kind, name, file, line_start, line_end, provenance, attrs${col} FROM entities`).all() as Record<string, unknown>[]) {
+      const row = [r.id, r.kind, r.name, r.file, r.line_start, r.line_end, r.provenance, r.attrs, r.engine];
       entFile.set(r.id as string, r.file as string | null);
       const u = unit((r.file as string | null) ?? bucket(r.id as string));
       u.ents.push(row); u.rows.push('n' + JSON.stringify(row));
     }
-    for (const r of src.prepare('SELECT id, src, rel, dst, disc, attrs, provenance, origin, evidence_file, evidence_line FROM edges').all() as Record<string, unknown>[]) {
-      const row = [r.id, r.src, r.rel, r.dst, r.disc, r.attrs, r.provenance, r.origin, r.evidence_file, r.evidence_line];
+    for (const r of src.prepare(`SELECT id, src, rel, dst, disc, attrs, provenance, origin, evidence_file, evidence_line${col} FROM edges`).all() as Record<string, unknown>[]) {
+      const row = [r.id, r.src, r.rel, r.dst, r.disc, r.attrs, r.provenance, r.origin, r.evidence_file, r.evidence_line, r.engine];
       if (r.provenance !== 'parsed') inferred++;
       const u = unit((r.evidence_file as string | null) ?? entFile.get(r.src as string) ?? bucket(r.id as string));
       u.edges.push(row); u.rows.push('e' + JSON.stringify(row));
     }
     const gapFiles = new Set<string>();
     let gaps = 0;
-    for (const r of src.prepare('SELECT id, entity, reason, file, line, attrs FROM gaps').all() as Record<string, unknown>[]) {
-      const row = [r.id, r.entity, r.reason, r.file, r.line, r.attrs];
+    for (const r of src.prepare(`SELECT id, entity, reason, file, line, attrs${col} FROM gaps`).all() as Record<string, unknown>[]) {
+      const row = [r.id, r.entity, r.reason, r.file, r.line, r.attrs, r.engine];
       gaps++;
       if (typeof r.file === 'string') gapFiles.add(r.file);
       const u = unit((r.file as string | null) ?? bucket(r.id as string));
@@ -208,9 +214,9 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
         const find = db.prepare('SELECT id FROM units WHERE hash = ?');
         const add = db.prepare('INSERT INTO units(hash, path, file_hash, n, bytes) VALUES (?, ?, ?, ?, ?)');
         const tie = db.prepare('INSERT INTO revision_units(rev, unit) VALUES (?, ?)');
-        const en = db.prepare('INSERT INTO v_entities(unit, id, kind, name, file, line_start, line_end, provenance, attrs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-        const ed = db.prepare('INSERT INTO v_edges(unit, id, src, rel, dst, disc, attrs, provenance, origin, evidence_file, evidence_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-        const ga = db.prepare('INSERT INTO v_gaps(unit, id, entity, reason, file, line, attrs) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        const en = db.prepare('INSERT INTO v_entities(unit, id, kind, name, file, line_start, line_end, provenance, attrs, engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        const ed = db.prepare('INSERT INTO v_edges(unit, id, src, rel, dst, disc, attrs, provenance, origin, evidence_file, evidence_line, engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        const ga = db.prepare('INSERT INTO v_gaps(unit, id, entity, reason, file, line, attrs, engine) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
         const se = db.prepare('INSERT INTO v_search(unit, id, words, context, role, line) VALUES (?, ?, ?, ?, ?, ?)');
         db.prepare(`INSERT INTO revisions(id, engine, pipeline, reading, environment, tree, how, analysis, meta, facts, read_seconds, added_at, used_at, complete)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0)`)
@@ -322,18 +328,20 @@ export function revision(db: Database, id: string): RevisionRow | null {
  * be open on one connection (a_edges, b_edges).
  */
 export function views(db: Database, rev: string, commit: string, prefix = ''): void {
-  const r = db.prepare('SELECT meta FROM revisions WHERE id = ? AND complete = 1').get(rev) as { meta: string } | undefined;
+  const r = db.prepare('SELECT meta, engine FROM revisions WHERE id = ? AND complete = 1').get(rev) as { meta: string; engine: string } | undefined;
   if (!r) throw new VersionsError(`no revision ${rev} is kept`);
-  const p = prefix, c = commit.replace(/[^0-9a-f]/gi, '');
+  const p = prefix, c = commit.replace(/[^0-9a-f]/gi, ''), one = r.engine.replace(/[^a-z+]/g, '');
+  const hasEngine = (db.prepare('PRAGMA table_info(v_entities)').all() as { name: string }[]).some(x => x.name === 'engine');
+  const eng = hasEngine ? `COALESCE(engine, '${one}')` : `'${one}'`;
   db.exec(`
     CREATE TEMP TABLE ${p}ru (unit INTEGER PRIMARY KEY);
     CREATE TEMP TABLE ${p}meta (key TEXT PRIMARY KEY, value TEXT);
     CREATE TEMP VIEW ${p}files AS SELECT path, file_hash AS hash, '${c}' AS commit_sha FROM units WHERE file_hash IS NOT NULL AND id IN (SELECT unit FROM ${p}ru);
-    CREATE TEMP VIEW ${p}entities AS SELECT id, kind, name, file, line_start, line_end, provenance, '${c}' AS commit_sha, NULL AS file_hash, 0 AS stale, attrs, NULL AS content_hash, unit
+    CREATE TEMP VIEW ${p}entities AS SELECT id, kind, name, file, line_start, line_end, provenance, '${c}' AS commit_sha, NULL AS file_hash, 0 AS stale, attrs, NULL AS content_hash, unit, ${eng} AS engine
       FROM v_entities WHERE unit IN (SELECT unit FROM ${p}ru);
-    CREATE TEMP VIEW ${p}edges AS SELECT id, src, rel, dst, disc, attrs, provenance, origin, 0 AS review, evidence_file, evidence_line, '${c}' AS commit_sha, 0 AS stale, NULL AS content_hash, unit
+    CREATE TEMP VIEW ${p}edges AS SELECT id, src, rel, dst, disc, attrs, provenance, origin, 0 AS review, evidence_file, evidence_line, '${c}' AS commit_sha, 0 AS stale, NULL AS content_hash, unit, ${eng} AS engine
       FROM v_edges WHERE unit IN (SELECT unit FROM ${p}ru);
-    CREATE TEMP VIEW ${p}gaps AS SELECT id, entity, reason, file, line, '${c}' AS commit_sha, 0 AS stale, attrs, NULL AS content_hash, unit FROM v_gaps WHERE unit IN (SELECT unit FROM ${p}ru);
+    CREATE TEMP VIEW ${p}gaps AS SELECT id, entity, reason, file, line, '${c}' AS commit_sha, 0 AS stale, attrs, NULL AS content_hash, unit, ${eng} AS engine FROM v_gaps WHERE unit IN (SELECT unit FROM ${p}ru);
     CREATE TEMP VIEW ${p}search AS SELECT id, words, context, role, line FROM v_search WHERE unit IN (SELECT unit FROM ${p}ru);`);
   db.prepare(`INSERT INTO ${p}ru(unit) SELECT unit FROM revision_units WHERE rev = ?`).run(rev);
   const put = db.prepare(`INSERT OR REPLACE INTO ${p}meta(key, value) VALUES (?, ?)`);

@@ -316,7 +316,7 @@ test('a store of the older schema still answers, and is not kept as a revision',
   assert.equal(history.keepCurrent(copy), null);
   assert.ok(!existsSync(join(copy, '.ctx', 'versions.db')));
   const v = versions.open(copy);
-  try { assert.throws(() => versions.ingest(v, join(copy, '.ctx', 'store.db'), 'in place'), /only schema 4 can be kept/); } finally { v.close(); }
+  try { assert.throws(() => versions.ingest(v, join(copy, '.ctx', 'store.db'), 'in place'), /only schema 4 and 5 can be kept/); } finally { v.close(); }
   assert.equal(versions.revisions(versions.openForReading(copy)).length, 0, 'a refused store leaves nothing half kept');
 });
 

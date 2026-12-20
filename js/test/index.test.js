@@ -48,7 +48,11 @@ test('writes the same .ctx layout as the .NET version', () => {
   assert.ok(existsSync(ctx('specs', 'projects', 'api.md')));
   const r = run(shop, 'sql', "select value from meta where key = 'schema_version'");
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /\n4\n?$/);
+  // The store is put together from the readers' own files (here one: the JavaScript reader's), and says which reader each row came from.
+  assert.match(r.stdout, /\n5\n?$/);
+  assert.ok(existsSync(ctx('parts', 'js.db')), "the reader's own file is kept");
+  assert.match(run(shop, 'sql', "select value from meta where key = 'pipeline_version'").stdout, /js@\d[^\s+]*\+[0-9a-f]{16}/);
+  assert.match(run(shop, 'sql', 'select distinct engine from entities').stdout, /\njs\n?$/);
   assert.equal(boundary().format, 1);
 });
 
@@ -321,31 +325,101 @@ test('link reads a folder without .ctx from its code and leaves it untouched', (
   assert.match(readFileSync(ctx('services.txt'), 'utf8'), /api\.stripe\.com/);
 });
 
-test('leaves a .ctx written by the .NET version alone and names the JavaScript folder to index instead', () => {
-  const mixed = join(work, 'mixed');
-  mkdirSync(join(mixed, 'Api'), { recursive: true });
-  writeFileSync(join(mixed, 'Api', 'Api.csproj'), '<Project Sdk="Microsoft.NET.Sdk.Web" />\n');
-  cpSync(join(here, 'fixtures', 'shop', 'apps', 'legacy'), join(mixed, 'ClientApp'), { recursive: true });
-  mkdirSync(join(mixed, '.ctx'));
-  const made = spawnSync(process.execPath, ['-e', `
-    const { DatabaseSync } = require('node:sqlite');
-    const db = new DatabaseSync(process.argv[1]);
-    db.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES ('engine', 'dotnet')");
-    db.close();`, join(mixed, '.ctx', 'store.db')], { encoding: 'utf8' });
-  assert.equal(made.status, 0, made.stderr);
-  const before = readFileSync(join(mixed, '.ctx', 'store.db'));
+// A repository with C# and TypeScript in it: a C# service that calls a TypeScript one, and the other way round.
+function mixedRepo(name) {
+  const dir = join(work, name);
+  mkdirSync(join(dir, 'services', 'desk'), { recursive: true });
+  mkdirSync(join(dir, 'services', 'api', 'src'), { recursive: true });
+  mkdirSync(join(dir, 'web', 'src'), { recursive: true });
+  writeFileSync(join(dir, 'services', 'desk', 'Desk.csproj'), '<Project Sdk="Microsoft.NET.Sdk.Web">\n  <PropertyGroup><TargetFramework>net8.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>\n</Project>\n');
+  writeFileSync(join(dir, 'services', 'desk', 'Program.cs'), `var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddHttpClient<ProjectsClient>(c => c.BaseAddress = new Uri("http://api.internal"));
+var app = builder.Build();
+app.MapGet("/api/reports/{id}", (string id) => Results.Ok(new { id }));
+app.MapDelete("/api/desk/projects/{id}", async (string id, ProjectsClient projects) => { await projects.RemoveAsync(id); return Results.NoContent(); });
+app.Run();
 
-  const r = run(mixed, 'index', '.');
-  assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, /written by the \.NET version/);
-  assert.match(r.stderr, /contexus index ClientApp\b/);
-  assert.deepEqual(readFileSync(join(mixed, '.ctx', 'store.db')), before);
-  assert.deepEqual(readdirSync(join(mixed, '.ctx')), ['store.db']);
+public class ProjectsClient(HttpClient http)
+{
+    public Task RemoveAsync(string id) => http.DeleteAsync($"/projects/{id}");
+}
+`);
+  writeFileSync(join(dir, 'services', 'api', 'package.json'), '{ "name": "api", "dependencies": { "express": "4.19.2" } }\n');
+  writeFileSync(join(dir, 'services', 'api', 'src', 'app.ts'), `import express from 'express';
+const app = express();
+app.delete('/projects/:id', async (req, res) => { res.sendStatus(204); });
+app.listen(3000);
+`);
+  writeFileSync(join(dir, 'web', 'package.json'), '{ "name": "web" }\n');
+  writeFileSync(join(dir, 'web', 'src', 'client.ts'), 'export async function report(id: string) {\n  return fetch(`http://desk.internal/api/reports/${id}`);\n}\n');
+  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir, encoding: 'utf8' });
+  git('init', '-q', '.'); git('add', '-A'); git('commit', '-qm', 'first');
+  return dir;
+}
+// The .NET reader, when it was built here (dotnet build src/Ctx -c Release): the tests that need it are skipped without it.
+const dotnetReader = [join(here, '..', '..', 'src', 'Ctx', 'bin', 'Release', 'net10.0', 'Ctx.dll'), join(here, '..', '..', 'src', 'Ctx', 'bin', 'Release', 'net8.0', 'Ctx.dll')].find(existsSync);
+const withReader = (cwd, reader, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: reader } });
 
-  const sub = run(mixed, 'index', 'ClientApp');
-  assert.equal(sub.status, 0, sub.stdout + sub.stderr);
-  assert.ok(existsSync(join(mixed, 'ClientApp', '.ctx', 'boundary.json')));
-  assert.deepEqual(readFileSync(join(mixed, '.ctx', 'store.db')), before);
+test('C# code with no .NET reader on the machine is said to be unread, and the rest is read', () => {
+  const dir = mixedRepo('mixed-no-reader');
+  const r = withReader(dir, 'none', 'index', '.');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Not read: the C# and Visual Basic code here, because the \.NET reader was not found on this machine/);
+  assert.match(r.stdout, /What is in \.ctx\/ is the rest of the repository only/);
+  const meta = k => withReader(dir, 'none', 'sql', `select value from meta where key = '${k}'`).stdout;
+  assert.match(meta('engine'), /\njs\n?$/);
+  assert.match(meta('not_read'), /"engine":"dotnet"/);
+  assert.deepEqual(readdirSync(join(dir, '.ctx', 'parts')), ['js.db']);
+  // Said again by every index until the code is read: never "up to date" with code left unread.
+  assert.doesNotMatch(withReader(dir, 'none', 'index', '.').stdout, /^Nothing changed/);
+  const j = JSON.parse(withReader(dir, 'none', 'index', '.', '--json').stdout);
+  assert.equal(j.not_read[0].engine, 'dotnet');
+});
+
+test('a repository with C# and TypeScript is read by both readers into one store, and neither overwrites the other', { skip: dotnetReader ? false : 'the .NET reader is not built' }, () => {
+  const dir = mixedRepo('mixed');
+  const r = withReader(dir, dotnetReader, 'index', '.');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /\.NET: +1 project read/);
+  assert.match(r.stdout, /JS\/TS: +2 packages/);
+  const sql = q => withReader(dir, dotnetReader, 'sql', q).stdout;
+  assert.match(sql("select value from meta where key = 'engine'"), /\ndotnet\+js\n?$/);
+  assert.match(sql("select value from meta where key = 'pipeline_version'"), /dotnet@\S+\+[0-9a-f]{16}, js@\S+\+[0-9a-f]{16}/);
+  assert.deepEqual(readdirSync(join(dir, '.ctx', 'parts')).sort(), ['dotnet.db', 'js.db']);
+  // Each reader's facts are there under its own name; a route one serves and the other calls is one thing that says both, with each reader's own row kept.
+  const engines = sql('select engine, count(*) from entities group by engine order by engine');
+  assert.match(engines, /dotnet\s+\d+/); assert.match(engines, /\njs\s+\d+/); assert.match(engines, /dotnet,js\s+2/);
+  assert.match(sql("select engine from entity_parts where id = 'http:route:DELETE /projects/{}' order by engine"), /dotnet\s+js/);
+  // The call from C# to the TypeScript service, and from TypeScript to the C# one, are connections inside the repository.
+  const conn = readFileSync(join(dir, '.ctx', 'connections.md'), 'utf8');
+  assert.match(conn, /### Desk → api\n\n- `DELETE http:\/\/api\.internal\/projects\/\{\}` from `ProjectsClient\.RemoveAsync` \(`services\/desk\/Program\.cs:10`\) → handled by `app\.delete\('\/projects\/:id'\)` \(`services\/api\/src\/app\.ts:3`\)/);
+  assert.match(conn, /### web → Desk\n\n- `GET http:\/\/desk\.internal\/api\/reports\/\{\}` from `report` \(`web\/src\/client\.ts:2`\)/);
+  assert.match(r.stdout, /Inside: +2 connections/);
+  const impact = withReader(dir, dotnetReader, 'retrieve', 'impact', 'DELETE /projects/{}');
+  assert.match(impact.stdout, /by the dotnet\+js reader/);
+  assert.match(impact.stdout, /app\.delete\('\/projects\/:id'\) serves_http/);
+  assert.match(impact.stdout, /ProjectsClient\.RemoveAsync calls_http DELETE \/projects\/\{\}/);
+
+  // A change to TypeScript alone: only the JavaScript reader reads again, and the .NET facts are as they were.
+  const dotnetPart = () => readFileSync(join(dir, '.ctx', 'parts', 'dotnet.db'));
+  const before = dotnetPart(), beforeTime = statSync(join(dir, '.ctx', 'parts', 'dotnet.db')).mtimeMs;
+  appendFileSync(join(dir, 'web', 'src', 'client.ts'), 'export const more = () => fetch("http://desk.internal/api/reports/all");\n');
+  const again = withReader(dir, dotnetReader, 'index', '.');
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.doesNotMatch(again.stdout, /Reading the \.NET code/);
+  assert.deepEqual(dotnetPart(), before);
+  assert.equal(statSync(join(dir, '.ctx', 'parts', 'dotnet.db')).mtimeMs, beforeTime);
+  assert.match(sql("select count(*) from entities where engine like '%dotnet%' and name = 'ProjectsClient'"), /\n1\n?$/);
+  assert.match(sql("select name from entities where name = 'more'"), /more/);
+  // And a change to C# alone reads only the .NET code again.
+  const jsBefore = statSync(join(dir, '.ctx', 'parts', 'js.db')).mtimeMs;
+  appendFileSync(join(dir, 'services', 'desk', 'Program.cs'), 'public class Added { }\n');
+  const third = withReader(dir, dotnetReader, 'index', '.');
+  assert.match(third.stdout, /Reading the \.NET code/);
+  assert.equal(statSync(join(dir, '.ctx', 'parts', 'js.db')).mtimeMs, jsBefore);
+  assert.match(sql("select name from entities where name = 'Added'"), /Added/);
+  assert.match(sql("select name from entities where name = 'more'"), /more/);
+  assert.match(withReader(dir, dotnetReader, 'index', '.').stdout, /^Nothing changed since the last read/);
 });
 
 test('indexing twice gives the same boundary', () => {

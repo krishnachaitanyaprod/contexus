@@ -27,6 +27,10 @@ public static partial class Fresh
     [GeneratedRegex(@"^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=", RegexOptions.Multiline)]
     private static partial Regex EnvName();
 
+    /// <summary>What a file must look like to change this reader's facts, for the check before each answer, which is
+    /// made from the store by code that knows no reader: the patterns above, as the store keeps them.</summary>
+    public const string Covers = """{"source":"\\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$","watched":"(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|\\.env(\\.[^/]+)?)$","skip":["bin","obj","node_modules",".git",".ctx"]}""";
+
     static bool Skipped(string p) => p.Split('/').Any(x => x is "bin" or "obj" or "node_modules" or ".git" or ".ctx");
 
     /// <summary>A file the last read did not see that would change the facts if it were read.</summary>

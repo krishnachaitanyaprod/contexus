@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { fileHash, plural } from './facts.js';
 import { openReadOnly } from './sqlite.js';
 import { SkipDirs, SourceExt, walk, Workspace } from './workspace.js';
+import { Meta, JsWatched, coveredBy, label, partsOf } from './parts.js';
+import { own as ownFingerprint, version as pkgVersion } from './fingerprint.js';
 import * as gitSafe from './git.js';
 
 /** A last read that took less than this is done again before answering; a longer one is only reported. */
@@ -21,12 +23,17 @@ export interface Stale {
   readSeconds: number;
   /** A read of the code in the background: started by this question, or already going on. */
   reading?: 'started' | 'going';
+  /** The readers whose files changed: only they need to read again. */
+  engines?: string[];
+  /** The last read was made without the build (.NET). */
+  noBuild?: boolean;
 }
 
 // Files that shape the facts without being read as code: packages, compiler settings, schemas, settings files.
-const Watched = /(^|\/)(package\.json|project\.json|tsconfig[^/]*\.json|jsconfig\.json|pnpm-workspace\.yaml|lerna\.json|nx\.json|turbo\.json|rush\.json|next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json|nswag\.json|openapitools\.json|orval\.config\.(js|mjs|cjs|ts)|[^/]+\.prisma|[^/]+\.sql|\.env(\.[^/]+)?)$/i;
+const Watched = new RegExp(JsWatched, 'i');
 const EnvFile = /(^|\/)\.env(\.[^/]+)?$/;
 
+/** For the JavaScript reader at the time it reads: what a file is to it. */
 function kind(path: string): 'source' | 'watched' | null {
   const parts = path.split('/');
   if (parts.some(p => p === 'node_modules' || p === '.ctx' || p === '.git')) return null;
@@ -62,42 +69,50 @@ export function uncommitted(root: string, commit: string): string[] {
   return commit.length === 0 ? [] : candidates(root, commit).filter(p => kind(p) !== null).sort();
 }
 
-/** What changed since the last read of this folder by this tool, or null when nothing did. */
-export function check(root: string, version: string): Stale | null {
+/**
+ * What changed since the last read of this folder, or null when nothing did. Asked of the store alone: each reader
+ * said, when it wrote its part, which files shape its facts, so this is the same check for every language.
+ * `engines` are the readers whose files changed: only they need to read again.
+ */
+export function check(root: string, _version?: string): Stale | null {
   const path = join(root, '.ctx', 'store.db');
   if (!existsSync(path)) return null;
-  let meta: Record<string, string>;
+  let meta: Meta;
   let stored: Map<string, string>;
   const db = openReadOnly(path);
   try {
     meta = Object.fromEntries((db.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
-    if (meta.engine !== 'js') return null;
     stored = new Map((db.prepare('SELECT path, hash FROM files').all() as { path: string; hash: string }[]).map(r => [r.path, r.hash]));
   } finally {
     db.close();
   }
+  const parts = partsOf(meta);
   let watch: Record<string, string> = {};
   try { watch = JSON.parse(meta.watched ?? '{}') as Record<string, string>; } catch { /* an older store: code files only */ }
   const changed = new Set<string>();
-  const differs = (p: string) => (stored.get(p) ?? watch[p] ?? null) !== fingerprint(root, p);
+  // A settings file is compared by the names in it, whatever the reader kept for it.
+  const differs = (p: string) => ((EnvFile.test(p) ? undefined : stored.get(p)) ?? watch[p] ?? null) !== fingerprint(root, p);
   for (const p of Object.keys(watch)) if (differs(p)) changed.add(p);
   for (const p of stored.keys()) if (!existsSync(join(root, p))) changed.add(p);
   let edited: string[] = [];
   try { edited = JSON.parse(meta.uncommitted ?? '[]') as string[]; } catch { /* none recorded */ }
-  for (const p of [...candidates(root, meta.snapshot ?? ''), ...edited]) if (!changed.has(p) && kind(p) !== null && differs(p)) changed.add(p);
-  const other = meta.pipeline_version !== version ? meta.pipeline_version ?? 'an older version' : null;
+  for (const p of [...candidates(root, meta.snapshot ?? ''), ...edited])
+    if (!changed.has(p) && (stored.has(p) || p in watch || coveredBy(parts, p).length > 0) && differs(p)) changed.add(p);
+  // The build of this package that wrote its part, when it is not this one. Another reader's build is asked of that reader by `contexus index` and `contexus doctor`.
+  const now = label('js', pkgVersion(), ownFingerprint());
+  const wrote = (meta.pipeline_version ?? '').split(', ');
+  const other = meta.schema_version !== '5' ? `${meta.pipeline_version ?? 'an older version'} (an older layout of the store)`
+    : parts.js && !wrote.includes(now) ? (wrote.find(w => w.startsWith('js@')) ?? meta.pipeline_version ?? 'another build').replace(/^js@/, '') : null;
   if (changed.size === 0 && other === null) return null;
-  return { changed: [...changed].sort(), version: other, readSeconds: Number(meta.read_seconds ?? 'NaN') };
+  const engines = new Set<string>();
+  for (const p of changed) for (const e of coveredBy(parts, p)) engines.add(e);
+  if (other !== null) for (const e of Object.keys(parts)) if (e === 'js' || meta.schema_version !== '5') engines.add(e);
+  return { changed: [...changed].sort(), version: other, readSeconds: Number(meta.read_seconds ?? 'NaN'), engines: [...engines].sort(), noBuild: meta.reading !== 'build' };
 }
 
-/** True when the last read was made by this version of the JavaScript tool and no file it depends on changed since. */
-export function upToDate(root: string, version: string): boolean {
-  const path = join(root, '.ctx', 'store.db');
-  if (!existsSync(path)) return false;
-  const db = openReadOnly(path);
-  let engine: string | undefined;
-  try { engine = (db.prepare("SELECT value FROM meta WHERE key = 'engine'").get() as { value: string } | undefined)?.value; } finally { db.close(); }
-  return engine === 'js' && check(root, version) === null;
+/** True when no file the last read depends on changed since, and this build of the package wrote its part. */
+export function upToDate(root: string, _version?: string): boolean {
+  return existsSync(join(root, '.ctx', 'store.db')) && check(root) === null;
 }
 
 /** The files that may differ from the commit read last: changed since it, or not in git. Every file when git cannot say. */

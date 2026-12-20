@@ -36,6 +36,22 @@
     </ItemGroup>
   </Target>
 
+  <!-- The hash of every source file compiled, kept inside the program: what `contexus fingerprint` answers from (Fingerprint.cs). -->
+  <Target Name="StampSources" BeforeTargets="BeforeBuild">
+    <ItemGroup>
+      <_Stamp Include="@(Compile)" Condition="!$([System.String]::Copy('%(Compile.FullPath)').Contains('$(BaseIntermediateOutputPath)'))" />
+      <_Stamp Include="$(MSBuildProjectFile)" />
+    </ItemGroup>
+    <GetFileHash Files="@(_Stamp)" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Items" ItemName="_Stamped" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(IntermediateOutputPath)sources.sha256" Lines="@(_Stamped->'%(Identity)=%(FileHash)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)sources.sha256" LogicalName="sources.sha256" />
+      <FileWrites Include="$(IntermediateOutputPath)sources.sha256" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
     <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
