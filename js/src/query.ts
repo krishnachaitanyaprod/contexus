@@ -188,6 +188,11 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
       c.folders = found.length > 0 ? found.map(r => (attrs(r).folder as string | undefined) ?? '') : [p];
     }
     const term = args.join(' ');
+    // Where only .NET code is read, --lines is checked before the name is looked up, as the .NET tool does.
+    if (range !== null && c.engine === 'dotnet') {
+      const m = /^\s*[+-]?(\d+)\s*-\s*[+-]?(\d+)\s*$/.exec(range);
+      if (!m || range.split('-').length !== 2 || Number(m[1]) < 1 || Number(m[2]) < Number(m[1])) { err('contexus: --lines takes the first and the last line, as in --lines 30-60'); return 1; }
+    }
     // The kinds as people say them. A page is a view in .NET code and a route in JavaScript; where both are read, the
     // words only one of them has are kept and the others mean what they mean in JavaScript.
     const said: Record<string, string> = {
@@ -195,10 +200,10 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
       route: 'http_route', routes: 'http_route', endpoint: 'http_route', http: 'http_route', setting: 'config_key', settings: 'config_key', config: 'config_key', packages: 'package',
       ...(c.engine !== 'dotnet' ? { env: 'config_key', file: 'module', files: 'module', component: 'function', page: 'http_route' } : {}),
     };
-    if (kindSaid !== null) kind = said[kindSaid] ?? kindSaid;
+    if (kindSaid !== null) kind = Object.hasOwn(said, kindSaid) ? said[kindSaid] : kindSaid; // not a word every object answers to (constructor)
     if (kind !== null && command !== 'sql') {
       const kinds = (db.prepare('SELECT DISTINCT kind FROM entities ORDER BY kind').all() as { kind: string }[]).map(r => r.kind);
-      if (!kinds.includes(kind)) { err(`contexus: nothing in this context is of the kind "${kind}". The kinds here: ${kinds.join(', ')} (also: route, setting, file)`); return 1; }
+      if (!kinds.includes(kind)) { err(`contexus: nothing in this context is of the kind "${kind}". The kinds here: ${kinds.join(', ')} (also: ${c.engine === 'dotnet' ? 'route, table, page, setting, message' : 'route, setting, file'})`); return 1; }
     }
     switch (command) {
       case 'find': return find(c, term, kind, limit ?? 15);
@@ -760,7 +765,7 @@ function showDotnet(c: Ctx, target: Row, limit: number, only: string[] | null): 
   let gaps = c.db.prepare("SELECT reason, file, line FROM gaps WHERE entity = ? OR (? IS NOT NULL AND file = ? AND ? IN ('class','record','struct','interface'))")
     .all(target.id, target.file, target.file, target.kind) as { reason: string; file: string | null; line: number | null }[];
 
-  const label = (out: boolean, rel: string) => (DotnetWords[rel] ? DotnetWords[rel][out ? 0 : 1] : out ? rel : `${rel} (from)`);
+  const label = (out: boolean, rel: string) => (Object.hasOwn(DotnetWords, rel) ? DotnetWords[rel][out ? 0 : 1] : out ? rel : `${rel} (from)`);
   const otherName = (id: string) => others.get(id)?.name ?? id;
   const parse = (f: Fact): Record<string, unknown> | null => { try { const v = f.attrs === null ? null : JSON.parse(f.attrs) as unknown; return v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null; } catch { return null; } };
   const when = (f: Fact) => { const w = parse(f)?.when; return typeof w === 'string' ? w : null; };

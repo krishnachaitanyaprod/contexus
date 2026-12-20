@@ -85,7 +85,7 @@ const Keywords: Record<string, string> = { int: 'int32', long: 'int64', short: '
 export function params(list: string): string {
   let text = list.trim().replace(/^\(+/, '').replace(/\)+$/, '').replace(Namespaces, '').replace(/\{/g, '<').replace(/\}/g, '>').replace(/ /g, '');
   text = text.replace(/Nullable<([^<>]+)>/g, '$1').replace(/\?/g, '');
-  return text.replace(/[A-Za-z_][A-Za-z0-9_]*/g, m => Keywords[m.toLowerCase()] ?? m.toLowerCase());
+  return text.replace(/[A-Za-z_][A-Za-z0-9_]*/g, m => (Object.hasOwn(Keywords, m.toLowerCase()) ? Keywords[m.toLowerCase()] : m.toLowerCase()));
 }
 
 /** The project part of an id of .NET code: dotnet:class:Web/Shop.Order -> Web. */

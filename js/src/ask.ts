@@ -330,7 +330,7 @@ export function callers(c: Ctx, target: Row, up: boolean, limit: number | null, 
         const path: string[] = [];
         for (let cur: string | null = id; cur !== null; cur = parent.get(cur) ?? null) {
           const on = net.nodes.get(cur);
-          path.push((cur === id && start !== null ? start : !on ? '' : said[on.kind] ?? (net.to(cur, 'consumes').length > 0 ? 'message ' : '')) + net.name(real(cur)));
+          path.push((cur === id && start !== null ? start : !on ? '' : (Object.hasOwn(said, on.kind) ? said[on.kind] : null) ?? (net.to(cur, 'consumes').length > 0 ? 'message ' : '')) + net.name(real(cur)));
         }
         // A _ViewStart file stands for every page it gives its layout to.
         if (isView && node!.attrs !== null) {
@@ -444,17 +444,19 @@ export function callers(c: Ctx, target: Row, up: boolean, limit: number | null, 
 
 // ---------------------------------------------------------------- flow
 
-const StatusWords: Record<string, string> = {
+const StatusWords: Record<string, string | undefined> = {
   400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 410: 'Gone', 412: 'Precondition Failed',
   413: 'Payload Too Large', 415: 'Unsupported Media Type', 422: 'Unprocessable Entity', 423: 'Locked', 429: 'Too Many Requests', 500: 'Internal Server Error',
   501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable',
 };
 
+const statusSaid = (code: string) => (Object.hasOwn(StatusWords, code) ? `${code} ${StatusWords[code]}` : code);
+
 /** An error answer as it reads: 404 Not Found, or 400 Bad Request "Invalid id". */
 function refusal(l: Link): string {
   const status = l.dst.split(':').pop()!;
   const said = attr(l, 'message');
-  return (StatusWords[status] ? `${status} ${StatusWords[status]}` : status) + (said !== null ? ` "${said}"` : '');
+  return statusSaid(status) + (said !== null ? ` "${said}"` : '');
 }
 
 interface Did { label: string; what: string; by: string; file: string | null; line: number | null; id: string }
@@ -681,7 +683,7 @@ class Walker {
 /** The statuses an exception is made with, put first in what becomes of it: (404 Not Found or 403 Forbidden; ...). */
 function withStatus(statuses: string | null, answered: string): string {
   if (statuses === null) return answered;
-  const codes = statuses.split(', ').map(s => (StatusWords[s] ? `${s} ${StatusWords[s]}` : s));
+  const codes = statuses.split(', ').map(statusSaid);
   const said = codes.length === 1 ? codes[0] : `${codes.slice(0, -1).join(', ')} or ${codes[codes.length - 1]}`;
   return answered.length === 0 ? ` (${said})` : ` (${said}; ${answered.slice(2)}`;
 }
