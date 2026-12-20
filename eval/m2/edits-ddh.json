@@ -1,0 +1,9 @@
+[
+ {"name":"body edit in one file changes an inferred type used in another","replace":{"src/libs/shape/pick.ts":["return new Beta();","return new Alpha();"]}},
+ {"name":"rename across files","replace":{"src/libs/shape/pick.ts":["export function pick()","export function choose()"],"src/libs/shape/use.ts":["pick","choose"]}},
+ {"name":"file deleted","remove":["src/libs/shape/use.ts"]},
+ {"name":"file moved, importer not updated","move":[["src/libs/shape/ab.ts","src/libs/shape/sub/ab.ts"]]},
+ {"name":"new untracked file","write":{"src/libs/shape/extra.ts":"import { use } from './use';\nexport function extra(): string { return use(); }\n"}},
+ {"name":"configuration: package added","replace":{"package.json":["\"dayjs\"","\"dayjs-next\""]}},
+ {"name":"file the reader does not read","replace":{"README.md":["#","# edited\n#"]}}
+]

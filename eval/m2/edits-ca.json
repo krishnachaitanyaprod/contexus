@@ -1,0 +1,8 @@
+[
+ {"name":"body edit: a method stops writing","replace":{"src/CleanArchitecture.Infrastructure/Users/Persistence/UsersRepository.cs":["        _dbContext.Update(user);\n        await _dbContext.SaveChangesAsync(cancellationToken);","        await Task.CompletedTask;"]}},
+ {"name":"rename across files","replace":{"src/CleanArchitecture.Infrastructure/Reminders/Persistence/RemindersRepository.cs":["FindByIdAsync","LookupAsync"],"src/CleanArchitecture.Application/Common/Interfaces/IRemindersRepository.cs":["FindByIdAsync","LookupAsync"],"src/CleanArchitecture.Application/Reminders/Queries/GetReminder/GetReminderQueryHandler.cs":["FindByIdAsync","LookupAsync"],"src/CleanArchitecture.Application/Reminders/Events/ReminderDismissedEventHandler.cs":["FindByIdAsync","LookupAsync"],"src/CleanArchitecture.Application/Reminders/Commands/DeleteReminder/DeleteReminderCommandHandler.cs":["FindByIdAsync","LookupAsync"],"src/CleanArchitecture.Application/Reminders/Events/ReminderDeletedEventHandler.cs":["FindByIdAsync","LookupAsync"]}},
+ {"name":"file deleted","remove":["src/CleanArchitecture.Application/Reminders/Events/ReminderSetEventHandler.cs"]},
+ {"name":"file moved","move":[["src/CleanArchitecture.Application/Reminders/Events/ReminderSetEventHandler.cs","src/CleanArchitecture.Application/Reminders/Handlers/ReminderSetEventHandler.cs"]]},
+ {"name":"configuration: package removed","replace":{"src/CleanArchitecture.Infrastructure/CleanArchitecture.Infrastructure.csproj":["    <PackageReference Include=\"Polly\" />\n",""]}},
+ {"name":"file the reader does not read","replace":{"README.md":["#","# edited\n#"]}}
+]

@@ -60,6 +60,20 @@ a review of a diff, locating a failure, a contract change whose consumers are in
 4. Reported with every run: which facts the agent took from Contexus, and which of them were wrong or stale;
    the cost of the first read, apart.
 
+## 6. Revisions (the versioned store)
+
+Scripts in `eval/m2`. Each moves the checkout, so each runs on a copy.
+
+| Check | Command | Target |
+|---|---|---|
+| A commit read from history equals a full read of it checked out, row by row | `node eval/m2/history-check.mjs <copy> <n commits> <index command>` | identical |
+| What a later session is given after a checkout equals a full read; uncommitted edits (inferred type, rename, deletion, move, configuration) are never answered from a kept revision and read the same as a full read | `node eval/m2/reuse-check.mjs <copy> <n> <edits.json> <index command>` | identical |
+| Source shown for a fact of an old commit is that commit's text | `node eval/m2/evidence-check.mjs <copy> <commit> <n facts>` | 0 wrong; refused rather than wrong |
+| Storage per kept commit | `node eval/m2/grow.mjs <copy> <n>` | far below one store per commit |
+| A comparison against changes known beforehand | commits planted with a key written first; real commits with a key written by a reader of the diff who never sees the tool | every in-scope key item found; listed lines true |
+
+Results: `eval/pilot-2026-12-19-m2.md`.
+
 A full run needs at least 30 tasks, 3 runs per arm, two model tiers, a blind grader, and tasks from projects
 that were never used to tune a harvester. The pilot below is smaller and only shows that the harness works.
 

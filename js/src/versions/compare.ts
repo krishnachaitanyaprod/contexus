@@ -37,7 +37,7 @@ const KindGroup: Record<string, Group> = {
 const Minor = new Set(['uses_type', 'declares', 'has_member', 'imports']);
 const Types = new Set(['class', 'interface', 'record', 'struct', 'enum', 'function', 'module', 'view', 'type', 'delegate']);
 /** Attributes that say where, not what: a fact whose only difference is one of these has moved, not changed. */
-const Where = new Set(['lines', 'line', 'rules_from', 'at', 'span',
+const Where = new Set(['lines', 'line', 'rules_from', 'at', 'span', 'try_lines', 'body_lines', 'fallback_at', 'middleware_at', 'on_delete_at',
   // About the reading or the text, not about what the code is: how well a project compiled, a digest of a body's text.
   'compile_errors', 'load', 'summary', 'declared_in', 'service_names', 'generated', 'tests', 'code_hash']);
 
@@ -49,7 +49,7 @@ export interface Change {
   /** Set when this may be a difference in how the two sides were read and not in the code: why. */
   unsure?: string; minor?: boolean;
 }
-export interface Lineage { from: string; to: string[]; kind: string; name: string; how: 'moved' | 'possible' | 'ambiguous'; rule: string; from_file: string | null; to_file: (string | null)[] }
+export interface Lineage { from: string; to: string[]; kind: string; name: string; how: 'moved' | 'resigned' | 'possible' | 'ambiguous'; rule: string; from_file: string | null; to_file: (string | null)[] }
 export interface Comparison {
   from: SideInfo; to: SideInfo;
   /** Set when the two revisions were not read the same way: every difference may then be one of reading. */
@@ -74,7 +74,7 @@ const parse = (s: string | null): Record<string, unknown> => { try { return s ? 
 const placeless = (v: unknown): unknown =>
   typeof v === 'string' ? v.replace(/^([^\s:]+\.[A-Za-z0-9]{1,8}):\d+(-\d+)?$/, '$1')
   : Array.isArray(v) ? v.map(placeless)
-  : v !== null && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().filter(k => !Where.has(k)).map(k => [k, placeless((v as Record<string, unknown>)[k])]))
+  : v !== null && typeof v === 'object' ? Object.fromEntries(Object.keys(v as object).sort().filter(k => !Where.has(k)).map(k => { const x = (v as Record<string, unknown>)[k]; return [k, k === 'stops' && typeof x === 'number' ? true : k === 'result' && typeof x === 'string' ? x.replace(/:\d+$/, '') : placeless(x)]; }))
   : v;
 const what = (attrs: string | null): string => JSON.stringify(placeless(parse(attrs)));
 const show = (v: unknown) => (v === undefined ? 'not set' : typeof v === 'string' ? v : JSON.stringify(v)).slice(0, 100);
@@ -200,6 +200,20 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
     const ys = numB.get(base);
     if (!ys || ys.length !== xs.length) continue;
     xs.forEach((x, i) => { if (x.id !== ys[i].id && !entB.has(x.id) && !same.has(x.id) && x.kind === ys[i].kind) same.set(x.id, ys[i].id); });
+  }
+  // A member told apart by its parameters (C#: Name(int, string)) whose parameters changed: when the type has one
+  // member of that name gone and one new, in the same file, it is the same member with another signature. With
+  // more than one on either side nothing is paired.
+  const bare = (e: Ent) => { const i = e.id.indexOf('('); return i > 0 && e.id.endsWith(')') ? `${e.kind}\0${e.file}\0${e.id.slice(0, i)}` : null; };
+  const overA = new Map<string, Ent[]>(), overB = new Map<string, Ent[]>();
+  for (const e of entA.values()) { const k = bare(e); if (k && !entB.has(e.id) && !same.has(e.id)) (overA.get(k) ?? overA.set(k, []).get(k)!).push(e); }
+  const takenSoFar = new Set(same.values());
+  for (const e of entB.values()) { const k = bare(e); if (k && !entA.has(e.id) && !takenSoFar.has(e.id)) (overB.get(k) ?? overB.set(k, []).get(k)!).push(e); }
+  for (const [k, xs] of overA) {
+    const ys = overB.get(k);
+    if (xs.length !== 1 || !ys || ys.length !== 1) continue;
+    same.set(xs[0].id, ys[0].id);
+    lineage.push({ from: xs[0].id, to: [ys[0].id], kind: xs[0].kind, name: xs[0].name, how: 'resigned', rule: 'lineage.same-member', from_file: xs[0].file, to_file: [ys[0].file] });
   }
   const taken = new Set(same.values());
   const goneE = [...entA.values()].filter(e => !entB.has(e.id) && !same.has(e.id) && look('b_', e.id) === null);
@@ -357,6 +371,8 @@ export function text(c: Comparison, budget = 3000, all = false, only: readonly s
     tail.push('', 'same thing, other place:');
     const m = c.lineage.filter(l => l.how === 'moved');
     if (m.length > 0) tail.push(`  ${m.length} things are in a file git says was renamed, and are compared as the same thing (${[...new Set(m.map(l => `${l.from_file} -> ${l.to_file[0]}`))].slice(0, 4).join(', ')}${new Set(m.map(l => l.from_file)).size > 4 ? ', …' : ''})`);
+    const r = c.lineage.filter(l => l.how === 'resigned');
+    if (r.length > 0) tail.push(`  ${r.length} members have other parameters and are compared as the same member, by ${r[0].rule} (${r.slice(0, 4).map(l => l.name).join(', ')}${r.length > 4 ? ', …' : ''})`);
     for (const l of c.lineage.filter(l => l.how === 'possible').slice(0, 8)) tail.push(`  possible, inferred by ${l.rule}: ${l.kind} ${l.name} at ${l.from_file ?? '?'} and at ${l.to_file[0] ?? '?'} may be one thing that moved. They are compared as two.`);
     for (const l of c.lineage.filter(l => l.how === 'ambiguous').slice(0, 8)) tail.push(`  not decided: ${l.kind} ${l.name} at ${l.from_file ?? '?'} is gone and ${l.to.length} of that name are new (${l.to_file.join(', ').slice(0, 160)}). None is taken for it.`);
   }

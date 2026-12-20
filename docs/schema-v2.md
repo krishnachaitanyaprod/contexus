@@ -135,6 +135,9 @@ Only groups that one side has and the other has not are looked at: a shared grou
 - Each change is in one group by its relation (the table is `GroupOf` in `js/src/versions/compare.ts`):
   contracts, database, validation, flows, dependencies, architecture, settings, other, unresolved.
 - Minor changes (members of a type that is itself new or gone, type uses, imports) are counted, and listed on request.
+- Inside a group, facts that cross a boundary (a route served, a table read or written, a message, a package, a
+  setting) are listed first, so a small budget is spent on them before attributes and calls. `rels=<relation,…>`
+  lists only chosen relations; the totals still count everything.
 
 ### Lineage
 
@@ -145,6 +148,10 @@ A thing whose id changed may still be the same thing. Three cases, never merged 
 | Its file was renamed according to git, and the id differs only by that path | `lineage.git-rename` | The same thing: its facts are compared across the rename |
 | One thing of a kind and name is gone and one of that kind and name is new, with no rename | `lineage.same-name`, possible | Two things; the reply says they may be one |
 | One is gone and several of that name are new (or the reverse) | `lineage.same-name`, ambiguous | Listed with every candidate; none is chosen |
+
+- `lineage.same-member`: a member told apart by its parameters whose parameters changed. Paired, and compared as
+  one member whose signature changed, only when its type has exactly one member of that name gone and one new, in
+  the same file. The output says how many were paired this way.
 
 ### A change in the code, or in the reading
 
