@@ -150,7 +150,14 @@ export async function run(root: string, out: string, partsDir: string, o: Option
   if (hasDotnet(root)) {
     const p = program('dotnet');
     if (!wanted('dotnet')) parts.push({ engine: 'dotnet', path: part('dotnet') });
-    else if (p === null) { not_read.push({ engine: 'dotnet', why: dotnetMissing() }); if (existsSync(part('dotnet'))) rmSync(part('dotnet')); }
+    else if (p === null) {
+      // What the .NET reader found before is never thrown away because it is not here to read again: its own file
+      // is kept and said to be from an earlier read; a store it wrote alone, in the older layout, is left as it is.
+      if (existsSync(part('dotnet'))) { parts.push({ engine: 'dotnet', path: part('dotnet') }); not_read.push({ engine: 'dotnet', why: `${dotnetMissing()}; what it found at its last read is kept and may be out of date` }); }
+      else if (existsSync(out) && (metaOf(out).engine ?? '').split('+').includes('dotnet'))
+        throw new HarvestError(`${out} holds what the .NET reader found, and it cannot be read again here because ${dotnetMissing()}. It was left as it is.`);
+      else not_read.push({ engine: 'dotnet', why: dotnetMissing() });
+    }
     else {
       o.log(`Reading the .NET code (${fingerprint.label('dotnet', p.version, p.fingerprint)})`);
       dotnet = dotnetPart(root, part('dotnet'), o, p);

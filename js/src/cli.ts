@@ -268,7 +268,7 @@ async function index(args: string[]): Promise<number> {
       // The other readers are asked which build they are: a part written by another build is read again.
       const builds = (kept.engine ?? '').split('+').filter(e => kept.schema_version === harvest.MergedSchema && e.length > 0);
       const otherBuild = builds.filter(e => !kept.pipeline_version.split(', ').includes(harvest.pipelineNow([e])));
-      const more = kept.not_read !== undefined || (!builds.includes('dotnet') && harvest.hasDotnet(root)) ;
+      const more = kept.not_read !== undefined || (!builds.includes('dotnet') && harvest.hasDotnet(root));
       if (stale === null && otherBuild.length === 0 && !more) {
         if (json) say(JSON.stringify({ up_to_date: true, wrote: null }));
         else say('Nothing changed since the last read: the context is up to date. To read everything again anyway: contexus index --force');

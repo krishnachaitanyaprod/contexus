@@ -420,6 +420,31 @@ test('a repository with C# and TypeScript is read by both readers into one store
   assert.match(sql("select name from entities where name = 'Added'"), /Added/);
   assert.match(sql("select name from entities where name = 'more'"), /more/);
   assert.match(withReader(dir, dotnetReader, 'index', '.').stdout, /^Nothing changed since the last read/);
+
+  // The .NET reader is gone from the machine: what it found is kept and said to be from an earlier read, never dropped.
+  appendFileSync(join(dir, 'web', 'src', 'client.ts'), 'export const third = 1;\n');
+  const without = withReader(dir, 'none', 'index', '.');
+  assert.equal(without.status, 0, without.stdout + without.stderr);
+  assert.match(without.stdout, /Not read: the C# and Visual Basic code here, because .*what it found at its last read is kept and may be out of date/);
+  assert.match(sql("select value from meta where key = 'engine'"), /\ndotnet\+js\n?$/);
+  assert.match(sql("select name from entities where name = 'ProjectsClient'"), /ProjectsClient/);
+  assert.match(sql("select name from entities where name = 'third'"), /third/);
+});
+
+test('a store the .NET reader wrote is left as it is when that reader is not on the machine', { skip: dotnetReader ? false : 'the .NET reader is not built' }, () => {
+  const dir = mixedRepo('dotnet-only');
+  rmSync(join(dir, 'services', 'api'), { recursive: true }); rmSync(join(dir, 'web'), { recursive: true });
+  assert.equal(withReader(dir, dotnetReader, 'index', '.').status, 0);
+  rmSync(join(dir, '.ctx', 'parts'), { recursive: true });   // as a store from before the readers kept their own files
+  const before = readFileSync(join(dir, '.ctx', 'store.db'));
+  const r = withReader(dir, 'none', 'index', '.', '--force');
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /holds what the \.NET reader found, and it cannot be read again here .* It was left as it is\./);
+  assert.deepEqual(readFileSync(join(dir, '.ctx', 'store.db')), before);
+  // A question is still answered from it.
+  const f = withReader(dir, 'none', 'find', 'ProjectsClient');
+  assert.equal(f.status, 0, f.stderr);
+  assert.match(f.stdout, /ProjectsClient/);
 });
 
 test('indexing twice gives the same boundary', () => {
