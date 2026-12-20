@@ -31,7 +31,7 @@ const say = (s: string) => process.stdout.write(s + '\n');
 process.stdout.on('error', e => { if ((e as NodeJS.ErrnoException).code === 'EPIPE') process.exit(0); throw e; });
 const tell = (s: string) => process.stderr.write(s + '\n');
 
-linker.useFolderReader(async (folder, log) => indexer.boundaryOf(folder, log));
+linker.useFolderReader(async (folder, log) => indexer.boundaryOf(folder, log, version()));
 
 export async function main(argv: string[]): Promise<number> {
   const asked = help.run(argv, say, tell);

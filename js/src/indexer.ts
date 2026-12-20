@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Facts } from './facts.js';
 import * as boundary from './boundary.js';
@@ -7,7 +8,6 @@ import * as harvest from './harvest.js';
 import * as load from './load.js';
 import { Pages } from './pages.js';
 import { partsOf } from './parts.js';
-import * as redact from './redact.js';
 import { openReadOnly } from './sqlite.js';
 
 export interface IndexResult {
@@ -80,10 +80,18 @@ export function snapshot(root: string, out: string, partsDir: string, version: s
   return harvest.run(resolve(root), out, partsDir, { version, log, workTree: false, commit });
 }
 
-/** For link: the ways in and out of a folder with no .ctx of its own, read without writing into it. JavaScript and TypeScript only: a .NET folder is read into a temporary store by the linker. */
-export async function boundaryOf(root: string, log: (s: string) => void): Promise<boundary.Door[] | null> {
-  const got = (await import('./jsread.js')).read(root, log);
-  if (!got) return null;
-  redact.apply(got.facts, resolve(root));
-  return boundary.doorsOf(got.facts);
+/**
+ * For link: the ways in and out of a folder with no .ctx of its own, read by every reader that has code there
+ * into a temporary store; nothing is written into the folder. Null when no reader found code.
+ */
+export async function boundaryOf(root: string, log: (s: string) => void, version = ''): Promise<boundary.Door[] | null> {
+  const dir = mkdtempSync(join(tmpdir(), 'contexus-link-'));
+  try {
+    const got = await harvest.run(resolve(root), join(dir, 'store.db'), join(dir, 'parts'), { version, log, workTree: false, commit: '' });
+    if (got === null || got.engines.length === 0) return null;
+    const { facts, meta } = load.facts(join(dir, 'store.db'));
+    return doors(facts, meta);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
