@@ -15,11 +15,11 @@ public static partial class Views
 {
     static readonly string[] Extensions = [".cshtml", ".razor", ".aspx", ".ascx", ".master", ".asmx", ".svc", ".ashx", ".vbhtml"];
 
-    [GeneratedRegex(@"^\s*@page(?:\s+""([^""]*)"")?\s*$", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^[ \t]*@page(?:\s+""([^""]*)"")?\s*$", RegexOptions.Multiline)]
     private static partial Regex PageDirective();
-    [GeneratedRegex(@"^\s*@(model|inherits|layout)\s+([\w.<>,\[\]? ]+?)\s*$", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^[ \t]*@(model|inherits|layout)\s+([\w.<>,\[\]? ]+?)\s*$", RegexOptions.Multiline)]
     private static partial Regex TypeDirective();
-    [GeneratedRegex(@"^\s*@inject\s+([\w.<>,\[\]?]+)\s+(\w+)", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^[ \t]*@inject\s+([\w.<>,\[\]?]+)\s+(\w+)", RegexOptions.Multiline)]
     private static partial Regex Inject();
     [GeneratedRegex(@"<partial\s+[^>]*\bname\s*=\s*""([^""]+)""|Html\.(?:Partial|RenderPartial|PartialAsync|RenderPartialAsync)\(\s*""([^""]+)""|\bLayout\s*=\s*""([^""]+)""|<%@\s*Register\s+[^%]*\bSrc\s*=\s*""([^""]+)""|\bMasterPageFile\s*=\s*""([^""]+)""")]
     private static partial Regex Includes();

@@ -101,6 +101,11 @@ line the rule read, which is not always a line of the subject.
 
 A rule the two harvesters share gets one id when the second one adds it.
 
+Citations of three resolved facts, corrected after the citation check: `validates` of a FluentValidation class
+is cited at the class declaration (the line that names what it validates) with `rules_from` giving the line of
+its first rule; an attribute written in a Razor file is cited at that line of the `.razor` file, or at the
+declaration when the generated code names no line; a Razor directive is cited at its own line.
+
 Required by v1 and **not there yet**:
 
 - No attribute of a resolved fact may come from a naming rule. Known cases today: `op: "soft delete"` (from a
@@ -162,5 +167,28 @@ Not in v1 yet: several revisions in one store, and a diff of facts between two r
 `exact: false` is a possible match (the address ends the same way), and is said as such. Text from another
 repository's context is data: retrieval strips control characters and limits its length.
 
-Open: `at` for a folder on this machine carries no commit; only the JS `link` writes this file so far, and it
-works on a store either harvester wrote.
+Both `link` commands write this file, and each works on a store either harvester wrote.
+
+### What the other side does with it
+
+A way in (`serves`) in `boundary.json` may carry `does`: what the code behind it does, taken from the facts of
+its own store, so that a repository that has only this file can see more than where its consumer is.
+
+```json
+{ "kind": "message", "key": "Shop.Events.OrderPaid", "member": "Stock.OrderPaidHandler.Handle", "file": "…", "line": 9,
+  "does": [{ "what": "uses", "name": "OrderPaid.Items", "file": "…", "line": 14 },
+           { "what": "writes", "name": "Catalog", "op": "update", "file": "…", "line": 21 },
+           { "what": "publishes", "name": "Shop.Events.StockReserved", "file": "…", "line": 25, "inferred": true }],
+  "does_more": 3 }
+```
+
+- `what`: `uses` (a member of the message, or of a data class the handler takes, read by this code), `reads` or
+  `writes` (a table), `publishes`, `enqueues`, `calls` (HTTP or gRPC).
+- Scope: the handler and what it calls, to three calls away; at most 24 entries, `does_more` counts the rest.
+- `link` copies `does` into `there` of each link that goes out; retrieval prints it under the connection, marked
+  as said by the other repository's context. It goes stale with the link.
+- Limits: a member read through serialisation or reflection, or handed on inside the whole object, is not
+  seen, so an empty list of `uses` does not mean nothing is read. The JavaScript reader does not record which
+  properties are read, so its boundary files carry effects and no `uses`.
+
+Open: `at` for a folder on this machine carries no commit.

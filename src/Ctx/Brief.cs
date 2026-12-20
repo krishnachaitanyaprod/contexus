@@ -435,6 +435,8 @@ public static partial class Query
             {
                 Attrs = JsonSerializer.Serialize(new Dictionary<string, string?> { ["rules"] = string.Join("; ", g.Select(l => l.Attr("rules")).Where(r => !string.IsNullOrEmpty(r))) }),
             })
+            // The store cites a validator's fact at its declaration and keeps where the rules start beside it: this page points at the rules, as before.
+            .Select(l => long.TryParse(l.Attr("rules_from"), out var from) ? l with { Line = from } : l)
             .OrderBy(l => net.Name(l.Src), StringComparer.Ordinal).ToList();
         for (var k = 0; k < validators.Count && k < 8; k++)
             foreach (Match handed in Regex.Matches(validators[k].Attr("rules") ?? "", @"SetValidator\((\w+)\)"))

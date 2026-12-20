@@ -97,6 +97,24 @@ test('a connection to another repository is left out once that repository has ch
   } finally { writeFileSync(doors, was); }
 });
 
+test('a connection out says what the other repository does with it, as the context of that repository gave it', () => {
+  const theirs = JSON.parse(readFileSync(join(api, '.ctx', 'boundary.json'), 'utf8')).serves.filter(d => d.does);
+  assert.ok(theirs.length > 0, 'ways in of the API carry what their code does');
+  for (const d of theirs) for (const a of d.does) assert.ok(['reads', 'writes', 'publishes', 'enqueues', 'calls', 'uses'].includes(a.what) && a.name && a.file && a.line > 0, JSON.stringify(a));
+  const caller = join(work, 'web-out');
+  cpSync(web, caller, { recursive: true });
+  const linked = run(caller, 'link', '../api');
+  assert.equal(linked.status, 0, linked.stderr + linked.stdout);
+  const links = JSON.parse(readFileSync(join(caller, '.ctx', 'links.json'), 'utf8')).links.filter(l => l.dir === 'out' && l.there.does);
+  assert.ok(links.length > 0, 'the link carries it');
+  const from = links[0];
+  assert.deepEqual(from.there.does, theirs.find(d => d.key === from.there.key && d.member === from.there.member).does);
+  const r = ask(caller, 'context', { files: from.here.file, budget: 6000 });
+  const out = r.items.find(i => i.other_repository?.dir === 'out' && i.other_repository.does);
+  assert.ok(out, JSON.stringify(r.items.map(i => `${i.section} ${i.rel} ${i.dst}`)));
+  assert.match(text(caller, 'context', { files: from.here.file, budget: 6000 }), /there, by its own context: .*writes projects/);
+});
+
 test('context: facts for a task from symbols, files and a diff, cut to a budget that says what it left out', () => {
   const r = ask(api, 'context', { symbols: 'ItemsService.createOne', budget: 4000 });
   assert.ok(r.items.some(i => i.section === 'seeds' && /createOne/.test(i.dst)));

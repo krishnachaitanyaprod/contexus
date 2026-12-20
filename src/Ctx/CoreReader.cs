@@ -469,11 +469,17 @@ public sealed partial class CoreReader(string root, Facts facts)
         if (attributes.Count > 0) a["attributes"] = attributes.Select(AttributeText).ToList();
         foreach (var attr in attributes)
         {
-            var at = attr.ApplicationSyntaxReference?.GetSyntax().GetLocation().GetLineSpan();
             // An attribute from a package that did not resolve has no target: it stays in the text list above.
             if (Target(attr.AttributeClass!, allowSystem: true) is not { } attrId) continue;
-            var edge = facts.Edge(id, "annotated_with", attrId,
-                                  RepoPath(at?.Path) ?? file, at?.StartLinePosition.Line + 1 ?? e.LineStart);
+            // Cited where it is written. In generated code (a Razor component's @page or @attribute) that is the
+            // line the generated code says it came from; when there is none, the declaration, never a line number
+            // of a file that is not the one cited.
+            var where = attr.ApplicationSyntaxReference?.GetSyntax().GetLocation();
+            var at = where?.GetLineSpan();
+            var atFile = RepoPath(at?.Path);
+            if (atFile == null && where?.GetMappedLineSpan() is { IsValid: true } mapped && RepoPath(mapped.Path) is { } from) (atFile, at) = (from, mapped);
+            var edge = atFile != null ? facts.Edge(id, "annotated_with", attrId, atFile, at!.Value.StartLinePosition.Line + 1)
+                                      : facts.Edge(id, "annotated_with", attrId, file, e.LineStart);
             edge.Attrs["text"] = AttributeText(attr);
         }
 

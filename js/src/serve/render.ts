@@ -34,10 +34,22 @@ function marks(i: Item, withDepth: boolean): string[] {
 const flags = (i: Item, withDepth = true) => { const f = marks(i, withDepth); return f.length > 0 ? `  [${f.join('; ')}]` : ''; };
 const code = (i: Item) => (i.code ? `  | ${i.code}` : '');
 
+/** What the other repository's code does with it: said by its own context, grouped by kind, each with its line there. */
+function there(o: NonNullable<Item['other_repository']>): string {
+  if (!o.does || o.does.length === 0) return '';
+  const by = new Map<string, string[]>();
+  for (const a of o.does) {
+    const at = a.line && a.file === o.file ? `:${a.line}` : a.file ? ` ${a.file}${a.line ? `:${a.line}` : ''}` : '';
+    (by.get(a.what) ?? by.set(a.what, []).get(a.what)!).push(`${a.what === 'uses' ? a.name : short(a.name)}${a.op ? ` (${a.op})` : ''}${a.inferred ? ' (inferred)' : ''}${at}`);
+  }
+  const said = [...by].map(([what, names]) => `${what === 'uses' ? 'uses of what comes in' : what} ${names.join(', ')}`).join('; ');
+  return `\n      there, by its own context: ${said}${o.does_more ? `; ${o.does_more} more not listed` : ''}`;
+}
+
 export function line(i: Item): string {
   const at = i.file ? `${i.file}${i.line ? `:${i.line}` : ''}` : 'no file';
   const o = i.other_repository;
-  const other = o && i.section === 'other repositories' ? `  ${o.dir === 'in' ? 'used by' : 'goes to'} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''})` : '';
+  const other = o && i.section === 'other repositories' ? `  ${o.dir === 'in' ? 'used by' : 'goes to'} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''})${there(o)}` : '';
   const detail = i.detail ? ` (${i.detail.slice(0, 160)})` : '';
   if (i.rel === 'unresolved') return `${i.src ? short(i.src) : '?'}: ${i.dst}${detail}  ${at}${flags(i)}  ${i.id}`;
   if (i.src === null) return `${i.rel} ${i.dst}${detail}  ${at}${other}${flags(i)}  ${i.id.split('<')[0]}`;

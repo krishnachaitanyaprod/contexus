@@ -64,7 +64,9 @@ export interface Item {
   background?: boolean;
   test?: boolean;
   /** moved: that side's doors are no longer the ones the link was made from (true), still are (false), or cannot be checked from here (null). */
-  other_repository?: { dir: 'in' | 'out'; service: string; context_at: string | null; member: string; file: string | null; line: number | null; exact: boolean; moved: boolean | null };
+  other_repository?: { dir: 'in' | 'out'; service: string; context_at: string | null; member: string; file: string | null; line: number | null; exact: boolean; moved: boolean | null;
+    /** What the other repository's code does with it, as its own context said when the link was made. */
+    does?: { what: string; name: string; op?: string; file?: string; line?: number; inferred?: boolean }[]; does_more?: number };
   state: FileState;
   score: number;
 }
@@ -105,9 +107,12 @@ export class Retriever {
     const detail = [a.op, a.text !== dst?.name ? a.text : null, typed, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null]
       .filter(x => typeof x === 'string' && x.length > 0).join('; ');
     const file = e.file ?? src?.file ?? null;
+    // Two things of one name (overloads): each is told apart by its parameters, so the fact does not read as a call of itself.
+    const same = src != null && dst != null && src.id !== dst.id && src.name === dst.name;
+    const told = (x: Ent): string => same && Array.isArray(x.attrs.parameters) ? `${x.name}(${(x.attrs.parameters as unknown[]).join(', ')})` : x.name;
     return {
-      section, id: 'f:' + e.id, src: src?.name ?? e.src, src_ref: src ? this.store.ref(src.id) : null, rel: e.rel,
-      dst: dst?.name ?? e.dst, dst_ref: dst ? this.store.ref(dst.id) : null, dst_kind: dst?.kind ?? null,
+      section, id: 'f:' + e.id, src: src ? told(src) : e.src, src_ref: src ? this.store.ref(src.id) : null, rel: e.rel,
+      dst: dst ? told(dst) : e.dst, dst_ref: dst ? this.store.ref(dst.id) : null, dst_kind: dst?.kind ?? null,
       file, line: e.line ?? src?.line_start ?? null, basis: e.provenance === 'parsed' ? 'resolved' : 'inferred',
       how: typeof a.how === 'string' ? a.how : typeof a.via === 'string' ? a.via : undefined, rule: typeof a.rule === 'string' ? a.rule : undefined,
       possible: a.possible === true || undefined, detail: detail.length > 0 ? detail : undefined,
@@ -571,8 +576,11 @@ export class Retriever {
         }
         data.services = (doc.services ?? []).map(s => s.name);
         for (const l of doc.links ?? []) {
-          const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null };
-          const other = { dir: l.dir === 'in' ? 'in' as const : 'out' as const, service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true, moved: moved.get(there.service) ?? null };
+          const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null; does?: unknown; does_more?: unknown };
+          const other = { dir: l.dir === 'in' ? 'in' as const : 'out' as const, service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true, moved: moved.get(there.service) ?? null,
+            ...(Array.isArray(there.does) && there.does.length > 0 ? { does: (there.does as Record<string, unknown>[]).slice(0, 24).filter(a => a && typeof a.what === 'string' && typeof a.name === 'string')
+              .map(a => ({ what: clean(a.what), name: clean(a.name), op: typeof a.op === 'string' ? clean(a.op) : undefined, file: typeof a.file === 'string' ? clean(a.file) : undefined, line: typeof a.line === 'number' ? a.line : undefined, inferred: a.inferred === true || undefined })),
+              does_more: typeof there.does_more === 'number' ? there.does_more : undefined } : {}) };
           if (l.dir === 'in') (data.in.get(here.key) ?? data.in.set(here.key, []).get(here.key)!).push(other);
           else { const k = `${here.file}:${here.line}`; (data.out.get(k) ?? data.out.set(k, []).get(k)!).push(other); }
         }

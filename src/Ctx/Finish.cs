@@ -779,7 +779,12 @@ public sealed partial class CoreReader
         foreach (var ((validator, request), set) in ruleSets)
         {
             _inTests = set.Test;
-            facts.Edge(validator, "validates", request, set.File, set.Line).Attrs["rules"] = string.Join("; ", set.Rules);
+            // Cited at the validator's declaration, the line that names what it validates (AbstractValidator<Request>);
+            // where its rules start is kept beside it.
+            var declared = facts.Entities.TryGetValue(validator, out var v) && v.File == set.File && v.LineStart > 0 ? v.LineStart : set.Line;
+            var validates = facts.Edge(validator, "validates", request, set.File, declared);
+            validates.Attrs["rules"] = string.Join("; ", set.Rules);
+            if (declared != set.Line) validates.Attrs["rules_from"] = set.Line;
         }
         foreach (var group in bindSites.GroupBy(b => b.Options).OrderBy(g => g.Key, StringComparer.Ordinal))
         {

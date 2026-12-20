@@ -9,7 +9,26 @@ namespace Ctx;
 /// <param name="Kind">http, message, queue, grpc or wcf.</param>
 /// <param name="Key">What is matched between repositories: "GET /orders/{}", a message type, a queue name, a gRPC service.</param>
 public sealed record Door(string Dir, string Kind, string Key, string Text, string Member, string? File, int? Line,
-                          string Via, string? Host, bool Partial, bool Inferred);
+                          string Via, string? Host, bool Partial, bool Inferred)
+{
+    /// <summary>For a way in: what the code behind it uses of what comes in and what it does, so that another
+    /// repository can see more than where its consumer is. Not part of what makes two doors the same door.</summary>
+    public Acts Does { get; init; } = Acts.None;
+}
+
+/// <summary>One thing the code behind a way in does, with where.</summary>
+/// <param name="What">uses (a member of the message or request), reads or writes (a table), publishes, enqueues, calls.</param>
+public sealed record Act(string What, string Name, string? Op, string? File, int? Line, bool Inferred);
+
+/// <summary>What a door's code does: at most <see cref="Most"/> acts, and how many more there were.</summary>
+public sealed class Acts : List<Act>
+{
+    public const int Most = 24;
+    public static readonly Acts None = [];
+    public int More { get; set; }
+    public override bool Equals(object? other) => other is Acts; // two doors differing only here are one door
+    public override int GetHashCode() => 0;
+}
 
 /// <summary>
 /// .ctx/boundary.json and .ctx/boundary.md: the repository's ways in and out, in a form another repository can
@@ -28,8 +47,13 @@ public static class BoundaryFile
 
     public static List<Door> From(Facts facts)
     {
-        var doors = facts.Edges.Values.SelectMany(e => From(facts, e)).ToList();
-        return doors.Distinct().OrderBy(d => d.Dir, StringComparer.Ordinal).ThenBy(d => d.Kind, StringComparer.Ordinal)
+        var from = facts.Edges.Values.ToLookup(e => e.Src, StringComparer.Ordinal);
+        var ownerOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var m in facts.Edges.Values.Where(e => e.Rel == "has_member")) ownerOf.TryAdd(m.Dst, m.Src);
+        var doors = facts.Edges.Values.SelectMany(e => From(facts, e).Select(d => d.Dir == "serves" ? d with { Does = DoesOf(facts, e, d.Kind, from, ownerOf) } : d)).ToList();
+        // One door from two edges keeps the fuller account.
+        doors = doors.GroupBy(d => d).Select(g => g.OrderByDescending(d => d.Does.Count + d.Does.More).First()).ToList();
+        return doors.OrderBy(d => d.Dir, StringComparer.Ordinal).ThenBy(d => d.Kind, StringComparer.Ordinal)
             .ThenBy(d => d.Key, StringComparer.Ordinal).ThenBy(d => d.File, StringComparer.Ordinal).ThenBy(d => d.Line)
             .ThenBy(d => d.Member, StringComparer.Ordinal).ThenBy(d => d.Text, StringComparer.Ordinal).ToList();
     }
@@ -45,6 +69,73 @@ public static class BoundaryFile
                               facts.Entities.TryGetValue(e.Attrs.GetValueOrDefault("handler") as string ?? e.Src, out var src) ? src.Name : "", e.File, e.Line,
                               e.Attrs.GetValueOrDefault("via") as string ?? "", e.Attrs.GetValueOrDefault("host") as string,
                               e.Attrs.ContainsKey("partial"), e.Provenance == "inferred");
+    }
+
+    static readonly Dictionary<string, string> Effects = new(StringComparer.Ordinal)
+    {
+        ["writes_table"] = "writes", ["reads_table"] = "reads", ["publishes"] = "publishes", ["enqueues"] = "enqueues",
+        ["calls_http"] = "calls", ["calls_grpc"] = "calls",
+    };
+    const int Reach = 3, MostReached = 80;
+
+    /// <summary>
+    /// What the code behind a way in does, from the facts already read: the handler and what it calls, to three
+    /// calls away. "uses" are members of the message (or of the data classes the handler takes) that this code reads.
+    /// A member handed on as a whole object, or read by reflection or serialisation, is not seen: an empty list is
+    /// not "nothing is read".
+    /// </summary>
+    static Acts DoesOf(Facts facts, Edge door, string kind, ILookup<string, Edge> from, Dictionary<string, string> ownerOf)
+    {
+        var start = door.Attrs.GetValueOrDefault("handler") as string ?? door.Src;
+        var depth = new Dictionary<string, int>(StringComparer.Ordinal) { [start] = 0 };
+        var order = new List<string> { start };
+        for (var i = 0; i < order.Count && order.Count < MostReached; i++)
+        {
+            if (depth[order[i]] >= Reach) continue;
+            foreach (var c in from[order[i]].Where(x => x.Rel is "calls" or "resolves_to" && !x.Attrs.ContainsKey("test"))
+                         .OrderBy(x => x.File, StringComparer.Ordinal).ThenBy(x => x.Line).ThenBy(x => x.Dst, StringComparer.Ordinal))
+                if (facts.Entities.TryGetValue(c.Dst, out var to) && to.File != null && to.Kind != "external" && depth.TryAdd(c.Dst, depth[order[i]] + 1)) order.Add(c.Dst);
+        }
+
+        // The classes that carry what comes in: the message, or the data classes the handler takes; then their bases and the classes of their members.
+        bool Data(string type) => facts.Entities.TryGetValue(type, out var t) && t.File != null && t.Kind is "class" or "record" or "struct" or "interface"
+                                  && !from[type].Any(m => m.Rel == "has_member" && facts.Entities.TryGetValue(m.Dst, out var member) && member.Kind == "method");
+        var carried = new HashSet<string>(StringComparer.Ordinal);
+        void Take(string type, int level)
+        {
+            if (level > 3 || !facts.Entities.TryGetValue(type, out var t) || t.File == null || !carried.Add(type)) return;
+            foreach (var x in from[type])
+            {
+                if (x.Rel == "inherits") Take(x.Dst, level + 1);
+                if (x.Rel == "has_member") foreach (var u in from[x.Dst].Where(u => u.Rel == "uses_type" && Data(u.Dst))) Take(u.Dst, level + 1);
+            }
+        }
+        if (kind is "message" or "queue") Take(door.Dst, 0);
+        else foreach (var u in from[start].Where(u => u.Rel == "uses_type" && Data(u.Dst))) Take(u.Dst, 0);
+
+        static string Short(string name) => string.Join('.', name.Split('.').TakeLast(2));
+        var uses = new List<Act>();
+        var effects = new List<Act>();
+        foreach (var id in order)
+            foreach (var e in from[id].Where(e => !e.Attrs.ContainsKey("test")).OrderBy(e => e.File, StringComparer.Ordinal).ThenBy(e => e.Line).ThenBy(e => e.Dst, StringComparer.Ordinal))
+            {
+                if (!facts.Entities.TryGetValue(e.Dst, out var dst)) continue;
+                if (e.Rel == "uses" && ownerOf.TryGetValue(e.Dst, out var owner) && carried.Contains(owner))
+                {
+                    if (!uses.Any(a => a.Name == Short(dst.Name))) uses.Add(new Act("uses", Short(dst.Name), null, e.File, e.Line, e.Provenance == "inferred"));
+                }
+                else if (Effects.TryGetValue(e.Rel, out var what) && e.Id != door.Id)
+                {
+                    var name = e.Rel == "calls_http" ? e.Attrs.GetValueOrDefault("text") as string ?? dst.Name : dst.Name;
+                    var op = e.Attrs.GetValueOrDefault("op") as string;
+                    if (!effects.Any(a => a.What == what && a.Name == name && a.Op == op)) effects.Add(new Act(what, name, op, e.File, e.Line, e.Provenance == "inferred"));
+                }
+            }
+        var all = uses.Concat(effects).ToList();
+        if (all.Count == 0) return Acts.None;
+        var acts = new Acts { More = Math.Max(0, all.Count - Acts.Most) };
+        acts.AddRange(all.Take(Acts.Most));
+        return acts;
     }
 
     /// <summary>Writes boundary.json and boundary.md. Both change only when the code does.</summary>
@@ -78,6 +169,23 @@ public static class BoundaryFile
                     if (d.Host != null) w.WriteString("host", d.Host);
                     if (d.Partial) w.WriteBoolean("partial", true);
                     if (d.Inferred) w.WriteBoolean("inferred", true);
+                    if (d.Does.Count > 0)
+                    {
+                        w.WriteStartArray("does");
+                        foreach (var a in d.Does)
+                        {
+                            w.WriteStartObject();
+                            w.WriteString("what", a.What);
+                            w.WriteString("name", a.Name);
+                            if (a.Op != null) w.WriteString("op", a.Op);
+                            if (a.File != null) w.WriteString("file", a.File);
+                            if (a.Line != null) w.WriteNumber("line", a.Line.Value);
+                            if (a.Inferred) w.WriteBoolean("inferred", true);
+                            w.WriteEndObject();
+                        }
+                        w.WriteEndArray();
+                        if (d.Does.More > 0) w.WriteNumber("does_more", d.Does.More);
+                    }
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
@@ -169,9 +277,23 @@ public static class BoundaryFile
                 int? line = o.TryGetProperty("line", out var l) && l.ValueKind == JsonValueKind.Number && l.TryGetInt32(out var n) ? n : null;
                 var file = Clean(Str(o, "file"));
                 var host = Clean(Str(o, "host"));
+                var does = Acts.None;
+                if (o.TryGetProperty("does", out var list2) && list2.ValueKind == JsonValueKind.Array)
+                {
+                    does = [];
+                    foreach (var a in list2.EnumerateArray())
+                    {
+                        if (does.Count >= Acts.Most) break;
+                        if (a.ValueKind != JsonValueKind.Object || Str(a, "what") is not ("uses" or "reads" or "writes" or "publishes" or "enqueues" or "calls") || Clean(Str(a, "name")) is not { Length: > 0 } actName) continue;
+                        int? actLine = a.TryGetProperty("line", out var al) && al.ValueKind == JsonValueKind.Number && al.TryGetInt32(out var an) ? an : null;
+                        does.Add(new Act(Str(a, "what")!, actName, Clean(Str(a, "op"), 40) is { Length: > 0 } op ? op : null, Clean(Str(a, "file")) is { Length: > 0 } af ? af : null, actLine, Flag(a, "inferred")));
+                    }
+                    if (o.TryGetProperty("does_more", out var dm) && dm.ValueKind == JsonValueKind.Number && dm.TryGetInt32(out var more) && more > 0) does.More = more;
+                    if (does.Count == 0) does = Acts.None;
+                }
                 doors.Add(new Door(dir, kind, key, Clean(Str(o, "text")) is { Length: > 0 } t ? t : key, Clean(Str(o, "member")),
                                    file.Length > 0 ? file : null, line, Clean(Str(o, "via"), 60), host.Length > 0 ? host : null,
-                                   Flag(o, "partial"), Flag(o, "inferred")));
+                                   Flag(o, "partial"), Flag(o, "inferred")) { Does = does });
             }
         }
         return doors;

@@ -322,7 +322,10 @@ function linksJson(services: Service[], hits: Hit[], unmatched: Door[]): string 
     if (h.from.self === h.to.self) continue;
     const out = h.from.self;
     const other = out ? h.to : h.from;
-    links.push({ dir: out ? 'out' : 'in', kind: h.call.kind, exact: h.exact, here: side(out ? h.call : h.serve), there: { service: other.name, ...side(out ? h.serve : h.call) } });
+    // What the other side's code does with it, as its boundary file says: carried, not worked out here.
+    const theirs = out ? h.serve : h.call;
+    links.push({ dir: out ? 'out' : 'in', kind: h.call.kind, exact: h.exact, here: side(out ? h.call : h.serve),
+      there: { service: other.name, ...side(theirs), ...(theirs.does?.length ? { does: theirs.does, does_more: theirs.does_more } : {}) } });
   }
   return JSON.stringify({
     format: 1,

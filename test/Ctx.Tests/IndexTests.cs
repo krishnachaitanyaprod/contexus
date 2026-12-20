@@ -1462,6 +1462,12 @@ public partial class IndexTests(SampleRepo repo) : IClassFixture<SampleRepo>
         Assert.Contains(doors, d => d is { Dir: "serves", Kind: "http", Key: "GET /api/orders/{}", Member: "Api.OrdersController.Get", File: "src/Api/Controllers.cs" });
         Assert.Contains(doors, d => d is { Dir: "calls", Kind: "http", Key: "GET /payments/charge/{}" });
         Assert.Contains(doors, d => d is { Dir: "calls", Kind: "message", Key: "Api.Messages.OrderPlaced" });
+        // A way in also says what the code behind it does, each with its line, and the file is read back the same.
+        var withActs = doors.Where(d => d.Dir == "serves" && d.Does.Count > 0).ToList();
+        Assert.NotEmpty(withActs);
+        Assert.All(withActs.SelectMany(d => d.Does), a => Assert.True(a.What is "uses" or "reads" or "writes" or "publishes" or "enqueues" or "calls" && a.Name.Length > 0 && a.File != null && a.Line > 0));
+        Assert.DoesNotContain(doors, d => d.Dir == "calls" && d.Does.Count > 0);
+        Assert.Equal(withActs.Select(d => d.Does.ToList()), BoundaryFile.Parse(BoundaryFile.Json(doors)).Where(d => d.Does.Count > 0).Select(d => d.Does.ToList()));
         // A call made by a test project is a fact in the store, but not part of the boundary.
         Assert.Equal(true, Assert.Single(Doors("ApiTests.Smoke.Health", "calls_http")).Attrs["test"]);
         Assert.DoesNotContain(doors, d => d.Key.Contains("only-in-tests"));

@@ -16,6 +16,48 @@ export interface Door {
   host: string | null;
   partial: boolean;
   inferred: boolean;
+  /** For a way in: what the code behind it does (and, where the reader records it, which members of what comes in it uses). */
+  does?: Act[];
+  does_more?: number;
+}
+
+/** what: uses (a member of the message or request), reads or writes (a table), publishes, enqueues, calls. */
+export interface Act { what: string; name: string; op?: string; file?: string; line?: number; inferred?: boolean }
+const MostActs = 24, Reach = 3, MostReached = 80;
+const Whats = ['uses', 'reads', 'writes', 'publishes', 'enqueues', 'calls'];
+const Effects: Record<string, string> = { writes_table: 'writes', reads_table: 'reads', publishes: 'publishes', enqueues: 'enqueues', calls_http: 'calls', calls_grpc: 'calls' };
+
+/**
+ * What the code behind a way in does, from the facts already read: the handler and what it calls, to three calls away.
+ * This reader does not record which properties of a message a handler reads, so there are no "uses" here: the .NET
+ * reader writes them into the same list.
+ */
+function doesOf(facts: Facts, door: Edge, from: Map<string, Edge[]>): { does?: Act[]; does_more?: number } {
+  const start = typeof door.attrs.handler === 'string' ? door.attrs.handler : door.src;
+  const depth = new Map<string, number>([[start, 0]]);
+  const order = [start];
+  const sorted = (id: string) => (from.get(id) ?? []).filter(e => !e.attrs.test).sort((a, b) => ordinal(a.file, b.file) || (a.line ?? -1) - (b.line ?? -1) || ordinal(a.dst, b.dst));
+  for (let i = 0; i < order.length && order.length < MostReached; i++) {
+    const at = depth.get(order[i])!;
+    if (at >= Reach) continue;
+    for (const c of sorted(order[i])) {
+      if (c.rel !== 'calls' && c.rel !== 'resolves_to') continue;
+      const to = facts.entities.get(c.dst);
+      if (to && to.file !== null && to.kind !== 'external' && !depth.has(c.dst)) { depth.set(c.dst, at + 1); order.push(c.dst); }
+    }
+  }
+  const acts: Act[] = [];
+  for (const id of order)
+    for (const e of sorted(id)) {
+      const what = Effects[e.rel], dst = facts.entities.get(e.dst);
+      if (!what || !dst || e.id === door.id) continue;
+      const name = e.rel === 'calls_http' && typeof e.attrs.text === 'string' ? e.attrs.text : dst.name;
+      const op = typeof e.attrs.op === 'string' ? e.attrs.op : undefined;
+      if (acts.some(a => a.what === what && a.name === name && a.op === op)) continue;
+      acts.push({ what, name, op, file: e.file ?? undefined, line: e.line ?? undefined, inferred: e.provenance === 'inferred' || undefined });
+    }
+  if (acts.length === 0) return {};
+  return acts.length > MostActs ? { does: acts.slice(0, MostActs), does_more: acts.length - MostActs } : { does: acts };
 }
 
 export const Name = 'boundary.json';
@@ -32,9 +74,15 @@ function doorKey(d: Door): string {
 
 export function doorsOf(facts: Facts): Door[] {
   const seen = new Map<string, Door>();
+  const from = new Map<string, Edge[]>();
+  for (const e of facts.edges.values()) (from.get(e.src) ?? from.set(e.src, []).get(e.src)!).push(e);
   for (const e of facts.edges.values()) {
     const d = doorOf(facts, e);
-    if (d) seen.set(doorKey(d), d);
+    if (!d) continue;
+    if (d.dir === 'serves') Object.assign(d, doesOf(facts, e, from));
+    // One door from two edges keeps the fuller account.
+    const had = seen.get(doorKey(d));
+    if (!had || (d.does?.length ?? 0) > (had.does?.length ?? 0)) seen.set(doorKey(d), d);
   }
   return sortDoors([...seen.values()]);
 }
@@ -77,6 +125,7 @@ export function json(doors: Door[]): string {
     if (d.host !== null) o.host = d.host;
     if (d.partial) o.partial = true;
     if (d.inferred) o.inferred = true;
+    if (d.does && d.does.length > 0) { o.does = d.does; if (d.does_more) o.does_more = d.does_more; }
     (d.dir === 'serves' ? out.serves : out.calls).push(o);
   }
   return JSON.stringify(out, null, 2) + '\n';
@@ -154,10 +203,23 @@ export function parse(text: string): Door[] {
       const file = clean(str(o, 'file'));
       const host = clean(str(o, 'host'));
       const t = clean(str(o, 'text'));
-      doors.push({
+      const does: Act[] = [];
+      if (Array.isArray(o.does)) for (const item2 of o.does) {
+        if (does.length >= MostActs) break;
+        if (typeof item2 !== 'object' || item2 === null || Array.isArray(item2)) continue;
+        const a = item2 as Record<string, unknown>;
+        const what = str(a, 'what'), name = clean(str(a, 'name'));
+        if (!what || !Whats.includes(what) || name.length === 0) continue;
+        const op = clean(str(a, 'op'), 40), af = clean(str(a, 'file'));
+        does.push({ what, name, op: op.length > 0 ? op : undefined, file: af.length > 0 ? af : undefined,
+          line: typeof a.line === 'number' && Number.isInteger(a.line) ? a.line : undefined, inferred: a.inferred === true || undefined });
+      }
+      const door: Door = {
         dir, kind, key, text: t.length > 0 ? t : key, member: clean(str(o, 'member')), file: file.length > 0 ? file : null, line,
         via: clean(str(o, 'via'), 60), host: host.length > 0 ? host : null, partial: o.partial === true, inferred: o.inferred === true,
-      });
+      };
+      if (does.length > 0) { door.does = does; if (typeof o.does_more === 'number' && Number.isInteger(o.does_more) && o.does_more > 0) door.does_more = o.does_more; }
+      doors.push(door);
     }
   }
   return doors;

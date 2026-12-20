@@ -125,7 +125,7 @@ if (cmd === 'citations') {
   const { root, db, meta } = open(rest[0]);
   const rand = rng(seed);
   const groups = new Map();
-  const q = db.prepare(`SELECT e.id, e.rel, e.provenance, e.evidence_file f, e.evidence_line l, e.attrs, s.name sname, s.kind skind, s.file sfile, s.line_start sline, d.name dname, d.kind dkind
+  const q = db.prepare(`SELECT e.id, e.rel, e.provenance, e.evidence_file f, e.evidence_line l, e.attrs, s.name sname, s.kind skind, s.file sfile, s.line_start sline, s.attrs sattrs, d.attrs dattrs, e.src sid, e.dst did, d.name dname, d.kind dkind
     FROM edges e JOIN entities s ON s.id = e.src JOIN entities d ON d.id = e.dst WHERE e.rel IN (${Checked.map(() => '?').join(',')}) AND e.evidence_file IS NOT NULL AND d.kind <> 'external' ORDER BY e.id`);
   for (const r of q.all(...Checked)) {
     if (/(^|\/)(tests?|__tests__|specs?|e2e)\/|\.(test|spec)\.|Tests?\.cs$|Tests?\//i.test(r.f)) continue;
@@ -140,6 +140,7 @@ if (cmd === 'citations') {
   const facts = picked.map((r, i) => {
     const a = JSON.parse(r.attrs || '{}');
     const detail = Object.fromEntries(['op', 'when', 'text', 'via', 'how', 'rule', 'possible', 'error', 'cond', 'rules'].filter(k => a[k] !== undefined).map(k => [k, a[k]]));
+    if (r.sid !== r.did && r.sname === r.dname) for (const [n, at] of [['sname', r.sattrs], ['dname', r.dattrs]]) { const p = JSON.parse(at || '{}').parameters; if (Array.isArray(p)) r[n] += `(${p.join(', ')})`; }
     return { n: i + 1, id: 'f:' + r.id, subject: `${r.skind} ${r.sname}`, subject_at: r.sfile ? `${r.sfile}:${r.sline}` : null, relation: r.rel, means: Meaning[r.rel], ...(a.rule ? { rule_means: RuleMeaning[a.rule] ?? null } : {}), object: `${r.dkind} ${r.dname}`, detail, cited: `${r.f}:${r.l}`, established: basis(r.provenance) };
   });
   console.log(JSON.stringify({ repo: root, read_at: meta.snapshot, engine: meta.engine, seed, facts }, null, 1));

@@ -364,6 +364,20 @@ public static partial class Linker
             if (service != null) o["service"] = service;
             o["key"] = d.Key; o["text"] = d.Text; o["member"] = d.Member; o["file"] = d.File; o["line"] = d.Line;
             if (d.Inferred) o["inferred"] = true;
+            // What the other side's code does with it, as its boundary file says: carried, not worked out here.
+            if (service != null && d.Does.Count > 0)
+            {
+                o["does"] = d.Does.Select(a =>
+                {
+                    var act = new Dictionary<string, object?> { ["what"] = a.What, ["name"] = a.Name };
+                    if (a.Op != null) act["op"] = a.Op;
+                    if (a.File != null) act["file"] = a.File;
+                    if (a.Line != null) act["line"] = a.Line;
+                    if (a.Inferred) act["inferred"] = true;
+                    return act;
+                }).ToList();
+                if (d.Does.More > 0) o["does_more"] = d.Does.More;
+            }
             return o;
         }
         var links = new List<object>();
