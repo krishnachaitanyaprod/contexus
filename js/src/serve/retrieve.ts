@@ -18,7 +18,7 @@ const Answers = ['handles_event', 'consumes', 'runs_job'] as const;
 const Uses = [...Walk, 'uses_type', 'uses', 'inherits', 'implements', 'overrides', 'injects', 'uses_model', 'registered_as'] as const;
 const Data = ['writes_table', 'reads_table', 'relates_to', 'migrates', 'maps_to', 'watches_table', 'reads_config', 'binds_config', 'sets',
   'calls_http', 'calls_grpc', 'publishes', 'enqueues', 'reads_cache', 'writes_cache', 'calls_procedure', ...Triggers] as const;
-const TriggerKinds = new Set(['http_route', 'job', 'event', 'queue', 'record', 'grpc_service', 'grpc_method', 'wcf_service', 'ui_event']);
+const TriggerKinds = new Set(['http_route', 'job', 'event', 'queue', 'grpc_service', 'grpc_method', 'wcf_service', 'ui_event']);
 const Callable = new Set(['function', 'method', 'constructor', 'module', 'view', 'property']);
 const TestPath = /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright)\/|\.(test|spec|e2e)\.[a-z]+$|Tests?\.(cs|vb)$|(^|\/)[^/]*Tests?\//i;
 
@@ -45,7 +45,7 @@ export interface Item {
   conditional?: boolean;
   background?: boolean;
   test?: boolean;
-  other_repository?: { service: string; context_at: string | null; member: string; file: string | null; line: number | null; exact: boolean };
+  other_repository?: { dir: 'in' | 'out'; service: string; context_at: string | null; member: string; file: string | null; line: number | null; exact: boolean };
   state: FileState;
   score: number;
 }
@@ -104,6 +104,11 @@ export class Retriever {
     };
   }
 
+  /** The same fact, with the code in another repository at its other end: one item per place there. */
+  private elsewhere(of: Item, l: NonNullable<Item['other_repository']>, score: number, dir: 'in' | 'out'): Item {
+    return { ...of, section: 'other repositories', id: `${of.id}<${dir}:${l.service}:${l.file}:${l.line}`, other_repository: l, score };
+  }
+
   private gap(g: Gap, score: number, depth?: number): Item {
     const of = g.entity ? this.ent(g.entity) : null;
     return {
@@ -116,7 +121,8 @@ export class Retriever {
   private reply(query: string, items: Item[], notes: string[] = [], more: Partial<Reply> = {}): Reply {
     const seen = new Map<string, Item>();
     for (const i of items) {
-      const k = i.section + '\n' + i.id;
+      const o = i.other_repository;
+      const k = i.section === 'other repositories' && o ? `o\n${o.dir}\n${o.service}\n${o.file}\n${o.line}\n${i.dst}` : i.section + '\n' + i.id;
       const had = seen.get(k);
       if (!had || i.score > had.score || (i.score === had.score && (i.depth ?? 0) < (had.depth ?? 0))) seen.set(k, i);
     }
@@ -150,7 +156,15 @@ export class Retriever {
     if (pool.length === 0) return none;
     // Overloads and the parts of one declaration share a name and a file: they are asked about together.
     if (pool.every(e => e.name === pool[0].name && e.file === pool[0].file && e.kind === pool[0].kind)) return { match: pool, candidates: [] };
+    // A type and its own constructors or members by the same last name: the type holds them.
+    const holder = pool.filter(t => pool.every(o => o === t || o.name.startsWith(t.name + '.')));
+    if (holder.length === 1) return { match: holder, candidates: [] };
     return { match: [], candidates: pool.slice(0, 20) };
+  }
+
+  /** A route, job, event or queue; or a type that code here handles or sends as a message. */
+  private isTrigger(e: Ent): boolean {
+    return TriggerKinds.has(e.kind) || ((e.kind === 'record' || e.kind === 'class') && this.store.to(e.id, [...Triggers, ...Emits]).length > 0);
   }
 
   resolve(term: string, kind: string | null = null): Reply {
@@ -257,9 +271,8 @@ export class Retriever {
       for (const e of this.store.from(id, Effects)) {
         const it = this.fact(e, section, base * Math.pow(0.8, info.depth ?? 0), info);
         if (e.attrs.cond === true) it.conditional = true;
-        const out = this.links().out.get(`${e.file}:${e.line}`);
-        if (out) it.other_repository = out;
         items.push(it);
+        for (const l of this.links().out.get(`${e.file}:${e.line}`) ?? []) items.push(this.elsewhere(it, l, it.score * 0.95, 'out'));
       }
     }
     for (const g of this.store.gapsOf([...seen.keys()])) items.push(this.gap(g, base * 0.6 * Math.pow(0.8, seen.get(g.entity!)?.depth ?? 0), seen.get(g.entity!)?.depth));
@@ -278,7 +291,7 @@ export class Retriever {
         items.push(it);
         const key = this.ent(e.dst)?.name;
         for (const l of key ? this.links().in.get(key) ?? [] : [])
-          items.push({ ...it, section: 'other repositories', id: `${it.id}<${l.service}:${l.file}:${l.line}`, other_repository: l, score: base * 0.9 * Math.pow(0.85, info.depth ?? 0) });
+          items.push(this.elsewhere(it, l, base * 0.9 * Math.pow(0.85, info.depth ?? 0), 'in'));
       }
     }
     if (cut) notes.push(`The walk up stopped at ${maxDepth} calls or 3000 pieces of code: ways in further out are not listed.`);
@@ -299,7 +312,7 @@ export class Retriever {
     const items: Item[] = [], notes: string[] = [];
     const starts: string[] = [];
     for (const e of r.match) {
-      if (TriggerKinds.has(e.kind)) {
+      if (this.isTrigger(e)) {
         for (const h of this.store.to(e.id, Triggers)) {
           const mw = Array.isArray(h.attrs.middleware) ? `runs first: ${(h.attrs.middleware as unknown[]).join(', ')}` : undefined;
           const it = this.fact(h, 'handlers', 2);
@@ -308,7 +321,7 @@ export class Retriever {
           starts.push(...this.members(this.ent(h.src)!));
         }
         for (const l of this.links().in.get(e.name) ?? [])
-          items.push({ ...this.thing(e, 'other repositories', 0.9), id: `${this.store.ref(e.id)}<${l.service}:${l.file}:${l.line}`, other_repository: l });
+          items.push(this.elsewhere(this.thing(e, '', 0), l, 0.9, 'in'));
       } else { items.push(this.thing(e, 'start', 2)); starts.push(...this.members(e)); }
     }
     if (starts.length === 0) notes.push('The store holds no code that answers this.');
@@ -323,22 +336,28 @@ export class Retriever {
     const starts = new Set<string>();
     for (const e of r.match) {
       items.push(this.thing(e, 'changed', 3));
-      const own = Callable.has(e.kind) || TriggerKinds.has(e.kind) ? [e.id] : this.members(e);
+      const own = Callable.has(e.kind) || this.isTrigger(e) ? [e.id] : this.members(e);
       for (const id of own) {
         for (const x of this.store.to(id, [...Uses, ...Data])) {
           if (x.src === e.id) continue;
-          items.push(this.fact(x, this.isTest(this.ent(x.src), x) ? 'tests' : 'direct users', 2, { depth: 1 }));
+          const handles = this.isTrigger(e) && (Triggers as readonly string[]).includes(x.rel);
+          items.push(this.fact(x, handles ? 'handlers' : this.isTest(this.ent(x.src), x) ? 'tests' : 'direct users', 2, handles ? {} : { depth: 1 }));
           this.atCall(x, 1.8, items);
+          // What this repository sends from here, another one receives.
+          for (const l of this.links().out.get(`${x.file}:${x.line}`) ?? []) items.push(this.elsewhere(this.fact(x, '', 0), l, 2.4, 'out'));
           starts.add(x.src);
         }
         if (Callable.has(this.ent(id)?.kind ?? '')) starts.add(id);
       }
-      if (TriggerKinds.has(e.kind))
+      if (this.isTrigger(e))
         for (const l of this.links().in.get(e.name) ?? [])
-          items.push({ ...this.thing(e, 'other repositories', 2.5), id: `${this.store.ref(e.id)}<${l.service}:${l.file}:${l.line}`, other_repository: l });
+          items.push(this.elsewhere(this.thing(e, '', 0), l, 2.5, 'in'));
       for (const g of this.store.gapsOf(own)) items.push(this.gap(g, 1.5));
     }
+    const own = new Set(r.match.map(e => e.id));
+    const before = items.length;
     const seen = this.waysIn([...starts], depth, 1.5, items, notes);
+    for (let i = items.length - 1; i >= before; i--) if (items[i].section === 'entry points' && items[i].depth === 0 && r.match.some(e => e.name === items[i].dst && own.has(e.id))) items.splice(i, 1);
     for (const [id, s] of seen) {
       const e = this.ent(id);
       if (s.depth > 0 && e && this.isTest(e) && Callable.has(e.kind) && e.kind !== 'module')
@@ -416,11 +435,11 @@ export class Retriever {
       const e = this.ent(id);
       if (!e) continue;
       items.push(this.thing(e, 'seeds', 4 * w));
-      if (TriggerKinds.has(e.kind)) {
+      if (this.isTrigger(e)) {
         const handlers = this.store.to(id, Triggers);
         for (const h of handlers) items.push(this.fact(h, 'entry points', 3 * w));
         this.effectsOf([...new Set(handlers.flatMap(h => this.members(this.ent(h.src)!)))], depth, 'effects', 2 * w, items, notes);
-        for (const l of this.links().in.get(e.name) ?? []) items.push({ ...this.thing(e, 'other repositories', 2.5 * w), id: `${this.store.ref(e.id)}<${l.service}:${l.file}:${l.line}`, other_repository: l });
+        for (const l of this.links().in.get(e.name) ?? []) items.push(this.elsewhere(this.thing(e, '', 0), l, 2.5 * w, 'in'));
         continue;
       }
       if (e.kind === 'db_table' || e.kind === 'config_key') {
@@ -477,9 +496,9 @@ export class Retriever {
         data.services = (doc.services ?? []).map(s => s.name);
         for (const l of doc.links ?? []) {
           const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null };
-          const other = { service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true };
+          const other = { dir: l.dir === 'in' ? 'in' as const : 'out' as const, service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true };
           if (l.dir === 'in') (data.in.get(here.key) ?? data.in.set(here.key, []).get(here.key)!).push(other);
-          else data.out.set(`${here.file}:${here.line}`, other);
+          else { const k = `${here.file}:${here.line}`; (data.out.get(k) ?? data.out.set(k, []).get(k)!).push(other); }
         }
       } catch { /* not readable: as if not linked */ }
     }
@@ -490,7 +509,7 @@ export class Retriever {
 
 interface Links {
   in: Map<string, NonNullable<Item['other_repository']>[]>;
-  out: Map<string, NonNullable<Item['other_repository']>>;
+  out: Map<string, NonNullable<Item['other_repository']>[]>;
   services: string[];
 }
 

@@ -35,7 +35,7 @@ function flags(i: Item): string {
 export function line(i: Item): string {
   const at = i.file ? `${i.file}${i.line ? `:${i.line}` : ''}` : 'no file';
   const o = i.other_repository;
-  const other = o ? `  ${i.section === 'other repositories' ? 'used by' : 'answered by'} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'})` : '';
+  const other = o && i.section === 'other repositories' ? `  ${o.dir === 'in' ? 'used by' : 'goes to'} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'})` : '';
   const detail = i.detail ? ` (${i.detail.slice(0, 160)})` : '';
   if (i.rel === 'unresolved') return `${i.src ? short(i.src) : '?'}: ${i.dst}${detail}  ${at}${flags(i)}  ${i.id}`;
   if (i.src === null) return `${i.rel} ${i.dst}${detail}  ${at}${other}${flags(i)}  ${i.id.split('<')[0]}`;

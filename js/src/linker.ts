@@ -195,7 +195,10 @@ async function fetchOnce(root: string, entry: string, name: string, log: (s: str
         return r.doors === null ? failed(r.problem!) : { name, source, at: 'its code, read here (it has no context of its own; kept in .ctx/cache/)', doors: r.doors, problem: null, self: false };
       }
       text = readFileSync(file, 'utf8');
-      at = 'folder on this machine';
+      // Which revision of the neighbour this is about: its commit, and whether its context is as committed there.
+      const head = git(folder, ['rev-parse', 'HEAD']);
+      const dirty = head?.code === 0 ? git(folder, ['status', '--porcelain', '--', '.ctx/' + BoundaryName]) : null;
+      at = head?.code === 0 ? `folder on this machine at commit ${head.out.trim().slice(0, 12)}${dirty?.out.trim() ? ', its context not committed there' : ''}` : 'folder on this machine, not in git';
     } else {
       const address = gitAddress(entry);
       if (address === null) return failed('it is neither a folder here nor an https or ssh git address');
