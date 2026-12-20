@@ -81,6 +81,12 @@ export class Store {
     let edited: string[] = [];
     try { edited = JSON.parse(this.meta.uncommitted ?? '[]') as string[]; } catch { /* none recorded */ }
     this.edited = new Set(kept ? [] : edited);
+    // A kept revision also knows the hash of each file it read besides the code (a manifest, a SQL file), so their source can be shown.
+    // A settings file is known by the names in it only: its text cannot be checked, and is not shown.
+    if (kept) {
+      try { for (const [p, h] of Object.entries(JSON.parse(this.meta.watched ?? '{}') as Record<string, string>)) if (!this.files.has(p) && !h.startsWith('names:')) this.files.set(p, h); }
+      catch { /* none recorded */ }
+    }
   }
 
   /** A file's bytes as the kept revision's commit has them: null when it is not in that commit, or the commit is not in this clone. */

@@ -1512,6 +1512,24 @@ public partial class IndexTests(SampleRepo repo) : IClassFixture<SampleRepo>
         q.CommandText = "SELECT COUNT(*) FROM edges WHERE disc LIKE '%:%'";
         Assert.Equal(0L, q.ExecuteScalar());
     }
+
+    [Fact]
+    public void What_the_compiler_fills_in_for_an_attribute_is_not_part_of_the_fact()
+    {
+        // xunit v3's [Fact] takes the caller's file and line by itself: the folder the code is read in must not reach the fact.
+        const string code = """
+            using System; using System.Runtime.CompilerServices;
+            class MarkAttribute : Attribute { public MarkAttribute(string name = "x", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) { } }
+            class C { [Mark] void A() { } [Mark("named")] void B() { } }
+            """;
+        var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(code, path: "/somewhere/on/this/machine/C.cs");
+        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Caller", [tree],
+            [Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]);
+        var c = compilation.GetTypeByMetadataName("C")!;
+        string Text(string member) => CoreReader.AttributeText(c.GetMembers(member).Single().GetAttributes().Single());
+        Assert.Equal("Mark(\"x\")", Text("A"));
+        Assert.Equal("Mark(\"named\")", Text("B"));
+    }
 }
 
 public class RouteTests

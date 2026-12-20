@@ -403,3 +403,22 @@ test('the links to another repository are kept with the revision they were made 
   assert.ok(!older.items.some(i => i.other_repository));
   assert.ok(older.notes.some(n => /No connections to other repositories were kept with this revision/.test(n)));
 });
+
+test('SQL in a template whose tag is taken from a tag object is read like any SQL template', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-sqltag-'));
+  try {
+    mkdirSync(join(dir, 'src'));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'tags', version: '1.0.0' }));
+    writeFileSync(join(dir, 'src', 'repo.ts'), `declare const sql: any; declare const pool: any;
+export async function purge(): Promise<void> { await pool.query(sql.unsafe\`DELETE FROM "users" WHERE role = 'guest'\`); }
+export async function names(): Promise<unknown> { return pool.query(sql.type({})\`SELECT name FROM accounts\`); }
+export function label(): string { return String.raw\`C:\\\\temp\`; }
+`);
+    const r = run(dir, 'index', '.');
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const db = new DatabaseSync(join(dir, '.ctx', 'store.db'), { readOnly: true });
+    const got = db.prepare("SELECT s.name || ' ' || e.rel || ' ' || d.name AS f FROM edges e JOIN entities s ON s.id = e.src JOIN entities d ON d.id = e.dst WHERE e.rel IN ('reads_table', 'writes_table')").all().map(x => x.f).sort();
+    db.close();
+    assert.deepEqual(got, ['names reads_table accounts', 'purge writes_table users']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

@@ -141,7 +141,7 @@ public sealed class Facts
     /// (node_modules) and restore results (obj/project.assets.json) of the repository's projects. Part of which
     /// revision a store is (docs/schema-v2.md); the JavaScript tool computes the same.
     /// </summary>
-    public static List<string> Environment(string root, IEnumerable<string> manifests)
+    public static List<string> Environment(string root, IEnumerable<string> manifests, IEnumerable<string>? fromMachine = null)
     {
         var dirs = new SortedSet<string>(StringComparer.Ordinal) { "" };
         foreach (var m in manifests) dirs.Add((Path.GetDirectoryName(m) ?? "").Replace('\\', '/'));
@@ -152,6 +152,7 @@ public sealed class Facts
             var assets = Path.Combine(root, d, "obj", "project.assets.json");
             if (System.IO.File.Exists(assets)) { try { found.Add($"assets@{d}:{FileHash(assets)}"); } catch (IOException) { } }
         }
+        found.AddRange(fromMachine ?? []);
         return found;
     }
 

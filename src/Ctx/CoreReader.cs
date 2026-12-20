@@ -680,10 +680,16 @@ public sealed partial class CoreReader(string root, Facts facts)
         if (a.AttributeClass.TypeArguments is { Length: > 0 } types) name += $"<{string.Join(", ", types.Select(t => t.Name))}>";
         // Rows of test data are data, not structure: the attribute is named, its values are left in the code.
         if (TestData.Contains(name)) return a.ConstructorArguments.Length + a.NamedArguments.Length == 0 ? name : $"{name}(…)";
-        var args = a.ConstructorArguments.Select(c => Constant(c, null))
+        // What the compiler fills in by itself (the file and line of the caller: xunit's [Fact]) is not written in
+        // the code, and it names the folder the code was read in: the same commit read elsewhere would differ.
+        var ps = a.AttributeConstructor?.Parameters ?? [];
+        var args = a.ConstructorArguments.Where((_, i) => i >= ps.Length || !FilledByCompiler(ps[i])).Select(c => Constant(c, null))
             .Concat(a.NamedArguments.Select(n => $"{n.Key} = {Constant(n.Value, n.Key)}")).ToList();
         return args.Count == 0 ? name : $"{name}({string.Join(", ", args)})";
     }
+
+    static bool FilledByCompiler(IParameterSymbol p) => p.IsOptional && p.GetAttributes().Any(x =>
+        x.AttributeClass is { Name: "CallerFilePathAttribute" or "CallerLineNumberAttribute" or "CallerMemberNameAttribute" or "CallerArgumentExpressionAttribute" });
 
     static readonly HashSet<string> TestData = new(StringComparer.Ordinal)
         { "InlineData", "DataRow", "TestCase", "Arguments", "Values", "Row", "AutoData", "InlineAutoData" };

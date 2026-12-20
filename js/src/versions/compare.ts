@@ -2,6 +2,7 @@
 // fact that one side has and the other has not, or has differently, with where each side read it. A line that moved
 // is not a change. A difference that may come from how completely each side was read is said to be that.
 import { execFileSync } from 'node:child_process';
+import { beside } from '../environment.js';
 import * as gitSafe from '../git.js';
 import { Database } from '../sqlite.js';
 import * as versions from './db.js';
@@ -11,11 +12,11 @@ export type Group = typeof Groups[number];
 
 /** Which kind of change a relation is. A relation not listed is 'other': counted and shown, never dropped. */
 export const GroupOf: Record<string, Group> = {
-  serves_http: 'contracts', serves_grpc: 'contracts', serves_wcf: 'contracts', has_member: 'contracts', consumes: 'contracts', handles_event: 'contracts', runs_job: 'contracts',
+  serves_http: 'contracts', serves_grpc: 'contracts', serves_wcf: 'contracts', has_member: 'contracts', annotated_with: 'contracts', consumes: 'contracts', handles_event: 'contracts', runs_job: 'contracts',
   reads_table: 'database', writes_table: 'database', relates_to: 'database', migrates: 'database', maps_to: 'database', watches_table: 'database', calls_procedure: 'database',
   uses_model: 'database', reads_cache: 'database', writes_cache: 'database',
-  validates: 'validation', refuses: 'validation', checks_model_state: 'validation', guards: 'validation', annotated_with: 'validation',
-  calls: 'flows', creates: 'flows', references: 'flows', renders: 'flows', includes: 'flows', publishes: 'flows', enqueues: 'flows', throws: 'flows', catches: 'flows',
+  validates: 'validation', refuses: 'validation', checks_model_state: 'validation', guards: 'validation',
+  calls: 'flows', creates: 'flows', references: 'flows', uses: 'flows', renders: 'flows', includes: 'flows', publishes: 'flows', enqueues: 'flows', throws: 'flows', catches: 'flows',
   handles_exception: 'flows', exits: 'flows', resolves_to: 'flows',
   references_package: 'dependencies', calls_http: 'dependencies', calls_grpc: 'dependencies', calls_wcf: 'dependencies', imports: 'dependencies', packages: 'dependencies', depends_on: 'dependencies',
   contains_project: 'architecture', references_project: 'architecture', inherits: 'architecture', implements: 'architecture', overrides: 'architecture', injects: 'architecture',
@@ -36,7 +37,9 @@ const KindGroup: Record<string, Group> = {
 const Minor = new Set(['uses_type', 'declares', 'has_member', 'imports']);
 const Types = new Set(['class', 'interface', 'record', 'struct', 'enum', 'function', 'module', 'view', 'type', 'delegate']);
 /** Attributes that say where, not what: a fact whose only difference is one of these has moved, not changed. */
-const Where = new Set(['lines', 'line', 'rules_from', 'at', 'span']);
+const Where = new Set(['lines', 'line', 'rules_from', 'at', 'span',
+  // About the reading or the text, not about what the code is: how well a project compiled, a digest of a body's text.
+  'compile_errors', 'load', 'summary', 'declared_in', 'service_names', 'generated', 'tests', 'code_hash']);
 
 export interface Side { file: string | null; line: number | null; id: string | null; places?: number }
 export interface Change {
@@ -55,6 +58,8 @@ export interface Comparison {
   lineage: Lineage[];
   /** Facts that are the same and only sit on other lines or in a renamed file. */
   moved: { facts: number; entities: number };
+  /** Members whose own text changed while no recorded fact about them did: the diff says how. */
+  code_only: { count: number; examples: string[] };
   totals: Record<string, { added: number; removed: number; changed: number; unsure: number; minor: number }>;
   files: { changed: number; renamed: [string, string][] };
   notes: string[];
@@ -87,7 +92,7 @@ const keysThatDiffer = (p: Record<string, unknown>, q: Record<string, unknown>) 
   [...new Set([...Object.keys(p), ...Object.keys(q)])].filter(k => !Where.has(k) && JSON.stringify(placeless(p[k])) !== JSON.stringify(placeless(q[k]))).sort();
 
 export function sideInfo(row: versions.RevisionRow, commit: string, working: boolean, read_now: boolean, seconds: number): SideInfo {
-  return { rev: row.id, commit, working, engine: row.engine, pipeline: row.pipeline, reading: row.reading, how: working || row.states.some(s => s.commit === commit && s.as_commit) ? 'export' : row.how, installed: row.environment.length,
+  return { rev: row.id, commit, working, engine: row.engine, pipeline: row.pipeline, reading: row.reading, how: working || row.states.some(s => s.commit === commit && s.as_commit) ? 'export' : row.how, installed: beside(row.environment).length,
     gaps: row.analysis.gaps, compile_errors: row.analysis.compile_errors, read_now, seconds };
 }
 
@@ -116,7 +121,13 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
   if (a.row.engine !== b.row.engine) not_alike.push(`read by different readers (${a.row.engine}, ${b.row.engine})`);
   if (a.row.pipeline !== b.row.pipeline) not_alike.push(`read by different versions of the reader (${a.row.pipeline}, ${b.row.pipeline})`);
   if (a.row.reading !== b.row.reading) not_alike.push(`read in different ways (${a.row.reading}, ${b.row.reading})`);
-  if (JSON.stringify(a.row.environment) !== JSON.stringify(b.row.environment)) not_alike.push('read with different things installed beside the code');
+  if (JSON.stringify(beside(a.row.environment)) !== JSON.stringify(beside(b.row.environment))) not_alike.push('read with different things installed beside the code');
+  // Packages taken from this machine's shared folder: a package one side did not ask for is a change in the code;
+  // the same package found in another version, or found on one side only, is a difference in the reading.
+  const pk = (env: string[]) => new Map(env.filter(e => e.startsWith('package@')).map(e => [e.slice(8, e.lastIndexOf('/')), e.slice(e.lastIndexOf('/') + 1)] as [string, string]));
+  const pa = pk(a.row.environment), pb = pk(b.row.environment);
+  const other = [...pa].filter(([id, v]) => pb.has(id) && pb.get(id) !== v && (v === '-' || pb.get(id) === '-')).map(([id]) => id);
+  if (other.length > 0) not_alike.push(`read with other packages on the machine (${other.slice(0, 3).join(', ')}${other.length > 3 ? ', …' : ''}: there on one side, not on the other)`);
   if (a.info.how !== b.info.how) not_alike.push(`one read from the commit's files alone, the other in a working folder that held more`);
 
   // Only the groups one side has and the other has not can hold a difference: a group both have is the same rows.
@@ -133,30 +144,35 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
   };
   const changedFiles = (db.prepare(`SELECT COUNT(DISTINCT path) AS n FROM units WHERE file_hash IS NOT NULL AND (id IN (${only('a_', 'b_')}) OR id IN (${only('b_', 'a_')}))`).get() as { n: number }).n;
 
-  // ---- how completely each side was read, by file and by project
-  const gapKey = (side: string) => {
-    const m = new Map<string, Set<string>>();
-    for (const g of db.prepare(`SELECT g.file AS file, g.reason AS reason, g.entity AS entity, e.kind AS kind, e.file AS pfile, g.attrs AS attrs FROM ${side}gaps g LEFT JOIN ${side}entities e ON e.id = g.entity`).all() as { file: string | null; reason: string; entity: string | null; kind: string | null; pfile: string | null; attrs: string | null }[]) {
-      // A gap about a whole project speaks for every file under the project's folder.
-      const at = g.kind === 'project' && g.pfile ? 'dir:' + (g.pfile.includes('/') ? g.pfile.slice(0, g.pfile.lastIndexOf('/') + 1) : '') : g.file ? 'file:' + g.file : null;
-      if (at === null) continue;
-      const detail = g.kind === 'project' ? String(parse(g.attrs).detail ?? '') : '';
-      (m.get(at) ?? m.set(at, new Set()).get(at)!).add(g.reason + (detail ? ` (${detail})` : ''));
+  // ---- how completely each side was read: projects not read, and the lines the reader could not resolve
+  const reading = (side: string) => {
+    const lines = new Map<string, Set<number>>(), dirs = new Map<string, string>();
+    for (const g of db.prepare(`SELECT g.file AS file, g.line AS line, g.reason AS reason, g.attrs AS attrs, e.kind AS kind, e.file AS pfile, e.attrs AS pattrs FROM ${side}gaps g LEFT JOIN ${side}entities e ON e.id = g.entity`).all() as { file: string | null; line: number | null; reason: string; attrs: string | null; kind: string | null; pfile: string | null; pattrs: string | null }[]) {
+      // A project that was not read at all speaks for every file under its folder.
+      if (g.kind === 'project' && g.pfile && (g.reason === 'project not read' || parse(g.pattrs).load === 'not read')) dirs.set(g.pfile.includes('/') ? g.pfile.slice(0, g.pfile.lastIndexOf('/') + 1) : '', g.reason);
+      if (!g.file) continue;
+      const set = lines.get(g.file) ?? lines.set(g.file, new Set()).get(g.file)!;
+      const all = parse(g.attrs).lines;
+      if (Array.isArray(all)) for (const n of all) if (typeof n === 'number') set.add(n); else if (g.line !== null) set.add(g.line);
+      if (!Array.isArray(all) && g.line !== null) set.add(g.line);
     }
-    return m;
+    return { lines, dirs };
   };
-  const gapsA = gapKey('a_'), gapsB = gapKey('b_');
-  const dirs = [...new Set([...gapsA.keys(), ...gapsB.keys()].filter(k => k.startsWith('dir:')))];
+  const readA = reading('a_'), readB = reading('b_');
+  const alike = not_alike.length > 0 ? `the two revisions were ${not_alike[0]}` : undefined;
+  /** A file in a project one side did not read. */
   const uneven = (file: string | null): string | undefined => {
-    if (not_alike.length > 0) return `the two revisions were ${not_alike[0]}`;
+    if (alike) return alike;
     if (file === null) return undefined;
-    for (const k of ['file:' + file, ...dirs.filter(d => file.startsWith(d.slice(4)))]) {
-      const x = gapsA.get(k) ?? new Set<string>(), y = gapsB.get(k) ?? new Set<string>();
-      const one = [...x].filter(r => !y.has(r)), other = [...y].filter(r => !x.has(r));
-      if (one.length > 0 || other.length > 0)
-        return `the reader left different things unresolved ${k.startsWith('dir:') ? `in the project at ${k.slice(4) || 'the root'}` : `in ${file}`} on the two sides (${[...one.map(r => 'before: ' + r), ...other.map(r => 'after: ' + r)].slice(0, 2).join('; ').slice(0, 220)})`;
-    }
+    for (const [dir, why] of readA.dirs) if (file.startsWith(dir) && !readB.dirs.has(dir)) return `before, the project at ${dir || 'the root'} was not read (${why})`;
+    for (const [dir, why] of readB.dirs) if (file.startsWith(dir) && !readA.dirs.has(dir)) return `after, the project at ${dir || 'the root'} was not read (${why})`;
     return undefined;
+  };
+  /** Lines in a thing's own range that this side's reader could not resolve. */
+  const unresolvedIn = (r: { lines: Map<string, Set<number>> }, e: Ent | null): number[] => {
+    if (!e || !e.file || e.line_start === null) return [];
+    const set = r.lines.get(e.file);
+    return set ? [...set].filter(n => n >= e.line_start! && n <= (e.line_end ?? e.line_start!)).sort((x, y) => x - y) : [];
   };
 
   // ---- entities: which are new, gone, changed, or the same thing in a renamed file
@@ -201,6 +217,8 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
 
   const changes: Change[] = [];
   const moved = { facts: 0, entities: 0 };
+  const code_only = { count: 0, examples: [] as string[] };
+  const code = (e: Ent) => String(parse(e.attrs).code_hash ?? '');
   const basisOf = (p: string): 'resolved' | 'inferred' => (p === 'parsed' ? 'resolved' : 'inferred');
   const entGroup = (e: Ent): Group => (e.kind === 'constructor' ? 'contracts' : Object.hasOwn(KindGroup, e.kind) ? KindGroup[e.kind] : 'other');
   const goneIds = new Set(goneE.map(e => e.id)), newIds = new Set(newE.map(e => e.id));
@@ -219,7 +237,11 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
   for (const x of entA.values()) {
     const y = entB.get(same.get(x.id) ?? x.id);
     if (!y) continue;
-    if (x.kind === y.kind && x.name === y.name && what(x.attrs) === what(y.attrs)) { if (x.file !== y.file || x.line_start !== y.line_start || x.line_end !== y.line_end) moved.entities++; continue; }
+    if (x.kind === y.kind && x.name === y.name && what(x.attrs) === what(y.attrs)) {
+      if (code(x) !== code(y)) { code_only.count++; if (code_only.examples.length < 6 && x.kind !== 'constructor' && y.name) code_only.examples.push(y.name); }
+      else if (x.file !== y.file || x.line_start !== y.line_start || x.line_end !== y.line_end) moved.entities++;
+      continue;
+    }
     if (x.kind === 'external') continue;
     const p = parse(x.attrs), q = parse(y.attrs);
     const keys = keysThatDiffer(p, q);
@@ -255,10 +277,24 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
     const tA = total('a_', back.get(src) ?? src, rel, back.get(dst) ?? dst, prov), tB = total('b_', src, rel, dst, prov);
     const said = y ? say('b_', y) : say('a_', x!);
     const file = (y ?? x)!.file ?? look(y ? 'b_' : 'a_', (y ?? x)!.src)?.file ?? null;
-    const unsure = uneven(file) ?? (x && y ? uneven(x.file) : undefined);
+    // A fact one side lacks, where that side's reader could not resolve code inside the same member: the code may hold it and the reading not.
+    const srcA = look('a_', back.get(src) ?? src), srcB = look('b_', src);
+    // Not when both sides left as many lines of that member unresolved: the reading was as incomplete before as after.
+    const evenly = srcA !== null && srcB !== null && unresolvedIn(readA, srcA).length === unresolvedIn(readB, srcB).length;
+    const missA = tA === 0 && srcA && !evenly ? unresolvedIn(readA, srcA) : [], missB = tB === 0 && srcB && !evenly ? unresolvedIn(readB, srcB) : [];
+    const unsure = uneven(file) ?? (x && y ? uneven(x.file) : undefined)
+      ?? (missA.length > 0 ? `before, the reader could not resolve code in ${srcA!.name} (${srcA!.file}:${missA.slice(0, 3).join(', ')}): the fact may have been there unread` : undefined)
+      ?? (missB.length > 0 ? `after, the reader could not resolve code in ${srcB!.name} (${srcB!.file}:${missB.slice(0, 3).join(', ')}): the fact may still be there unread` : undefined);
     const base = { group, what: 'fact' as const, statement: said.text, rel, src: said.src, dst: said.dst, basis: basisOf(prov), unsure, minor };
     const sideOf = (e: Edge | null, n: number): Side | undefined => (e ? { file: e.file, line: e.line, id: 'f:' + e.id, places: n } : undefined);
-    if (tA === 0 && tB > 0) changes.push({ ...base, change: 'added', after: sideOf(y, tB) });
+    // The same fact on both sides, resolved on one and inferred on the other: the code may be the same and the reading not.
+    const other = (side: 'a_' | 'b_', s0: string, d0: string) =>
+      db.prepare(`SELECT id, evidence_file AS file, evidence_line AS line FROM ${side}edges WHERE src = ? AND rel = ? AND dst = ? AND provenance <> ? LIMIT 1`).get(s0, rel, d0, prov) as { id: string; file: string | null; line: number | null } | undefined;
+    if (tA > 0 && tB === 0 && other('b_', src, dst)) continue;       // said once, from the side that has it now
+    const flipped = tA === 0 && tB > 0 ? other('a_', back.get(src) ?? src, back.get(dst) ?? dst) : undefined;
+    if (flipped) changes.push({ ...base, change: 'changed', before: { file: flipped.file, line: flipped.line, id: 'f:' + flipped.id }, after: sideOf(y, tB),
+      detail: `established: ${prov === 'parsed' ? 'inferred before, resolved after' : 'resolved before, inferred after'}`, unsure: base.unsure ?? 'the same fact, established differently on the two sides' });
+    else if (tA === 0 && tB > 0) changes.push({ ...base, change: 'added', after: sideOf(y, tB) });
     else if (tA > 0 && tB === 0) changes.push({ ...base, change: 'removed', before: sideOf(x, tA) });
     else {
       const details: string[] = [];
@@ -274,10 +310,11 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
   }
 
   // ---- what the reader could not resolve, on one side only
-  const gkey = (g: { entity: string | null; reason: string; file: string | null }) => [g.reason, same.get(g.entity ?? '') ?? g.entity ?? '', g.file ?? ''].join('\0');
+  const newPath = new Map(renamed ?? []);
+  const gkey = (g: { entity: string | null; reason: string; file: string | null }) => [g.reason, same.get(g.entity ?? '') ?? g.entity ?? '', newPath.get(g.file ?? '') ?? g.file ?? ''].join('\0');
   const ga = new Map(gaps('a_', 'b_').map(g => [gkey(g), g])), gb = new Map(gaps('b_', 'a_').map(g => [[g.reason, g.entity ?? '', g.file ?? ''].join('\0'), g]));
-  for (const [k, g] of ga) if (!gb.has(k)) changes.push({ group: 'unresolved', change: 'removed', what: 'unresolved', statement: `unresolved: ${g.reason}`, rel: 'unresolved', src: null, dst: null, basis: 'unresolved', before: { file: g.file, line: g.line, id: 'g:' + g.id }, unsure: not_alike.length > 0 ? `the two revisions were ${not_alike[0]}` : undefined });
-  for (const [k, g] of gb) if (!ga.has(k)) changes.push({ group: 'unresolved', change: 'added', what: 'unresolved', statement: `unresolved: ${g.reason}`, rel: 'unresolved', src: null, dst: null, basis: 'unresolved', after: { file: g.file, line: g.line, id: 'g:' + g.id }, unsure: not_alike.length > 0 ? `the two revisions were ${not_alike[0]}` : undefined });
+  for (const [k, g] of ga) if (!gb.has(k)) changes.push({ group: 'unresolved', change: 'removed', what: 'unresolved', statement: `unresolved: ${g.reason}`, rel: 'unresolved', src: null, dst: null, basis: 'unresolved', before: { file: g.file, line: g.line, id: 'g:' + g.id }, unsure: alike });
+  for (const [k, g] of gb) if (!ga.has(k)) changes.push({ group: 'unresolved', change: 'added', what: 'unresolved', statement: `unresolved: ${g.reason}`, rel: 'unresolved', src: null, dst: null, basis: 'unresolved', after: { file: g.file, line: g.line, id: 'g:' + g.id }, unsure: alike });
 
   const inScope = (c: Change) => scope === null || [c.before?.file, c.after?.file].some(f => f != null && f.startsWith(scope)) || c.statement.toLowerCase().includes(scope.toLowerCase());
   const kept = changes.filter(inScope);
@@ -289,9 +326,10 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
   const rank = (c: Change) => Groups.indexOf(c.group) * 8 + (c.minor ? 4 : 0) + (c.unsure ? 2 : 0) + (c.what === 'fact' ? 0 : 1);
   kept.sort((p, q) => rank(p) - rank(q) || ((p.after ?? p.before)?.file ?? '').localeCompare((q.after ?? q.before)?.file ?? '') || ((p.after ?? p.before)?.line ?? 0) - ((q.after ?? q.before)?.line ?? 0) || p.statement.localeCompare(q.statement));
   if (a.row.analysis.gaps > 0 || b.row.analysis.gaps > 0)
-    notes.push(`The reader left ${a.row.analysis.gaps} things unresolved before and ${b.row.analysis.gaps} after. A difference in a file where that differs is marked "may be the reading"; code reached only through what is unresolved is in neither side.`);
+    notes.push(`The reader left ${a.row.analysis.gaps} things unresolved before and ${b.row.analysis.gaps} after${a.row.analysis.compile_errors + b.row.analysis.compile_errors > 0 ? ` (compile errors: ${a.row.analysis.compile_errors} and ${b.row.analysis.compile_errors})` : ''}. A fact one side lacks is marked "may be the reading" when that side could not resolve code in the same member, or did not read the project; code reached only through what is unresolved is in neither side.`);
+  if (code_only.count > 0) notes.push(`${code_only.count} members have other text and the same recorded facts${code_only.examples.length > 0 ? ` (${code_only.examples.join(', ')}${code_only.count > code_only.examples.length ? ', …' : ''})` : ''}: what changed in them is in the diff, not here.`);
   notes.push('Only facts the reader records are compared: a change inside a method that alters none of them (a different calculation, a changed constant) is not here. Read the diff for those.');
-  return { from: a.info, to: b.info, not_alike, changes: kept, lineage, moved, totals, files: { changed: changedFiles, renamed: renamed ?? [] }, notes };
+  return { from: a.info, to: b.info, not_alike, changes: kept, lineage, moved, code_only, totals, files: { changed: changedFiles, renamed: renamed ?? [] }, notes };
 }
 
 // ---- as text
@@ -320,7 +358,7 @@ export function text(c: Comparison, budget = 3000, all = false, only: readonly s
   for (const n of c.notes) tail.push(`note: ${n}`);
   tail.push('Source for a line: `evidence id=<f:…> rev=<commit>` with the commit of that side.');
   used += tokens(tail.join('\n'));
-  const at = (s: Side | undefined, label: string) => (s ? ` ${label} ${s.file ?? '?'}${s.line ? `:${s.line}` : ''}${s.id ? ` [${s.id}]` : ''}` : '');
+  const at = (s: Side | undefined, label: string) => (s && (s.file || s.id) ? ` ${label} ${s.file ?? ''}${s.file && s.line ? `:${s.line}` : ''}${s.id ? ` [${s.id}]` : ''}` : '');
   let left = 0;
   const cut: Record<string, number> = {};
   for (const g of groups) {

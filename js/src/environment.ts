@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 /**
@@ -18,4 +19,23 @@ export function environment(root: string, manifests: Iterable<string>): string[]
     if (existsSync(assets)) { try { out.push(`assets@${d}:${createHash('sha1').update(readFileSync(assets)).digest('hex')}`); } catch { /* unreadable: as if absent */ } }
   }
   return out;
+}
+
+/** The entries about what is installed beside the code, without those about this machine's shared package folder. */
+export function beside(env: string[]): string[] { return env.filter(e => !e.startsWith('package@')); }
+
+/**
+ * Whether the packages a .NET read took from the folder this machine shares between projects (`package@id/version`),
+ * and those it did not find there (`package@id/-`), are still as they were. When they are not, the same code read
+ * now could resolve more or fewer names, so a kept revision is not what a read now would give.
+ */
+export function machineStill(env: string[]): boolean {
+  const root = process.env.NUGET_PACKAGES || join(homedir(), '.nuget', 'packages');
+  for (const e of env) {
+    if (!e.startsWith('package@')) continue;
+    const at = e.lastIndexOf('/'), id = e.slice(8, at), version = e.slice(at + 1);
+    if (id.includes('..') || version.includes('..')) return false;
+    if (existsSync(version === '-' ? join(root, id) : join(root, id, version)) === (version === '-')) return false;
+  }
+  return true;
 }

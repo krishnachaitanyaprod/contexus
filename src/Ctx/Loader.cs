@@ -23,6 +23,8 @@ public sealed class LoadResult : IDisposable
     internal MSBuildWorkspace? Workspace;
     /// <summary>The value $(SolutionDir) was read with, when projects use it.</summary>
     public string? SolutionDir { get; set; }
+    /// <summary>What was taken from the package folder this machine shares between projects (SourceProject.Result.FromMachine).</summary>
+    public SortedSet<string> FromMachine { get; } = new(StringComparer.Ordinal);
     public void Dispose() => Workspace?.Dispose();
 }
 
@@ -225,6 +227,7 @@ public static class Loader
             if (!sourceOnly) log($"  {Rel(root, p)}: did not load through MSBuild, reading it from the project file and source files");
             var source = SourceProject.Build(p, name, lang, compiled, restore, log);
             compiled[p] = source.Compilation;
+            foreach (var m in source.FromMachine ?? []) result.FromMachine.Add(m);
             var reason = sourceOnly ? "read without the build, as asked" : why.TryGetValue(p, out var w) ? $"did not load through MSBuild ({w})" : "did not load through MSBuild on this machine";
             var sdkStyle = SdkOf(Xml(p)) != null;
             result.Projects.Add(new LoadedProject(p, name, lang, source.Compilation, "source-only",

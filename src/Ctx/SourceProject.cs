@@ -21,7 +21,10 @@ namespace Ctx;
 /// </summary>
 public static partial class SourceProject
 {
-    public sealed record Result(Compilation Compilation, string Note);
+    /// <param name="FromMachine">The packages taken from the package folder this machine shares between projects, as
+    /// `package@id/version`, and those asked for that it does not have, as `package@id/-`: another machine, or this
+    /// one later, can have others, so they are part of which revision a read is (docs/schema-v2.md).</param>
+    public sealed record Result(Compilation Compilation, string Note, IReadOnlyList<string>? FromMachine = null);
 
     public static Result Build(string project, string name, string language, IReadOnlyDictionary<string, Compilation> compiled,
                                bool restore, Action<string> log)
@@ -162,7 +165,7 @@ public static partial class SourceProject
             if (rootNamespace.Contains("$(") || !Identifier().IsMatch(rootNamespace)) rootNamespace = Identifier().IsMatch(name) ? name : "";
             var vbTrees = files.Select(f => VisualBasicSyntaxTree.ParseText(Read(f), vbOptions, f));
             return new Result(VisualBasicCompilation.Create(assemblyName, vbTrees, references,
-                new VisualBasicCompilationOptions(kind, globalImports: imports, rootNamespace: rootNamespace)), note);
+                new VisualBasicCompilationOptions(kind, globalImports: imports, rootNamespace: rootNamespace)), note, cached.Picked);
         }
 
         usings.AddRange(All("Using").Where(e => e.Attribute("Static") == null && e.Attribute("Alias") == null)
@@ -183,7 +186,7 @@ public static partial class SourceProject
             if (space.Contains("$(") || !Identifier().IsMatch(space)) space = Identifier().IsMatch(name) ? name : "";
             compilation = RazorFiles.Add(compilation, Path.GetDirectoryName(Path.GetFullPath(project))!, space, options, web);
         }
-        return new Result(compilation, note);
+        return new Result(compilation, note, cached.Picked);
     }
 
     /// <summary>The assemblies of the running .NET: its shared framework, not the tool's own (Roslyn, SQLite), which
@@ -544,14 +547,15 @@ public static partial class SourceProject
     /// when it is there. Only files are read: nothing is downloaded and nothing runs (a package's analyzers and
     /// build files are left alone). A version the cache does not have is stood in for by the nearest one it has.
     /// </summary>
-    static (List<string> Dlls, List<string> Missing, bool Near) FromCache(Dictionary<string, string> packages, string tfm)
+    static (List<string> Dlls, List<string> Missing, bool Near, List<string> Picked) FromCache(Dictionary<string, string> packages, string tfm)
     {
         var root = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } set ? set
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
         var dlls = new List<string>();
         var missing = new List<string>();
         var near = false;
-        if (!Directory.Exists(root)) return (dlls, packages.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList(), false);
+        var picked = new List<string>();
+        if (!Directory.Exists(root)) return (dlls, packages.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList(), false, packages.Keys.Select(k => $"package@{k.ToLowerInvariant()}/-").ToList());
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var queue = new Queue<(string Id, string Version, bool Asked)>(packages.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase).Select(p => (p.Key, p.Value, true)));
         while (queue.Count > 0 && seen.Count < 500)
@@ -560,13 +564,14 @@ public static partial class SourceProject
             if (!seen.Add(id)) continue;
             var folder = Path.Combine(root, id.ToLowerInvariant());
             var versions = Directory.Exists(folder) ? Directory.GetDirectories(folder).Select(Path.GetFileName).OfType<string>().Where(v => VersionOf(v) != null).ToList() : [];
-            if (versions.Count == 0) { if (asked) missing.Add(id); continue; }
+            if (versions.Count == 0) { if (asked) missing.Add(id); picked.Add($"package@{id.ToLowerInvariant()}/-"); continue; }
             var want = VersionOf(version);
             var pick = versions.FirstOrDefault(v => string.Equals(v, version, StringComparison.OrdinalIgnoreCase))
                 ?? (want == null ? null : versions.Where(v => VersionOf(v)!.CompareTo(want) >= 0).MinBy(v => VersionOf(v)))
                 ?? versions.MaxBy(v => VersionOf(v))!;
             if (asked && !string.Equals(pick, version, StringComparison.OrdinalIgnoreCase)) near = true;
             var at = Path.Combine(folder, pick);
+            picked.Add($"package@{id.ToLowerInvariant()}/{pick}");
             // The reference assemblies when the package has them, else its libraries, for the nearest framework.
             foreach (var kind in new[] { "ref", "lib" })
             {
@@ -583,7 +588,7 @@ public static partial class SourceProject
             foreach (var d in chosen?.Elements().Where(e => e.Name.LocalName == "dependency") ?? [])
                 if (d.Attribute("id")?.Value is { Length: > 0 } dep) queue.Enqueue((dep, d.Attribute("version")?.Value ?? "", false));
         }
-        return (dlls, missing, near);
+        return (dlls, missing, near, picked);
 
         static Version? VersionOf(string text) => Regex.Match(text, @"\d+(\.\d+){0,3}") is { Success: true } m && Version.TryParse(m.Value.Contains('.') ? m.Value : m.Value + ".0", out var v) ? v : null;
         // .NETStandard2.0 is netstandard2.0, .NETCoreApp3.1 netcoreapp3.1, .NETFramework4.7.2 net472.

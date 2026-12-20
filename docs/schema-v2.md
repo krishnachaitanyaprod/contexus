@@ -31,10 +31,19 @@ shows as removed and added when lines above it change.
 A revision is the facts of one state of the code as one reader read it:
 
 ```
-revision id = sha1(engine, reader version, reading mode, environment, tree)   first 20 hex digits
+revision id = sha1(engine, reader version, reading mode, environment, tree, facts)   first 20 hex digits
 tree        = sha1 over every file read with its hash, and every watched file with its fingerprint
-environment = what was installed beside the code: node_modules@<dir>, assets@<dir>:<hash of obj/project.assets.json>
+environment = what was installed beside the code: node_modules@<dir>, assets@<dir>:<hash of obj/project.assets.json>,
+              and what a .NET read took from the package folder the machine shares between projects:
+              package@<id>/<version>, or package@<id>/- for one asked for and not there
+facts       = sha1 over the hashes of the file groups the revision holds
 ```
+
+- The facts themselves are part of the id, so two reads that differ in any row are never one revision, whatever the
+  reason. A kept revision is reused for a commit only while its `package@` entries are still true of the machine.
+- A fact never holds the folder the code was read in. (The compiler fills in the caller's file for some attributes,
+  xunit's `[Fact]` among them; the reader leaves out what the compiler filled in. Found by the check of a history
+  read against a full read on a large repository, where it made every test method differ.)
 
 - The same files read by another reader version, in another mode (`source`, `build`), or with packages installed
   where before there were none, is another revision. The facts differ, so they are not mixed.
@@ -141,10 +150,19 @@ A thing whose id changed may still be the same thing. Three cases, never merged 
 
 A difference is marked "may be the reading", with the reason, when:
 
-- the two revisions were not read alike (reader, version, mode, environment, or one from a working folder that held
-  more than the commit). `compare` never pairs such revisions itself; a caller that does gets every difference marked;
-- the reader left different things unresolved in the fact's file on the two sides;
-- the fact's file is in a project whose project-level problems (does not compile cleanly, not read) differ.
+- the two revisions were not read alike (reader, version, mode, what was installed beside the code, a package that
+  the machine had for one side and not for the other, or one from a working folder that held more than the commit).
+  `compare` never pairs such revisions itself; a caller that does gets every difference marked. A package only one
+  side asked for is a change in the code, not in the reading;
+- the fact's file is in a project one side did not read;
+- one side lacks the fact and that side's reader left lines unresolved inside the same member, unless both sides
+  left as many lines of that member unresolved (the reading was then as incomplete before as after);
+- the same fact is resolved on one side and inferred on the other: reported once, as changed, with how it was
+  established on each side.
+
+What only describes the reading (compile error counts, how a project was loaded, hashes of a member's text) is not
+compared. Members whose text changed with the same recorded facts are counted in a note, not listed as changes.
+An attribute on a member is a contract change; a member using another member is a flow change.
 
 Every comparison also states how many things each side left unresolved, and that a change inside a method that
 alters no recorded fact is not in it.

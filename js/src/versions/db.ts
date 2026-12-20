@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { beside } from '../environment.js';
 import { Database, DatabaseSync, openReadOnly } from '../sqlite.js';
 
 export const Format = 1;
@@ -108,14 +109,16 @@ export function treeOf(files: { path: string; hash: string }[], watched: Record<
 
 /**
  * A revision is the facts of one state of the code as one reader read it: the same files, read by the same tool and
- * version, the same way, with the same things installed beside them. Change any of these and it is another revision.
- * The commit is not part of it: two commits whose read files are the same share a revision.
+ * version, the same way, with the same things installed beside them, giving the same facts. Change any of these and
+ * it is another revision. The commit is not part of it: two commits whose read files are the same share a revision.
+ * `digest` is of the facts themselves (every file group's hash), so two stores are one revision only when they hold
+ * the same rows, whatever a harvester's list of files says.
  */
-export function identity(meta: Record<string, string>, files: { path: string; hash: string }[]): Identity {
+export function identity(meta: Record<string, string>, files: { path: string; hash: string }[], digest: string): Identity {
   const engine = meta.engine ?? 'unknown', pipeline = meta.pipeline_version ?? 'unknown', reading = meta.reading ?? 'source';
   const environment = parse<string[]>(meta.environment, []).filter(x => typeof x === 'string').sort();
   const tree = treeOf(files, parse<Record<string, string>>(meta.watched, {}));
-  return { id: sha1([engine, pipeline, reading, JSON.stringify(environment), tree].join('\0')).slice(0, 20), engine, pipeline, reading, environment, tree };
+  return { id: sha1([engine, pipeline, reading, JSON.stringify(environment), tree, digest].join('\0')).slice(0, 20), engine, pipeline, reading, environment, tree };
 }
 
 // ---- keeping a store as a revision
@@ -136,14 +139,63 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
     const meta = Object.fromEntries((src.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
     if (meta.schema_version !== '4') throw new VersionsError(`the store has schema ${meta.schema_version ?? 'unknown'}: only schema 4 can be kept as a revision (its fact ids do not move with the lines). Run \`contexus index --force\` first.`);
     const files = src.prepare('SELECT path, hash FROM files').all() as { path: string; hash: string }[];
-    const idn = identity(meta, files);
     // `edited`: the files of the folder read that were uncommitted edits laid over the commit's files (the store itself cannot know).
     const uncommitted = (edited ?? parse<string[]>(meta.uncommitted, [])).slice().sort();
     const fileHash = new Map(files.map(f => [f.path, f.hash]));
     const watched = parse<Record<string, string>>(meta.watched, {});
     const dirty = uncommitted.length === 0 ? '' : sha1(uncommitted.map(p => `${p}\0${fileHash.get(p) ?? watched[p] ?? 'gone'}`).join('\n')).slice(0, 20);
+    const units = new Map<string, Unit>();
+    const unit = (path: string): Unit => {
+      let u = units.get(path);
+      if (!u) { u = { path, file_hash: fileHash.get(path) ?? null, rows: [], ents: [], edges: [], gaps: [], search: [] }; units.set(path, u); }
+      return u;
+    };
+    // Every file read has a group, even one nothing was read from: its hash is how a later change to it is seen.
+    for (const f of files) unit(f.path);
+    const entFile = new Map<string, string | null>();
+    let inferred = 0;
+    for (const r of src.prepare('SELECT id, kind, name, file, line_start, line_end, provenance, attrs FROM entities').all() as Record<string, unknown>[]) {
+      const row = [r.id, r.kind, r.name, r.file, r.line_start, r.line_end, r.provenance, r.attrs];
+      entFile.set(r.id as string, r.file as string | null);
+      const u = unit((r.file as string | null) ?? bucket(r.id as string));
+      u.ents.push(row); u.rows.push('n' + JSON.stringify(row));
+    }
+    for (const r of src.prepare('SELECT id, src, rel, dst, disc, attrs, provenance, origin, evidence_file, evidence_line FROM edges').all() as Record<string, unknown>[]) {
+      const row = [r.id, r.src, r.rel, r.dst, r.disc, r.attrs, r.provenance, r.origin, r.evidence_file, r.evidence_line];
+      if (r.provenance !== 'parsed') inferred++;
+      const u = unit((r.evidence_file as string | null) ?? entFile.get(r.src as string) ?? bucket(r.id as string));
+      u.edges.push(row); u.rows.push('e' + JSON.stringify(row));
+    }
+    const gapFiles = new Set<string>();
+    let gaps = 0;
+    for (const r of src.prepare('SELECT id, entity, reason, file, line, attrs FROM gaps').all() as Record<string, unknown>[]) {
+      const row = [r.id, r.entity, r.reason, r.file, r.line, r.attrs];
+      gaps++;
+      if (typeof r.file === 'string') gapFiles.add(r.file);
+      const u = unit((r.file as string | null) ?? bucket(r.id as string));
+      u.gaps.push(row); u.rows.push('g' + JSON.stringify(row));
+    }
+    for (const r of src.prepare('SELECT id, words, context, role, line FROM search').all() as Record<string, unknown>[]) {
+      const row = [r.id, r.words, r.context, r.role, r.line];
+      const u = unit(entFile.get(r.id as string) ?? bucket(r.id as string));
+      u.search.push(row); u.rows.push('s' + JSON.stringify(row));
+    }
+    const projects = src.prepare("SELECT id, attrs FROM entities WHERE kind = 'project'").all() as { id: string; attrs: string | null }[];
+    const analysis: Analysis = {
+      gaps, files_with_gaps: gapFiles.size, inferred,
+      compile_errors: projects.reduce((n, p) => n + (Number(parse<Record<string, unknown>>(p.attrs, {}).compile_errors) || 0), 0),
+      projects_not_read: projects.filter(p => parse<Record<string, unknown>>(p.attrs, {}).load === 'not read').map(p => p.id).sort(),
+    };
+
+    const hashes = new Map<Unit, { hash: string; body: string }>();
+    for (const u of units.values()) {
+      u.rows.sort();
+      const body = u.rows.join('\n');
+      hashes.set(u, { hash: sha1(`${u.path}\0${u.file_hash ?? ''}\0${body}`), body });
+    }
+    const idn = identity(meta, files, sha1([...hashes.values()].map(h => h.hash).sort().join('\n')));
     // `tracked`: the files the commit holds. A working folder that read only those, unedited, with nothing installed, read what an export would.
-    const asCommit = edited === null && (how === 'export' || (uncommitted.length === 0 && idn.environment.length === 0 && tracked !== null
+    const asCommit = edited === null && (how === 'export' || (uncommitted.length === 0 && beside(idn.environment).length === 0 && tracked !== null
       && files.every(f => tracked.has(f.path)) && Object.keys(watched).every(k => tracked.has(k))));
     const state = { commit: meta.snapshot ?? '', dirty, uncommitted: JSON.stringify(uncommitted), branch: meta.branch || null };
 
@@ -153,49 +205,6 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
       const result: Ingested = { rev: idn.id, known: had?.complete === 1, units: 0, new_units: 0, rows: 0, new_rows: 0, seconds: 0 };
       if (!result.known) {
         if (had) forget(db, idn.id);
-        const units = new Map<string, Unit>();
-        const unit = (path: string): Unit => {
-          let u = units.get(path);
-          if (!u) { u = { path, file_hash: fileHash.get(path) ?? null, rows: [], ents: [], edges: [], gaps: [], search: [] }; units.set(path, u); }
-          return u;
-        };
-        // Every file read has a group, even one nothing was read from: its hash is how a later change to it is seen.
-        for (const f of files) unit(f.path);
-        const entFile = new Map<string, string | null>();
-        let inferred = 0;
-        for (const r of src.prepare('SELECT id, kind, name, file, line_start, line_end, provenance, attrs FROM entities').all() as Record<string, unknown>[]) {
-          const row = [r.id, r.kind, r.name, r.file, r.line_start, r.line_end, r.provenance, r.attrs];
-          entFile.set(r.id as string, r.file as string | null);
-          const u = unit((r.file as string | null) ?? bucket(r.id as string));
-          u.ents.push(row); u.rows.push('n' + JSON.stringify(row));
-        }
-        for (const r of src.prepare('SELECT id, src, rel, dst, disc, attrs, provenance, origin, evidence_file, evidence_line FROM edges').all() as Record<string, unknown>[]) {
-          const row = [r.id, r.src, r.rel, r.dst, r.disc, r.attrs, r.provenance, r.origin, r.evidence_file, r.evidence_line];
-          if (r.provenance !== 'parsed') inferred++;
-          const u = unit((r.evidence_file as string | null) ?? entFile.get(r.src as string) ?? bucket(r.id as string));
-          u.edges.push(row); u.rows.push('e' + JSON.stringify(row));
-        }
-        const gapFiles = new Set<string>();
-        let gaps = 0;
-        for (const r of src.prepare('SELECT id, entity, reason, file, line, attrs FROM gaps').all() as Record<string, unknown>[]) {
-          const row = [r.id, r.entity, r.reason, r.file, r.line, r.attrs];
-          gaps++;
-          if (typeof r.file === 'string') gapFiles.add(r.file);
-          const u = unit((r.file as string | null) ?? bucket(r.id as string));
-          u.gaps.push(row); u.rows.push('g' + JSON.stringify(row));
-        }
-        for (const r of src.prepare('SELECT id, words, context, role, line FROM search').all() as Record<string, unknown>[]) {
-          const row = [r.id, r.words, r.context, r.role, r.line];
-          const u = unit(entFile.get(r.id as string) ?? bucket(r.id as string));
-          u.search.push(row); u.rows.push('s' + JSON.stringify(row));
-        }
-        const projects = src.prepare("SELECT id, attrs FROM entities WHERE kind = 'project'").all() as { id: string; attrs: string | null }[];
-        const analysis: Analysis = {
-          gaps, files_with_gaps: gapFiles.size, inferred,
-          compile_errors: projects.reduce((n, p) => n + (Number(parse<Record<string, unknown>>(p.attrs, {}).compile_errors) || 0), 0),
-          projects_not_read: projects.filter(p => parse<Record<string, unknown>>(p.attrs, {}).load === 'not read').map(p => p.id).sort(),
-        };
-
         const find = db.prepare('SELECT id FROM units WHERE hash = ?');
         const add = db.prepare('INSERT INTO units(hash, path, file_hash, n, bytes) VALUES (?, ?, ?, ?, ?)');
         const tie = db.prepare('INSERT INTO revision_units(rev, unit) VALUES (?, ?)');
@@ -208,9 +217,7 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
           .run(idn.id, idn.engine, idn.pipeline, idn.reading, JSON.stringify(idn.environment), idn.tree, how, JSON.stringify(analysis), JSON.stringify(meta),
                Number(meta.read_seconds) || null, now(), now());
         for (const u of units.values()) {
-          u.rows.sort();
-          const body = u.rows.join('\n');
-          const hash = sha1(`${u.path}\0${u.file_hash ?? ''}\0${body}`);
+          const { hash, body } = hashes.get(u)!;
           let id = (find.get(hash) as { id: number } | undefined)?.id;
           result.units++; result.rows += u.rows.length;
           if (id === undefined) {

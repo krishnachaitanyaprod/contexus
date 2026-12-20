@@ -1050,9 +1050,12 @@ export class Libraries {
 
   /** SQL tagged templates: sql`SELECT ...`, Prisma.sql`...`, prisma.$queryRaw`...`. */
   tagged(sf: ts.SourceFile, n: ts.TaggedTemplateExpression, owner: string): void {
-    const tag = strip(n.tag);
+    // The tag itself, or the thing it is taken from: sql.unsafe`...`, sql.type(shape)`...` (slonik).
+    let tag = strip(n.tag);
+    if (ts.isCallExpression(tag)) tag = strip(tag.expression);
     const name = ts.isIdentifier(tag) ? tag.text : ts.isPropertyAccessExpression(tag) ? tag.name.text : '';
-    if (!SqlTag.test(name) && !/^\$(queryRaw|executeRaw)(Unsafe)?$/.test(name)) return;
+    const from = ts.isPropertyAccessExpression(tag) && ts.isIdentifier(strip(tag.expression)) ? (strip(tag.expression) as ts.Identifier).text : '';
+    if (!SqlTag.test(name) && !SqlTag.test(from) && !/^\$(queryRaw|executeRaw)(Unsafe)?$/.test(name)) return;
     const text = sqlText(n.template);
     if (text && LooksSql.test(text)) this.sql(owner, text, this.h.rel(sf), this.h.line(sf, n), n);
   }
