@@ -763,7 +763,7 @@ public sealed partial class CoreReader(string root, Facts facts)
 
     // ---------------------------------------------------------------- bodies: calls, creations, reads and writes
 
-    sealed record Use(ISymbol Owner, string Rel, ISymbol Target, Location Location, bool Write, ImmutableArray<ITypeSymbol> TypeArgs, ISymbol? Constructor = null);
+    sealed record Use(ISymbol Owner, string Rel, ISymbol Target, Location Location, bool Write, ImmutableArray<ITypeSymbol> TypeArgs, ISymbol? Constructor = null, bool OnlyCandidate = false);
 
     [DiagnosticAnalyzer(LanguageNames.CSharp, LanguageNames.VisualBasic)]
     sealed class Collector : DiagnosticAnalyzer
@@ -827,8 +827,13 @@ public sealed partial class CoreReader(string root, Facts facts)
                 case ITypeOfOperation t:
                     Uses.Add(new Use(owner, "uses_type", t.TypeOperand, loc, false, []));
                     break;
-                case IInvalidOperation when op.Parent is not IInvalidOperation:
-                    Unresolved.Add((loc, "code the compiler could not resolve", owner));
+                case IInvalidOperation:
+                    // A call the compiler could not bind (a type it needs is in a package that was not restored) that still names
+                    // one method of the repository: kept as that rule's conclusion. The line stays listed as unresolved.
+                    if (op.Syntax.GetType().Name == "InvocationExpressionSyntax" && op.SemanticModel?.GetSymbolInfo(op.Syntax) is { Symbol: null, CandidateSymbols: [IMethodSymbol { MethodKind: MethodKind.Ordinary } only] }
+                        && only.Locations.Any(l => l.IsInSource))
+                        Uses.Add(new Use(owner, "calls", only, loc, false, [], OnlyCandidate: true));
+                    if (op.Parent is not IInvalidOperation) Unresolved.Add((loc, "code the compiler could not resolve", owner));
                     break;
                 case IDynamicInvocationOperation or IDynamicMemberReferenceOperation or IDynamicObjectCreationOperation:
                     Unresolved.Add((loc, "dynamic: the target is only known when the program runs", owner));
@@ -898,7 +903,8 @@ public sealed partial class CoreReader(string root, Facts facts)
             if (u.Rel == "uses_type" && dst != null && facts.Entities[dst].Kind == "external") dst = null;
             if (dst != null)
             {
-                var edge = facts.Edge(src, u.Rel, dst, file, line);
+                var edge = u.OnlyCandidate ? facts.Edge(src, u.Rel, dst, file, line, "inferred").Rule("call.only-candidate") : facts.Edge(src, u.Rel, dst, file, line);
+                if (u.OnlyCandidate) edge.Attrs["via"] = "the compiler could not bind this call (a type it needs was not loaded); it names this one method";
                 if (u.Write) edge.Attrs["write"] = true;
                 // A call made in a catch: what it changes undoes a failed step.
                 if (u.Rel == "calls" && BodyNotes.InCatch(u.Location)) edge.Attrs["on_failure"] = true;

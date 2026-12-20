@@ -38,6 +38,7 @@ const RuleMeaning = {
   'call.implementation-of-interface': 'A call on an interface or abstract class: each class that implements it may be the one that runs. Cited: the call.',
   'route.partial-path': 'A route whose prefix the reader could not work out in full: the path is the part it read. Cited: the route.',
   'orm.operation-by-method-name': 'The operation is taken from the name of a repository method (deleteBySubscriber deletes). Cited: the call.',
+  'call.only-candidate': 'The compiler could not bind the call (a type it needs was not loaded) and it names exactly one method of the repository. Cited: the call.',
   'di.registration': 'A call of the interface member runs this implementation, because the class is registered for the interface. Cited: the implementation; the registration is in attrs.via.',
   'di.only-implementation': 'No registration was found; the class is the only one outside the tests that implements the interface.',
   'ef.saved-with-parent': 'A row added or updated through Entity Framework saves the rows in its collections with it. With attrs.possible, the reader did not see the collection filled. Cited: the line that adds or updates the parent.',
@@ -209,7 +210,7 @@ if (cmd === 'citations') {
   if (misses.length) console.log(`\nIn the inventory, not in the store (missed, or the inventory is wrong):\n  ${misses.join('\n  ')}`);
   if (extras.length) console.log(`\nIn the store, not in the inventory (wrong, or the inventory missed it):\n  ${[...new Set(extras)].join('\n  ')}`);
   db.close();
-} else {
-  console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 8).join('\n'));
+} else if (cmd !== 'rules') {
+  console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(1, 9).join('\n'));
   process.exit(cmd ? 1 : 0);
 }

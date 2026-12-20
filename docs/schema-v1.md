@@ -76,6 +76,7 @@ line the rule read, which is not always a line of the subject.
 | `call.implementation-of-interface` | JS | `calls` | A call on an interface or abstract class: each class that implements it may be the one that runs. Cited: the call. |
 | `route.partial-path` | JS | `serves_http` | A route whose prefix the reader could not work out in full: the path is the part it read. Cited: the route. |
 | `orm.operation-by-method-name` | JS | `reads_table, writes_table` | The operation is taken from the name of a repository method (deleteBySubscriber deletes). Cited: the call. |
+| `call.only-candidate` | .NET | `calls` | The compiler could not bind the call (a type it needs was not loaded) and it names exactly one method of the repository. Cited: the call. |
 | `di.registration` | .NET | `resolves_to` | A call of the interface member runs this implementation, because the class is registered for the interface. Cited: the implementation; the registration is in attrs.via. |
 | `di.only-implementation` | .NET | `resolves_to` | No registration was found; the class is the only one outside the tests that implements the interface. |
 | `ef.saved-with-parent` | .NET | `writes_table` | A row added or updated through Entity Framework saves the rows in its collections with it. With attrs.possible, the reader did not see the collection filled. Cited: the line that adds or updates the parent. |
