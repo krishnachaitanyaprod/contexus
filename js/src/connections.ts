@@ -1,3 +1,4 @@
+import * as contract from './contract.js';
 import { writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { Facts, Entity, ordinal } from './facts.js';
@@ -95,7 +96,7 @@ export function write(outDir: string, facts: Facts): ConnectionsResult {
     const [from, to] = k.split('\u0000');
     lines.push(`### ${from} → ${to}`, '');
     const list = groups.get(k)!.sort((a, b) => ordinal(a.call.door.kind, b.call.door.kind) || ordinal(a.call.door.key, b.call.door.key) || ordinal(a.call.door.file, b.call.door.file) || (a.call.door.line ?? 0) - (b.call.door.line ?? 0));
-    const out = [...new Set(list.map(x => `- ${linker.label(x.call.door)} from ${site(x.call.door)} → handled by ${site(x.serve.door)}${x.exact ? '' : ' (**possible**: only the end of the path agrees)'}`))];
+    const out = [...new Set(list.map(x => `- ${linker.label(x.call.door)} from ${site(x.call.door)} → handled by ${site(x.serve.door)}${x.exact ? '' : ' (**possible**: only the end of the path agrees)'}${contract.sentences(contract.compare(x.call.door, x.serve.door)).map(f => `\n  - fields: ${f}`).join('')}`))];
     lines.push(...out.slice(0, 300), '');
   }
 

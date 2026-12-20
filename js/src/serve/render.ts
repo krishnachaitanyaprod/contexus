@@ -82,7 +82,13 @@ export function line(i: Item): string {
   const detail = i.detail ? ` (${i.detail.slice(0, 320)})` : '';
   if (i.rel === 'unresolved') return `${i.src ? short(i.src) : '?'}: ${i.dst}${detail}  ${at}${flags(i)}  ${i.id}`;
   if (i.src === null) return `${i.rel} ${i.dst}${detail}  ${at}${other}${flags(i)}  ${i.id.split('<')[0]}`;
-  return `${short(i.src)} ${i.rel} ${i.dst ? short(i.dst) : '?'}${detail}  ${at}${other}${flags(i)}${code(i)}  ${i.id.split('<')[0]}`;
+  return `${short(i.src)} ${i.rel} ${i.dst ? short(i.dst) : '?'}${detail}  ${at}${other}${flags(i)}${code(i)}  ${i.id.split('<')[0]}${fields(i)}`;
+}
+
+/** The fields the two ends of a connection were seen to send, take, answer and read, side by side. */
+function fields(i: Item): string {
+  const said = i.other_repository?.fields ?? i.fields ?? [];
+  return said.length > 0 ? `\n      fields, the two sides as their readers saw them: ${said.join('\n        ')}` : '';
 }
 
 // ---- the outline of calls, and effects grouped under the code that has them

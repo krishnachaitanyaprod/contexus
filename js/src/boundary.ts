@@ -26,6 +26,39 @@ export interface Door {
   carries_more?: number;
   /** Where the whole object is given to code that was not followed. */
   handed_on?: { to: string; file?: string; line?: number }[];
+  /** A member of what comes in whose name on the wire is written in the code: member -> wire name. */
+  wire?: Record<string, string>;
+  /** For a call: the fields of the body or message given there, and the fields read from the answer. `_open`: not seen whole. */
+  sends?: string[]; sends_named?: string; sends_wire?: Record<string, string>; sends_open?: boolean; sends_type?: string;
+  reads?: string[]; reads_open?: boolean;
+  /** For a way in: the fields its handler reads from the body (where the reader has no types to go by), and what it answers with. */
+  takes?: string[]; takes_open?: boolean;
+  answers?: string[]; answers_named?: string; answers_wire?: Record<string, string>; answers_open?: boolean; answers_type?: string;
+}
+
+const FieldLists = ['sends', 'reads', 'takes', 'answers'] as const;
+const FieldFlags = ['sends_open', 'reads_open', 'takes_open', 'answers_open'] as const;
+const FieldWords = ['sends_named', 'sends_type', 'answers_named', 'answers_type'] as const;
+const FieldMaps = ['sends_wire', 'answers_wire', 'wire'] as const;
+const MostFields = 40;
+// A field's name is a word of code: anything else (from a file another repository wrote, say) is not taken.
+const fieldName = (x: unknown): x is string => typeof x === 'string' && /^[\w.$@-]{1,120}$/.test(x);
+const typeName = (x: unknown): x is string => typeof x === 'string' && /^[\w.$<>,\[\]? -]{1,160}$/.test(x);
+
+/** The fields of a contract from a reader's attrs or from another repository's file: only what has the right shape is taken. */
+export function fieldsOf(a: Record<string, unknown>, dir: string): Partial<Door> {
+  const out: Partial<Door> = {};
+  const mine = (k: string) => dir === 'calls' ? /^(sends|reads)/.test(k) : !/^(sends|reads)/.test(k);
+  for (const k of FieldLists) if (mine(k) && Array.isArray(a[k])) out[k] = [...new Set((a[k] as unknown[]).filter(fieldName))].sort(ordinal).slice(0, MostFields);
+  for (const k of FieldFlags) if (mine(k) && a[k] === true && out[k.replace('_open', '') as typeof FieldLists[number]]) out[k] = true;
+  for (const k of FieldWords) if (mine(k) && (k.endsWith('_type') ? typeName(a[k]) : a[k] === 'wire' || a[k] === 'declared') && out[k.split('_')[0] as 'sends' | 'answers']) out[k] = a[k] as string;
+  for (const k of FieldMaps) {
+    const v = a[k];
+    if (!mine(k) || typeof v !== 'object' || v === null || Array.isArray(v)) continue;
+    const pairs = Object.entries(v as Record<string, unknown>).filter(([n, w]) => fieldName(n) && fieldName(w)).sort((x, y) => ordinal(x[0], y[0])).slice(0, MostFields) as [string, string][];
+    if (pairs.length > 0) out[k] = Object.fromEntries(pairs);
+  }
+  return out;
 }
 
 /** what: uses (a member of the message or request), reads or writes (a table), publishes, enqueues, calls. */
@@ -104,6 +137,11 @@ function doesOf(facts: Facts, door: Edge, kind: string, from: Map<string, Edge[]
     const names = (from.get(t) ?? []).filter(m => m.rel === 'has_member').map(m => facts.entities.get(m.dst)).filter(m => m && (m.kind === 'property' || m.kind === 'field')).map(m => short(m!.name)).sort(ordinal);
     for (const n of names) if (!members.includes(n)) members.push(n);
   }
+  const wire: Record<string, string> = {};
+  for (const t of [...carried].sort(ordinal))
+    for (const m of (from.get(t) ?? []).filter(m => m.rel === 'has_member').map(m => facts.entities.get(m.dst)))
+      if (m && typeof m.attrs.wire_name === 'string' && fieldName(m.attrs.wire_name) && members.slice(0, MostCarried).includes(short(m.name))) wire[short(m.name).split('.').pop()!] = m.attrs.wire_name;
+  if (Object.keys(wire).length > 0) out.wire = Object.fromEntries(Object.entries(wire).sort((a, b) => ordinal(a[0], b[0])));
   if (members.length > 0) { out.carries = members.slice(0, MostCarried); if (members.length > MostCarried) out.carries_more = members.length - MostCarried; }
   // Given whole to a call that the walk above did not enter (another package, or more than three calls away): unknown from here on.
   const walked = new Set(order);
@@ -180,6 +218,7 @@ export function doorOf(facts: Facts, e: Edge): Door | null {
     member: src ? src.name : '', file: e.file, line: e.line,
     via: typeof e.attrs.via === 'string' ? e.attrs.via : '', host: typeof e.attrs.host === 'string' ? e.attrs.host : null,
     partial: e.attrs.partial !== undefined && e.attrs.partial !== null, inferred: e.provenance === 'inferred',
+    ...fieldsOf(e.attrs, dir),
   };
 }
 
@@ -203,6 +242,7 @@ export function json(doors: Door[]): string {
     if (d.carries && d.carries.length > 0) { o.carries = d.carries; if (d.carries_more) o.carries_more = d.carries_more; }
     if (d.handed_on && d.handed_on.length > 0) o.handed_on = d.handed_on;
     if (d.does && d.does.length > 0) { o.does = d.does; if (d.does_more) o.does_more = d.does_more; }
+    for (const k of [...FieldLists, ...FieldFlags, ...FieldWords, ...FieldMaps]) if (d[k] !== undefined) o[k] = d[k];
     (d.dir === 'serves' ? out.serves : out.calls).push(o);
   }
   return JSON.stringify(out, null, 2) + '\n';
@@ -297,6 +337,7 @@ export function parse(text: string): Door[] {
       };
       if (does.length > 0) { door.does = does; if (typeof o.does_more === 'number' && Number.isInteger(o.does_more) && o.does_more > 0) door.does_more = o.does_more; }
       if (o.reads_recorded === true) door.reads_recorded = true;
+      Object.assign(door, fieldsOf(o, dir));
       if (Array.isArray(o.carries)) {
         const c = o.carries.filter((x): x is string => typeof x === 'string').map(x => clean(x, 120)).filter(x => x.length > 0).slice(0, 40);
         if (c.length > 0) { door.carries = c; if (typeof o.carries_more === 'number' && Number.isInteger(o.carries_more) && o.carries_more > 0) door.carries_more = o.carries_more; }

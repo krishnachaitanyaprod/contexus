@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path';
 import * as redact from '../redact.js';
 import * as routes from '../routes.js';
 import * as search from '../search.js';
+import * as boundary from '../boundary.js';
+import * as contract from '../contract.js';
 import { Edge, Ent, FileState, Gap, Revision, Store } from './store.js';
 
 /** Followed from caller to what it runs. */
@@ -87,7 +89,11 @@ export interface Item {
     /** Whether that repository's context records which members of what comes in its code reads. False: nothing is known about reads, whatever is listed. */
     reads_recorded?: boolean;
     /** The members its own copy of the message has; and where the whole object is given to code that was not followed. */
-    carries?: string[]; carries_more?: number; handed_on?: { to: string; file?: string; line?: number }[] };
+    carries?: string[]; carries_more?: number; handed_on?: { to: string; file?: string; line?: number }[];
+    /** The fields each side's reader saw, laid side by side when the link was made: sentences, with how names were compared and what was not seen. */
+    fields?: string[] };
+  /** For a call of something this repository serves itself: the same, between the two projects. */
+  fields?: string[];
   state: FileState;
   score: number;
 }
@@ -538,7 +544,10 @@ export class Retriever {
         for (const x of this.store.to(id, [...Uses, ...Data])) {
           if (x.src === e.id) continue;
           const handles = this.isTrigger(e) && (Triggers as readonly string[]).includes(x.rel);
-          items.push(this.fact(x, handles ? 'handlers' : this.isTest(this.ent(x.src), x) ? 'tests' : 'direct users', 2, handles ? {} : { depth: 1 }));
+          const it = this.fact(x, handles ? 'handlers' : this.isTest(this.ent(x.src), x) ? 'tests' : 'direct users', 2, handles ? {} : { depth: 1 });
+          const fields = this.isTrigger(e) && !handles ? this.fieldsBetween(x, e) : [];
+          if (fields.length > 0) it.fields = fields;
+          items.push(it);
           this.atCall(x, 1.8, items);
           // What this repository sends from here, another one receives.
           if (/^(publishes|enqueues|calls_)/.test(x.rel)) for (const l of this.links().out.get(`${x.file}:${x.line}`) ?? []) items.push(this.elsewhere(this.fact(x, '', 0), l, 2.4, 'out'));
@@ -563,6 +572,18 @@ export class Retriever {
     }
     notes.push('Uses made through reflection, strings or code the store lists as unresolved are not here.');
     return this.reply(`impact ${term}`, items, notes);
+  }
+
+  /** A call of a route or message this repository serves itself: the fields the two sides' readers saw, side by side, from the boundary file of the last read. */
+  private doors: boundary.Door[] | null = null;
+  private fieldsBetween(call: Edge, served: Ent): string[] {
+    if (this.store.kept) return [];
+    if (this.doors === null) {
+      try { this.doors = boundary.parse(readFileSync(join(this.store.root, '.ctx', boundary.Name), 'utf8')); } catch { this.doors = []; }
+    }
+    const c = this.doors.find(d => d.dir === 'calls' && d.key === served.name && d.file === call.file && d.line === call.line);
+    const s = this.doors.filter(d => d.dir === 'serves' && d.key === served.name);
+    return c && s.length === 1 ? contract.sentences(contract.compare(c, s[0])) : [];
   }
 
   // ---- evidence
@@ -715,7 +736,8 @@ export class Retriever {
         data.services = (doc.services ?? []).map(s => s.name);
         for (const l of doc.links ?? []) {
           const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null; does?: unknown; does_more?: unknown; reads_recorded?: unknown; carries?: unknown; carries_more?: unknown; handed_on?: unknown };
-          const other = { dir: l.dir === 'in' ? 'in' as const : 'out' as const, service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true, moved: moved.get(there.service) ?? null,
+          const said = Array.isArray((l as { fields?: unknown }).fields) ? ((l as { fields: unknown[] }).fields).filter((x): x is string => typeof x === 'string').slice(0, 8).map(x => clean(x).slice(0, 400)) : [];
+          const other = { dir: l.dir === 'in' ? 'in' as const : 'out' as const, ...(said.length > 0 ? { fields: said } : {}), service: clean(there.service), context_at: at.get(there.service) ?? null, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true, moved: moved.get(there.service) ?? null,
             ...(Array.isArray(there.does) && there.does.length > 0 ? { does: (there.does as Record<string, unknown>[]).slice(0, 24).filter(a => a && typeof a.what === 'string' && typeof a.name === 'string')
               .map(a => ({ what: clean(a.what), name: clean(a.name), op: typeof a.op === 'string' ? clean(a.op) : undefined, file: typeof a.file === 'string' ? clean(a.file) : undefined, line: typeof a.line === 'number' ? a.line : undefined, inferred: a.inferred === true || undefined })),
               does_more: typeof there.does_more === 'number' ? there.does_more : undefined } : {}),
