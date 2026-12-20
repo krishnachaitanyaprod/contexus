@@ -8,6 +8,8 @@ import * as search from './search.js';
 import * as redact from './redact.js';
 import { brief, overview } from './brief.js';
 import * as fresh from './fresh.js';
+import * as names from './names.js';
+import * as ask from './ask.js';
 
 // find, show, callers, flow, brief, code and sql, answered from .ctx/store.db opened read-only.
 export interface Row { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; attrs: string | null; provenance: string }
@@ -45,6 +47,77 @@ export class Ctx {
     if (this.folders === null) return true;
     if (r.file === null) return true;
     return this.folders.some(f => f === '' || r.file!.startsWith(f + '/'));
+  }
+  /** Whether a thing is in the project --project names: .NET code by the project its id names, other code by its folder. */
+  within(r: Row): boolean {
+    if (this.project === null) return true;
+    return this.dotnet(r) ? this.inDotnetProject(r) : this.inProject(r);
+  }
+
+  // Which reader a fact came from decides how it is named and worded: the answers about C# are those of the .NET
+  // tool, the answers about JavaScript those of this one. A repository can hold both, so it is asked per thing.
+  private reader: string | undefined;
+  private readonly readBy = new Map<string, boolean>();
+  /** Which readers wrote the store: dotnet, js, or dotnet+js. */
+  get engine(): string {
+    if (this.reader === undefined)
+      try { this.reader = (this.db.prepare("SELECT value FROM meta WHERE key = 'engine'").get() as { value: string } | undefined)?.value ?? 'js'; } catch { this.reader = 'js'; }
+    return this.reader;
+  }
+  /** Whether a thing is a fact of .NET code: by its id, or for a thing with no language in its id (a route, a table,
+   * a setting) by the reader that found it. What both readers found keeps the wording of this tool. */
+  dotnet(r: { id: string } | string): boolean {
+    const id = typeof r === 'string' ? r : r.id;
+    if (id.startsWith('dotnet:')) return true;
+    if (id.startsWith('js:')) return false;
+    if (this.engine === 'dotnet') return true;
+    if (!this.engine.includes('dotnet')) return false;
+    let by = this.readBy.get(id);
+    if (by === undefined) {
+      try { by = (this.db.prepare('SELECT engine FROM entities WHERE id = ?').get(id) as { engine: string | null } | undefined)?.engine === 'dotnet'; } catch { by = false; }
+      this.readBy.set(id, by);
+    }
+    return by;
+  }
+
+  /** The .NET projects --project names, by the name their ids are written with (eShopWinForms~2); null when it names none. */
+  private owners: Set<string> | null | undefined;
+  private dotnetOwners(): Set<string> | null {
+    if (this.owners !== undefined) return this.owners;
+    const wanted = this.project!.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+    const found: { owner: string; file: string | null; byName: boolean }[] = [];
+    for (const p of this.rows("kind = 'project'")) {
+      const assembly = attrs(p).assembly;
+      const owner = typeof assembly === 'string' ? assembly : p.name;
+      const file = p.file?.replace(/\\/g, '/') ?? null;
+      const byName = p.name.toLowerCase() === wanted || owner.toLowerCase() === wanted;
+      if (byName || (file !== null && (file.toLowerCase() === wanted || ('/' + file).toLowerCase().includes('/' + wanted + '/')))) found.push({ owner, file, byName });
+    }
+    this.owners = found.length === 0 ? null : new Set(found.map(f => f.owner.toLowerCase()));
+    if (found.filter(f => f.byName).length > 1 && new Set(found.map(f => f.file)).size > 1)
+      this.err(`contexus: note: --project ${this.project} names ${found.length} projects. For one of them, give its folder or project file: ${found.map(f => f.file ?? f.owner).sort(ordinal).join(', ')}`);
+    return this.owners;
+  }
+  private inDotnetProject(r: Row): boolean {
+    if (r.file === null && !r.id.startsWith('dotnet:')) return true; // a route or a table is in no one project
+    const project = this.project!.toLowerCase();
+    // The project an id names is the answer when --project was resolved to projects: two projects in one folder are told apart.
+    const owners = this.dotnetOwners();
+    const named = names.owner(r.id) ?? (r.id.startsWith('ui:event:') ? names.owner('dotnet:' + r.id.slice(3)) : null);
+    if (owners !== null && named !== null) return owners.has(named.toLowerCase());
+    const owner = names.owner(r.id)?.toLowerCase() ?? null;
+    const file = r.file?.toLowerCase() ?? null;
+    return (owner !== null && (owner === project || (owner.split('~')[0] === project && file === null))) ||
+      (file !== null && ('/' + file).includes('/' + project.replace(/^\/+|\/+$/g, '') + '/')) ||
+      (file !== null && file.slice(file.lastIndexOf('/') + 1).replace(/\.[^.]*$/, '') === project);
+  }
+  /** The same as within, but a thing of .NET code that is in no one project (a route, a setting, a table) counts only
+   * when something of the project serves, calls, reads or sets it. */
+  withinOnly(r: Row): boolean {
+    if (this.project === null || !this.dotnet(r)) return this.within(r);
+    if (r.file !== null || r.id.startsWith('dotnet:')) return this.within(r);
+    return this.rows('id IN (SELECT src FROM edges WHERE dst = ? UNION SELECT dst FROM edges WHERE src = ?)', r.id, r.id)
+      .some(n => (n.file !== null || n.id.startsWith('dotnet:')) && this.within(n));
   }
 }
 
@@ -86,7 +159,7 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
   };
   const folder = resolve(option('--in') ?? '.');
   let kind = option('--kind')?.toLowerCase() ?? null;
-  kind = kind === null ? null : ({ route: 'http_route', routes: 'http_route', endpoint: 'http_route', http: 'http_route', setting: 'config_key', settings: 'config_key', env: 'config_key', config: 'config_key', file: 'module', files: 'module', component: 'function', page: 'http_route', packages: 'package' } as Record<string, string>)[kind] ?? kind;
+  const kindSaid = kind;
   const limitText = option('--limit');
   const limit = limitText && Number(limitText) > 0 ? Number(limitText) : null;
   const project = option('--project');
@@ -115,16 +188,30 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
       c.folders = found.length > 0 ? found.map(r => (attrs(r).folder as string | undefined) ?? '') : [p];
     }
     const term = args.join(' ');
+    // Where only .NET code is read, --lines is checked before the name is looked up, as the .NET tool does.
+    if (range !== null && c.engine === 'dotnet') {
+      const m = /^\s*[+-]?(\d+)\s*-\s*[+-]?(\d+)\s*$/.exec(range);
+      if (!m || range.split('-').length !== 2 || Number(m[1]) < 1 || Number(m[2]) < Number(m[1])) { err('contexus: --lines takes the first and the last line, as in --lines 30-60'); return 1; }
+    }
+    // The kinds as people say them. A page is a view in .NET code and a route in JavaScript; where both are read, the
+    // words only one of them has are kept and the others mean what they mean in JavaScript.
+    const said: Record<string, string> = {
+      ...(c.engine.includes('dotnet') ? { table: 'db_table', tables: 'db_table', page: 'view', pages: 'view', views: 'view', message: 'queue', messages: 'queue' } : {}),
+      route: 'http_route', routes: 'http_route', endpoint: 'http_route', http: 'http_route', setting: 'config_key', settings: 'config_key', config: 'config_key', packages: 'package',
+      ...(c.engine !== 'dotnet' ? { env: 'config_key', file: 'module', files: 'module', component: 'function', page: 'http_route' } : {}),
+    };
+    if (kindSaid !== null) kind = Object.hasOwn(said, kindSaid) ? said[kindSaid] : kindSaid; // not a word every object answers to (constructor)
     if (kind !== null && command !== 'sql') {
       const kinds = (db.prepare('SELECT DISTINCT kind FROM entities ORDER BY kind').all() as { kind: string }[]).map(r => r.kind);
-      if (!kinds.includes(kind)) { err(`contexus: nothing in this context is of the kind "${kind}". The kinds here: ${kinds.join(', ')} (also: route, setting, file)`); return 1; }
+      if (!kinds.includes(kind)) { err(`contexus: nothing in this context is of the kind "${kind}". The kinds here: ${kinds.join(', ')} (also: ${c.engine === 'dotnet' ? 'route, table, page, setting, message' : 'route, setting, file'})`); return 1; }
     }
     switch (command) {
       case 'find': return find(c, term, kind, limit ?? 15);
-      case 'show': { const r = pick(c, term, kind); return typeof r === 'number' ? r : show(c, r, limit ?? Number.MAX_SAFE_INTEGER, only); }
-      case 'callers': { const r = pick(c, term, kind); return typeof r === 'number' ? r : callers(c, r, up, limitText === '0' ? 0 : limit, page, steps); }
-      case 'flow': { const r = pick(c, term, kind, 'flow'); return typeof r === 'number' ? r : flow(c, r, steps); }
-      case 'code': { const r = pick(c, term, kind, 'code'); return typeof r === 'number' ? r : code(c, r, limit ?? 150, range, about); }
+      // A name is settled, and the thing it stands for answered about, by the rules of the reader the thing came from.
+      case 'show': { const r = one(c, term, kind, 'show'); return typeof r === 'number' ? r : c.dotnet(r) ? showDotnet(c, r, limit ?? Number.MAX_SAFE_INTEGER, only) : show(c, r, limit ?? Number.MAX_SAFE_INTEGER, only); }
+      case 'callers': { const r = one(c, term, kind, 'callers'); return typeof r === 'number' ? r : c.dotnet(r) ? ask.callers(c, r, up, limitText === '0' ? 0 : limit, page, steps) : callers(c, r, up, limitText === '0' ? 0 : limit, page, steps); }
+      case 'flow': { const r = one(c, term, kind, 'flow'); return typeof r === 'number' ? r : c.dotnet(r) ? ask.flow(c, r, steps) : flow(c, r, steps); }
+      case 'code': { const r = one(c, term, kind, 'code'); return typeof r === 'number' ? r : code(c, r, limit ?? 150, range, about); }
       case 'brief': { if (term === '') return overview(c); const r = pick(c, term, kind, 'brief'); return typeof r === 'number' ? r : brief(c, r); }
       default: return sql(c, term, limit ?? 200);
     }
@@ -151,7 +238,14 @@ function remove(args: string[], flag: string): boolean {
   return true;
 }
 
-function rank(r: Row, term: string): number {
+/** How well a name answers what was typed: 0 is the name itself, higher is further away. */
+function rank(c: Ctx, r: Row, term: string): number {
+  if (c.dotnet(r)) {
+    // The name of .NET code is asked without the type parameters of its types, unless they were typed.
+    const t = term.toLowerCase(), name = (term.includes('<') ? r.name : names.noArgs(r.name)).toLowerCase(), bare = names.bare(name), last = names.short(name);
+    const score = name === t || bare === t ? 0 : last === t ? 1 : bare.endsWith('.' + t) ? 2 : last.startsWith(t) ? 3 : 4;
+    return score * 2 + (r.kind === 'external' ? 1 : 0); // the repository's own things first
+  }
   const t = term.toLowerCase(), name = r.name.toLowerCase(), bare = name.replace(/\(.*$/, '');
   const score = name === t || bare === t ? 0 : short(name) === t ? 1 : bare.endsWith('.' + t) || bare.endsWith('/' + t) ? 2 : short(name).startsWith(t) ? 3 : 4;
   return score * 2 + (r.kind === 'external' ? 1 : 0);
@@ -163,6 +257,12 @@ function like(text: string): string {
 
 function matches(c: Ctx, term: string, kind: string | null): Row[] {
   let rows = kind === null ? c.rows("name LIKE ? ESCAPE '\\'", like(term)) : c.rows("name LIKE ? ESCAPE '\\' AND kind = ?", like(term), kind);
+  // A generic type of .NET code written without its type parameters: TransactionBehavior.Handle.
+  if (rows.length === 0 && term.includes('.') && !term.includes('<') && !term.includes(' ') && c.engine.includes('dotnet')) {
+    const loose = like(term).replace(/\./g, '%.');
+    rows = (kind === null ? c.rows("name LIKE ? ESCAPE '\\'", loose) : c.rows("name LIKE ? ESCAPE '\\' AND kind = ?", loose, kind))
+      .filter(r => c.dotnet(r) && names.noArgs(r.name).toLowerCase().includes(term.toLowerCase()));
+  }
   const words = term.split(/\s+/).filter(w => w.length > 0);
   if (rows.length === 0 && words.length > 1) {
     const cond = words.map(() => "(name LIKE ? ESCAPE '\\' OR file LIKE ? ESCAPE '\\')").join(' AND ') + (kind === null ? '' : ' AND kind = ?');
@@ -170,7 +270,10 @@ function matches(c: Ctx, term: string, kind: string | null): Row[] {
     if (kind !== null) params.push(kind);
     rows = c.rows(cond, ...params);
   }
-  return rows.sort((a, b) => rank(a, term) - rank(b, term) || Number(isTest(a)) - Number(isTest(b)) || a.name.length - b.name.length || ordinal(a.name, b.name) || ordinal(a.id, b.id));
+  // Among names that fit equally well: for .NET code the name as it was typed, capitals included, comes first; for
+  // other code the application comes before its tests.
+  const second = (r: Row) => (c.dotnet(r) ? (names.short(r.name) === names.short(term) || r.name === term ? 0 : 1) : Number(isTest(r)));
+  return rows.sort((a, b) => rank(c, a, term) - rank(c, b, term) || second(a) - second(b) || a.name.length - b.name.length || ordinal(a.name, b.name) || ordinal(a.id, b.id));
 }
 
 /** The route a term names, written any way a framework writes it: GET /orders/:id, GET /orders/[id], GET /orders/{id}. */
@@ -220,10 +323,10 @@ function pick(c: Ctx, term: string, kind: string | null, command = 'show'): Row 
     return 1;
   }
   // The application before a test of the same name.
-  const own = rows.filter(r => !isTest(r) && r.kind !== 'external' && rank(r, term) < 4);
+  const own = rows.filter(r => !isTest(r) && r.kind !== 'external' && rank(c, r, term) < 4);
   if (isTest(rows[0]) && own.length > 0) rows = own;
-  const best = rank(rows[0], term);
-  let tied = rows.filter(r => rank(r, term) === best);
+  const best = rank(c, rows[0], term);
+  let tied = rows.filter(r => rank(c, r, term) === best);
   const app = tied.filter(r => !isTest(r));
   if (app.length > 0 && app.length < tied.length) tied = app;
   if (tied.length > 1) {
@@ -270,11 +373,218 @@ function pick(c: Ctx, term: string, kind: string | null, command = 'show'): Row 
   return tied[0];
 }
 
+/** The one thing a name stands for, or the exit code when there is none or more than one. */
+function one(c: Ctx, term: string, kind: string | null, command: string): Row | number {
+  if (asksDotnet(c, term, kind)) return pickDotnet(c, term, kind, command);
+  return pick(c, term, kind, command === 'callers' ? 'show' : command);
+}
+
+const NetTypes = ['class', 'record', 'struct', 'interface', 'enum'];
+const isNetType = (r: Row) => NetTypes.includes(r.kind);
+
+/** Whether a name is settled by the rules for .NET code: the store holds nothing else, or the closest name is .NET code. */
+function asksDotnet(c: Ctx, term: string, kind: string | null): boolean {
+  if (c.engine === 'dotnet') return true;
+  if (!c.engine.includes('dotnet')) return false;
+  const exact = c.row(term);
+  if (exact) return c.dotnet(exact);
+  const rows = matches(c, term, kind);
+  return rows.length > 0 && c.dotnet(rows[0]);
+}
+
+/** The one thing of .NET code a name stands for. When several fit, they are listed and nothing is chosen. */
+function pickDotnet(c: Ctx, term: string, kind: string | null, command: string): Row | number {
+  const exact = c.row(term);
+  if (exact) return exact;
+  const esc = (t: string) => t.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+  const has = (where: string, ...params: string[]) => c.rows(where, ...params).length > 0;
+  const served = (id: string) => c.edges("dst = ? AND rel = 'serves_http' LIMIT 1", id).length > 0;
+  // One of several overloads, named with what it takes: Edit(CatalogItem), Edit(int?).
+  let taking: string | null = null;
+  if (!term.includes(':') && term.indexOf('(') > 0 && term.endsWith(')')) {
+    taking = names.params(term.slice(term.indexOf('(')));
+    term = term.slice(0, term.indexOf('(')).trim();
+  }
+  // An id as the pages print it (Program.<Main>$) or without its parameter list.
+  if (term.includes(':')) {
+    const asId = term.replace('<Main>$', '{Main}$');
+    const byId = c.rows("id = ? OR id LIKE ? ESCAPE '\\'", asId, esc(asId) + '(%');
+    if (byId.length === 1) return byId[0];
+  }
+  let rows = matches(c, term, kind).filter(r => c.within(r));
+  if (taking !== null) rows = rows.filter(r => (r.kind === 'method' || r.kind === 'constructor') && names.open(r.id) > 0 && names.params(r.id.slice(names.open(r.id))) === taking);
+  // With --project, what is in that project comes before what is in no project at all (a route, a table).
+  if (c.project !== null) { const inside = rows.filter(r => r.file !== null || r.id.startsWith('dotnet:')); if (inside.length > 0) rows = inside; }
+  // "POST /api/orders" is a route whatever way its variable parts were written.
+  if ((rows.length === 0 || rows.every(r => r.kind === 'http_route' && !served(r.id))) && term.includes('/') && term.includes(' ')) {
+    const key = routes.serveKeys(term.split(' ')[0].toUpperCase(), term.slice(term.indexOf(' ') + 1))[0];
+    const named = rows.length > 0 ? rows : matches(c, key, kind);
+    rows = named.filter(r => r.kind !== 'http_route' || served(r.id));
+    // A value where the route has a variable part (/api/v1/... for /api/v{version}/...), then a route whose prefix is set
+    // where the reader could not see it (a setting, a registry): the end of the path asked about.
+    if (rows.length === 0 && (kind === null || kind === 'http_route')) {
+      const all = c.rows("kind = 'http_route' AND id IN (SELECT dst FROM edges WHERE rel = 'serves_http')");
+      rows = all.map(r => ({ r, s: routes.match(key, r.name, false) })).filter(x => x.s >= 0).sort((x, y) => y.s - x.s).slice(0, 1).map(x => x.r);
+      if (rows.length === 0) {
+        const loose = c.rows("kind = 'http_route' AND id IN (SELECT dst FROM edges WHERE rel = 'serves_http' AND attrs LIKE '%\"partial\":true%')");
+        rows = loose.map(r => ({ r, s: routes.match(key, r.name, true) })).filter(x => x.s >= 0).sort((x, y) => y.s - x.s || y.r.name.length - x.r.name.length).slice(0, 1).map(x => x.r);
+      }
+    }
+    if (rows.length === 0) rows = named;
+  }
+  const listing = (r: Row, extra = '') => `  ${r.kind.padEnd(12)} ${r.name}${extra}${where(r)}\n               id: ${r.id}`;
+  // A file: the thing the file is (a page, a pipeline, a settings file), or the one type or program in it.
+  if (rows.length === 0 && term.includes('.')) {
+    const inFile = kind === null ? c.rows('file = ?', term) : c.rows('file = ? AND kind = ?', term, kind);
+    if (inFile.length > 0) {
+      let whole = inFile.filter(r => !r.id.startsWith('dotnet:') && r.kind !== 'db_table');
+      if (whole.length === 0) whole = inFile.filter(r => r.name.endsWith('<Main>$'));
+      if (whole.length === 0) whole = inFile.filter(isNetType);
+      if (whole.length === 1) return whole[0];
+      rows = whole.length > 0 ? whole : inFile;
+      c.err(`contexus: ${term} holds more than one thing. Name one, or pass its id:`);
+      for (const r of rows.slice(0, 20)) c.err(listing(r));
+      return 2;
+    }
+  }
+  if (rows.length === 0) {
+    c.err(`contexus: nothing in the context has "${term}" in its name${c.project !== null ? ` in the project ${c.project}` : ''} (try: contexus find ${term})`);
+    return 1;
+  }
+  // The application's own code before a test of the same name: a test class called SetQuantities does not stand in
+  // front of the method it tests.
+  const tests = new Set(c.rows("kind = 'project' AND attrs LIKE '%\"tests\":true%'").map(p => p.name.toLowerCase()));
+  const inTest = (r: Row) => { const o = names.owner(r.id); return o !== null && tests.has(o.split('~')[0].toLowerCase()); };
+  if (tests.size > 0 && c.project === null && inTest(rows[0])) {
+    const own = rows.filter(r => !inTest(r) && r.kind !== 'external' && rank(c, r, term) < 4);
+    if (own.length > 0) {
+      c.err(`contexus: note: ${rows[0].kind} ${rows[0].name} in the test project ${names.owner(rows[0].id)} has this name too; left aside (add --project ${names.owner(rows[0].id)} for it).`);
+      rows = own;
+    }
+  }
+  // The name as it was typed, capitals included, before one that only differs in them (a class WebhooksClient, an app part webhooksclient).
+  const typed = (r: Row) => names.short(r.name) === names.short(term);
+  if (!typed(rows[0]) && rank(c, rows[0], term) < 4) {
+    const asTyped = rows.filter(r => rank(c, r, term) < 4 && r.kind !== 'external' && typed(r));
+    if (asTyped.length > 0) rows = [...asTyped, ...rows.filter(r => !asTyped.includes(r))];
+  }
+  const best = rank(c, rows[0], term);
+  const end = rows.findIndex(r => rank(c, r, term) !== best);
+  let tied = end < 0 ? [...rows] : rows.slice(0, end);
+  let settled = false;
+  if (tied.length > 1) {
+    // A class and its constructors answer to the same name: the class is what was meant.
+    const types = tied.filter(isNetType);
+    if (types.length > 0 && tied.every(r => isNetType(r) || r.kind === 'constructor')) tied = types;
+    // The name as it was typed, capitals included, before one that differs in them.
+    const cased = tied.filter(typed);
+    if (cased.length > 0 && cased.length < tied.length) tied = cased;
+    const mine = tied.filter(r => !inTest(r));
+    if (tests.size > 0 && c.project === null && mine.length > 0 && mine.length < tied.length) {
+      c.err(`contexus: note: ${plural(tied.length - mine.length, 'thing', 'things')} of that name in the test projects left aside (name the test project with --project to get one).`);
+      tied = mine;
+      settled = tied.length === 1;
+    }
+    // One source file compiled into several projects is one thing.
+    if (tied.length > 1 && tied[0].file !== null && tied.every(r => r.kind === tied[0].kind && r.name === tied[0].name && r.file === tied[0].file && r.line_start === tied[0].line_start)
+        && new Set(tied.map(r => names.owner(r.id))).size === tied.length) {
+      c.err(`contexus: note: ${tied[0].file} is compiled into ${tied.length} projects (${tied.map(r => names.owner(r.id)).join(', ')}); this is ${tied[0].name} as part of ${names.owner(tied[0].id)}. Add --project <name> for it as part of another.`);
+      tied = [tied[0]];
+      settled = true;
+    }
+    // Overloads of one method, where the others only hand on to one (UpdateOrCreateApp(app) => UpdateOrCreateApp(app, true)):
+    // that one does the work, and who calls the others reaches it through them.
+    if (tied.length > 1 && tied.every(r => r.kind === 'method' && r.name.split('(')[0] === tied[0].name.split('(')[0])) {
+      const onward = tied.filter(r => tied.some(o => o.id !== r.id && has("id = ? AND id IN (SELECT dst FROM edges WHERE rel = 'calls' AND src = ?)", o.id, r.id)));
+      const rest = tied.filter(r => !onward.includes(r));
+      if (rest.length === 1 && onward.length === tied.length - 1
+          && onward.every(r => c.rows("id IN (SELECT dst FROM edges WHERE rel = 'calls' AND src = ?)", r.id).every(x => tied.some(t => t.id === x.id)))) {
+        const worker = rest[0];
+        c.err(`contexus: note: ${onward.map(r => names.short(r.name) + names.taking(r.id)).join(' and ')} only ${onward.length === 1 ? 'hands' : 'hand'} on to ${names.short(worker.name)}${names.taking(worker.id)}: this is that one.`);
+        tied = [worker];
+        settled = true;
+      }
+    }
+    // An interface's member and the members that implement it are asked about as one: who calls either is the same
+    // list. `code` wants the lines, which only an implementation has.
+    if (tied.length > 1 && tied.every(r => r.kind === 'method' || r.kind === 'property')) {
+      const tops = tied.filter(t => tied.every(o => o.id === t.id || has("id = ? AND id IN (SELECT src FROM edges WHERE rel = 'implements' AND dst = ?)", o.id, t.id)));
+      if (tops.length === 1 && command !== 'code' && command !== 'brief') tied = [tops[0]];
+      else if (tops.length === 1 && tied.length === 2) tied = [tied.find(r => r.id !== tops[0].id)!];
+      settled = tied.length === 1;
+    }
+    // A message that several services each keep a copy of.
+    if (tied.length > 1 && tied.every(isNetType) && new Set(tied.map(r => names.short(r.name))).size === 1 && (command === 'show' || command === 'flow')) {
+      const links: { rel: string; dst: string; by: Row; file: string | null; line: number | null }[] = [];
+      for (const t of tied)
+        for (const e of c.edges("dst = ? AND rel IN ('publishes', 'consumes')", t.id)) {
+          const by = c.row(e.src);
+          if (by && !inTest(by)) links.push({ rel: e.rel, dst: t.id, by, file: e.evidence_file, line: e.evidence_line });
+        }
+      if (links.length > 0 && command === 'flow') return tied.find(t => links.some(l => l.rel === 'consumes' && l.dst === t.id)) ?? tied[0];
+      if (links.length > 0 && command === 'show' && !c.json) {
+        c.out(`message ${names.short(tied[0].name)}: ${tied.length} projects each keep their own copy of this class; the name is what they share.`);
+        for (const [rel, title] of [['publishes', 'published by'], ['consumes', 'handled by']]) {
+          const by = new Map<string, typeof links>();
+          for (const l of links.filter(x => x.rel === rel)) (by.get(l.by.id) ?? by.set(l.by.id, []).get(l.by.id)!).push(l);
+          const list = [...by.values()].sort((x, y) => ordinal(x[0].by.name, y[0].by.name));
+          c.out('');
+          c.out(`${title} (${list.length}):`);
+          for (const g of list) {
+            const files = new Map<string | null, (number | null)[]>();
+            for (const l of g) (files.get(l.file) ?? files.set(l.file, []).get(l.file)!).push(l.line);
+            c.out(`  ${names.owner(g[0].by.id) ?? '?'}: ${names.brief(g[0].by.kind, g[0].by.name)}  (${[...files.entries()].map(([f, ls]) => `${f ?? ''}:${[...new Set(ls)].sort((x, y) => (x ?? -1) - (y ?? -1)).map(n => n ?? '').join(',')}`).join('; ')})`);
+          }
+          if (list.length === 0) c.out('  nothing in this repository');
+        }
+        c.out('');
+        c.out('the copies (show one with --project <name>; `flow` on the name follows it from the publisher to the handlers):');
+        for (const t of tied) c.out(`  ${t.kind} ${t.name}${where(t)}`);
+        return 0;
+      }
+    }
+  }
+  // A name alone is enough when one thing answers to it; a partial match has to be the only one.
+  // A class and its constructor answer to the same name: the class is what was meant.
+  if (tied.length > 1 && best < 6) { const types = tied.filter(isNetType); if (types.length === 1) tied = types; }
+  if ((tied.length > 1 || best >= 6) && !(tied.length === 1 && (rows.length === 1 || settled))) {
+    // Types before their members and constructors; only the things that fit equally well.
+    let listed = [...(tied.length > 1 ? tied : rows)].sort((x, y) => Number(!isNetType(x)) - Number(!isNetType(y)));
+    if (listed.some(isNetType) && tied.length > 1) listed = listed.filter(isNetType);
+    // A member of an interface is listed through the classes here that implement it: UserManager.ChangePassword (implements IUserManager.ChangePassword).
+    const implemented = new Map<string, Row>();
+    const first = listed.slice(0, 40);
+    for (const r of first) {
+      const above = first.find(o => o.id !== r.id && has("id = ? AND id IN (SELECT src FROM edges WHERE rel = 'implements' AND dst = ?)", r.id, o.id));
+      if (above) implemented.set(r.id, above);
+    }
+    const tops = new Set([...implemented.values()].map(r => r.id));
+    listed = listed.filter(r => !tops.has(r.id));
+    // The type and the member: IUserManager.ChangePassword.
+    const member = (name: string) => name.split('(')[0].split('.').slice(-2).join('.');
+    if (c.json && command !== 'code') {
+      // For a program, the same as data: what was asked, and each thing it may mean, to ask again by its id.
+      c.out(JSON.stringify({ asked: term, answer: null, why: 'the name fits more than one thing; ask again with one of these ids',
+        candidates: listed.slice(0, 20).map(r => ({ kind: r.kind, name: r.name, file: r.file, line: r.line_start, id: r.id, implements: implemented.get(r.id)?.name ?? null })), more: Math.max(0, listed.length - 20) }, null, 2));
+      return 2;
+    }
+    const sameName = new Set(listed.map(r => r.name)).size === 1;
+    c.err(`contexus: "${term}" fits more than one thing. ${c.project !== null && sameName ? `--project ${c.project} holds more than one of them: give the project's folder or project file instead` : sameName ? 'Add --project <project name, folder or project file>' : 'Use the full name, add --kind or --project'}, or pass the id:`);
+    for (const r of listed.slice(0, 20)) c.err(listing(r, (r.kind === 'method' || r.kind === 'constructor' ? names.taking(r.id) : '') + (implemented.has(r.id) ? ` (implements ${member(implemented.get(r.id)!.name)})` : '')));
+    if (listed.length > 20) c.err(`  … ${listed.length - 20} more`);
+    return 2;
+  }
+  // Something else answers to the same short name (a class and a settings section both called PaymentOptions): said, not hidden.
+  const also = rows.filter(r => r.id !== tied[0].id && r.kind !== tied[0].kind && r.kind !== 'constructor' && r.kind !== 'external' && rank(c, r, term) < 4 && kind === null).slice(0, 3);
+  if (also.length > 0) c.err(`contexus: note: this is the ${tied[0].kind.replace(/_/g, ' ')} ${tied[0].name}. Also by that name: ${also.map(r => `${r.kind.replace(/_/g, ' ')} ${r.name} (--kind ${r.kind})`).join('; ')}`);
+  return tied[0];
+}
+
 function find(c: Ctx, term: string, kind: string | null, limit: number): number {
-  const named = matches(c, term, kind).filter(r => c.inProject(r));
-  const order: string[] = named.filter(r => rank(r, term) < 8).map(r => r.id);
+  const named = matches(c, term, kind).filter(r => c.withinOnly(r));
+  const order: string[] = named.filter(r => rank(c, r, term) < 8).map(r => r.id);
   const lines = new Map<string, string>();
-  const hits = search.ask(c.db, term, kind);
+  const hits = search.ask(c.db, term, kind, id => c.dotnet(id));
   for (const h of hits) lines.set(h.id, h.line);
   const most = hits.length > 0 ? hits[0].matched : 0;
   const words = search.split(term).length;
@@ -282,10 +592,33 @@ function find(c: Ctx, term: string, kind: string | null, limit: number): number 
   for (const h of hits
     .filter(h => h.matched === most || (((words >= 4 && most >= 3) || lowOnly) && h.matched === most - 1 && h.role < search.Tests))
     .sort((a, b) => Math.floor(a.role / search.Tests) - Math.floor(b.role / search.Tests)))
-    if (c.folders === null || (c.row(h.id) && c.inProject(c.row(h.id)!))) order.push(h.id);
+    if (c.project === null || (c.row(h.id) && c.withinOnly(c.row(h.id)!))) order.push(h.id);
   order.push(...named.map(r => r.id));
-  const unique = [...new Set(order)];
-  // A route whose last part is optional is one route: listed once.
+  let unique = [...new Set(order)];
+  // One source file of .NET code compiled into several projects is one thing to the reader: listed once, the projects named.
+  const twins = new Map<string, string[]>();
+  if (c.project === null && c.engine.includes('dotnet')) {
+    const first = new Map<string, string>();
+    const gone = new Set<string>();
+    for (const id of unique) {
+      const r = names.owner(id) !== null ? c.row(id) : undefined;
+      if (!r || r.file === null) continue;
+      const k = [r.kind, r.name, r.file, r.line_start].join('\u0000');
+      if (!first.has(k)) { first.set(k, r.id); twins.set(r.id, [names.owner(r.id)!]); continue; }
+      twins.get(first.get(k)!)!.push(names.owner(r.id)!);
+      gone.add(r.id);
+    }
+    unique = unique.filter(id => !gone.has(id));
+  }
+  // A route of .NET code whose last part is optional ({id?}) is one route: GET /order/detail and GET /order/detail/{} are listed once.
+  const optional = new Set<string>();
+  const servers = (route: string) => new Set(c.edges("rel = 'serves_http' AND dst = ?", route).map(e => e.src));
+  for (const id of unique.filter(x => x.startsWith('http:route:') && x.endsWith('/{}') && c.dotnet(x))) {
+    const without = id.slice(0, -3);
+    if (!unique.includes(without)) continue;
+    const longer = servers(id), shorter = servers(without);
+    if (longer.size > 0 && longer.size === shorter.size && [...longer].every(x => shorter.has(x))) { unique = unique.filter(x => x !== id); optional.add(without); }
+  }
   const shown = unique.slice(0, limit).map(id => c.row(id)!).filter(r => r);
   for (const r of shown.filter(r => !lines.has(r.id))) {
     const l = c.db.prepare('SELECT line FROM search WHERE id = ?').get(r.id) as { line: string } | undefined;
@@ -298,11 +631,13 @@ function find(c: Ctx, term: string, kind: string | null, limit: number): number 
   if (unique.length === 0) { c.out(`Nothing in the context matches "${term}".`); return 0; }
   c.out(unique.length === 1 ? `1 thing matches "${term}":` : unique.length <= limit ? `${unique.length} things match "${term}":` : `${unique.length} things match "${term}". The closest ${limit}:`);
   for (const r of shown) {
-    c.out(`${r.kind.padEnd(12)} ${r.name}${where(r)}`);
+    const into = twins.get(r.id);
+    c.out(`${r.kind.padEnd(12)} ${r.name}${optional.has(r.id) ? '[/{}]' : ''}${where(r)}${into && into.length > 1 ? `  [one file compiled into ${into.length} projects: ${into.join(', ')}]` : ''}`);
     const w = lines.get(r.id);
     if (w) c.out(`${''.padEnd(12)} ${w}`);
   }
   if (unique.length > limit) c.out(`… ${unique.length - limit} more (narrow it with --kind or another word, or raise --limit)`);
+  if (shown.some(r => optional.has(r.id))) c.out("([/{}]: the route's last part is optional; the same code answers it with and without it)");
   return 0;
 }
 
@@ -377,6 +712,194 @@ function show(c: Ctx, target: Row, limit: number, only: string[] | null): number
   }
   if (!only && keys.length > 6 && facts.length > 60) { c.out(''); c.out(`(for one part of this: contexus show ${short(target.name)} --only "called by")`); }
   return 0;
+}
+
+// How the relations of .NET code are said, from the thing and to the thing: the words of the .NET tool.
+const DotnetWords: Record<string, [string, string]> = {
+  calls: ['calls', 'called by'], references: ['refers to the method', 'referred to by'], creates: ['creates', 'created by'],
+  uses: ['reads or writes', 'read or written by'], uses_type: ['uses the type', 'used as a type by'],
+  inherits: ['inherits', 'inherited by'], implements: ['implements', 'implemented by'], overrides: ['overrides', 'overridden by'],
+  has_member: ['has the members', 'member of'], declares: ['declares', 'declared by'],
+  references_project: ['references the projects', 'referenced by'], references_package: ['uses the packages', 'used by'],
+  contains_project: ['contains', 'in the solution'], annotated_with: ['has the attributes', 'put on'],
+  serves_http: ['serves', 'served by'], calls_http: ['calls over HTTP', 'called by'],
+  consumes: ['consumes', 'consumed by'], publishes: ['publishes', 'published by'],
+  serves_grpc: ['serves the gRPC service', 'served by'], calls_grpc: ['calls the gRPC service', 'called by'],
+  serves_wcf: ['serves the WCF service', 'served by'], calls_wcf: ['calls the WCF service', 'called by'],
+  uses_sequence: ['takes the next number of the sequences', 'used by'],
+  handles_event: ['is run by the event', 'runs'],
+  resolves_to: ['when called, runs (by the registrations)', 'runs when this interface member is called'],
+  registered_as: ['is registered for dependency injection as', 'is handed out as'], maps_to: ['is stored in the table', 'holds the class'],
+  relates_to: ['is related to', 'is related from'], reads_table: ['reads the tables', 'read by'], writes_table: ['writes the tables', 'written by'],
+  calls_procedure: ['calls the stored procedures', 'called by'], migrates: ['changes the tables', 'changed by the migrations'],
+  reads_config: ['reads the settings', 'read by'], binds_config: ['is filled from the settings', 'fills the class'], sets: ['sets', 'set in'],
+  renders: ['shows the views', 'shown by'], includes: ['includes', 'included by'], links_to: ['links to', 'linked from'],
+  uses_model: ['has the model', 'is the model of'], injects: ['asks for', 'asked for by'], code_behind: ['has its code in', 'is the code of'],
+  packages: ['packages the project', 'packaged by'], builds: ['is built from', 'builds'], depends_on: ['depends on', 'needed by'],
+  member_door: ['its methods answer', 'answered by'], runs: ['runs the project', 'run as'], uses_resource: ['is given the address of (WithReference)', 'given to'],
+  waits_for: ['starts after (WaitFor)', 'waited for by'], hosted_by: ['is on the server', 'holds'],
+  throws: ['throws', 'thrown by'], writes_cache: ['writes the cache keys', 'written by'], reads_cache: ['reads the cache keys', 'read by'],
+  handles_exception: ['turns these exceptions into a response', 'turned into a response by'], catches: ['catches the exceptions', 'caught by'],
+};
+
+interface Fact { out: boolean; rel: string; other: string; file: string | null; line: number | null; attrs: string | null; provenance: string; through: string | null }
+
+/** Everything known about one thing of .NET code, as the .NET tool says it. */
+function showDotnet(c: Ctx, target: Row, limit: number, only: string[] | null): number {
+  const facts = c.db.prepare(`
+    SELECT 1 AS o, rel, dst AS other, evidence_file AS file, evidence_line AS line, attrs, provenance, NULL AS through FROM edges WHERE src = ?
+    UNION ALL SELECT 0, rel, src, evidence_file, evidence_line, attrs, provenance, NULL FROM edges WHERE dst = ?
+    UNION ALL SELECT 0, c.rel, c.src, c.evidence_file, c.evidence_line, c.attrs, c.provenance, i.dst
+        FROM edges i JOIN edges c ON c.dst = i.dst AND c.rel IN ('calls', 'references')
+        WHERE i.src = ? AND i.rel IN ('implements', 'overrides') AND c.src <> ?`).all(target.id, target.id, target.id, target.id)
+    .map(r => ({ ...(r as unknown as Fact), out: (r as { o: number }).o === 1 }));
+  // A class answers what its methods answer: the routes, messages and events of its members, said with the member.
+  if (isNetType(target))
+    facts.push(...c.db.prepare(`
+      SELECT e.dst AS other, e.evidence_file AS file, e.evidence_line AS line, e.attrs AS attrs, e.provenance AS provenance, m.dst AS through FROM edges m JOIN edges e ON e.src = m.dst
+          WHERE m.src = ? AND m.rel = 'has_member' AND e.rel IN ('serves_http', 'serves_grpc', 'serves_wcf', 'consumes', 'handles_event')
+      UNION SELECT e.dst, e.evidence_file, e.evidence_line, e.attrs, e.provenance, m.dst FROM edges m JOIN edges e ON e.rel = 'serves_http' AND json_extract(e.attrs, '$.handler') = m.dst
+          WHERE m.src = ? AND m.rel = 'has_member'`).all(target.id, target.id).map(r => ({ ...(r as unknown as Fact), out: true, rel: 'member_door' })));
+  const others = new Map<string, Row>();
+  for (const id of new Set([...facts.map(f => f.other), ...facts.filter(f => f.through !== null).map(f => f.through!)])) { const r = c.row(id); if (r) others.set(id, r); }
+  let gaps = c.db.prepare("SELECT reason, file, line FROM gaps WHERE entity = ? OR (? IS NOT NULL AND file = ? AND ? IN ('class','record','struct','interface'))")
+    .all(target.id, target.file, target.file, target.kind) as { reason: string; file: string | null; line: number | null }[];
+
+  const label = (out: boolean, rel: string) => (Object.hasOwn(DotnetWords, rel) ? DotnetWords[rel][out ? 0 : 1] : out ? rel : `${rel} (from)`);
+  const otherName = (id: string) => others.get(id)?.name ?? id;
+  const parse = (f: Fact): Record<string, unknown> | null => { try { const v = f.attrs === null ? null : JSON.parse(f.attrs) as unknown; return v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null; } catch { return null; } };
+  const when = (f: Fact) => { const w = parse(f)?.when; return typeof w === 'string' ? w : null; };
+  const via = (f: Fact) => { const v = parse(f)?.via; return typeof v === 'string' ? v : null; };
+  const byLine = (x: number | null, y: number | null) => (x === y ? 0 : x === null ? -1 : y === null ? 1 : x - y);
+  const grouped = new Map<string, Fact[]>();
+  for (const f of facts) { const k = `${f.out ? 0 : 1}\u0000${f.rel}`; (grouped.get(k) ?? grouped.set(k, []).get(k)!).push(f); }
+  let groups = [...grouped.entries()].sort((x, y) => ordinal(x[0], y[0])).map(([, list]) => ({ out: list[0].out, rel: list[0].rel, list }));
+  // --only "called by,tables": the parts that were asked for, by a word of their heading.
+  const part = (o: string, g: { out: boolean; rel: string }) => {
+    const w = o.toLowerCase();
+    return label(g.out, g.rel).toLowerCase().includes(w) || g.rel.toLowerCase() === w || g.rel.replace(/_/g, ' ').toLowerCase().includes(w.replace(/_/g, ' ')) ||
+      (w.startsWith('regist') && g.rel === 'registered_as') || (w.startsWith('route') && (g.rel === 'serves_http' || g.rel === 'member_door')) || (w.startsWith('attribute') && g.rel === 'annotated_with');
+  };
+  if (only) {
+    const every = groups;
+    groups = groups.filter(g => only.some(o => part(o, g)));
+    // A part that is not there is said, with the parts that are: an empty reply reads as "nothing known".
+    const absent = only.filter(o => !'gaps'.includes(o.toLowerCase()) && !groups.some(g => part(o, g)));
+    if (!c.json && absent.length > 0)
+      c.out(`(${target.name} has no part called ${absent.map(a => `"${a}"`).join(', ')}. Its parts: ${[...new Set(every.map(g => label(g.out, g.rel)))].join(', ')})`);
+    if (!only.some(o => 'gaps'.includes(o.toLowerCase()))) gaps = [];
+  }
+
+  if (c.json) {
+    c.out(JSON.stringify({
+      id: target.id, kind: target.kind, name: target.name, file: target.file, line: target.line_start, provenance: target.provenance,
+      attrs: target.attrs === null ? null : JSON.parse(target.attrs) as unknown,
+      facts: groups.map(g => ({
+        what: label(g.out, g.rel), relation: g.rel, direction: g.out ? 'out' : 'in', count: g.list.length,
+        items: [...g.list].sort((x, y) => ordinal(otherName(x.other), otherName(y.other)) || ordinal(x.file, y.file) || byLine(x.line, y.line)).slice(0, limit)
+          .map(f => ({ name: otherName(f.other), id: f.other, file: f.file, line: f.line, worked_out: f.provenance === 'inferred' ? true : null,
+            how: f.provenance === 'inferred' ? via(f) : null, through: f.through === null ? null : otherName(f.through), when: when(f) })),
+      })),
+      gaps,
+    }, null, 2));
+    return 0;
+  }
+
+  c.out(`${target.kind} ${target.name}${where(target)}`);
+  if (target.attrs !== null && !only)
+    for (const [k, v] of Object.entries(attrs(target)))
+      if (!k.endsWith('_words')) c.out(`  ${k.replace(/_/g, ' ')}: ${Array.isArray(v) ? v.map(ask.text).join(', ') : ask.text(v)}`);
+  for (const g of groups) {
+    c.out('');
+    c.out(`${label(g.out, g.rel)} (${new Set(g.list.map(f => [otherName(f.other), f.file, f.line].join('\u0000'))).size}):`);
+    const byOther = new Map<string, Fact[]>();
+    for (const f of g.list) (byOther.get(f.other) ?? byOther.set(f.other, []).get(f.other)!).push(f);
+    const ordered = [...byOther.entries()].sort((x, y) => ordinal(otherName(x[0]), otherName(y[0])));
+    const printed = new Set<string>();
+    for (const [other, all] of ordered.slice(0, limit)) {
+      // Registered in several places under different conditions: one line for each condition.
+      const conditions = new Map<string | null, Fact[]>();
+      for (const f of all) (conditions.get(when(f)) ?? conditions.set(when(f), []).get(when(f))!).push(f);
+      const firstFile = (x: Fact[]) => x.map(f => f.file ?? '').sort(ordinal)[0];
+      const firstLine = (x: Fact[]) => x.map(f => f.line).filter((n): n is number => n !== null).sort((p, q) => p - q)[0] ?? null;
+      for (const x of [...conditions.values()].sort((p, q) => ordinal(firstFile(p), firstFile(q)) || byLine(firstLine(p), firstLine(q)))) {
+        const byFile = new Map<string, Fact[]>();
+        for (const f of x) if (f.file !== null) (byFile.get(f.file) ?? byFile.set(f.file, []).get(f.file)!).push(f);
+        const sites = [...byFile.entries()].sort((p, q) => ordinal(p[0], q[0])).map(([file, fs]) => `${file}:${[...new Set(fs.map(f => f.line))].sort(byLine).slice(0, 12).map(n => n ?? '').join(',')}`);
+        const how = x.filter(f => f.provenance === 'inferred').map(via).find(v => v !== null);
+        let note = x.some(f => f.provenance === 'inferred') ? (how ? ` [worked out: ${how}]` : ' [worked out]') : '';
+        const conditional = x.find(f => f.attrs !== null && f.attrs.includes('"when"'));
+        if (conditional && parse(conditional) && 'when' in parse(conditional)!) note += ` [${ask.text(parse(conditional)!.when)}]`;
+        // The member of the class that answers it. The member that maps a route to another member of the class is not
+        // named: the one that answers is.
+        const handlerOf = (f: Fact) => { const h = parse(f)?.handler; return typeof h === 'string' ? h : null; };
+        if (g.rel === 'member_door')
+          note += ` [by ${[...new Set(x.filter(f => handlerOf(f) === null || handlerOf(f) === f.through || x.every(o => o.through !== handlerOf(f))).map(f => names.brief('method', otherName(f.through!))))].join(', ')}]`;
+        // Code that holds the interface calls the interface's member: those callers reach this one too.
+        else if (x.every(f => f.through !== null)) note += ` [through ${otherName(x[0].through!)}]`;
+        const more = saidDotnet(g.rel, x, parse, others.get(other));
+        const line = `  ${otherName(other)}${sites.length > 0 ? `  (${sites.slice(0, 6).join('; ')}${sites.length > 6 ? '; …' : ''})` : ''}${more.said}${note}`;
+        // One folder read as two projects gives the same line twice: it is one thing.
+        if (printed.has(line)) continue;
+        printed.add(line);
+        c.out(line);
+        for (const b of more.below) c.out(`      ${b}`);
+      }
+    }
+    if (ordered.length > limit) c.out(`  … ${ordered.length - limit} more (raise --limit)`);
+  }
+  if (gaps.length > 0) {
+    c.out('');
+    c.out(`gaps, where this may be incomplete (${gaps.length}):`);
+    const seen = new Set<string>();
+    for (const x of gaps.filter(x => { const k = [x.reason, x.file, x.line].join('\u0000'); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, limit))
+      c.out(`  ${x.reason}${x.file !== null ? `  (${x.file}:${x.line ?? ''})` : ''}`);
+  }
+  // A long reply when one fact was wanted: how to ask for the one part.
+  if (!only && groups.length > 6 && groups.reduce((n, g) => n + new Set(g.list.map(f => f.other)).size, 0) > 60) {
+    c.out('');
+    c.out(`(for one part of this: contexus show ${names.short(target.name)} --only "${label(groups[groups.length - 1].out, groups[groups.length - 1].rel)}")`);
+  }
+  return 0;
+}
+
+/** What a fact of .NET code says beyond the two names: the lifetime of a registration, the value a file gives a
+ * setting, the type of a member, the columns a migration adds, the address of a service. */
+function saidDotnet(rel: string, facts: Fact[], parse: (f: Fact) => Record<string, unknown> | null, other: Row | undefined): { said: string; below: string[] } {
+  const said: string[] = [];
+  const below: string[] = [];
+  for (const f of facts) {
+    const a = parse(f);
+    if (a === null) continue;
+    const text = (k: string): string | null => (k in a ? (Array.isArray(a[k]) ? (a[k] as unknown[]).map(ask.text).join(', ') : ask.text(a[k])) : null);
+    switch (rel) {
+      case 'registered_as': if (text('lifetime')) said.push(text('lifetime')!); break;
+      case 'handles_exception': said.push(`${text('via') ?? ''}${text('status') !== null ? `, answers ${text('status')}` : ''}`); break;
+      case 'catches': said.push(`around lines ${text('try_lines') ?? ''}${text('throws_again') === 'True' ? ', throws again' : ''}`); break;
+      case 'sets': if (text('value') !== null) said.push(`${f.file !== null && facts.length > 1 ? f.file.slice(f.file.lastIndexOf('/') + 1) + ':' + (f.line ?? '') + ' ' : ''}= ${text('value')}`); break;
+      case 'inherits': case 'implements': if (text('type_arguments')) said.push(`with ${text('type_arguments')}`); break;
+      case 'serves_http': case 'member_door': {
+        // Under a class: only when the method answering is not the member it is mapped in.
+        const handler = text('handler');
+        if (handler !== null && handler.includes('/') && (rel === 'serves_http' || facts.every(o => o.through !== handler))) said.push(`answered by ${names.brief('method', names.bare(handler.slice(handler.indexOf('/') + 1)))}`);
+        // The address as the code writes it: the names and constraints of its variable parts.
+        const written = text('text');
+        if (written !== null && /\{\w/.test(written)) said.push(`written ${written}`);
+        const version = text('api_version');
+        if (version !== null) said.push(`API version${version.includes(',') ? 's' : ''} ${version}`);
+        break;
+      }
+      case 'calls_http': case 'calls_grpc': case 'calls_wcf': case 'serves_wcf': { const address = text('text') ?? text('host'); if (address !== null) said.push(address); break; }
+      case 'maps_to': if (text('property') !== null) said.push(`${text('context') ?? ''}.${text('property')}`); break;
+      case 'migrates':
+        if (text('change') !== null) said.push(text('change')!);
+        if (Array.isArray(a.detail)) below.push(...(a.detail as unknown[]).map(ask.text));
+        break;
+    }
+  }
+  if (rel === 'has_member' && other && ['property', 'field', 'event'].includes(other.kind) && other.attrs !== null && 'type' in attrs(other)) said.push(ask.text(attrs(other).type));
+  const all = [...new Set(said)];
+  return { said: all.length > 0 ? `  [${all.join('; ')}]` : '', below: [...new Set(below)] };
 }
 
 function said(e: EdgeRow): Record<string, string | undefined> {
@@ -626,32 +1149,46 @@ function at(c: Ctx, id: string): string {
   return r?.file ? `${r.file}:${r.line_start}` : '';
 }
 
+const DotnetCodeKinds = new Set(['method', 'constructor', 'property', 'field', 'event', 'class', 'record', 'struct', 'interface', 'enum', 'view']);
+
 function code(c: Ctx, target: Row, limit: number, range: string | null, about: string | null): number {
-  if (!target.file || target.line_start === null || !CodeKinds.has(target.kind)) { c.err(`contexus: ${target.kind} ${target.name} has no code of its own to print (try: contexus show)`); return 1; }
+  // .NET code is printed as the .NET tool prints it: the short name, the words asked for as they were looked for,
+  // and only what is between double quotes looked at for secrets.
+  const net = c.dotnet(target);
+  if (!target.file || target.line_start === null || !(net ? DotnetCodeKinds : CodeKinds).has(target.kind)) { c.err(`contexus: ${target.kind} ${target.name} has no code of its own to print (try: contexus show)`); return 1; }
   const file = resolve(c.root, target.file);
   if (!file.startsWith(resolve(c.root) + sep) || !existsSync(file)) { c.err(`contexus: ${target.file} is not in this folder any more: run \`contexus index\` again`); return 1; }
   const all = readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n');
-  let from = Math.min(target.line_start, all.length), to = Math.min(target.line_end ?? target.line_start, all.length);
+  if (net) {
+    // As the .NET tool reads a file: the mark at its start is not text, and the end of the last line is not one more line.
+    if (all[0].startsWith('\uFEFF')) all[0] = all[0].slice(1);
+    if (all.length > 1 && all[all.length - 1] === '') all.pop();
+  }
+  const end = net && target.kind === 'view' ? all.length : target.line_end ?? target.line_start;
+  let from = Math.min(target.line_start, all.length), to = Math.min(Math.max(end, target.line_start), all.length);
   if (range) {
     const m = /^(\d+)-(\d+)$/.exec(range);
     if (!m) { c.err('contexus: --lines takes the first and the last line, as in --lines 30-60'); return 1; }
     from = Math.max(from, Number(m[1])); to = Math.min(to, Number(m[2]));
-    if (from > to) { c.err(`contexus: ${target.name} is at lines ${target.line_start}-${target.line_end} of ${target.file}; --lines ${range} is outside it`); return 1; }
+    if (from > to) { c.err(`contexus: ${target.name} is at lines ${target.line_start}-${net ? end : target.line_end} of ${target.file}; --lines ${range} is outside it`); return 1; }
   }
   let picked = Array.from({ length: to - from + 1 }, (_, i) => from + i);
   const words = about ? search.split(about).map(search.stem) : null;
+  const name = net ? names.brief(target.kind, target.name) : target.name;
+  const asked = net && words ? [...new Set(words)].join(' ') : about;
   if (words && words.length > 0) {
     const hits = picked.filter(n => search.split(all[n - 1]).map(search.stem).some(w => words.includes(w)));
-    if (hits.length === 0) { c.out(`${target.kind} ${target.name} (${target.file}:${from}-${to}): no line has "${about}".`); return 0; }
+    if (hits.length === 0) { c.out(`${target.kind} ${name} (${target.file}:${from}-${to}): no line has "${asked}".`); return 0; }
     picked = [...new Set(hits.flatMap(n => [n - 1, n, n + 1]))].filter(n => n >= from && n <= to).sort((a, b) => a - b);
   }
-  const lines = picked.slice(0, limit).map(n => ({ n, text: redact.maskCode(all[n - 1]) }));
-  const more = picked.length > lines.length ? `${picked.length - lines.length} more lines (raise --limit, or ask for part of it with --lines from-to or --about words)` : null;
+  const lines = picked.slice(0, limit).map(n => ({ n, text: net ? redact.maskCodeDotnet(all[n - 1]) : redact.maskCode(all[n - 1]) }));
+  const more = picked.length > lines.length ? `${picked.length - lines.length} more lines (raise --limit, ${net ? 'ask for one member of it, or for part of it' : 'or ask for part of it'} with --lines from-to or --about words)` : null;
+  const last = lines.length > 0 ? lines[lines.length - 1].n : from;
   if (c.json) {
-    c.out(JSON.stringify({ id: target.id, name: target.name, file: target.file, from, to: lines.length > 0 ? lines[lines.length - 1].n : from, code: lines.map(l => l.text).join('\n'), more }, null, 2));
+    c.out(JSON.stringify({ id: target.id, name: target.name, file: target.file, ...(net ? { at_commit: null } : {}), from, to: last, code: lines.map(l => l.text).join('\n'), more }, null, 2));
     return 0;
   }
-  c.out(`${target.kind} ${target.name} (${target.file}:${from}-${lines.length > 0 ? lines[lines.length - 1].n : from}), as the file is now${about ? `, the lines with "${about}"` : ''}:`);
+  c.out(`${target.kind} ${name} (${target.file}:${from}-${last}), as the file is now${about ? `, the lines with "${asked}"` : ''}:`);
   lines.forEach((l, i) => {
     if (i > 0 && l.n > lines[i - 1].n + 1) c.out('  ...');
     c.out(`${String(l.n).padStart(5)}  ${l.text}`);

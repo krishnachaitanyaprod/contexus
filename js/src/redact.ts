@@ -144,6 +144,12 @@ export function maskCode(line: string): string {
   return line.replace(/[A-Za-z_$][A-Za-z0-9_$]*\s*[=:]\s*(["'])[^"']*\1/g, m => text(m));
 }
 
+/** The same for a line of C#, as the .NET tool does it: only double quotes hold text there. */
+export function maskCodeDotnet(line: string): string {
+  line = line.replace(/"(?:[^"\\]|\\.)*"/g, m => (m.length > 2 ? '"' + value(m.slice(1, -1)) + '"' : m));
+  return line.replace(/[A-Za-z_][A-Za-z0-9_]*\s*[=:]\s*"[^"]*"/g, m => text(m));
+}
+
 /** The last check before anything is written: each fact holding a masked value gets a line in the gaps. */
 export function apply(facts: Facts, root: string): number {
   let masked = 0;
