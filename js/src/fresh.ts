@@ -162,6 +162,7 @@ export function note(s: Stale, inAnswer: string[]): string {
   const took = Number.isFinite(s.readSeconds) ? ` (the last read took ${Math.max(1, Math.round(s.readSeconds))} s)` : '';
   const again = s.reading === 'started' ? `The code is being read again in the background${took}: ask again after that.`
     : s.reading === 'going' ? 'The code is being read again in the background: ask again after that.'
+    : s.noBuild === false ? (process.env.CONTEXUS_NO_BACKGROUND === '1' ? 'Run `contexus index --build` to read the code again.' : 'The last read used the build, which is never run by itself: run `contexus index --build` to read the code again.')
     : 'Run `contexus index` to read the code again.';
   const version = s.version !== null ? `The last read was made by Contexus ${s.version}. ` : '';
   if (s.changed.length === 0) return `Note: ${version}${again}`;

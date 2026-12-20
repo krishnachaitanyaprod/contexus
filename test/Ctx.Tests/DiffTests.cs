@@ -335,7 +335,7 @@ public class DiffTests : IDisposable
     /// <summary>The program itself, as a person or an agent runs it: `dotnet Ctx.dll ...`, with reads in the background on.</summary>
     static (int Code, string Out, string Err) Cli(params string[] args)
     {
-        var psi = new ProcessStartInfo("dotnet", [typeof(Query).Assembly.Location, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var psi = new ProcessStartInfo("dotnet", [typeof(global::Ctx.Core).Assembly.Location, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.Environment.Remove("CONTEXUS_NO_BACKGROUND");
         using var p = Process.Start(psi)!;
         var (o, e) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());
@@ -384,18 +384,16 @@ public class DiffTests : IDisposable
     }
 
     [Fact]
-    public async Task A_question_after_a_change_starts_a_read_in_the_background_and_the_next_one_has_it()
+    public async Task A_question_after_a_change_reads_the_code_again_first_when_the_last_read_was_quick()
     {
         Assert.NotNull(await Indexer.RunAsync(_root, restore: false, "test", _ => { }, noBuild: true));
         File.AppendAllText(Path.Combine(_root, "Patient.cs"), "public static class Archive { public static void Keep(Patient p) { } }\n");
-        var store = Path.Combine(_root, ".ctx", "store.db");
-        var before = File.GetLastWriteTimeUtc(store);
         (string Out, string Err) Ask(params string[] a) { var r = Cli([.. a, "--in", _root]); return (r.Out, r.Err); }
+        // The last read took a few seconds at most: the code is read again, without the build, and the answer has the change.
         var first = Ask("find", "Keep");
-        Assert.Contains("The code is being read again in the background (the last read took ", first.Err);
-        Assert.DoesNotContain("Archive.Keep", first.Out);
-        // Nothing waited for it: the read ends on its own and writes the store in one step.
-        for (var i = 0; i < 300 && (File.GetLastWriteTimeUtc(store) == before || File.Exists(Path.Combine(_root, ".ctx", "reading.lock"))); i++) await Task.Delay(200);
+        Assert.Contains("1 file changed since the last read; reading the code again first.", first.Err);
+        Assert.Contains("Archive.Keep", first.Out);
+        Assert.False(File.Exists(Path.Combine(_root, ".ctx", "reading.lock")));
         var next = Ask("find", "Keep");
         Assert.Equal("", next.Err);
         Assert.Contains("Archive.Keep", next.Out);

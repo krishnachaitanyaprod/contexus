@@ -22,6 +22,7 @@ export function roleOf(dir: 'in' | 'out', rel: string, dstKind: string | null): 
 
 /** Code in another repository that sends a message handled here: upstream of this code, never a user of it. */
 export const DeletedWith = 'with a deleted row, by the database';
+export const Written = 'written on the handler or its type';
 export const StartedElsewhere = 'started from other repositories';
 export const Triggers = ['serves_http', 'serves_grpc', 'serves_wcf', 'runs_job', 'handles_event', 'consumes'] as const;
 const Emits = ['publishes', 'enqueues'] as const;
@@ -430,6 +431,9 @@ export class Retriever {
           if (mw) it.detail = it.detail ? `${it.detail}; ${mw}` : mw;
           items.push(it);
           starts.push(...this.members(this.ent(h.src)!));
+          // What is written on the handler and on the type it is in (who may call it, filters, versions): as written, with where.
+          for (const on of [h.src, ...this.store.to(h.src, ['has_member']).map(x => x.src)])
+            for (const w of this.store.from(on, ['annotated_with'])) items.push(this.fact(w, Written, 1.5));
         }
         for (const l of this.links().in.get(e.name) ?? [])
           items.push(this.elsewhere(this.thing(e, '', 0), l, 0.9, 'in'));
@@ -679,7 +683,7 @@ const cmp = (a: string | null, b: string | null) => (a ?? '') < (b ?? '') ? -1 :
 /** Class.member of a dotted name; routes, tables and paths are left whole. */
 /** Said elsewhere on the line (or ids and line ranges, which are for the tools): not repeated in the detail. */
 const SaidElsewhere = new Set(['op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
-  'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'to', 'handed_on_in', 'constructors']);
+  'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'to', 'handed_on_in', 'constructors', 'handler']);
 const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v };
 /**
  * Whatever else the reader stored on a fact, each as it was stored: a fact is given whole, so that nothing the

@@ -2,7 +2,7 @@
 import { Item, Reply, Retriever, short } from './retrieve.js';
 import { Revision } from './store.js';
 
-const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'handlers', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'with a deleted row, by the database', 'tests', 'unresolved'];
+const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'handlers', 'written on the handler or its type', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'with a deleted row, by the database', 'tests', 'unresolved'];
 export const DefaultBudget = 2000, MaxBudget = 12000;
 const tokens = (s: string) => Math.ceil(s.length / 4);
 
@@ -88,13 +88,15 @@ export function line(i: Item): string {
 // ---- the outline of calls, and effects grouped under the code that has them
 
 const counts = (b: Record<string, number>) => Object.entries(b).sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1)).map(([r, n]) => `${n} ${r}`).join(', ');
+/** A step that is a message or event being taken up: the code that takes it up is named, not only what it takes. */
+const Receives = new Set(['consumes', 'handles_event']);
 /** One call on the way down: where it is made, what it reaches, and what lies below it. */
 function step(i: Item, sameFile = false): string {
   const at = i.file ? `${sameFile ? '' : i.file}${i.line ? `:${i.line}` : ''}` : 'no file';
   const detail = i.detail ? ` (${i.detail.slice(0, 200)})` : '';
   const below = i.below ? `  below: ${counts(i.below)}` : '';
   const f = marks({ ...i, how: i.basis === 'inferred' ? undefined : i.how }, false);
-  return `${'  '.repeat(Math.max((i.indent ?? 1) - 1, 0))}${at}  ${i.rel === 'calls' ? '' : i.rel + ' '}${i.dst ? short(i.dst) : '?'}${detail}${f.length > 0 ? `  [${f.join('; ')}]` : ''}${below}  ${i.dst_ref ?? ''}`;
+  return `${'  '.repeat(Math.max((i.indent ?? 1) - 1, 0))}${at}  ${i.rel === 'calls' ? '' : (Receives.has(i.rel) && i.src ? short(i.src) + ' ' : '') + i.rel + ' '}${i.dst ? short(i.dst) : '?'}${detail}${f.length > 0 ? `  [${f.join('; ')}]` : ''}${below}  ${i.dst_ref ?? ''}`;
 }
 /** A fact said under the code it belongs to: the code and its file are in the heading. */
 const under = (i: Item) => `:${i.line ?? '?'} ${i.rel} ${i.dst ? short(i.dst) : '?'}${i.detail ? ` (${i.detail.slice(0, 160)})` : ''}${flags(i, false)}${code(i)}  ${i.id}`;
@@ -133,7 +135,7 @@ function grouped(mine: Item[], out: string[]): void {
 
 const cost = (i: Item) => Grouped.has(i.section) ? ((i.depth ?? 0) <= NearDepth ? tokens(under(i)) + 2 : tokens(brief(i)) + 1) : i.section === 'steps' ? tokens(step(i)) + 1 : tokens(line(i)) + 2;
 /** Said first and whole: what was asked about and the outline that says where everything else is. */
-const First = new Set(['match', 'seeds', 'changed', 'start', 'handlers', 'steps']);
+const First = new Set(['match', 'seeds', 'changed', 'start', 'handlers', 'written on the handler or its type', 'steps']);
 /** The thing asked about is named even when its file changed; its facts are not. */
 const Named = new Set(['match', 'candidates', 'seeds', 'changed', 'start', 'found by words']);
 

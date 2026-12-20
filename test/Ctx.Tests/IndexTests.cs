@@ -1525,7 +1525,7 @@ public partial class IndexTests(SampleRepo repo) : IClassFixture<SampleRepo>
         using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(repo.Root, ".ctx", "store.db")};Mode=ReadOnly;Pooling=False");
         db.Open();
         string Meta(string key) { using var c = db.CreateCommand(); c.CommandText = "SELECT value FROM meta WHERE key = $k"; c.Parameters.AddWithValue("$k", key); return (string)c.ExecuteScalar()!; }
-        Assert.Equal("4", Meta("schema_version"));
+        Assert.Equal("5", Meta("schema_version"));
         Assert.StartsWith("[", Meta("environment"));
         using var q = db.CreateCommand();
         q.CommandText = "SELECT COUNT(*) FROM edges WHERE disc LIKE '%:%'";
@@ -1699,7 +1699,7 @@ public sealed partial class LinkTests : IDisposable
         string Ask(out string note, params string[] a)
         {
             var (output, error) = (new StringWriter(), new StringWriter());
-            Query.Run(a[0], [.. a.Skip(1), "--in", dir], output, error, Fresh.Check(dir, "test"));
+            Query.Run(a[0], [.. a.Skip(1), "--in", dir], output, error);
             note = error.ToString().Trim();
             return output.ToString();
         }
@@ -1707,11 +1707,9 @@ public sealed partial class LinkTests : IDisposable
         Assert.Contains("Api/Orders.cs", Ask(out var note, "find", "Orders.List"));
         Assert.Equal("", note);
         // Nothing changed: contexus index has nothing to read again.
-        Assert.True(Fresh.UpToDate(dir, "test"));
-        Assert.False(Fresh.UpToDate(dir, "a later version"));
+        Assert.Contains("\"up_to_date\":true", Tool.Run("index", dir, "--json", "--build", "--no-restore").Out);
         // An edit in a file the answer uses, and the same in JSON.
         File.AppendAllText(Path.Combine(api, "Orders.cs"), "// edited\n");
-        Assert.False(Fresh.UpToDate(dir, "test"));
         Ask(out note, "find", "Orders.List");
         // Read with the build here, so the way to read again says so: a store read so is never read again by itself.
         Assert.Equal("Note: Api/Orders.cs, which this answer uses, changed since the last read. Run `contexus index --build` to read the code again.", note);
@@ -1735,8 +1733,6 @@ public sealed partial class LinkTests : IDisposable
         Write(api, "Invoices.cs", "public static class Invoices { }\n");
         Ask(out note, "find", "Orders.List");
         Assert.Contains("2 files changed since the last read. None of them is in this answer", note);
-        // Read by another version of the tool.
-        Assert.StartsWith("Note: The last read was made by Contexus test.", Fresh.Note(Fresh.Check(dir, "1.2.3")!, []));
         if (!inGit) return;
 
         // New commits arrive, as with a pull, then the first branch is checked out again.

@@ -63,7 +63,8 @@ public class PackageCacheTests : IDisposable
         var was = Environment.GetEnvironmentVariable("NUGET_PACKAGES");
         Environment.SetEnvironmentVariable("NUGET_PACKAGES", Path.Combine(_root, "cache"));
         IndexResult? result;
-        try { result = await Indexer.RunAsync(_root, restore: false, "test", _ => { }, noBuild: true); }
+        // The facts are read while the cache is the one of this test.
+        try { result = await Indexer.RunAsync(_root, restore: false, "test", _ => { }, noBuild: true); _ = result?.Facts; }
         finally { Environment.SetEnvironmentVariable("NUGET_PACKAGES", was); }
 
         var f = Assert.IsType<IndexResult>(result).Facts;

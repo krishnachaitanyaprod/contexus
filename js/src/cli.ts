@@ -216,7 +216,10 @@ async function ask(command: string, args: string[]): Promise<number> {
   const folder = resolve(at >= 0 && at + 1 < args.length ? args[at + 1] : '.');
   let stale: fresh.Stale | null = null;
   try { stale = fresh.check(folder, version()); } catch { /* a failed check never stops an answer */ }
-  if (stale !== null && stale.readSeconds <= fresh.AutoSeconds) {
+  // A read with the build ran what the repository's project files define, because the person asked for it. It is
+  // never run again by a question, and a read without it would put less exact facts in its place: the note says what to run.
+  const built = stale !== null && stale.noBuild === false;
+  if (stale !== null && !built && stale.readSeconds <= fresh.AutoSeconds) {
     const release = fresh.lock(folder);
     if (release !== null) {
       try {
@@ -229,7 +232,7 @@ async function ask(command: string, args: string[]): Promise<number> {
     }
   }
   // A longer read is not waited for: it goes on in the background, and this answer comes from the last read.
-  if (stale !== null) stale.reading = fresh.readInBackground(folder) ?? undefined;
+  if (stale !== null && !built) stale.reading = fresh.readInBackground(folder) ?? undefined;
   return query.run(command, args, say, tell, stale);
 }
 
@@ -274,7 +277,9 @@ async function index(args: string[]): Promise<number> {
   if (!existsSync(root) || !statSync(root).isDirectory()) { tell(`contexus: ${root} is not a folder`); return 1; }
   // Nothing changed since the last read: reading again would give the same context. Only the readers whose files changed read again.
   let only: string[] | undefined;
-  if (!force && !typePages && !build && existsSync(join(root, '.ctx', 'store.db'))) {
+  // --build on a store read without it is a different read, never "nothing changed"; on a store read with it, it is the same one.
+  const builtLast = () => { try { return harvest.metaOf(join(root, '.ctx', 'store.db')).reading === 'build'; } catch { return false; } };
+  if (!force && !typePages && existsSync(join(root, '.ctx', 'store.db')) && (!build || builtLast())) {
     try {
       const stale = fresh.check(root);
       const kept = harvest.metaOf(join(root, '.ctx', 'store.db'));

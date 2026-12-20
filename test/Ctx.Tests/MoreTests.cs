@@ -546,20 +546,22 @@ public partial class IndexTests
     public void Brief_names_the_action_as_the_JavaScript_version_does(string route, string title) => Assert.Equal(title, global::Ctx.Query.TitleOf(route));
 
     [Fact]
-    public void Brief_says_who_may_send_a_route_and_what_it_deletes()
+    public void Brief_gives_what_is_written_about_who_may_send_a_route_and_what_it_deletes()
     {
-        // The summary wraps at 100 columns: compare it as one line.
-        static string Flat(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"(?<=\S)\n(?=\S)", " ");
-        var members = Flat(Ask("brief", "DELETE /api/members/{}", "--in", repo.Root).Out);
-        Assert.StartsWith("Deleting a member", members);
-        // The guard is put on what the mapping helper returns, in another method.
-        Assert.Contains("Only a signed-in user may send it, meeting the Staff policy.", members);
-        Assert.Contains("It deletes rows from the table customers.", members);
-        Assert.Contains("table    customers: deletes", members);
-        var vault = Flat(Ask("brief", "DELETE /api/vault/{}", "--in", repo.Root).Out);
-        Assert.Contains("Only a signed-in user may send it, in the role Admin.", vault);
-        Assert.Contains("[Authorize(Roles = \"Admin\")] on the class", vault);
-        Assert.Contains("Anyone may send it", Flat(Ask("brief", "GET /api/vault/status", "--in", repo.Root).Out));
+        var members = Ask("brief", "DELETE /api/members/{}", "--in", repo.Root).Out;
+        Assert.StartsWith("http_route DELETE /api/members/{}", members);
+        // The guard is put on what the mapping helper returns, in another method: it is on the line of the route.
+        Assert.Matches(@"serves_http DELETE /api/members/\{\} \([^\n]*checks RequireAuthorization\(""Staff""\)", members);
+        Assert.Matches(@":\d+ writes_table customers \(delete\)", members);
+        // A request as it is sent finds the route it fits.
+        Assert.StartsWith("http_route DELETE /api/members/{}", Ask("brief", "DELETE /api/members/12", "--in", repo.Root).Out);
+        var vault = Ask("brief", "DELETE /api/vault/{}", "--in", repo.Root).Out;
+        Assert.Matches(@"VaultController annotated_with Authorization\.AuthorizeAttribute \(Authorize\(Roles = ""Admin""\)\)  src/Api/Briefed\.cs:\d+", vault);
+        Assert.DoesNotContain("AllowAnonymous", vault);
+        // What the method says for itself is given beside what its class says: neither is weighed against the other.
+        var status = Ask("brief", "GET /api/vault/status", "--in", repo.Root).Out;
+        Assert.Matches(@"VaultController\.Status annotated_with Authorization\.AllowAnonymousAttribute \(AllowAnonymous\)  src/Api/Briefed\.cs:\d+", status);
+        Assert.Contains("Authorize(Roles = \"Admin\")", status);
         Assert.DoesNotContain("Invoices", members);
     }
 
@@ -577,21 +579,24 @@ public partial class IndexTests
     }
 
     [Fact]
-    public void Brief_names_the_messages_a_route_publishes_and_what_handles_them()
+    public void Brief_gives_the_messages_a_route_publishes_and_the_code_that_takes_them_up()
     {
         var (code, text, _) = Ask("brief", "POST /api/invoices", "--in", repo.Root);
         Assert.Equal(0, code);
-        Assert.StartsWith("Creating an invoice", text);
-        Assert.Contains("It publishes the message InvoiceSaved, which InvoiceSavedConsumer.Consume in Api handles.", System.Text.RegularExpressions.Regex.Replace(text, @"(?<=\S)\n(?=\S)", " "));
-        Assert.Contains("handled  InvoiceSavedConsumer.Consume in Api", text);
-        Assert.Contains("table    Invoices: ", text);
+        Assert.StartsWith("http_route POST /api/invoices\n", text);
+        Assert.Matches(@":\d+ publishes Flow\.InvoiceSaved  \[via MassTransit\]", text);
+        Assert.Matches(@":\d+  InvoiceSavedConsumer\.Consume consumes Flow\.InvoiceSaved", text);
+        Assert.Matches(@":\d+ writes_table Invoices \(insert\)", text);
+        // The same as JSON: the replies of slice and impact, and the commands that give each.
         var json = System.Text.Json.JsonDocument.Parse(Ask("brief", "POST /api/invoices", "--json", "--in", repo.Root).Out).RootElement;
-        Assert.Equal("Creating an invoice", json.GetProperty("title").GetString());
-        Assert.Contains(json.GetProperty("items").EnumerateArray(), i => i.GetProperty("what").GetString() == "publishes");
-        // A table is told about as a table: what changes it and from where.
+        Assert.Equal("http_route", json.GetProperty("about").GetProperty("kind").GetString());
+        Assert.Contains(json.GetProperty("does").GetProperty("items").EnumerateArray(), i => i.GetProperty("rel").GetString() == "publishes");
+        Assert.StartsWith("contexus retrieve impact entity=e:", json.GetProperty("from").GetProperty("depends_on_it").GetString());
+        // A table does nothing itself: what is one step from it, and what depends on it.
         var table = Ask("brief", "customers", "--kind", "db_table", "--in", repo.Root);
         Assert.Equal(0, table.Code);
-        Assert.StartsWith("The table ", table.Out);
+        Assert.StartsWith("db_table customers\n", table.Out);
+        Assert.Matches(@"Members\.Remove writes_table customers \(delete\)  src/Api/Briefed\.cs:\d+", table.Out);
     }
 
     [Fact]
