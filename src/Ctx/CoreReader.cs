@@ -284,9 +284,13 @@ public sealed partial class CoreReader(string root, Facts facts)
                           ?? central.GetValueOrDefault(name);
             // The version the restore actually picked wins: the file may say "$(AspNetVersion)" or a range.
             var declared = version;
-            if (resolved.TryGetValue(name, out var picked)) version = picked;
+            var inProject = r.Attribute("Version")?.Value ?? r.Elements().FirstOrDefault(x => x.Name.LocalName == "Version")?.Value;
+            if (resolved.TryGetValue(name, out var picked)) version = picked.Version;
             var edge = Package(id, name, version, rel, Line(r));
             if (declared != null && declared != version) edge.Attrs["declared_as"] = declared;
+            // Said apart: what the project asks for, as written and where, and what a restore or a lock file says was picked.
+            if (declared != null) { edge.Attrs["declared"] = declared; if (inProject == null) edge.Attrs["declared_in"] = "Directory.Packages.props"; }
+            if (picked.Version != null) { edge.Attrs["resolved"] = picked.Version; edge.Attrs["resolved_from"] = picked.From; }
         }
         // Old-style projects keep their packages in a file next to the project.
         var config = Path.Combine(Path.GetDirectoryName(p.Path)!, "packages.config");
@@ -315,10 +319,25 @@ public sealed partial class CoreReader(string root, Facts facts)
         return edge;
     }
 
-    /// <summary>Package name -> the version restore resolved, from obj/project.assets.json when it is there.</summary>
-    static Dictionary<string, string> ResolvedVersions(string projectDir)
+    /// <summary>Package name -> the version that was picked and the file that says so: the project's lock file (packages.lock.json) first, else what a restore left in obj/project.assets.json.</summary>
+    Dictionary<string, (string Version, string From)> ResolvedVersions(string projectDir)
     {
-        var versions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var versions = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
+        var relDir = Path.GetRelativePath(_root, projectDir).Replace('\\', '/');
+        string At(string file) => relDir == "." ? file : $"{relDir}/{file}";
+        var locked = Path.Combine(projectDir, "packages.lock.json");
+        if (File.Exists(locked))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(locked));
+                if (doc.RootElement.TryGetProperty("dependencies", out var byFramework))
+                    foreach (var framework in byFramework.EnumerateObject())
+                        foreach (var lib in framework.Value.EnumerateObject())
+                            if (lib.Value.TryGetProperty("resolved", out var v) && v.GetString() is { } picked) versions.TryAdd(lib.Name, (picked, At("packages.lock.json")));
+            }
+            catch (Exception e) when (e is System.Text.Json.JsonException or IOException or InvalidOperationException) { /* the other file, or what the project file says */ }
+        }
         var assets = Path.Combine(projectDir, "obj", "project.assets.json");
         if (!File.Exists(assets)) return versions;
         try
@@ -329,7 +348,7 @@ public sealed partial class CoreReader(string root, Facts facts)
             {
                 if (!lib.Value.TryGetProperty("type", out var type) || type.GetString() != "package") continue;
                 var parts = lib.Name.Split('/');
-                if (parts.Length == 2) versions.TryAdd(parts[0], parts[1]);
+                if (parts.Length == 2) versions.TryAdd(parts[0], (parts[1], At("obj/project.assets.json")));
             }
         }
         catch (Exception e) when (e is System.Text.Json.JsonException or IOException) { /* fall back to what the project file says */ }

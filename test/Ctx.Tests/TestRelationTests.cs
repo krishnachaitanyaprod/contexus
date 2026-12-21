@@ -62,6 +62,7 @@ public sealed partial class LinkTests
                 public async Task Delete_answers_ok() { var r = await client.DeleteAsync("/orders/3"); r.EnsureSuccessStatusCode(); }
             }
             """);
+        Write(tests, "packages.lock.json", """{ "version": 1, "dependencies": { "net10.0": { "xunit": { "type": "Direct", "requested": "[2.9.0, )", "resolved": "2.9.2" } } } }""");
         Assert.NotNull(await Indexer.RunAsync(dir, restore: false, "test", _ => { }));
 
         string Ask(params string[] a)
@@ -95,6 +96,10 @@ public sealed partial class LinkTests
         var discount = Ask("brief", "Pricing.Discount");
         Assert.Contains("[by name only; test; inferred by test.type-name", discount);
         Assert.DoesNotMatch(@"\[(direct|[^\]]*indirect)", discount);
+
+        // A package's version, each for what it is: what the project asks for, what the lock file says was picked, and
+        // nothing about what is deployed, which no file of the repository records.
+        Assert.Contains("Api.Tests references_package xunit (declared 2.9.0; resolved 2.9.2 (tests/Api.Tests/packages.lock.json); deployed: not recorded)", Ask("brief", "Api.Tests", "--kind", "project"));
 
         // The stored facts carry who worked them out, and a skipped test says it is skipped.
         using var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(dir, ".ctx", "store.db")};Mode=ReadOnly;Pooling=False");

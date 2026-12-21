@@ -483,6 +483,10 @@ public sealed partial class LinkTests
         var before = said[..said.IndexOf("in code that does not run", StringComparison.Ordinal)];
         Assert.DoesNotContain("LoginFailedAsync", before);
         Assert.DoesNotContain("BadLoginException", before);
+        // The other commands keep the call too, and say the same of it.
+        string Run(params string[] q) { var (o, e) = (new StringWriter(), new StringWriter()); Query.Run(q[0], [.. q.Skip(1), "--in", dir], o, e, null); return System.Text.RegularExpressions.Regex.Replace(o.ToString() + e.ToString(), @"\s+", " "); }
+        Assert.Matches(@"LoginController\.Post \([^)]*\) \[does not run, by the reader's analysis\]", Run("callers", "LoginFailedAsync"));
+        Assert.Matches(@"LoginFailedAsync[^\[]*\[does not run, by the reader's analysis\]", Run("show", "LoginController.Post"));
     }
 
     [Fact]

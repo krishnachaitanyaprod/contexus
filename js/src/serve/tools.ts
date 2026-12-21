@@ -1,4 +1,5 @@
 // The retrieval interface as named tools: one list, used by the MCP server and by `contexus retrieve`.
+import * as deployed from '../deployed.js';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as gitSafe from '../git.js';
@@ -102,7 +103,9 @@ export const Tools: Tool[] = [
       try {
         const rows = versions.revisions(db).map(r => ({ ...r, meta: undefined, size: versions.sizeOf(db, r.id) }));
         const bytes = statSync(versions.pathOf(root)).size, s = versions.settings(db);
-        if (str(a, 'format') === 'json') return JSON.stringify({ file_bytes: bytes, settings: s, revisions: rows });
+        // Which commit runs where is known only from a record of a deployment; without one nothing is said to be deployed.
+        const live = deployed.read(root);
+        if (str(a, 'format') === 'json') return JSON.stringify({ file_bytes: bytes, settings: s, revisions: rows, deployed: live.map(d => ({ ...d, packages: Object.keys(d.packages).length, basis: deployed.basis(d) })) });
         const out = [`${rows.length} revisions kept in ${(bytes / 1_048_576).toFixed(1)} MB. Kept until pruned (\`contexus revisions prune\`): at most ${s.keep_revisions ?? 'any number of'} revisions${s.keep_megabytes !== null ? `, ${s.keep_megabytes} MB` : ''}${s.keep_days !== null ? `, unused for under ${s.keep_days} days` : ''}; a pinned one is never pruned.`, ''];
         for (const r of rows) {
           const st = r.states.slice(0, 3).map(x => `${x.commit.slice(0, 10) || 'no commit'}${x.dirty ? ' + uncommitted edits' : ''}${x.branch && x.branch !== 'HEAD' ? ` (${x.branch})` : ''}`).join(', ') + (r.states.length > 3 ? ` and ${r.states.length - 3} more` : '');
@@ -110,6 +113,8 @@ export const Tools: Tool[] = [
             `    ${r.engine} reader ${r.pipeline}, ${r.how === 'export' ? 'from the commit\'s files alone' : 'in the working folder'}, ${r.environment.length > 0 ? 'packages installed' : 'nothing installed beside them'}; ${r.facts} rows, ${r.analysis.gaps} unresolved${r.analysis.compile_errors > 0 ? `, ${r.analysis.compile_errors} compile errors` : ''}; ` +
             `its own: ${r.size.own_units} of ${r.size.units} file groups, ${(r.size.own_bytes / 1024).toFixed(0)} KB; last used ${r.used_at.slice(0, 16).replace('T', ' ')}${r.note ? `; note: ${r.note}` : ''}`);
         }
+        out.push('', live.length === 0 ? `Deployed: not recorded. Nothing in a repository says which commit runs; a record at .ctx/${deployed.Name} is read when there is one.`
+          : live.map(d => `Deployed in ${d.environment}: ${d.commit ? `commit ${d.commit.slice(0, 10)}${rows.some(r => r.states.some(x => x.commit.startsWith(d.commit!) || d.commit!.startsWith(x.commit))) ? ' (kept above)' : ' (not kept: ask with rev=<commit> to read it)'}` : 'no commit named'}, ${deployed.basis(d)}.`).join('\n'));
         return out.join('\n');
       } finally { db.close(); }
     },

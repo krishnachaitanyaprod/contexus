@@ -5,7 +5,7 @@ export type Meta = Record<string, string>;
 export interface Covers { source: string; not_source?: string; source_skip?: string[]; watched: string; skip: string[] }
 export interface PartInfo { version: string; fingerprint: string; records: string[]; reading: string; read_seconds: number; covers: Covers | null; summary: unknown }
 
-export const JsWatched = '(^|/)(package\\.json|project\\.json|tsconfig[^/]*\\.json|jsconfig\\.json|pnpm-workspace\\.yaml|lerna\\.json|nx\\.json|turbo\\.json|rush\\.json|next\\.config\\.(js|mjs|cjs|ts)|nest-cli\\.json|angular\\.json|nswag\\.json|openapitools\\.json|orval\\.config\\.(js|mjs|cjs|ts)|[^/]+\\.prisma|[^/]+\\.sql|\\.env(\\.[^/]+)?)$';
+export const JsWatched = '(^|/)(package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|pnpm-lock\\.yaml|yarn\\.lock|project\\.json|tsconfig[^/]*\\.json|jsconfig\\.json|pnpm-workspace\\.yaml|lerna\\.json|nx\\.json|turbo\\.json|rush\\.json|next\\.config\\.(js|mjs|cjs|ts)|nest-cli\\.json|angular\\.json|nswag\\.json|openapitools\\.json|orval\\.config\\.(js|mjs|cjs|ts)|[^/]+\\.prisma|[^/]+\\.sql|\\.env(\\.[^/]+)?)$';
 export const JsSkipDirs = ['node_modules', '.git', '.ctx', 'dist', 'build', 'out', '.next', '.nuxt', '.output', '.svelte-kit', 'coverage',
   '.turbo', '.nx', '.cache', '.parcel-cache', 'bower_components', 'vendor', 'storybook-static', '.vercel', '.netlify', '.angular', 'tmp', '.yarn', '.pnpm-store'];
 export const JsCovers: Covers = {
@@ -15,7 +15,7 @@ export const JsCovers: Covers = {
 /** What the .NET reader covers, for a store it wrote before it said so itself. */
 export const DotnetCovers: Covers = {
   source: '\\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$',
-  watched: '(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|\\.env(\\.[^/]+)?)$',
+  watched: '(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|packages\\.lock\\.json|\\.env(\\.[^/]+)?)$',
   skip: ['bin', 'obj', 'node_modules', '.git', '.ctx'],
 };
 

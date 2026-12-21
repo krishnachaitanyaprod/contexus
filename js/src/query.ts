@@ -841,6 +841,7 @@ function showDotnet(c: Ctx, target: Row, limit: number, only: string[] | null): 
         const sites = [...byFile.entries()].sort((p, q) => ordinal(p[0], q[0])).map(([file, fs]) => `${file}:${[...new Set(fs.map(f => f.line))].sort(byLine).slice(0, 12).map(n => n ?? '').join(',')}`);
         const how = x.filter(f => f.provenance === 'inferred').map(via).find(v => v !== null);
         let note = x.some(f => f.provenance === 'inferred') ? (how ? ` [worked out: ${how}]` : ' [worked out]') : '';
+        if (x.some(f => f.attrs !== null && f.attrs.includes('"unreachable"'))) note += ' [does not run, by the reader\'s analysis]';
         const conditional = x.find(f => f.attrs !== null && f.attrs.includes('"when"'));
         if (conditional && parse(conditional) && 'when' in parse(conditional)!) note += ` [${ask.text(parse(conditional)!.when)}]`;
         // The member of the class that answers it. The member that maps a route to another member of the class is not

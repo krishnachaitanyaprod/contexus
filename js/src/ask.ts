@@ -370,6 +370,7 @@ export function callers(c: Ctx, target: Row, up: boolean, limit: number | null, 
       called_by: onPage(sites).map(x => ({
         name: net.nodes.get(x.call.src)?.name ?? x.call.src, id: x.call.src, project: net.project(x.call.src), file: x.call.file, line: x.call.line,
         through: x.through === null ? null : net.name(x.through), worked_out: x.call.provenance === 'inferred' ? attr(x.call, 'via') ?? 'yes' : null, test: net.inTests(x.call.src) ? true : null,
+        does_not_run: attr(x.call, 'unreachable'),
       })),
       ways_in_total: up ? waysSorted.length : null, ways_in: up ? onPage(waysSorted).map(w => (steps ? w : cut(w))) : null,
       started_by_total: up && starts.length > 0 ? starts.length : null, started_by: up && starts.length > 0 ? onPage(starts) : null,
@@ -390,6 +391,8 @@ export function callers(c: Ctx, target: Row, up: boolean, limit: number | null, 
           const notes = distinct([
             ...caller.items.filter(x => x.through !== null && !oneWay).map(x => `${net.from(x.through!, 'implements').some(i => i.dst === target.id) ? 'calls' : 'through'} ${net.name(x.through!)}`),
             ...caller.items.filter(x => x.call.provenance === 'inferred').map(x => `worked out: ${attr(x.call, 'via') ?? 'not read directly'}`),
+            // The call is kept and said for what it is: in code the reader's analysis says does not run.
+            ...caller.items.filter(x => attr(x.call, 'unreachable') !== null).map(() => 'does not run, by the reader\'s analysis'),
           ]);
           c.out(`  ${net.name(caller.key)}  (${at})${notes.length > 0 ? '  [' + notes.join('; ') + ']' : ''}`);
         }

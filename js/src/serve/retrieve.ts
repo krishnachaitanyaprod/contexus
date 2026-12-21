@@ -1,5 +1,6 @@
 // The queries. Each returns facts as the store holds them, with where each was read, how it was established and which
 // revision of the code it is about. Nothing here decides what a fact means: order is by distance in the graph.
+import * as deployed from '../deployed.js';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -41,7 +42,7 @@ export const AsksAboutTime = /\b(since|regress\w*|used to|no longer|stopped work
 export const Written = 'written on the handler or its type';
 export const Rules = 'rules written for a type the handler uses';
 export const StartedElsewhere = 'started from other repositories';
-export const Triggers = ['serves_http', 'serves_grpc', 'serves_wcf', 'runs_job', 'handles_event', 'consumes'] as const;
+export const Triggers = ['serves_http', 'serves_grpc', 'serves_wcf', 'serves_graphql', 'runs_job', 'handles_event', 'consumes'] as const;
 const Emits = ['publishes', 'enqueues'] as const;
 const Answers = ['handles_event', 'consumes', 'runs_job'] as const;
 /** Every way one piece of code depends on another, for impact. */
@@ -52,7 +53,7 @@ const Data = ['writes_table', 'reads_table', 'relates_to', 'migrates', 'maps_to'
 const StepDepth = 4;
 /** Facts this close to what was asked carry their line of source. */
 const Near = 2;
-const TriggerKinds = new Set(['http_route', 'job', 'event', 'queue', 'grpc_service', 'grpc_method', 'wcf_service', 'ui_event']);
+const TriggerKinds = new Set(['http_route', 'graphql_operation', 'job', 'event', 'queue', 'grpc_service', 'grpc_method', 'wcf_service', 'ui_event']);
 const Callable = new Set(['function', 'method', 'constructor', 'module', 'view', 'property']);
 const TestPath = /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright)\/|\.(test|spec|e2e)\.[a-z]+$|Tests?\.(cs|vb)$|(^|\/)[^/]*Tests?\//i;
 
@@ -139,6 +140,7 @@ const RunsFirst = 'runs before the handler, found by the name the route gives';
 const OtherProject = 'relations a project apart from the writing code declares for a table of this name: maybe another database, not followed';
 /** Triggers and model hooks on a table the code writes: listed, not walked. */
 const Watching = 'run by the database or the model on a change of a table written here (not followed: slice it)';
+const VersionKeys = new Set(['version', 'declared', 'declared_as', 'declared_in', 'resolved', 'resolved_from']);
 /** What makes code run or says how it may be called, written on it: said with a use of it from above. */
 const Marks = ['decorators', 'server_action', 'wrapped_by'] as const;
 /** What an entity's own line already says, or what is for the tools. */
@@ -169,7 +171,8 @@ export class Retriever {
     const src = this.ent(e.src), dst = this.ent(e.dst);
     const a = e.attrs;
     const typed = Array.isArray(a.type_arguments) && dst?.kind !== 'external' ? `of ${(a.type_arguments as unknown[]).join(', ')}` : null;
-    const detail = [a.op, a.text !== dst?.name ? a.text : null, typed, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null, ...also(a)]
+    const detail = [a.op, a.text !== dst?.name ? a.text : null, typed, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null,
+      ...(e.rel === 'references_package' ? [this.versions(a, dst?.name ?? '')] : []), ...also(e.rel === 'references_package' ? Object.fromEntries(Object.entries(a).filter(([k]) => !VersionKeys.has(k))) : a)]
       .filter(x => typeof x === 'string' && x.length > 0).join('; ');
     const file = e.file ?? src?.file ?? null;
     const above = (Walk as readonly string[]).includes(e.rel) && (/^in: /.test(section) || section === 'direct users' || section === 'entry points' || section === 'tests');
@@ -190,6 +193,26 @@ export class Retriever {
       unreachable: typeof a.unreachable === 'string' ? a.unreachable : undefined,
       test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, ...extra,
     };
+  }
+
+  private deployments: deployed.Deployment[] | null = null;
+  /**
+   * The versions of a package, each for what it is: declared (what the manifest asks for), resolved (what a lock
+   * file or a restore says was picked) and deployed (what a record of a deployment says runs). One is never given
+   * for another; what is not recorded is said not to be.
+   */
+  private versions(a: Record<string, unknown>, name: string): string {
+    const str = (k: string) => (typeof a[k] === 'string' ? a[k] as string : null);
+    const declared = str('declared') ?? str('declared_as') ?? (str('resolved') === null ? str('version') : null);
+    const parts = [declared !== null ? `declared ${declared}${str('declared_in') ? ` (${str('declared_in')})` : ''}` : 'declared: no version written',
+      str('resolved') !== null ? `resolved ${str('resolved')} (${str('resolved_from') ?? 'a lock file'})` : 'resolved: not recorded (no lock file or restore names it)'];
+    // A record of a deployment is about what runs now: it says nothing about a commit of the past.
+    if (!this.store.kept) {
+      this.deployments ??= deployed.read(this.store.root);
+      const at = this.deployments.filter(d => Object.hasOwn(d.packages, name));
+      parts.push(at.length > 0 ? at.map(d => `deployed ${d.packages[name]} in ${d.environment} (${deployed.basis(d)})`).join(', ') : 'deployed: not recorded');
+    }
+    return parts.join('; ');
   }
 
   private thing(e: Ent, section: string, score: number, extra: Partial<Item> = {}): Item {

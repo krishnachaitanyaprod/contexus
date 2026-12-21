@@ -5,6 +5,7 @@ import { join, posix, dirname, resolve as resolvePath, relative } from 'node:pat
 import { Facts, fileHash, type Edge } from './facts.js';
 import * as routes from './routes.js';
 import { Workspace, Project, isTest, WithoutRules } from './workspace.js';
+import * as locks from './locks.js';
 import { value as maskValue, maskCode } from './redact.js';
 import { migrationOrder } from './sql.js';
 import { Libraries, inCatch, conditional, background, plural } from './libraries.js';
@@ -317,6 +318,7 @@ export class Reader {
     mark('finish passes');
     this.joinLooseCalls();
     this.dropUnservedGuesses();
+    this.decoratedWaysIn();
     this.joinGraphql();
     this.handlerContent();
     this.envFiles();
@@ -454,6 +456,10 @@ export class Reader {
         const edge = f.edge(p.id, 'references_package', `npm:package:${d.name}`, p.file, d.line);
         edge.attrs.version = d.version;
         if (d.dev) edge.attrs.dev = true;
+        // Said apart: what the manifest asks for, and what a lock file says was picked.
+        edge.attrs.declared = d.version;
+        const picked = locks.resolved(this.ws.root, p.dir, d.name, d.version);
+        if (picked) { edge.attrs.resolved = picked.version; edge.attrs.resolved_from = picked.from; }
       }
       for (const fw of p.frameworks.filter(x => WithoutRules.has(x)))
         f.gap('read as ordinary code: the routes and calls of this framework are not recorded as such yet', p.id, p.file,
@@ -5247,6 +5253,52 @@ export class Reader {
       } catch { return null; }
     }
     return null;
+  }
+
+  /**
+   * Ways in that are neither a route nor a message, written as decorators: a method a schedule runs (@Cron, @Interval,
+   * @Timeout of @nestjs/schedule) and a method that answers a GraphQL field (@Query, @Mutation, @Subscription), with
+   * the guards written on it and on its class, which run before it as they do before a route.
+   */
+  private decoratedWaysIn(): void {
+    const classOf = new Map<string, string>();
+    for (const e of this.facts.edges.values()) if (e.rel === 'has_member') classOf.set(e.dst, e.src);
+    const byName = new Map<string, string[]>();
+    for (const e of this.facts.entities.values()) if (e.kind === 'class') byName.set(e.name, [...(byName.get(e.name) ?? []), e.id]);
+    for (const e of [...this.facts.entities.values()]) {
+      if (e.kind !== 'method' || e.file === null) continue;
+      const decos = (e.attrs.decorators as string[] | undefined) ?? [];
+      for (const d of decos) {
+        const timed = /^(Cron|Interval|Timeout)\((.*)\)$/s.exec(d);
+        if (timed) {
+          const job = this.facts.entity(`job:schedule:${e.name}`, 'job', `schedule ${e.name}`);
+          const edge = this.facts.edge(e.id, 'runs_job', job.id, e.file, e.lineStart);
+          Object.assign(edge.attrs, { via: `@${timed[1]}`, schedule: timed[2].replace(/\s+/g, ' ').slice(0, 80), text: d.slice(0, 100) });
+          if (this.facts.tests.has(e.file)) edge.attrs.test = true;
+        }
+        const g = /^(Mutation|Query|Subscription)\(/.exec(d);
+        if (g) {
+          const field = /name:\s*['"`]([^'"`]+)/.exec(d)?.[1] ?? e.name.split('.').pop()!;
+          const op = this.facts.entity(`graphql:${g[1].toLowerCase()}:${field}`, 'graphql_operation', `${g[1].toLowerCase()} ${field}`);
+          const edge = this.facts.edge(e.id, 'serves_graphql', op.id, e.file, e.lineStart);
+          Object.assign(edge.attrs, { via: 'a resolver', text: d.slice(0, 100) });
+          if (this.facts.tests.has(e.file)) edge.attrs.test = true;
+          // The class's guards first, then the method's own.
+          const cls = classOf.get(e.id);
+          const written = [...((cls ? this.facts.entities.get(cls)?.attrs.decorators : undefined) as string[] | undefined ?? []), ...decos].flatMap(x => /^UseGuards\((.*)\)$/s.exec(x)?.[1].split(',').map(n => n.trim()) ?? []);
+          const guards = [...new Set(written)].filter(n => /^[A-Za-z_$][\w$]*$/.test(n));
+          if (guards.length > 0) edge.attrs.middleware = guards;
+          for (const name of guards) {
+            const ids = byName.get(name) ?? [];
+            if (ids.length !== 1) continue;
+            const run = `${ids[0]}.canActivate`;
+            if (!this.facts.entities.has(run)) continue;
+            const c = this.facts.edge(e.id, 'calls', run, e.file, e.lineStart, 'inferred');
+            Object.assign(c.attrs, { via: 'guard', from: name, rule: 'nest.guard', how: 'the framework runs it before the resolver; the resolver does not call it', route_at: `${e.file}:${e.lineStart}` });
+          }
+        }
+      }
+    }
   }
 
   /** The functions that send an operation, joined to the resolvers here that answer its fields: @Mutation() deleteCurrentWorkspace. */

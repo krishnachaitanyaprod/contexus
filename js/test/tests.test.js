@@ -2,7 +2,7 @@
 // reaches it) or inferred (only a name says so). Read from the text; never said to be coverage.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, cpSync, rmSync } from 'node:fs';
+import { mkdtempSync, cpSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -76,4 +76,23 @@ test('the reply never calls it coverage, and says so when no test is found', () 
   // A request a test sends is not a way out of the application.
   const b = JSON.stringify(JSON.parse(run(dir, 'retrieve', 'slice', 'entity=POST /cart', 'format=json').stdout).items);
   assert.ok(!/supertest/.test(b));
+});
+
+test('a package version is said for what it is: declared, resolved from the lock file, deployed only from a record', () => {
+  const packages = () => { const r = run(dir, 'retrieve', 'neighbours', 'entity=web', 'relations=references_package', 'format=json'); assert.equal(r.status, 0, r.stderr + r.stdout); return new Map(JSON.parse(r.stdout).items.map(i => [i.dst, i.detail])); };
+  let p = packages();
+  assert.match(p.get('express'), /^declared \^4\.19\.0; resolved 4\.19\.2 \(web\/package-lock\.json\); deployed: not recorded$/);
+  // The lock file does not name supertest: nothing is said to be resolved, and the declared range is not given in its place.
+  assert.match(p.get('supertest'), /^declared \^7\.0\.0; resolved: not recorded \(no lock file or restore names it\); deployed: not recorded; dev$/);
+  // A record of a deployment, written by whoever deploys: said with where it comes from. It survives a new read.
+  writeFileSync(join(dir, '.ctx', 'deployed.json'), JSON.stringify({ production: { commit: 'abcdef1234', recorded_at: '2026-12-20', source: 'release pipeline', packages: { express: '4.18.3' } } }));
+  assert.equal(run(dir, 'index', '.').status, 0);
+  p = packages();
+  assert.match(p.get('express'), /resolved 4\.19\.2 \(web\/package-lock\.json\); deployed 4\.18\.3 in production \(recorded 2026-12-20 by release pipeline in \.ctx\/deployed\.json\)$/);
+  assert.match(p.get('vitest'), /deployed: not recorded/);
+  // The lock file is watched: a change to it is a change since the read.
+  const db = new DatabaseSync(join(dir, '.ctx', 'store.db'), { readOnly: true });
+  const watched = JSON.parse(db.prepare("SELECT value FROM meta WHERE key = 'watched'").get().value);
+  db.close();
+  assert.ok(Object.hasOwn(watched, 'web/package-lock.json'), JSON.stringify(Object.keys(watched)));
 });

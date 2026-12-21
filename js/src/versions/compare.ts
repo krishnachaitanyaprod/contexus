@@ -7,11 +7,12 @@ import * as gitSafe from '../git.js';
 import { Database } from '../sqlite.js';
 import * as versions from './db.js';
 
-export const Groups = ['contracts', 'database', 'validation', 'flows', 'dependencies', 'architecture', 'settings', 'other', 'unresolved'] as const;
+export const Groups = ['contracts', 'database', 'validation', 'flows', 'dependencies', 'architecture', 'settings', 'tests', 'other', 'unresolved'] as const;
 export type Group = typeof Groups[number];
 
 /** Which kind of change a relation is. A relation not listed is 'other': counted and shown, never dropped. */
 export const GroupOf: Record<string, Group> = {
+  tests: 'tests', serves_graphql: 'contracts', sends_graphql: 'dependencies',
   serves_http: 'contracts', serves_grpc: 'contracts', serves_wcf: 'contracts', has_member: 'contracts', annotated_with: 'contracts', consumes: 'contracts', handles_event: 'contracts', runs_job: 'contracts',
   reads_table: 'database', writes_table: 'database', relates_to: 'database', migrates: 'database', maps_to: 'database', watches_table: 'database', calls_procedure: 'database',
   uses_model: 'database', reads_cache: 'database', writes_cache: 'database',
@@ -24,7 +25,7 @@ export const GroupOf: Record<string, Group> = {
   reads_config: 'settings', binds_config: 'settings', sets: 'settings',
 };
 const KindGroup: Record<string, Group> = {
-  http_route: 'contracts', queue: 'contracts', event: 'contracts', job: 'contracts', grpc_service: 'contracts', grpc_method: 'contracts', enum_member: 'contracts',
+  http_route: 'contracts', graphql_operation: 'contracts', queue: 'contracts', event: 'contracts', job: 'contracts', grpc_service: 'contracts', grpc_method: 'contracts', enum_member: 'contracts',
   method: 'contracts', function: 'contracts', property: 'contracts', field: 'contracts',
   db_table: 'database', db_procedure: 'database', db_trigger: 'database', sql_script: 'database', cache_key: 'database',
   config_key: 'settings', config_file: 'settings',
