@@ -79,6 +79,11 @@ test('asked about an older commit, the other repository is taken at its last com
   const note = then.notes.find(n => /worked out now/.test(n));
   assert.ok(note, JSON.stringify(then.notes));
   assert.ok(note.includes(at.webThen.slice(0, 10)) && /What is linked now was not used/.test(note));
+  // Picked by commit time alone: said to be a candidate, never the revision that was in use.
+  assert.ok(items.every(i => i.other_repository.revision_basis === 'candidate_by_time' && /a candidate by commit time, not a recorded dependency/.test(i.other_repository.context_at)));
+  assert.match(note, /nothing recorded says that it was the revision deployed or in use then/);
+  // Links made now are the recorded ones.
+  assert.ok(fromWeb(ask(shop, 'impact', { entity: 'GET /carts/{}' })).every(i => i.other_repository.revision_basis === 'recorded'));
   // The route it calls now was not called then.
   assert.equal(fromWeb(ask(shop, 'impact', { entity: 'GET /carts/{}', rev: at.shopThen })).length, 0);
 });
@@ -98,4 +103,27 @@ test('a neighbour with no commit that old is named as not placed, and nothing is
   const then = ask(old, 'impact', { entity: 'DELETE /orders/{}', rev: first });
   assert.equal(fromWeb(then).length, 0);
   assert.ok(then.notes.some(n => /Not placed, so nothing is said about them: web \(it has no commit that old/.test(n)), JSON.stringify(then.notes));
+});
+
+test('a neighbour this commit pins as a submodule is taken at the pinned commit, and said to be pinned', () => {
+  const hub = join(work, 'hub');
+  mkdirSync(join(hub, 'src'), { recursive: true });
+  writeFileSync(join(hub, 'package.json'), '{ "name": "hub", "dependencies": { "express": "^4.19.0" } }\n');
+  writeFileSync(join(hub, 'src', 'app.ts'), App);
+  git(hub, null, 'init', '-q');
+  assert.equal(git(hub, null, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', web, 'web').status, 0);
+  // Pinned at the January commit of web, in a commit of hub made in June: by time alone the March commit would be picked.
+  assert.equal(git(join(hub, 'web'), null, 'checkout', '-q', at.webThen).status, 0);
+  git(hub, null, 'add', '-A');
+  assert.equal(git(hub, '2026-06-10T12:00:00Z', 'commit', '-q', '-m', 'pins web').status, 0);
+  const pinned = head(hub);
+  writeFileSync(join(hub, 'README.md'), 'Hub.\n'); git(hub, null, 'add', '-A');
+  assert.equal(git(hub, '2026-07-10T12:00:00Z', 'commit', '-q', '-m', 'readme').status, 0);
+  assert.equal(run(hub, 'index', '.').status, 0);
+  const l = run(hub, 'link', './web');
+  assert.equal(l.status, 0, l.stderr + l.stdout);
+  const then = ask(hub, 'impact', { entity: 'DELETE /orders/{}', rev: pinned });
+  const items = then.items.filter(i => i.other_repository?.revision_basis === 'pinned');
+  assert.ok(items.length > 0, JSON.stringify([then.notes, then.items.map(i => i.other_repository)]));
+  assert.ok(items.every(i => i.other_repository.context_at.includes(at.webThen.slice(0, 12)) && /pins as a submodule/.test(i.other_repository.context_at)));
 });
