@@ -11,7 +11,7 @@ neither knows the other's code. It describes the store as both harvesters write 
   `meta.not_read`, `meta.records` (docs/one-core.md).
 - More than one revision is kept, in `.ctx/versions.db` (docs/schema-v2.md).
 - Edge attributes for what a connection carries: `sends`, `sends_named` (`wire` or `declared`), `sends_wire`,
-  `sends_type`, `reads` on the sending side; `takes`, `answers` on the receiving side; each with an `_open` flag
+  `sends_type`, `reads` on the sending side; `takes`, `answers` on the receiving side (the .NET reader writes `_named`, `_wire` and `_type` for `reads` and `answers` too); each with an `_open` flag
   written only when true. Member entities of C# carry `wire_name` when an attribute sets one. Lists hold names
   only, never values, sorted, at most 40. `meta.records` says which of these a reader records, so that a list
   that is absent is told apart from a reader that does not look.

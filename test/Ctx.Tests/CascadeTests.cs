@@ -586,7 +586,7 @@ public sealed partial class LinkTests
         var (output, error) = (new StringWriter(), new StringWriter());
         Query.Run("brief", ["DELETE /api/orders/{}", "--in", dir], output, error, null);
         var said = BriefText.Flat(output.ToString() + error.ToString());
-        Assert.Contains("Orders/Orders.cs:32 publishes Orders.OrderDeleted [via MassTransit]", said);
+        Assert.Matches(@"Orders/Orders\.cs:32 publishes Orders\.OrderDeleted \(sends [\w, ]+\) \[via MassTransit\]", said);
         Assert.Contains("Orders/Orders.cs:19 OrderDeletedConsumer.Consume consumes Orders.OrderDeleted [not awaited or run later; via MassTransit]", said);
         // The consumer hands the work to an interface: its implementation deletes the lines.
         Assert.Matches(@"OrderArchive\.Purge Orders/Orders\.cs \[3 calls in via OrderDeletedConsumer\.Consume > IOrderArchive\.Purge; not awaited or run later\] \S+ Orders/Orders\.cs:15 writes_table OrderLines \(delete\) \[not awaited or run later; via Entity Framework\]", said);

@@ -557,7 +557,7 @@ public partial class IndexTests
         var (code, text, _) = Ask("brief", "POST /api/invoices", "--in", repo.Root);
         Assert.Equal(0, code);
         Assert.StartsWith("http_route POST /api/invoices\n", text);
-        Assert.Matches(@":\d+ publishes Flow\.InvoiceSaved  \[via MassTransit\]", text);
+        Assert.Matches(@":\d+ publishes Flow\.InvoiceSaved \(sends Id\)  \[via MassTransit\]", text);
         Assert.Matches(@":\d+  InvoiceSavedConsumer\.Consume consumes Flow\.InvoiceSaved", text);
         Assert.Matches(@":\d+ writes_table Invoices \(insert\)", text);
         // The same as JSON: the replies of slice and impact, and the commands that give each.

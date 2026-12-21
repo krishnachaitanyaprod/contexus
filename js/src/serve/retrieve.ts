@@ -886,8 +886,17 @@ const Worded: Record<string, (v: string) => string> = { statuses: v => `status $
  */
 function also(a: Record<string, unknown>): string[] {
   const out: string[] = [];
+  // What the connection carries: the names in one phrase. How they were named and their type are for the comparison
+  // of the two sides (and are in `evidence`), not for the line.
+  for (const d of ['sends', 'takes', 'answers', 'reads']) {
+    const v = a[d];
+    if (!Array.isArray(v)) continue;
+    const names = v.filter(x => typeof x === 'string') as string[], open = a[`${d}_open`] === true;
+    const verb = d === 'answers' ? 'answers with' : d;
+    out.push(names.length === 0 ? `${verb} fields the reader could not name` : `${verb} ${names.slice(0, 8).join(', ')}${names.length > 8 ? ` and ${names.length - 8} more` : ''}${open ? ', and may be more' : ''}`);
+  }
   for (const k of Object.keys(a).sort()) {
-    if (SaidElsewhere.has(k)) continue;
+    if (SaidElsewhere.has(k) || /^(sends|takes|answers|reads)(_open|_named|_wire|_type)?$/.test(k)) continue;
     const v = a[k];
     const text = typeof v === 'string' ? v : typeof v === 'number' ? String(v) : v === true ? '' : Array.isArray(v) && v.every(x => typeof x === 'string' || typeof x === 'number') ? v.slice(0, 8).join(', ') + (v.length > 8 ? ` and ${v.length - 8} more` : '') : null;
     if (text === null || text.length > 120) continue;
