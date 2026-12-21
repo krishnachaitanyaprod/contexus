@@ -7,7 +7,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Ctx;
 
 /// <summary>if (result is null) { ... } right after a method of this repository that never returns null:
-/// that block never runs, so what it calls and throws is not part of what the code does.</summary>
+/// by this analysis that block does not run. What it calls and throws is kept in the store and marked, never dropped.</summary>
 static class NullChecks
 {
     public static void Inspect(SyntaxNodeAnalysisContext c, ISymbol? owner,

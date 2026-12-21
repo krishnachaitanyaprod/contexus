@@ -555,6 +555,11 @@ class Walker {
     for (const l of [...(net.out.get(id) ?? [])].sort((a, b) => byNumber(a.line, b.line) || ordinal(a.rel, b.rel) || ordinal(a.dst, b.dst))) {
       // A route answered by a lambda: only the lines of that lambda belong to it.
       if (range !== null && l.line !== null && (l.line < range[0] || l.line > range[1])) continue;
+      // By the reader's analysis this does not run: said as that with what it rests on, and not walked.
+      if (attr(l, 'unreachable') !== null) {
+        if (l.rel !== 'creates') stage.does.push({ label: 'does not run, by the reader\'s analysis', what: `${l.rel} ${net.name(l.dst)} (${attr(l, 'unreachable')})`, by: net.name(id), file: l.file, line: l.line, id });
+        continue;
+      }
       const effect = Effects.find(e => e[0] === l.rel);
       if (effect) {
         last().at = l.line;

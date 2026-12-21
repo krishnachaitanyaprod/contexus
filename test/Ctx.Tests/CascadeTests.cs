@@ -476,8 +476,13 @@ public sealed partial class LinkTests
         // CheckAsync throws instead of returning null: the block for null never runs. FindAsync may return null.
         Assert.Contains("Audit.UnknownUserAsync", said);
         Assert.Contains("Audit.LoginSucceededAsync", said);
-        Assert.DoesNotContain("LoginFailedAsync", said);
-        Assert.DoesNotContain("BadLoginException", said);
+        // What is in that block is kept, apart from what the route does, with what the claim rests on; it is not followed.
+        Assert.Matches(@"in code that does not run, by the reader's analysis \(\d+\)", said);
+        Assert.Matches(@"calls \S*LoginFailedAsync .*?\[[^\]]*does not run, by the reader's analysis: inside a check for null of what \S*CheckAsync returns, and no return of it[^\]]*not followed", said);
+        Assert.Matches(@"BadLoginException .*?\[[^\]]*does not run, by the reader's analysis", said);
+        var before = said[..said.IndexOf("in code that does not run", StringComparison.Ordinal)];
+        Assert.DoesNotContain("LoginFailedAsync", before);
+        Assert.DoesNotContain("BadLoginException", before);
     }
 
     [Fact]

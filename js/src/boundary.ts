@@ -81,7 +81,7 @@ function doesOf(facts: Facts, door: Edge, kind: string, from: Map<string, Edge[]
   // A route answered by a lambda written in a longer method: only the lambda's own lines are behind it.
   const lines = start === door.src && typeof door.attrs.body_lines === 'string' ? /^(\d+)-(\d+)$/.exec(door.attrs.body_lines) : null;
   const inBody = (e: Edge) => lines === null || e.src !== start || (e.line !== null && e.line >= Number(lines[1]) && e.line <= Number(lines[2]));
-  const sorted = (id: string) => (from.get(id) ?? []).filter(e => !e.attrs.test && inBody(e)).sort((a, b) => ordinal(a.file, b.file) || (a.line ?? -1) - (b.line ?? -1) || ordinal(a.dst, b.dst));
+  const sorted = (id: string) => (from.get(id) ?? []).filter(e => !e.attrs.test && typeof e.attrs.unreachable !== 'string' && inBody(e)).sort((a, b) => ordinal(a.file, b.file) || (a.line ?? -1) - (b.line ?? -1) || ordinal(a.dst, b.dst));
   for (let i = 0; i < order.length && order.length < MostReached; i++) {
     const at = depth.get(order[i])!;
     if (at >= Reach) continue;

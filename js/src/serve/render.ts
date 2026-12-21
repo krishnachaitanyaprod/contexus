@@ -2,7 +2,7 @@
 import { Item, Reply, Retriever, short } from './retrieve.js';
 import { Revision } from './store.js';
 
-const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'what that changed in routes, messages and members', 'changed lately', 'handlers', 'written on the handler or its type', 'rules written for a type the handler uses', 'pages and forms that send it', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', 'with a deleted row, by the database', 'tests', 'unresolved'];
+const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'what that changed in routes, messages and members', 'changed lately', 'handlers', 'written on the handler or its type', 'rules written for a type the handler uses', 'pages and forms that send it', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', "in code that does not run, by the reader's analysis", 'with a deleted row, by the database', 'tests', 'unresolved'];
 export const DefaultBudget = 2000, MaxBudget = 12000;
 const tokens = (s: string) => Math.ceil(s.length / 4);
 
@@ -32,6 +32,7 @@ function marks(i: Item, withDepth: boolean): string[] {
   const f: string[] = [];
   if (withDepth && i.depth !== undefined && i.depth > 0) f.push(`${i.depth} ${i.depth === 1 ? 'call' : 'calls'} in${i.through && i.through.length > 2 ? ` via ${i.through.slice(1, -1).join(' > ')}` : ''}`);
   if (i.conditional) f.push('under a condition');
+  if (i.unreachable) f.push(`does not run, by the reader's analysis: ${i.unreachable}; not followed`);
   if (i.background) f.push(`not awaited or run later${i.background_how ? ` (${i.background_how})` : ''}`);
   if (i.test) f.push('test');
   if (i.basis === 'inferred') f.push(`${i.possible ? 'possible, ' : ''}inferred${i.rule ? ` by ${i.rule}` : ''}${i.how ? `: ${i.how.slice(0, 140)}` : ''}`);

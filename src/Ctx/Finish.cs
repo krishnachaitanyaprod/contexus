@@ -881,7 +881,7 @@ public sealed partial class CoreReader
     }
 
     /// <summary>if (x is null) { ... } after a method that never returns null, nor does any method that stands
-    /// behind it: what that block calls and throws never happens, so it is taken out (see NullChecks).</summary>
+    /// behind it: what that block calls and throws is kept and marked `unreachable` with that reason (see NullChecks).</summary>
     void DropDeadBranches()
     {
         if (_nullBranches.Count == 0) return;
@@ -894,8 +894,10 @@ public sealed partial class CoreReader
         }
         var dead = _nullBranches.Where(b => Never(b.Target)).ToLookup(b => b.Owner, StringComparer.Ordinal);
         if (dead.Count == 0) return;
-        foreach (var e in facts.Edges.Values.Where(e => e.Line is { } l && dead.Contains(e.Src) && dead[e.Src].Any(b => b.File == e.File && l >= b.From && l <= b.To)).ToList())
-            facts.Edges.Remove(e.Id);
+        // Kept, and marked with what the claim rests on: a fact is not taken away because of an analysis.
+        foreach (var e in facts.Edges.Values.Where(e => e.Line is { } l && dead.Contains(e.Src)).ToList())
+            if (dead[e.Src].FirstOrDefault(b => b.File == e.File && e.Line >= b.From && e.Line <= b.To) is { Target: not null } block)
+                e.Attrs["unreachable"] = $"inside a check for null of what {(facts.Entities.TryGetValue(block.Target, out var t) ? t.Name : "a method")} returns, and no return of it, nor of what implements or overrides it, gives null by the compiler's nullable analysis";
     }
 
     /// <summary>BasketViewComponent is the view component "Basket".</summary>

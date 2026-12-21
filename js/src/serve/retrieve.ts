@@ -89,6 +89,8 @@ export interface Item {
   depth?: number;
   through?: string[];
   conditional?: boolean;
+  /** The reader's analysis says this does not run, with what that rests on. The fact is kept and never followed. */
+  unreachable?: string;
   background?: boolean;
   /** How the work was let go, as the reader recorded it (Task.Run, a discard, a queue). */
   background_how?: string;
@@ -123,6 +125,8 @@ export interface Reply {
   notes: string[];
 }
 
+/** Facts in code the reader's analysis says does not run: kept, apart from what the code does. */
+const NotRun = 'in code that does not run, by the reader\'s analysis';
 interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null; how?: string }
 /** What a walk down is held to: the lines of a start that answers from part of a method (a lambda), and the type arguments its type is closed with. */
 interface Bounds { lines?: Map<string, [number, number]>; closed?: Set<string> }
@@ -161,6 +165,7 @@ export class Retriever {
       how: typeof a.how === 'string' ? a.how : typeof a.via === 'string' ? a.via : undefined, rule: typeof a.rule === 'string' ? a.rule : undefined,
       possible: a.possible === true || undefined, detail: detail.length > 0 ? detail : undefined,
       conditional: a.cond === true || undefined, background: a.background !== undefined || undefined, background_how: typeof a.background === 'string' ? a.background : undefined,
+      unreachable: typeof a.unreachable === 'string' ? a.unreachable : undefined,
       test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, ...extra,
     };
   }
@@ -323,7 +328,8 @@ export class Retriever {
     return [e.id, ...own];
   }
 
-  private down(starts: string[], maxDepth: number, maxNodes: number, bounds: Bounds = {}): { seen: Map<string, Step>; cut: boolean } {
+  private down(starts: string[], maxDepth: number, maxNodes: number, bounds: Bounds = {}): { seen: Map<string, Step>; cut: boolean; notRun: Edge[] } {
+    const notRun: Edge[] = [];
     const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false, by: null }]));
     let queue = [...starts], cut = false;
     while (queue.length > 0) {
@@ -342,15 +348,17 @@ export class Retriever {
         };
         // A call handed to a queue runs later, like one that is not awaited: both are said with how.
         for (const e of this.store.from(id, Walk)) {
+          // A call the reader's analysis says does not run: kept and shown as that, and what it leads to is not taken for what this code does.
+          if (typeof e.attrs.unreachable === 'string') { if (within(e.line, only)) notRun.push(e); continue; }
           const queued = typeof e.attrs.queued === 'string' ? `queued ${e.attrs.queued}` : undefined;
           add(e.dst, e.attrs.cond === true, e.attrs.background !== undefined || queued !== undefined, e, queued ?? (typeof e.attrs.background === 'string' ? e.attrs.background : undefined));
         }
         // An event or job this code sends is answered by other code, later.
-        for (const e of this.store.from(id, Emits)) if (within(e.line, only)) for (const h of this.store.to(e.dst, Answers)) seen.has(h.src) || this.reach(seen, next, at, id, h, e.attrs.cond === true, maxNodes) || (cut = true);
+        for (const e of this.store.from(id, Emits)) if (within(e.line, only) && typeof e.attrs.unreachable !== 'string') for (const h of this.store.to(e.dst, Answers)) seen.has(h.src) || this.reach(seen, next, at, id, h, e.attrs.cond === true, maxNodes) || (cut = true);
       }
       queue = next;
     }
-    return { seen, cut };
+    return { seen, cut, notRun };
   }
 
   private reach(seen: Map<string, Step>, next: string[], at: Step, from: string, by: Edge, conditional: boolean, maxNodes: number): boolean {
@@ -402,7 +410,8 @@ export class Retriever {
 
   /** Effects of everything reachable from the starts, nearest first. */
   private effectsOf(starts: string[], maxDepth: number, section: string, base: number, items: Item[], notes: string[], bounds: Bounds = {}): Map<string, Step> {
-    const { seen, cut } = this.down(starts, maxDepth, 600, bounds);
+    const { seen, cut, notRun } = this.down(starts, maxDepth, 600, bounds);
+    for (const e of notRun) items.push(this.fact(e, NotRun, base * 0.3, this.stepInfo(seen, e.src)));
     const below = new Map<string, Record<string, number>>();
     for (const [id] of seen) {
       const info = this.stepInfo(seen, id);
@@ -413,6 +422,7 @@ export class Retriever {
         for (let at: string | null = id; at !== null; at = seen.get(at)?.parent ?? null) { const b = below.get(at) ?? below.set(at, {}).get(at)!; b[e.rel] = (b[e.rel] ?? 0) + 1; }
         const it = this.fact(e, section, base * Math.pow(0.8, info.depth ?? 0), info);
         if (e.attrs.cond === true) it.conditional = true;
+        if (it.unreachable) it.section = NotRun;
         if (e.attrs.background !== undefined && typeof e.attrs.background === 'string') it.background_how = e.attrs.background;
         if (e.rel === 'throws') { const c = this.caught(seen, id, e); if (c) it.detail = [it.detail, c].filter(Boolean).join('; '); }
         items.push(it);
@@ -882,7 +892,7 @@ const cmp = (a: string | null, b: string | null) => (a ?? '') < (b ?? '') ? -1 :
 
 /** Class.member of a dotted name; routes, tables and paths are left whole. */
 /** Said elsewhere on the line (or ids and line ranges, which are for the tools): not repeated in the detail. */
-const SaidElsewhere = new Set(['op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
+const SaidElsewhere = new Set(['unreachable', 'op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
   'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'to', 'handed_on_in', 'constructors', 'handler']);
 const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v };
 /**
