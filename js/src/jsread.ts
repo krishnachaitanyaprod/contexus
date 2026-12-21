@@ -43,7 +43,7 @@ export function part(root: string, out: string, o: Options): JsStats | null {
   const commit = o.workTree ? git(root, 'rev-parse', 'HEAD') ?? '' : o.commit ?? '';
   mkdirSync(dirname(out), { recursive: true });
   store.write(out, facts, {
-    schema_version: store.SchemaVersion, engine: 'js', pipeline_version: o.version, fingerprint: fingerprint.own(), records: '', snapshot: commit,
+    schema_version: store.SchemaVersion, engine: 'js', pipeline_version: o.version, fingerprint: fingerprint.own(), records: 'sends,takes', snapshot: commit,
     branch: o.workTree ? git(root, 'rev-parse', '--abbrev-ref', 'HEAD') ?? '' : '', reading: 'source',
     // For the check before each answer: how long a read takes, and the files that shape the facts besides the code.
     read_seconds: ((Date.now() - started) / 1000).toFixed(1), watched: JSON.stringify(fresh.watched(root, ws, facts.files)),
