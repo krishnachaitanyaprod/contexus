@@ -4,12 +4,13 @@ import type { Ctx, Row } from './query.js';
 import { ordinal, plural } from './facts.js';
 import * as routes from './routes.js';
 import { brief, short, noArgs, open, taking } from './names.js';
+import { Walker as Steps, type At, type E, type N, type Way } from './walk.js';
 
 // "Who calls this?" (callers) and "what happens when this runs?" (flow) for .NET code, where the facts say more than
 // a call: an interface member and the class the registrations choose for it, messages and who handles them, tables,
 // exceptions and where they are caught. The store is read into memory as a graph and walked.
 
-export interface Link { src: string; rel: string; dst: string; file: string | null; line: number | null; attrs: string | null; provenance: string }
+export interface Link { id: string; src: string; rel: string; dst: string; file: string | null; line: number | null; attrs: string | null; provenance: string }
 
 const parsed = new WeakMap<Link, Record<string, unknown> | null>();
 
@@ -80,12 +81,33 @@ export class Net {
   /** Methods that share their name with another method of the same type: named with what they take. */
   private readonly overloads = new Set<string>();
   private sharedNames: Set<string> | null = null;
+  /** The one way of walking (walk.ts): callers and flow take their steps from it, as slice and impact do. */
+  readonly steps: Steps;
+  private readonly facts = new Map<string, Link>();
+  private readonly asE = new WeakMap<Link, E>();
+  private readonly asN = new Map<string, N | null>();
+
+  /** A stored fact as the walk reads it. */
+  e(l: Link): E {
+    let e = this.asE.get(l);
+    if (!e) { e = { id: l.id, src: l.src, rel: l.rel, dst: l.dst, attrs: attrsOf(l) ?? {}, provenance: l.provenance, file: l.file, line: l.line }; this.asE.set(l, e); }
+    return e;
+  }
+  /** A step of the walk as a fact: the stored one, or the one the walk worked out. */
+  link(e: E): Link {
+    const had = this.facts.get(e.id);
+    if (had) return had;
+    const l: Link = { id: e.id, src: e.src, rel: e.rel, dst: e.dst, file: e.file, line: e.line, attrs: JSON.stringify(e.attrs), provenance: e.provenance };
+    this.asE.set(l, e);
+    return l;
+  }
 
   constructor(c: Ctx) {
     for (const r of c.rows("kind <> 'external' OR id IN (SELECT dst FROM edges WHERE rel IN ('implements', 'overrides', 'consumes', 'publishes'))")) this.nodes.set(r.id, r);
-    const links = c.db.prepare("SELECT src, rel, dst, evidence_file AS file, evidence_line AS line, attrs, provenance FROM edges WHERE rel NOT IN ('uses', 'uses_type', 'annotated_with', 'references_package')").all() as unknown as Link[];
+    const links = c.db.prepare("SELECT id, src, rel, dst, evidence_file AS file, evidence_line AS line, attrs, provenance FROM edges WHERE rel NOT IN ('uses', 'uses_type', 'annotated_with', 'references_package') OR (rel = 'uses' AND dst IN (SELECT id FROM entities WHERE kind = 'property'))").all() as unknown as Link[];
     const add = (m: Map<string, Link[]>, k: string, l: Link) => { const g = m.get(k); if (g) g.push(l); else m.set(k, [l]); };
     for (const l of links) {
+      this.facts.set(l.id, l);
       add(this.out, l.src, l);
       add(this.in, l.dst, l);
       if (l.rel === 'serves_http' && attr(l, 'handler') !== null) add(this.handles, attr(l, 'handler')!, l);
@@ -107,6 +129,22 @@ export class Net {
       }
     }
     this.dirs.sort((a, b) => b.dir.length - a.dir.length);
+    this.steps = new Steps({
+      from: (id, rels) => (this.out.get(id) ?? []).filter(l => rels.includes(l.rel)).map(l => this.e(l)),
+      to: (id, rels) => (this.in.get(id) ?? []).filter(l => rels.includes(l.rel)).map(l => this.e(l)),
+      node: id => {
+        let n = this.asN.get(id);
+        if (n === undefined) {
+          const r = this.nodes.get(id);
+          let a: Record<string, unknown> = {};
+          if (r && r.attrs !== null) try { a = JSON.parse(r.attrs) as Record<string, unknown>; } catch { /* no attributes */ }
+          n = r ? { id: r.id, kind: r.kind, name: r.name, file: r.file, line_start: r.line_start, attrs: a } : null;
+          this.asN.set(id, n);
+        }
+        return n;
+      },
+      inTests: id => this.inTests(id),
+    });
   }
 
   from(id: string, ...rels: string[]): Link[] { return (this.out.get(id) ?? []).filter(l => rels.includes(l.rel)); }
@@ -161,45 +199,21 @@ export class Net {
     return distinct(this.from(id, ...Doors).map(l => (l.rel === 'consumes' ? 'message ' : l.rel === 'handles_event' ? 'the event ' : '') + this.name(l.dst))).sort(ordinal);
   }
 
-  /** Everything that calls a member: directly, or through the interface or base member it stands behind. */
-  callers(id: string): { call: Link; through: string | null }[] {
-    const list = this.to(id, 'calls', 'references').map(l => ({ call: l, through: null as string | null }));
-    const self = this.nodes.get(id);
-    // A constructor is called wherever its class is created.
-    if (self?.kind === 'constructor')
-      for (const type of this.to(id, 'has_member')) list.push(...this.to(type.src, 'creates').map(l => ({ call: l, through: null })));
-    for (const above of distinct([...this.from(id, 'implements', 'overrides').map(l => l.dst), ...this.to(id, 'resolves_to').map(l => l.src)])) {
-      const a = this.nodes.get(above);
-      if (a && !['class', 'interface', 'record', 'struct'].includes(a.kind)) list.push(...this.to(above, 'calls', 'references').map(l => ({ call: l, through: above })));
+  /** Everything that calls a member: directly, through the interface or base member it stands behind, or by a rule
+   * of the walk (a constructor run for a derived class, an object the container makes). A call the reader's analysis
+   * says does not run is kept, and says so itself. */
+  callers(id: string): { call: Link; through: string | null; possible: boolean }[] {
+    const list: { call: Link; through: string | null; possible: boolean }[] = [];
+    const first = this.steps.up(id);
+    for (const w of first.ways) {
+      if (w.for === undefined) { list.push({ call: this.link(w.by), through: w.through ?? null, possible: w.possible === true }); continue; }
+      // The interface's member or the base method: its callers, where the object can be of this class.
+      const above = this.steps.up(w.node, { for: id });
+      for (const x of above.ways) if (x.for === undefined) list.push({ call: this.link(x.by), through: w.node, possible: x.possible === true || w.possible === true });
+      for (const e of above.notRun) list.push({ call: this.link(e), through: w.node, possible: false });
     }
-    // Asked about the interface's member: code that holds the class and calls its member directly counts too.
-    if (self && (self.kind === 'method' || self.kind === 'property') && this.to(id, 'has_member').some(t => this.nodes.get(t.src)?.kind === 'interface'))
-      for (const below of distinct(this.to(id, 'implements').map(l => l.src)))
-        list.push(...this.to(below, 'calls', 'references').map(l => ({ call: l, through: below })));
+    for (const e of first.notRun) list.push({ call: this.link(e), through: null, possible: false });
     return distinctBy(list.filter(x => x.call.src !== id), x => key(x.call.src, x.call.file, x.call.line));
-  }
-
-  /** The code that runs when a member is called: itself, or for an interface member the class the registrations
-   * choose, or the classes that implement it when there are few. */
-  runs(id: string, from: string | null = null, types: string[] | null = null): { id: string; why: string | null }[] {
-    const n = this.nodes.get(id);
-    if (!n || n.kind === 'external') return [];
-    let chosen = distinctBy(this.from(id, 'resolves_to'), l => l.dst);
-    // A member of a generic interface called with its type known on the way in: only the classes that implement it for that type.
-    const generic = types && types.length > 0 ? this.to(id, 'has_member').map(l => l.src).find(h => h.includes('`') && this.nodes.get(h)?.kind === 'interface') ?? null : null;
-    const fits = (member: string) => this.to(member, 'has_member').map(l => l.src).some(cls => this.from(cls, 'implements').some(l => l.dst === generic && typeArguments(l).some(t => types!.includes(t))));
-    if (generic !== null) { const typed = chosen.filter(c => fits(c.dst)); if (typed.length > 0) chosen = typed; }
-    // A registration made by a test project, or by another application of the repository, is not the one the caller
-    // runs with: the application's own comes first, then the ones of the caller's solution.
-    const own = chosen.filter(c => !this.inTests(c.dst));
-    if (own.length > 0 && own.length < chosen.length) chosen = own;
-    if (from !== null) { const near = chosen.filter(c => this.together(from, c.dst)); if (near.length > 0 && near.length < chosen.length) chosen = near; }
-    if (chosen.length > 0) return chosen.map(c => ({ id: c.dst, why: attr(c, 'via') ?? 'chosen by its registration' }));
-    let below = distinct(this.to(id, 'implements', 'overrides').map(l => l.src).filter(s => !this.inTests(s)));
-    if (generic !== null) { const fit = below.filter(fits); if (fit.length > 0) below = fit; }
-    const list: { id: string; why: string | null }[] = [{ id, why: null }];
-    if (below.length > 0 && below.length <= 3) list.push(...below.map(b => ({ id: b, why: `it implements ${this.name(id)}` })));
-    return list;
   }
 }
 
@@ -283,12 +297,12 @@ export function callers(c: Ctx, target: Row, up: boolean, limit: number | null, 
       if (door(id)) return distinct(net.to(id, ...reach).map(l => l.src).filter(x => !net.inTests(x)));
       if (net.nodes.get(id)?.kind === 'view') return distinct(net.to(id, 'includes', 'renders').map(l => l.src).filter(x => !net.inTests(x)));
       // A class stands for its members here: a generated client that calls a service is used through them.
-      if (isType(id)) return distinct(net.from(id, 'has_member').flatMap(m => net.callers(m.dst)).map(x => x.call.src).filter(x => !net.inTests(x) && !net.to(x, 'has_member').some(t => t.src === id)));
+      if (isType(id)) return distinct(net.from(id, 'has_member').flatMap(m => net.callers(m.dst)).filter(x => attr(x.call, 'unreachable') === null).map(x => x.call.src).filter(x => !net.inTests(x) && !net.to(x, 'has_member').some(t => t.src === id)));
       // The method that maps a route to this one names it without calling it: the route is the way in, not that method.
       // A route whose lambda hands the request to this method is answered by it.
       const served = [...net.from(id, ...Doors).filter(l => lines(attr(l, 'body_lines')) === null).map(l => l.dst), ...(net.handles.get(id) ?? []).map(l => l.dst)];
       const list: string[] = [];
-      for (const { call } of net.callers(id).filter(x => (served.length === 0 || x.call.rel !== 'references') && !net.inTests(x.call.src))) {
+      for (const { call } of net.callers(id).filter(x => attr(x.call, 'unreachable') === null && (served.length === 0 || x.call.rel !== 'references') && !net.inTests(x.call.src))) {
         const inside = lambdas(call.src).filter(l => { const r = lines(attr(l, 'body_lines')); return r !== null && call.line !== null && call.line >= r[0] && call.line <= r[1]; });
         if (inside.length === 0) list.push(call.src);
         else list.push(...inside.filter(l => attr(l, 'handler') !== id).map(l => call.src + '\u0001' + attr(l, 'body_lines')));
@@ -369,7 +383,8 @@ export function callers(c: Ctx, target: Row, up: boolean, limit: number | null, 
       page, pages, per_page: size === Infinity ? null : size, next,
       called_by: onPage(sites).map(x => ({
         name: net.nodes.get(x.call.src)?.name ?? x.call.src, id: x.call.src, project: net.project(x.call.src), file: x.call.file, line: x.call.line,
-        through: x.through === null ? null : net.name(x.through), worked_out: x.call.provenance === 'inferred' ? attr(x.call, 'via') ?? 'yes' : null, test: net.inTests(x.call.src) ? true : null,
+        through: x.through === null ? null : net.name(x.through), worked_out: x.call.provenance === 'inferred' ? attr(x.call, 'via') ?? 'yes' : null, rule: attr(x.call, 'rule'),
+        possible: x.possible ? true : null, only_if: attr(x.call, 'cond') !== null ? true : null, test: net.inTests(x.call.src) ? true : null,
         does_not_run: attr(x.call, 'unreachable'),
       })),
       ways_in_total: up ? waysSorted.length : null, ways_in: up ? onPage(waysSorted).map(w => (steps ? w : cut(w))) : null,
@@ -382,7 +397,7 @@ export function callers(c: Ctx, target: Row, up: boolean, limit: number | null, 
   // Every call goes through the same interface member: said once, not on every line.
   const through = distinct(app.map(x => x.through));
   const oneWay = app.length > 0 && through.length === 1 && through[0] !== null && tests.every(x => x.through === through[0]);
-  const list = (calls: { call: Link; through: string | null }[]) => {
+  const list = (calls: { call: Link; through: string | null; possible: boolean }[]) => {
     for (const project of groupBy(calls, x => net.project(x.call.src)).sort((a, b) => ordinal(a.key, b.key)))
       for (const dir of groupBy(project.items, x => dirOf(x.call.file ?? '')).sort((a, b) => ordinal(a.key, b.key))) {
         c.out(`${project.key}: ${dir.key}/`);
@@ -390,9 +405,11 @@ export function callers(c: Ctx, target: Row, up: boolean, limit: number | null, 
           const at = groupBy(caller.items, x => fileOf(x.call.file ?? '')).map(f => `${f.key}:${distinct(f.items.map(x => x.call.line)).sort(byNumber).map(n => n ?? '').join(',')}`).join(', ');
           const notes = distinct([
             ...caller.items.filter(x => x.through !== null && !oneWay).map(x => `${net.from(x.through!, 'implements').some(i => i.dst === target.id) ? 'calls' : 'through'} ${net.name(x.through!)}`),
-            ...caller.items.filter(x => x.call.provenance === 'inferred').map(x => `worked out: ${attr(x.call, 'via') ?? 'not read directly'}`),
+            ...caller.items.filter(x => x.call.provenance === 'inferred').map(x => `worked out${attr(x.call, 'rule') !== null ? ` (${attr(x.call, 'rule')})` : ''}: ${attr(x.call, 'via') ?? 'not read directly'}`),
+            ...caller.items.filter(x => x.possible).map(() => 'possible: which code runs for this call is not known'),
+            ...(caller.items.every(x => attr(x.call, 'cond') !== null) ? ['under a condition'] : []),
             // The call is kept and said for what it is: in code the reader's analysis says does not run.
-            ...caller.items.filter(x => attr(x.call, 'unreachable') !== null).map(() => 'does not run, by the reader\'s analysis'),
+            ...caller.items.filter(x => attr(x.call, 'unreachable') !== null).map(x => `does not run, by the reader's analysis: ${attr(x.call, 'unreachable')}`),
           ]);
           c.out(`  ${net.name(caller.key)}  (${at})${notes.length > 0 ? '  [' + notes.join('; ') + ']' : ''}`);
         }
@@ -467,11 +484,13 @@ interface Did { label: string; what: string; by: string; file: string | null; li
 class Stage {
   /** The thing the stage is about: the handler, the method behind the route. */
   readonly does: Did[] = [];
-  readonly steps: { depth: number; id: string; workedOut: string | null }[] = [];
+  readonly steps: { depth: number; id: string; workedOut: string | null; rule: string | null; possible: boolean; conditional: boolean }[] = [];
   readonly then: Stage[] = [];
   readonly walked = new Set<string>();
   /** Work started and not waited for (Task.Run): a stage of its own, not this one's work. */
-  readonly later: { call: Link; from: string }[] = [];
+  readonly later: { way: Way; from: string }[] = [];
+  /** A piece of code is walked once for each thing known of the object it is reached with. */
+  readonly done = new Set<string>();
   workedOut = 0;
   repeat = false;
   constructor(readonly title: string, readonly about: string | null) {}
@@ -485,13 +504,12 @@ const Effects: [string, string][] = [
 ];
 const Sends = ['publishes', 'calls_http', 'calls_grpc', 'calls_wcf'];
 
-type Start = { id: string; lines: [number, number] | null };
+type Start = { id: string; lines: [number, number] | null; at?: At };
 
 class Walker {
   private readonly shown = new Set<string>();
   /** The methods from the start of the stage to the one being read, each with the line of its call to the next. */
   private readonly path: { id: string; at: number | null }[] = [];
-  private readonly types: string[][] = [];
   constructor(private readonly net: Net) {}
 
   walk(title: string, starts: Start[], level: number, about: string | null = null): Stage {
@@ -500,7 +518,7 @@ class Walker {
     if (this.shown.has(starts.map(s => s.id).sort(ordinal).join('|'))) { stage.repeat = true; return stage; }
     this.shown.add(starts.map(s => s.id).sort(ordinal).join('|'));
     let sent: Link[] = [];
-    for (const s of starts) this.visit(stage, s.id, s.lines, 0, null, sent);
+    for (const s of starts) this.visit(stage, s.id, s.lines, 0, null, sent, s.at ?? {}, null);
     // The exchange every message goes through is how messages travel, not one more message.
     const pipe = (id: string) => net.nodes.get(id)?.kind === 'queue';
     if (sent.some(l => l.rel === 'publishes' && !pipe(l.dst))) {
@@ -511,12 +529,12 @@ class Walker {
     if (level >= 4) return stage;
 
     // Work it starts and does not wait for runs on its own, after or beside it.
-    for (const g of groupBy(stage.later, x => x.call.dst).sort((a, b) => ordinal(net.name(a.key), net.name(b.key)))) {
-      const { call, from } = g.items[0];
-      const runs = distinct(net.runs(call.dst, from, null).map(r => r.id).filter(r => !stage.walked.has(r)));
+    for (const g of groupBy(stage.later, x => x.way.by.dst).sort((a, b) => ordinal(net.name(a.key), net.name(b.key)))) {
+      const { way, from } = g.items[0];
+      const runs = distinctBy(g.items.filter(x => !stage.walked.has(x.way.node)), x => x.way.node);
       if (runs.length === 0) continue;
-      stage.then.push(this.walk(`${net.name(call.dst)} runs in the background, started by ${net.name(from)} (${attr(call, 'background')}, ${call.file}:${call.line}); this does not wait for it`,
-        runs.map(r => ({ id: r, lines: null })), level + 1, call.dst));
+      stage.then.push(this.walk(`${net.name(way.by.dst)} runs in the background, started by ${net.name(from)} (${way.how ?? 'not waited for'}, ${way.by.file}:${way.by.line}); this does not wait for it`,
+        runs.map(r => ({ id: r.way.node, lines: null, at: { self: r.way.self, exact: r.way.exact, call: r.way.call, from: r.from, body: r.way.body, types: r.way.types } })), level + 1, way.by.dst));
     }
 
     // What the stage sent out is picked up by something else in the repository: that is the next stage.
@@ -541,74 +559,74 @@ class Walker {
     return stage;
   }
 
-  private visit(stage: Stage, id: string, range: [number, number] | null, depth: number, workedOut: string | null, sent: Link[]): void {
-    if (stage.walked.has(id)) return;
-    stage.walked.add(id);
-    if (depth > 14 || stage.walked.size > 3000) return;
-    stage.steps.push({ depth, id, workedOut });
-    if (workedOut !== null) stage.workedOut++;
+  private visit(stage: Stage, id: string, range: [number, number] | null, depth: number, workedOut: string | null, sent: Link[], at: At, way: Way | null): void {
+    const k = key(id, at.self, at.exact ? 1 : 0, at.call?.id, at.body, at.types?.join(','));
+    if (stage.done.has(k)) return;
+    stage.done.add(k);
+    if (depth > 14 || stage.walked.size > 3000 || stage.done.size > 9000) return;
+    // A member that only stands for the ones that override or implement it has no code that runs here: they are the step.
+    const own = at.body !== 'none';
+    const first = own && !stage.walked.has(id);
+    if (first) {
+      stage.walked.add(id);
+      stage.steps.push({ depth, id, workedOut, rule: way !== null && typeof way.by.attrs.rule === 'string' ? way.by.attrs.rule : null, possible: way?.possible === true || at.body === 'possible', conditional: way?.conditional === true });
+      if (workedOut !== null) stage.workedOut++;
+    }
     this.path.push({ id, at: null });
-    this.read(stage, id, range, depth, sent);
+    this.read(stage, id, range, own ? depth : depth - 1, sent, at, first);
     this.path.pop();
   }
 
-  private read(stage: Stage, id: string, range: [number, number] | null, depth: number, sent: Link[]): void {
+  private read(stage: Stage, id: string, range: [number, number] | null, depth: number, sent: Link[], at: At, first: boolean): void {
     const net = this.net;
     const last = () => this.path[this.path.length - 1];
-    for (const l of [...(net.out.get(id) ?? [])].sort((a, b) => byNumber(a.line, b.line) || ordinal(a.rel, b.rel) || ordinal(a.dst, b.dst))) {
+    const inRange = (line: number | null) => range === null || line === null || (line >= range[0] && line <= range[1]);
+    // What the code does itself, said once however often it is reached.
+    if (first) for (const l of [...(net.out.get(id) ?? [])].sort((a, b) => byNumber(a.line, b.line) || ordinal(a.rel, b.rel) || ordinal(a.dst, b.dst))) {
       // A route answered by a lambda: only the lines of that lambda belong to it.
-      if (range !== null && l.line !== null && (l.line < range[0] || l.line > range[1])) continue;
+      if (!inRange(l.line)) continue;
       // By the reader's analysis this does not run: said as that with what it rests on, and not walked.
       if (attr(l, 'unreachable') !== null) {
-        if (l.rel !== 'creates') stage.does.push({ label: 'does not run, by the reader\'s analysis', what: `${l.rel} ${net.name(l.dst)} (${attr(l, 'unreachable')})`, by: net.name(id), file: l.file, line: l.line, id });
+        if (l.rel !== 'creates' && l.rel !== 'uses') stage.does.push({ label: 'does not run, by the reader\'s analysis', what: `${l.rel} ${net.name(l.dst)} (${attr(l, 'unreachable')})`, by: net.name(id), file: l.file, line: l.line, id });
         continue;
       }
       const effect = Effects.find(e => e[0] === l.rel);
-      if (effect) {
-        last().at = l.line;
-        const withRow = l.rel === 'writes_table' ? attr(l, 'with') : null;
-        stage.does.push({
-          label: effect[1],
-          // A table that is saved with the row that holds it is said so: it was worked out, not read.
-          what: (l.rel === 'refuses' ? refusal(l) : net.name(l.dst)) + (withRow !== null ? ` (saved together with ${withRow})` : '')
-            + (l.rel === 'throws' ? withStatus(attr(l, 'statuses'), this.answered(l)) : '') + (l.rel === 'writes_cache' || l.rel === 'reads_cache' ? this.cached(l) : ''),
-          by: net.name(id), file: l.file, line: l.line, id,
-        });
-        if (Sends.includes(l.rel)) sent.push(l);
-        continue;
-      }
-      const call = l.rel === 'calls' || l.rel === 'references';
-      // A generated client hands the call to the channel: it goes over the wire, not to the class in this process.
-      if (call && net.from(id, 'calls_wcf').length > 0) continue;
+      if (!effect) continue;
+      last().at = l.line;
+      const withRow = l.rel === 'writes_table' ? attr(l, 'with') : null;
+      stage.does.push({
+        label: effect[1],
+        // A table that is saved with the row that holds it is said so: it was worked out, not read.
+        what: (l.rel === 'refuses' ? refusal(l) : net.name(l.dst)) + (withRow !== null ? ` (saved together with ${withRow})` : '')
+          + (l.rel === 'throws' ? withStatus(attr(l, 'statuses'), this.answered(l)) : '') + (l.rel === 'writes_cache' || l.rel === 'reads_cache' ? this.cached(l) : ''),
+        by: net.name(id), file: l.file, line: l.line, id,
+      });
+      if (Sends.includes(l.rel)) sent.push(l);
+    }
+    // A generated client hands the call to the channel: it goes over the wire, not to the class in this process.
+    if (net.from(id, 'calls_wcf').length > 0) return;
+    // The code that runs from here, as the one walk gives it (walk.ts): the constructor and initialisers of an object
+    // made, the override of the object's class, the class the container chose, each with the rule it rests on.
+    const lineOf = (w: Way) => (w.line !== undefined ? w.line : w.by.line);
+    const ways = net.steps.down(id, at).ways.filter(w => inRange(lineOf(w)));
+    for (const w of [...ways].sort((a, b) => byNumber(lineOf(a), lineOf(b)))) {
       // A command queued here runs later, on its own: not part of this work.
-      if (l.rel === 'calls' && attr(l, 'queued') !== null) continue;
+      if (typeof w.by.attrs.queued === 'string') continue;
       // Started and not waited for (Task.Run, _ =): said here, walked as a stage of its own.
-      if ((call || l.rel === 'creates') && attr(l, 'background') !== null) {
-        stage.does.push({ label: 'starts in the background', what: `${net.name(l.dst)} (${attr(l, 'background')})`, by: net.name(id), file: l.file, line: l.line, id });
-        stage.later.push({ call: l, from: id });
+      if (w.background) {
+        if (first && !stage.later.some(x => x.way.by === w.by)) stage.does.push({ label: 'starts in the background', what: `${net.name(w.by.dst)} (${w.how ?? 'not waited for'})`, by: net.name(id), file: w.by.file, line: w.by.line, id });
+        stage.later.push({ way: w, from: id });
         continue;
       }
-      if (call) {
-        last().at = l.line;
-        // A request handed on by a method on the way (a mediator's IdentifiedCommandHandler): that method is on the path
-        // too, for the try around its sending on.
-        const handed = (attr(l, 'handed_on_in') ?? '').split('\n').filter(h => h.length > 0).map(h => h.split('\t')).filter(h => h.length === 2 && /^\s*[+-]?\d+\s*$/.test(h[1])).map(h => ({ id: h[0], at: Number(h[1]) as number | null }));
-        this.path.push(...handed);
-        // The type arguments known on the way in, kept for the calls below: T of PublishAsync<T>.
-        const typed = concrete(l);
-        if (typed.length > 0) this.types.push(typed);
-        for (const next of net.runs(l.dst, id, this.types[this.types.length - 1] ?? null))
-          this.visit(stage, next.id, null, depth + 1, next.why ?? (l.provenance === 'inferred' ? attr(l, 'via') ?? 'not read as a direct call' : null), sent);
-        if (typed.length > 0) this.types.pop();
-        this.path.splice(this.path.length - handed.length, handed.length);
-      } else if (l.rel === 'creates') {
-        // What its constructors do is part of creating it.
-        const cs = attrsOf(l)?.constructors;
-        let named = Array.isArray(cs) ? (cs as string[]).filter(x => net.nodes.has(x)) : [];
-        if (named.length === 0) named = net.from(l.dst, 'has_member').filter(m => net.nodes.get(m.dst)?.kind === 'constructor').map(m => m.dst);
-        last().at = l.line;
-        for (const ctor of named) this.visit(stage, ctor, null, depth + 1, null, sent);
-      }
+      last().at = lineOf(w);
+      // A request handed on by a method on the way (a mediator's IdentifiedCommandHandler): that method is on the path
+      // too, for the try around its sending on.
+      const handedOn = typeof w.by.attrs.handed_on_in === 'string' ? w.by.attrs.handed_on_in : '';
+      const handed = handedOn.split('\n').filter(h => h.length > 0).map(h => h.split('\t')).filter(h => h.length === 2 && /^\s*[+-]?\d+\s*$/.test(h[1])).map(h => ({ id: h[0], at: Number(h[1]) as number | null }));
+      this.path.push(...handed);
+      const why = w.by.provenance === 'inferred' ? (typeof w.by.attrs.via === 'string' ? w.by.attrs.via : 'not read as a direct call') : null;
+      this.visit(stage, w.node, null, depth + 1, why, sent, { self: w.self, exact: w.exact, call: w.call, from: id, body: w.body, types: w.types }, w);
+      this.path.splice(this.path.length - handed.length, handed.length);
     }
   }
 
@@ -769,7 +787,7 @@ export function flow(c: Ctx, target: Row, steps: boolean): number {
         Label: g.items[0].label, What: g.items[0].what,
         by: distinctBy(g.items.map(d => ({ By: d.by, id: alike.has(d.by) ? d.id : null, File: d.file, Line: d.line })), x => key(x.By, x.id, x.File, x.Line)),
       })),
-      steps: steps ? s.steps.map(x => ({ Depth: x.depth, name: net.name(x.id), id: x.id, at: net.at(x.id), worked_out: x.workedOut })) : null,
+      steps: steps ? s.steps.map(x => ({ Depth: x.depth, name: net.name(x.id), id: x.id, at: net.at(x.id), worked_out: x.workedOut, rule: x.rule, possible: x.possible ? true : null, only_if: x.conditional ? true : null })) : null,
       then: s.then.length > 0 ? s.then.map(shape) : null,
     });
     c.out(lean({
@@ -783,6 +801,11 @@ export function flow(c: Ctx, target: Row, steps: boolean): number {
   const files = new Set<string>();
   const named: string[] = [];
   let methods = 0, workedOut = 0;
+  // The same marks as slice and impact give: the rule a worked-out step rests on, one of several, under a condition.
+  const mark = (x: Stage['steps'][number]) => {
+    const m = [x.possible ? 'possible: which code runs here is not known' : null, x.conditional ? 'under a condition' : null, x.workedOut !== null ? `worked out${x.rule !== null ? ` (${x.rule})` : ''}: ${x.workedOut}` : null].filter(v => v !== null);
+    return m.length > 0 ? ` [${m.join('; ')}]` : '';
+  };
   const print = (s: Stage, indent: string) => {
     c.out(`${indent}${s.title}${s.repeat ? ' (shown above)' : ''}`);
     if (s.about !== null) named.push(s.about);
@@ -801,10 +824,10 @@ export function flow(c: Ctx, target: Row, steps: boolean): number {
       const shown = steps ? s.steps.slice(1) : s.steps.filter(x => x.depth === 1);
       named.push(...shown.map(x => x.id));
       if (shown.length === 0 && s.does.length === 0) c.out(`${indent}  calls nothing else in this repository`);
-      else if (!steps) c.out(`${indent}  calls ${distinct(shown.map(x => net.name(x.id))).join(', ')}`);
+      else if (!steps) c.out(`${indent}  calls ${distinct(shown.map(x => net.name(x.id) + (x.possible ? ' (possible)' : ''))).join(', ')}`);
       else if (shown.length > 0) {
         c.out(`${indent}  every method on the path:`);
-        for (const x of shown) c.out(`${indent}  ${' '.repeat(x.depth * 2)}${net.name(x.id)} (${net.at(x.id)})${x.workedOut !== null ? ` [worked out: ${x.workedOut}]` : ''}`);
+        for (const x of shown) c.out(`${indent}  ${' '.repeat(x.depth * 2)}${net.name(x.id)} (${net.at(x.id)})${mark(x)}`);
       }
     }
     if (s.then.length > 0) {

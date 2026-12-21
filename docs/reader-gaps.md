@@ -141,6 +141,87 @@ their relationship, and names a changed thing no test is related to. Neither say
 - A change inside a method that alters no recorded fact (a constant, a calculation) is in neither; `compare`
   says how many members have other text and the same facts.
 
+## One walk for every reply (package B, 2026-12-21)
+
+`slice`, `impact`, `context`, `brief`, `flow` and `callers` take their steps from one module (`js/src/walk.ts`).
+A step the stored facts settle is given as it is. A step that rests on a rule names the rule. Where several
+pieces of code could run and the facts do not say which, each is `possible`: never one picked, never all given
+as if all ran.
+
+Rules of the walk: `ctor.field-initialiser`, `ctor.static` (once for the type, so under a condition),
+`ctor.implicit-base`, `di.constructs` (the container makes the object this code is given),
+`dispatch.receiver-type` (the override of the class the object is), `dispatch.override` (possible),
+`dispatch.implementation`, `di.wrapped-service` (a decorator calls the service it wraps; possible).
+Rules the readers write: `di.registration` (.NET: the last unkeyed registration, or the one with the key asked
+for; JavaScript: `useClass`, `useExisting`, `useFactory` for the token of an `@Inject`), `di.container-resolve`
+(JavaScript: `container.resolve(Class).method()`), `call.implementation-of-interface`.
+
+The same marks on every reply: the rule, `possible`, under a condition, does not run (with the reason), test,
+stale. `show`, `evidence`, `compare` and `neighbours` carry them too; a CLI answer marks each line that cites a
+file changed since the read with `[STALE]`.
+
+Left as they are, and known:
+
+- A step worked out by the walk has an id `f:<stored fact>~<step>`. `evidence` shows the stored fact it rests
+  on, and says so; the rule is on the step, not on the stored fact.
+- .NET: an auto-property with an initialiser is not told apart from a property with accessors, so its
+  initialiser is not a step of making the object. Operators and implicit conversions leave no fact and no gap.
+- .NET: reflection (`Activator.CreateInstance`, `Invoke`, `GetService(Type)`) is a gap at the call, on the
+  method; what it creates is not followed.
+- JavaScript: a class that implements an interface is not stored with an `implements` fact for its members, so
+  the reader writes the possible calls itself (at most 4 classes; more leave none, and no gap yet).
+- JavaScript: an inline listener inside a function stays with that function (only its lines handle the event);
+  only a listener at the top of a file is code of its own.
+- JavaScript: a call on a value with no type leaves one gap for the function it is in, only when the name
+  called is a method somewhere in the repository.
+- JavaScript: `cond` is on calls, creations and writes; a table read, an HTTP call or a setting inside the same
+  `if` is not marked.
+- JavaScript: prototype methods (`F.prototype.m =`), `F.call(this)`, `exports.a = helper`, computed keys,
+  ``test.each`…` ``, Prisma in the shape the audit tried, `axios.create({ baseURL })` tied to its setting.
+- Middleware at a mount (`app.use('/x', auth, router)`), Nest pipes and class interceptors, ASP.NET middleware
+  and endpoint filters are not steps of a route.
+- A hosted service is not a way in.
+- Packages: the version asked for is the one read (the version a restore names, or the one the project file
+  declares; the lowest version of a range such as `[1.0.0, )`). With restore output whose folders are not on
+  this machine, it is read from this machine's NuGet cache. Only when that version is not there, the nearest
+  later version of the same major version is read in its place, and that is never silent: the project has a
+  gap `package read in a version other than the one asked for (degraded)` naming each (`Fake.Later 3.1.0, read
+  in place of the 3.0.0 asked for`), the project carries `degraded`, and every fact resolved through such a
+  package carries `degraded` with the same words, which `brief`, `slice`, `impact`, `context` and `neighbours`
+  print. Another major version is not used: the package is said to be missing. Nothing is downloaded and
+  nothing of the project runs. The same rule holds for the packages a package depends on, and with no restore
+  output at all. `flow`, `callers` and `show` do not print `degraded` on a line (the gap is in `gaps.md`).
+- Code that does not run (a block behind a check for null that is never null) is decided by where the call is
+  written in the file, not by its line: a call after the block on the same line runs. Two calls of the same
+  method on one line, one inside the block and one after, are one fact, and it is not marked.
+- A test method whose framework package did not resolve is a test case by the name of its attribute
+  (`Fact`, `Theory`, `Test`, `TestCase`, `TestMethod`…), and every `tests` fact from it says so (`case_by`).
+
+### Checked the same in every reply
+
+`test/Ctx.Tests/WalkTests.cs` asks `slice`, `impact`, `context`, `neighbours` and `evidence` for the same fact
+and compares basis, rule, `possible`, condition and does-not-run, and checks the sentences of `brief`, `flow`,
+`callers` and `show` against them. `js/test/walk.test.js` does it for a file changed since the read: every
+reply marks what it cites from that file, and nothing else. Two disagreements came out of writing these and
+are corrected: `show` listed a caller of an interface's member for a class that the key or the registration
+rules out, and `impact` gave that caller's route as a way in.
+
+### Cases of the audit that are not reproduced
+
+The audit's probe fixtures were in a scratch folder that was cleared before package B. Smaller ones were
+written again and are kept in the repository: `js/test/fixtures/walk/` with `js/test/walk.test.js`, and the
+fixtures inside `test/Ctx.Tests/WalkTests.cs` and `PackageCacheTests.cs`.
+
+- Audit 2.1 item 3, second half: `flow` of a minimal-API route walking all of `Program`. On the new fixture a
+  route's flow has only the lines of its own lambda; the case that showed it is lost. `WalkTests` checks that
+  one route's steps and unresolved items are not said of another.
+- Audit 2.2, the table of disagreements between replies: not run again row by row. The rows that package B
+  changed are covered by the tests above; the others are not checked again.
+- Audit 2.4, the note on `sql` and files changed since the read: not checked again.
+- The real repository of audit 2.1 item 2 (clean-architecture, restore made in a container) was read again
+  before the package rule became exact-version-first (88 test cases, 3,110 facts between things, against 0
+  and about 2,200). It was not read again after that change.
+
 ## Other
 
 - SCIP indexes are not read (docs/scip-assessment.md).

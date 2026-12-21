@@ -23,7 +23,9 @@ interface Row { id: string; kind: string; name: string; file: string | null; att
 interface EdgeRow { id: string; src: string; rel: string; dst: string; attrs: string | null; provenance: string; evidence_file: string | null; evidence_line: number | null; commit_sha: string }
 const parse = (s: string | null): Record<string, unknown> => { try { return s ? JSON.parse(s) as Record<string, unknown> : {}; } catch { return {}; } };
 
-export interface TestCase { id: string; framework: string | null; skipped: boolean }
+export interface TestCase { id: string; framework: string | null; skipped: boolean; /** Known by the name of its attribute only: the test framework's package was not resolved. */ byName?: boolean }
+/** A test attribute as the code writes it, where its package did not resolve and the reader kept only the text. */
+const TestAttributeText = /^(Fact|Theory|Test|TestCase|TestCaseSource|TestMethod|DataTestMethod)(\(|$)/;
 
 /** The test cases of a store: a .NET method with a test attribute, a JavaScript `it`/`test` call the reader made an entity of. */
 export function cases(db: DatabaseSync): Map<string, TestCase> {
@@ -36,6 +38,17 @@ export function cases(db: DatabaseSync): Map<string, TestCase> {
   }
   // [Ignore] of NUnit and MSTest is an attribute of its own.
   for (const r of db.prepare(`SELECT e.src AS id FROM edges e JOIN entities d ON d.id = e.dst WHERE e.rel = 'annotated_with' AND d.name LIKE '%.IgnoreAttribute'`).all() as { id: string }[]) { const c = out.get(r.id); if (c) c.skipped = true; }
+  // The test framework's package was not found on this machine, so the attribute resolved to nothing: the method is
+  // taken for a test case by the attribute's name as written, and says so. Not where an attribute of that name did
+  // resolve, to something that is not a test framework.
+  const resolved = new Set((db.prepare(`SELECT e.src AS id FROM edges e JOIN entities d ON d.id = e.dst WHERE e.rel = 'annotated_with' AND d.name GLOB '*[.]*Attribute'
+      AND (d.name LIKE '%.FactAttribute' OR d.name LIKE '%.TheoryAttribute' OR d.name LIKE '%.TestAttribute' OR d.name LIKE '%.TestCaseAttribute' OR d.name LIKE '%.TestCaseSourceAttribute' OR d.name LIKE '%.TestMethodAttribute' OR d.name LIKE '%.DataTestMethodAttribute')`).all() as { id: string }[]).map(r => r.id));
+  for (const r of db.prepare(`SELECT id, attrs FROM entities WHERE kind = 'method' AND id LIKE 'dotnet:%' AND attrs LIKE '%"attributes"%'`).all() as { id: string; attrs: string | null }[]) {
+    if (out.has(r.id) || resolved.has(r.id)) continue;
+    const written = parse(r.attrs).attributes;
+    if (!Array.isArray(written) || !written.some(w => typeof w === 'string' && TestAttributeText.test(w))) continue;
+    out.set(r.id, { id: r.id, framework: null, skipped: written.some(w => typeof w === 'string' && (/\b(Skip|Ignore)\s*=/.test(w) || /^Ignore(\(|$)/.test(w))), byName: true });
+  }
   for (const r of db.prepare(`SELECT id, attrs FROM entities WHERE attrs LIKE '%"test_case":true%'`).all() as { id: string; attrs: string | null }[]) {
     const a = parse(r.attrs);
     if (a.test_case === true) out.set(r.id, { id: r.id, framework: typeof a.framework === 'string' ? a.framework : null, skipped: a.skipped === true || a.todo === true });
@@ -85,6 +98,7 @@ export function derive(db: DatabaseSync): { direct: number; inferred: number; ca
         }
         const by = e.rel === 'calls_http' ? 'a request it sends' : e.rel === 'creates' ? 'creating it' : e.rel === 'calls' ? 'a call' : e.rel.replace(/_/g, ' ');
         const attrs: Record<string, unknown> = { relationship: 'direct', by, ...(at.through.length > 0 ? { through: at.through } : {}), ...(t.framework ? { framework: t.framework } : {}), ...(t.skipped ? { skipped: true } : {}),
+          ...(t.byName ? { case_by: 'the name of its attribute: the test framework\'s package was not resolved on this machine' } : {}),
           ...(shaped ? { rule: 'route.shape', how: 'the request fits the shape of this route, and of no other served here as well' } : typeof a.rule === 'string' ? { rule: a.rule } : {}), ...(a.possible === true ? { possible: true } : {}), ...(typeof a.text === 'string' && e.rel === 'calls_http' ? { text: a.text } : {}) };
         direct += Number(write(t.id, target.id, attrs, shaped ? 'inferred' : e.provenance, e.evidence_file, e.evidence_line, e.commit_sha));
         mine.add(target.id);

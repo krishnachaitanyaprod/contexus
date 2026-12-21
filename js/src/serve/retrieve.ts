@@ -19,6 +19,7 @@ import * as gitSafe from '../git.js';
 import * as versions from '../versions/db.js';
 import * as compared from '../versions/compare.js';
 import { Edge, Ent, FileState, Gap, Revision, Store } from './store.js';
+import { Walker, Body } from '../walk.js';
 
 /** Followed from caller to what it runs. */
 export const Walk = ['calls', 'creates', 'resolves_to', 'references', 'renders', 'includes'] as const;
@@ -146,7 +147,13 @@ const Marks = ['decorators', 'server_action', 'wrapped_by'] as const;
 /** What an entity's own line already says, or what is for the tools. */
 const ThingSaid = new Set(['signature', 'language', 'exported', 'modifiers', 'package', 'assembly', 'symbol_kind', 'accessibility', 'parameters', 'code_hash', 'returns', 'namespace', 'project', 'anonymous', 'folder', 'target_frameworks', 'sdk', 'load', 'top_level_statements', 'private', 'type']);
 const callName = (m: string) => m.replace(/\s*\(.*$/s, '');
-interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null; how?: string }
+interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null; how?: string;
+  /** One of several pieces of code that could run or call here: which does is not known. Carried to everything reached only through it. */
+  possible?: boolean;
+  /** What the way here says of the object (see walk.ts), and the call a member was reached by. */
+  self?: string; exact?: boolean; call?: Edge; body?: Body; types?: string[];
+  /** On the way up: every fact by which this was reached, and the member below a passed-through member that was asked about. */
+  also?: Edge[]; for?: string }
 /** What a walk down is held to: the lines of a start that answers from part of a method (a lambda), and the type arguments its type is closed with. */
 interface Bounds { lines?: Map<string, [number, number]>; closed?: Set<string> }
 const range = (v: unknown): [number, number] | null => { const m = typeof v === 'string' ? /^(\d+)-(\d+)$/.exec(v) : null; return m ? [Number(m[1]), Number(m[2])] : null; };
@@ -155,7 +162,18 @@ const within = (line: number | null, r: [number, number] | undefined | null): bo
 export class Retriever {
   private readonly ents = new Map<string, Ent | null>();
   private linkData: Links | null = null;
-  constructor(readonly store: Store) {}
+  /** The one way of walking (walk.ts): every reply that follows code takes its steps from it. */
+  readonly walker: Walker;
+  constructor(readonly store: Store) {
+    const from = new Map<string, Edge[]>(), to = new Map<string, Edge[]>();
+    const pick = (all: Edge[], rels: readonly string[]) => all.filter(e => rels.includes(e.rel));
+    this.walker = new Walker({
+      from: (id, rels) => pick(from.get(id) ?? from.set(id, store.from(id)).get(id)!, rels),
+      to: (id, rels) => pick(to.get(id) ?? to.set(id, store.to(id)).get(id)!, rels),
+      node: id => this.ent(id),
+      inTests: id => this.isTest(this.ent(id)),
+    });
+  }
 
   // ---- helpers
 
@@ -183,7 +201,7 @@ export class Retriever {
     // Two things of one name (overloads): each is told apart by its parameters, so the fact does not read as a call of itself.
     const same = src != null && dst != null && src.id !== dst.id && src.name === dst.name;
     const told = (x: Ent): string => same && Array.isArray(x.attrs.parameters) ? `${x.name}(${(x.attrs.parameters as unknown[]).join(', ')})` : x.name;
-    return {
+    const it: Item = {
       section, id: 'f:' + e.id, src: src ? told(src) : e.src, src_ref: src ? this.store.ref(src.id) : null, rel: e.rel,
       dst: dst ? told(dst) : e.dst, dst_ref: dst ? this.store.ref(dst.id) : null, dst_kind: dst?.kind ?? null,
       file, line: e.line ?? src?.line_start ?? null, basis: e.provenance === 'parsed' && joined === null ? 'resolved' : 'inferred',
@@ -193,6 +211,11 @@ export class Retriever {
       unreachable: typeof a.unreachable === 'string' ? a.unreachable : undefined,
       test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, ...extra,
     };
+    // What the fact says of itself is kept whatever the step it hangs under says: a call under a condition in code that always runs.
+    if (a.cond === true) it.conditional = true;
+    if (a.background !== undefined) it.background = true;
+    if (a.possible === true) it.possible = true;
+    return it;
   }
 
   private deployments: deployed.Deployment[] | null = null;
@@ -360,10 +383,16 @@ export class Retriever {
     const items: Item[] = [];
     for (const e of r.match) {
       if (direction !== 'in') for (const x of this.store.from(e.id, rels ?? undefined)) if (rels || x.rel !== 'has_member') items.push(this.fact(x, `out: ${x.rel}`, 1));
-      if (direction !== 'out') for (const x of this.store.to(e.id, rels ?? undefined)) if (rels || x.rel !== 'has_member') items.push(this.fact(x, `in: ${x.rel}`, 1));
+      if (direction !== 'out') for (const x of this.store.to(e.id, rels ?? undefined)) if (rels || x.rel !== 'has_member') items.push(this.fact(x, `in: ${x.rel}`, 1, this.testSays(x)));
       for (const g of this.store.gapsOf([e.id])) items.push(this.gap(g, 1));
     }
     return this.reply(`neighbours ${term}`, items);
+  }
+
+  /** What a fact from test code has to do with the code it points at, as `impact` says it: direct (the test's own code calls, creates or requests it) or by name only. */
+  private testSays(x: Edge): Partial<Item> {
+    if (x.rel === 'tests') return { relationship: x.attrs.relationship === 'inferred' ? 'inferred' : 'direct', test: true };
+    return (Walk as readonly string[]).includes(x.rel) && this.isTest(this.ent(x.src), x) ? { relationship: 'direct' } : {};
   }
 
   private unknown(query: string, term: string, candidates: Ent[]): Reply {
@@ -409,66 +438,96 @@ export class Retriever {
   private down(starts: string[], maxDepth: number, maxNodes: number, bounds: Bounds = {}): { seen: Map<string, Step>; cut: boolean; notRun: Edge[] } {
     const notRun: Edge[] = [];
     const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false, by: null }]));
-    let queue = [...starts], cut = false;
+    // A piece of code is walked once for each thing known of the object it is reached with: the same base method runs other overrides for another class.
+    const done = new Set<string>();
+    const rank = { none: 0, possible: 1, runs: 2 } as const;
+    let queue: { id: string; at: Step }[] = starts.map(s => ({ id: s, at: seen.get(s)! })), cut = false;
     while (queue.length > 0) {
-      const next: string[] = [];
-      for (const id of queue) {
-        const at = seen.get(id)!;
+      const next: { id: string; at: Step }[] = [];
+      for (const { id, at } of queue) {
         if (at.depth >= maxDepth) { cut = true; continue; }
+        const key = `${id}\n${at.self ?? ''}\n${at.exact ? 1 : 0}\n${at.call?.id ?? ''}\n${at.body ?? ''}\n${at.types?.join(',') ?? ''}`;
+        if (done.has(key)) continue;
+        if (done.size >= maxNodes * 3) { cut = true; continue; }
+        done.add(key);
         const only = at.depth === 0 ? bounds.lines?.get(id) : undefined;
-        const add = (to: string, conditional: boolean, background: boolean, by: Edge, how?: string) => {
-          if (seen.has(to) || !within(by.line, only)) return;
-          const t = this.ent(to);
-          if (!t || t.kind === 'external' || TriggerKinds.has(t.kind)) return;
-          if (seen.size >= maxNodes) { cut = true; return; }
-          seen.set(to, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background, by, how: how ?? at.how });
-          next.push(to);
-        };
-        // A call handed to a queue runs later, like one that is not awaited: both are said with how.
-        for (const e of this.store.from(id, Walk)) {
-          // A call the reader's analysis says does not run: kept and shown as that, and what it leads to is not taken for what this code does.
-          if (typeof e.attrs.unreachable === 'string') { if (within(e.line, only)) notRun.push(e); continue; }
-          const queued = typeof e.attrs.queued === 'string' ? `queued ${e.attrs.queued}` : undefined;
-          add(e.dst, e.attrs.cond === true, e.attrs.background !== undefined || queued !== undefined, e, queued ?? (typeof e.attrs.background === 'string' ? e.attrs.background : undefined));
+        const { ways, notRun: not } = this.walker.down(id, { self: at.self, exact: at.exact, call: at.call, from: at.parent, body: at.body, types: at.types });
+        // A call the reader's analysis says does not run: kept and shown as that, and what it leads to is not taken for what this code does.
+        for (const e of not) if (within(e.line, only) && !notRun.includes(e)) notRun.push(e);
+        for (const w of ways) {
+          if (!within(w.line !== undefined ? w.line : w.by.line, only)) continue;
+          const t = this.ent(w.node);
+          if (!t || t.kind === 'external' || TriggerKinds.has(t.kind)) continue;
+          // A member walked again for another caller (an interface member called from the class registered for it): what
+          // runs for that call is said under the caller, not under the member's first place in the outline.
+          const again = seen.get(id) !== at && w.by.rel === 'resolves_to' && at.parent !== null;
+          const step: Step = { depth: at.depth + (again ? 0 : 1), parent: again ? at.parent : id, conditional: at.conditional || w.conditional, background: at.background || w.background, by: w.by as Edge, how: w.how ?? at.how,
+            possible: at.possible || w.possible || at.body === 'possible' || undefined, self: w.self, exact: w.exact, call: w.call as Edge | undefined, body: w.body, types: w.types };
+          const had = seen.get(w.node);
+          if (!had) {
+            if (seen.size >= maxNodes) { cut = true; continue; }
+            seen.set(w.node, step);
+          } else {
+            // Reached again another way: what is sure by one way is sure.
+            if (had.depth > 0 && rank[step.body ?? 'runs'] > rank[had.body ?? 'runs']) had.body = step.body;
+            if (had.possible && !step.possible) had.possible = undefined;
+            if (had.conditional && !step.conditional && !had.possible) had.conditional = false;
+          }
+          next.push({ id: w.node, at: step });
         }
+        if (at.body === 'none') continue;
         // An event or job this code sends is answered by other code, later.
-        for (const e of this.store.from(id, Emits)) if (within(e.line, only) && typeof e.attrs.unreachable !== 'string') for (const h of this.store.to(e.dst, Answers)) seen.has(h.src) || this.reach(seen, next, at, id, h, e.attrs.cond === true, maxNodes) || (cut = true);
+        for (const e of this.store.from(id, Emits)) if (within(e.line, only) && typeof e.attrs.unreachable !== 'string') for (const h of this.store.to(e.dst, Answers)) {
+          if (seen.has(h.src)) continue;
+          const t = this.ent(h.src);
+          if (!t || t.kind === 'external' || TriggerKinds.has(t.kind)) continue;
+          if (seen.size >= maxNodes) { cut = true; continue; }
+          const step: Step = { depth: at.depth + 1, parent: id, conditional: at.conditional || e.attrs.cond === true, background: true, by: h, how: at.how, possible: at.possible };
+          seen.set(h.src, step);
+          next.push({ id: h.src, at: step });
+        }
       }
       queue = next;
     }
     return { seen, cut, notRun };
   }
 
-  private reach(seen: Map<string, Step>, next: string[], at: Step, from: string, by: Edge, conditional: boolean, maxNodes: number): boolean {
-    const t = this.ent(by.src);
-    if (!t || t.kind === 'external' || TriggerKinds.has(t.kind)) return true;
-    if (seen.size >= maxNodes) return false;
-    seen.set(by.src, { depth: at.depth + 1, parent: from, conditional: at.conditional || conditional, background: true, by, how: at.how });
-    next.push(by.src);
-    return true;
-  }
-
-  private up(starts: string[], maxDepth: number, maxNodes: number, via?: Map<string, Edge>): { seen: Map<string, Step>; cut: boolean } {
+  private up(starts: string[], maxDepth: number, maxNodes: number, via?: Map<string, Edge>): { seen: Map<string, Step>; cut: boolean; notRun: Edge[] } {
     // A start that is a user of what was asked about is known by the fact that makes it one (the line of its call).
     const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false, by: via?.get(s) ?? null }]));
-    let queue = [...starts], cut = false;
+    const notRun: Edge[] = [];
+    const done = new Set<string>();
+    let queue: { id: string; at: Step }[] = starts.map(s => ({ id: s, at: seen.get(s)! })), cut = false;
     while (queue.length > 0) {
-      const next: string[] = [];
-      for (const id of queue) {
-        const at = seen.get(id)!;
+      const next: { id: string; at: Step }[] = [];
+      for (const { id, at } of queue) {
         if (at.depth >= maxDepth) { cut = true; continue; }
-        const add = (from: string, conditional: boolean, background: boolean, by: Edge | null = null) => {
-          if (seen.has(from) || !this.ent(from)) return;
+        const key = `${id}\n${at.for ?? ''}`;
+        if (done.has(key)) continue;
+        done.add(key);
+        const add = (from: string, conditional: boolean, background: boolean, by: Edge | null, possible?: boolean, on?: string) => {
+          if (!this.ent(from)) return;
+          const step: Step = { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background, by, possible: at.possible || possible || undefined, for: on };
+          const had = seen.get(from);
+          if (had) {
+            // Reached by another call too: each is kept, for a route that answers from some lines of this code only.
+            if (by && had.by !== by) (had.also ??= []).push(by);
+            if (had.possible && !step.possible) had.possible = undefined;
+            if (on !== undefined && had.for !== on) next.push({ id: from, at: step });
+            return;
+          }
           if (seen.size >= maxNodes) { cut = true; return; }
-          seen.set(from, { depth: at.depth + 1, parent: id, conditional: at.conditional || conditional, background: at.background || background, by });
-          next.push(from);
+          seen.set(from, step);
+          next.push({ id: from, at: step });
         };
-        for (const e of this.store.to(id, Walk)) add(e.src, e.attrs.cond === true, e.attrs.background !== undefined, e);
-        for (const h of this.store.from(id, Answers)) for (const e of this.store.to(h.dst, Emits)) add(e.src, e.attrs.cond === true, true);
+        const { ways, notRun: not } = this.walker.up(id, { for: at.for });
+        for (const e of not) if (!notRun.includes(e as Edge)) notRun.push(e as Edge);
+        for (const w of ways) add(w.node, w.conditional, w.background, w.by as Edge, w.possible, w.for);
+        if (at.for === undefined) for (const h of this.store.from(id, Answers)) for (const e of this.store.to(h.dst, Emits)) if (typeof e.attrs.unreachable !== 'string') add(e.src, e.attrs.cond === true, true, null);
       }
       queue = next;
     }
-    return { seen, cut };
+    return { seen, cut, notRun };
   }
 
   private path(seen: Map<string, Step>, id: string): string[] {
@@ -484,7 +543,9 @@ export class Retriever {
     for (let at: string | null = id; at !== null && (seen.get(at)?.depth ?? 0) > 0; at = seen.get(at)?.parent ?? null) top = at;
     const first = top ? this.ent(top) : null;
     return { depth: s.depth, through: s.depth > 0 ? this.path(seen, id) : undefined, conditional: s.conditional || undefined, background: s.background || undefined, background_how: s.background ? s.how : undefined,
-      under: first && s.depth > 1 ? { name: short(first.name), ref: this.store.ref(first.id) } : undefined };
+      under: first && s.depth > 1 ? { name: short(first.name), ref: this.store.ref(first.id) } : undefined,
+      // Reached only through a step that is one of several that could run: said on everything below it.
+      ...(s.possible || s.body === 'possible' ? { possible: true } : {}) };
   }
 
   /** Effects of everything reachable from the starts, nearest first. */
@@ -492,7 +553,9 @@ export class Retriever {
     const { seen, cut, notRun } = this.down(starts, maxDepth, 600, bounds);
     for (const e of notRun) items.push(this.fact(e, NotRun, base * 0.3, this.stepInfo(seen, e.src)));
     const below = new Map<string, Record<string, number>>();
-    for (const [id] of seen) {
+    for (const [id, step] of seen) {
+      // A member that only stands for the ones that run in its place does nothing itself here.
+      if (step.body === 'none') continue;
       const info = this.stepInfo(seen, id);
       for (const e of this.store.from(id, Effects)) {
         if (seen.get(id)!.depth === 0 && !within(e.line, bounds.lines?.get(id))) continue;
@@ -508,7 +571,8 @@ export class Retriever {
         for (const l of this.links().out.get(`${e.file}:${e.line}`) ?? []) items.push(this.elsewhere(it, l, it.score * 0.95, 'out'));
       }
     }
-    for (const g of this.store.gapsOf([...seen.keys()])) items.push(this.gap(g, base * 0.6 * Math.pow(0.8, seen.get(g.entity!)?.depth ?? 0), seen.get(g.entity!)?.depth));
+    // A route answered by a lambda: only what is unresolved in the lines of that lambda belongs to it, not in the other routes mapped beside it.
+    for (const g of this.store.gapsOf([...seen.keys()])) if (!(seen.get(g.entity!)?.depth === 0 && g.line !== null && !within(g.line, bounds.lines?.get(g.entity!)))) items.push(this.gap(g, base * 0.6 * Math.pow(0.8, seen.get(g.entity!)?.depth ?? 0), seen.get(g.entity!)?.depth));
     // The calls that lead to those effects, as an outline: each with what lies below it and a handle to ask about that branch alone.
     const kids = new Map<string, string[]>();
     for (const [id, s] of seen) if (s.parent !== null) (kids.get(s.parent) ?? kids.set(s.parent, []).get(s.parent)!).push(id);
@@ -520,11 +584,16 @@ export class Retriever {
       if (s.by) {
         // A call of an interface member and the implementation that runs for it are one step: the rule that joined them is said.
         const impl = (kids.get(id) ?? []).filter(k => seen.get(k)!.by?.rel === 'resolves_to');
-        if (level > 2 && !below.has(id)) return;
-        const it = this.fact(s.by, 'steps', base * 1.5 - ++n * 1e-5, { depth: s.depth, indent: level, conditional: s.conditional || undefined, background: s.background || undefined, below: below.get(id), dst_ref: this.store.ref(id) });
+        // Deep in, only what leads to something the code does; but every piece of code that could run for a member is said when the member is.
+        if (level > 2 && !below.has(id) && s.by.rel !== 'resolves_to') return;
+        const it = this.fact(s.by, 'steps', base * 1.5 - ++n * 1e-5, { depth: s.depth, indent: level, conditional: s.conditional || undefined, background: s.background || undefined, below: below.get(id), dst_ref: this.store.ref(id),
+          ...(s.possible || s.body === 'possible' ? { possible: true } : {}) });
+        // The call names this member, and for the object it is made on another one runs in its place.
+        if (s.body === 'none' && (kids.get(id) ?? []).some(k => seen.get(k)!.by?.rel === 'resolves_to')) it.detail = [it.detail, 'its own code does not run here: see what runs for it'].filter(Boolean).join('; ');
         if (impl.length === 1 && (kids.get(id) ?? []).length === 1) {
           const r = seen.get(impl[0])!.by!, to = this.ent(impl[0])!;
-          it.detail = [it.detail, `runs ${short(to.name)} ${to.file ?? ''}${to.line_start ? `:${to.line_start}` : ''}, ${r.provenance === 'parsed' ? 'resolved' : `inferred by ${String(r.attrs.rule ?? 'a rule')}`}`].filter(Boolean).join('; ');
+          it.detail = [(it.detail ?? '').replace(/(; )?its own code does not run here: see what runs for it$/, ''), `runs ${short(to.name)} ${to.file ?? ''}${to.line_start ? `:${to.line_start}` : ''}, ${r.provenance === 'parsed' ? 'resolved' : `inferred by ${String(r.attrs.rule ?? 'a rule')}`}${r.attrs.possible === true ? ' (possible: which code runs is not known)' : ''}`].filter(Boolean).join('; ');
+          if (r.attrs.possible === true) it.possible = true;
           it.dst_ref = this.store.ref(to.id);
           at = impl[0];
         }
@@ -555,14 +624,16 @@ export class Retriever {
 
   /** What starts the code: routes, jobs, events and messages that reach the starts, nearest first. */
   private waysIn(starts: string[], maxDepth: number, base: number, items: Item[], notes: string[], via?: Map<string, Edge>): Map<string, Step> {
-    const { seen, cut } = this.up(starts, maxDepth, 3000, via);
+    const { seen, cut, notRun } = this.up(starts, maxDepth, 3000, via);
+    // A call of this code that the reader's analysis says does not run is not a way to it: kept, and shown as that.
+    for (const e of notRun) items.push(this.fact(e, NotRun, base * 0.3));
     for (const [id] of seen) {
       const info = this.stepInfo(seen, id);
       if (info.through) info.through.reverse();
       for (const e of this.store.from(id, Triggers)) {
-        // A route answered by a lambda is a way in only to what its own lines call.
-        const body = range(e.attrs.body_lines), via = seen.get(id)!.by;
-        if (body && (via === null || !within(via.line, body))) continue;
+        // A route answered by a lambda is a way in only to what its own lines call: any of the calls this was reached by.
+        const body = range(e.attrs.body_lines), step = seen.get(id)!;
+        if (body && ![step.by, ...(step.also ?? [])].some(v => v !== null && v.src === id && within(v.line, body))) continue;
         const it = this.fact(e, 'entry points', base * Math.pow(0.85, info.depth ?? 0), info);
         items.push(it);
         const key = this.ent(e.dst)?.name;
@@ -587,6 +658,16 @@ export class Retriever {
     // What is written on the handler and on the type it is in (who may call it, filters, versions): as written, with where.
     for (const on of [method, ...this.store.to(method, ['has_member']).map(x => x.src)])
       for (const w of this.store.from(on, ['annotated_with'])) items.push(this.fact(w, Written, 1.5));
+    // What is written on a class the handler's class derives from is written for it too ([Authorize] on a base controller): said with where it is written.
+    for (const type of this.store.to(method, ['has_member']).map(x => x.src)) {
+      const bases: string[] = [];
+      for (let at = type, n = 0; n < 8; n++) { const up = this.store.from(at, ['inherits']).map(x => x.dst).find(b => b !== type && !bases.includes(b)); if (up === undefined) break; bases.push(up); at = up; }
+      for (const b of bases) for (const w of this.store.from(b, ['annotated_with'])) {
+        const it = this.fact(w, Written, 1.45);
+        it.detail = [it.detail, `written on the base class ${short(this.ent(b)?.name ?? b)}, which ${short(this.ent(type)?.name ?? type)} derives from`].filter(Boolean).join('; ');
+        items.push(it);
+      }
+    }
     // The rules written for a type the handler uses (what it takes in): the fact is that they are written for the type, with where.
     for (const t of new Set(this.store.from(method, ['uses_type']).map(x => x.dst)))
       for (const v of this.store.to(t, ['validates'])) items.push(this.fact(v, Rules, 1.4));
@@ -677,13 +758,25 @@ export class Retriever {
       items.push(this.thing(e, 'changed', 3));
       const own = Callable.has(e.kind) || this.isTrigger(e) ? [e.id] : this.members(e);
       for (const id of own) {
-        for (const x of this.store.to(id, [...Uses, ...Data])) {
+        // Who runs this code is asked of the one walk: a call the object's class rules out is not a use, a step it works out
+        // (a constructor reached by `new` of its class, by the container, by a derived class) is one, and a call in code
+        // that does not run is kept apart and never followed upward.
+        const back = this.walker.up(id);
+        const reached = new Map(back.ways.filter(w => w.for === undefined).map(w => [w.by.id, w]));
+        const facts = this.store.to(id, [...Uses, ...Data]);
+        const stored = new Set(facts.map(x => x.id));
+        for (const w of back.ways) if (w.for === undefined && !stored.has(w.by.id)) facts.push(w.by as Edge);
+        for (const x of facts) {
           if (x.src === e.id) continue;
+          if (typeof x.attrs.unreachable === 'string') { items.push(this.fact(x, NotRun, 1.9, { depth: 1 })); continue; }
+          const way = reached.get(x.id);
+          if (!way && stored.has(x.id) && (['calls', 'references', 'renders', 'includes'] as string[]).includes(x.rel) && Callable.has(this.ent(id)?.kind ?? '') && this.ent(id)?.kind !== 'module') continue;
           const handles = this.isTrigger(e) && (Triggers as readonly string[]).includes(x.rel);
           const inTest = !handles && this.isTest(this.ent(x.src), x);
           // A test case's own call is said once, as what the test has to do with it (below).
           if (inTest && this.derivedTests && this.store.from(x.src, ['tests']).some(t => t.dst === x.dst)) continue;
           const it = this.fact(x, handles ? 'handlers' : inTest ? 'tests' : 'direct users', 2, handles ? {} : { depth: 1 });
+          if (way?.possible) it.possible = true;
           if (inTest && this.derivedTests) it.relationship = 'direct';
           const fields = this.isTrigger(e) && !handles ? this.fieldsBetween(x, e) : [];
           if (fields.length > 0) it.fields = fields;
@@ -691,6 +784,9 @@ export class Retriever {
           this.atCall(x, 1.8, items);
           // What this repository sends from here, another one receives.
           if (/^(publishes|enqueues|calls_)/.test(x.rel)) for (const l of this.links().out.get(`${x.file}:${x.line}`) ?? []) items.push(this.elsewhere(this.fact(x, '', 0), l, 2.4, 'out'));
+          // The interface member this one stands behind is not a start of its own: the walk from this code passes through it
+          // for this class only, where starting there would take every caller of the interface, whatever class it gets.
+          if (x.rel === 'resolves_to') continue;
           if (!inTest || !this.derivedTests) { starts.add(x.src); if ((Walk as readonly string[]).includes(x.rel) && !via.has(x.src)) via.set(x.src, x); }
         }
         if (Callable.has(this.ent(id)?.kind ?? '')) starts.add(id);
@@ -756,7 +852,7 @@ export class Retriever {
       for (const h of this.store.from(id, Triggers)) {
         // A route answered by a lambda is a way in only to what its own lines call.
         const body = range(h.attrs.body_lines);
-        if (body && (s.by === null || !within(s.by.line, body))) continue;
+        if (body && ![s.by, ...(s.also ?? [])].some(v => v !== null && v.src === id && within(v.line, body))) continue;
         at(h.dst, dist + 1, [short(this.ent(h.dst)?.name ?? h.dst), ...through]);
       }
     }
@@ -815,14 +911,18 @@ export class Retriever {
 
   // ---- evidence
 
-  evidence(id: string, around = 3): { revision: Revision; id: string; statement: string; basis: Basis | null; how?: string; file: string | null; line: number | null; state: FileState; lines: { n: number; text: string }[]; notes: string[] } {
+  evidence(id: string, around = 3): { revision: Revision; id: string; statement: string; basis: Basis | null; how?: string; rule?: string; conditional?: boolean; possible?: boolean; unreachable?: string; test?: boolean; file: string | null; line: number | null; state: FileState; lines: { n: number; text: string }[]; notes: string[] } {
     const notes: string[] = [];
     let statement = '', file: string | null = null, from: number | null = null, to: number | null = null, basis: Basis | null = null, how: string | undefined;
-    const edge = /^f:/.test(id) ? this.store.edgeById(id.slice(2)) : null;
+    let said: { rule?: string; conditional?: boolean; possible?: boolean; unreachable?: string; test?: boolean } = {};
+    // A step the walk worked out (f:<fact>~<step>) is shown by the stored fact it rests on.
+    const edge = /^f:/.test(id) ? this.store.edgeById(id.slice(2).split('~')[0]) : null;
     if (edge) {
       const it = this.fact(edge, '', 0);
       statement = `${it.src} ${it.rel} ${it.dst}${it.detail ? ` (${it.detail})` : ''}`;
+      if (id.includes('~')) notes.push('The step asked about was worked out by the walk from this stored fact (walk.ts names the rule on the step): the fact is what was read.');
       file = it.file; from = to = it.line; basis = it.basis; how = it.how;
+      said = { rule: it.rule, conditional: it.conditional, possible: it.possible, unreachable: it.unreachable, test: it.test };
     } else if (/^g:/.test(id)) {
       const g = this.store.db.prepare('SELECT * FROM gaps WHERE id = ?').get(id.slice(2)) as Record<string, unknown> | undefined;
       if (g) { statement = `unresolved: ${g.reason as string}`; file = g.file as string | null; from = to = g.line as number | null; basis = 'unresolved'; }
@@ -840,7 +940,7 @@ export class Retriever {
       // A fact of a kept revision is shown only against the file its commit has, and only when that is the file it was read from.
       notes.push(text === null ? `The file is not in commit ${this.store.kept.commit.slice(0, 10)} as git has it here (a shallow clone, or the fact names a file the commit does not hold): no source is shown.`
         : `The file in commit ${this.store.kept.commit.slice(0, 10)} is not the file this revision was read from: no source is shown.`);
-      return { revision: this.store.revision(), id, statement, basis, how, file, line: from, state: 'stale', lines: [], notes };
+      return { revision: this.store.revision(), id, statement, basis, how, ...said, file, line: from, state: 'stale', lines: [], notes };
     }
     if (file && state === 'stale') {
       this.store.noteStale(file);
@@ -848,7 +948,7 @@ export class Retriever {
     }
     if (text && from !== null) for (let n = Math.max(1, from - around); n <= Math.min(text.length, (to ?? from) + around); n++) lines.push({ n, text: text[n - 1].slice(0, 240) });
     if (!file) notes.push('The store holds no file and line for this.');
-    return { revision: this.store.revision(), id, statement, basis, how, file, line: from, state, lines, notes };
+    return { revision: this.store.revision(), id, statement, basis, how, ...said, file, line: from, state, lines, notes };
   }
 
   // ---- context for a task
@@ -1066,8 +1166,10 @@ const cmp = (a: string | null, b: string | null) => (a ?? '') < (b ?? '') ? -1 :
 /** Class.member of a dotted name; routes, tables and paths are left whole. */
 /** Said elsewhere on the line (or ids and line ranges, which are for the tools): not repeated in the detail. */
 const SaidElsewhere = new Set(['relationship', 'unreachable', 'op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
-  'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'to', 'handed_on_in', 'constructors', 'handler']);
-const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v };
+  'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'to', 'handed_on_in', 'constructors', 'handler',
+  // What a member is called on, for the walk (walk.ts): it shows in which code the walk says runs. `self` stays in words, as it always was.
+  'receivers', 'other_receivers', 'unkeyed_too']);
+const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v, service_keys: v => `asked of the container with the key ${v}`, key: v => `registered with the key ${v}`, case_by: v => `taken for a test by ${v}`, degraded: v => `degraded: resolved through ${v}` };
 /**
  * Whatever else the reader stored on a fact, each as it was stored: a fact is given whole, so that nothing the
  * store holds about it has to be looked up in the database. Short values only; lists up to eight.

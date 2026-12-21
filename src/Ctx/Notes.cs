@@ -10,7 +10,7 @@ namespace Ctx;
 /// a registration for dependency injection, a use of a database table, a read of a config key, an argument
 /// handed to a method that may publish it.</summary>
 sealed record Note(string Kind, ISymbol Owner, Location Location, ISymbol? A = null, ISymbol? B = null,
-                   string? Text = null, string? Extra = null, bool Flag = false, int Index = -1, List<string>? More = null);
+                   string? Text = null, string? Extra = null, bool Flag = false, int Index = -1, List<string>? More = null, string? Key = null);
 
 /// <summary>Finds those things. Runs inside the same pass over the code as the core reader.</summary>
 static partial class BodyNotes
@@ -974,7 +974,9 @@ static partial class BodyNotes
                     service = TypeOf(Arg(i, "serviceType", "service"));
                     impl = TypeOf(Arg(i, "implementationType")) ?? Produced(Arg(i, "implementationFactory")) ?? service;
                 }
-                if (IsType(service) && IsType(impl)) notes.Add(new Note("register", owner, loc, impl!.OriginalDefinition, service!.OriginalDefinition, lifetime, how, More: When(i.Syntax)));
+                // AddKeyedSingleton<ICache, RedisCache>("redis"): the key it is asked for with; TryAdd…: only if nothing was registered before it.
+                var keyed = Lifetime.Match(name) is { Success: true } lm && lm.Groups[2].Success ? Eval.Constant(Arg(i, "serviceKey")) ?? "?" : null;
+                if (IsType(service) && IsType(impl)) notes.Add(new Note("register", owner, loc, impl!.OriginalDefinition, service!.OriginalDefinition, lifetime, how, Flag: name.StartsWith("TryAdd", StringComparison.Ordinal), More: When(i.Syntax), Key: keyed));
             }
             if (name == "AddHttpClient" && types.Length > 0) BaseAddress(i, types, owner, notes);
             if (name == "Configure" && types.Length == 1 && i.Arguments.Select(a => Section(a.Value)).FirstOrDefault(s => s is { Length: > 0 }) is { } bound)
@@ -1058,7 +1060,8 @@ static partial class BodyNotes
         }
         else if (on != null && Derives(on, "DbContext"))
         {
-            if (name == "Set" && types.Length == 1 && IsType(types[0])) Add("table-use", types[0], extra: "Set");
+            // `public DbSet<Order> Orders => Set<Order>();` declares the table's property: reading the table is what its users do.
+            if (name == "Set" && types.Length == 1 && IsType(types[0]) && owner is not IPropertySymbol { Type.Name: "DbSet" }) Add("table-use", types[0], extra: "Set");
             else if (name is "Add" or "AddAsync" or "Remove" or "Update" or "Attach" && Eval.Strip(i.Arguments.FirstOrDefault()?.Value)?.Type is { } changed && IsType(changed))
                 Add("table-use", changed, flag: true, extra: name, more: Fresh());
         }

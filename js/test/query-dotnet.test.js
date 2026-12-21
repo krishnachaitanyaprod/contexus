@@ -118,7 +118,7 @@ test('flow of a route of .NET code: who serves it, the class the registration ch
 test('show of .NET code: the relations in the words of the .NET tool, callers through the interface, the gaps of the file', () => {
   const method = run('show', place);
   assert.match(method.stdout, /^method Shop\.Orders\.OrderService\.Place\(int\) \(src\/Shop\.Api\/OrderService\.cs:4\)\n/);
-  assert.match(method.stdout, /\ncalled by \(2\):\n  Shop\.Api\.OrdersApi\.Create\(int\)  \(src\/Shop\.Api\/OrdersApi\.cs:12\) \[through Shop\.Orders\.IOrderService\.Place\(int\)\]\n  Shop\.Tests\.OrderTests\.Places\(\)  \(tests\/Shop\.Tests\/OrderTests\.cs:11\)\n/);
+  assert.match(method.stdout, /\ncalled by \(2\):\n  Shop\.Api\.OrdersApi\.Create\(int\)  \(src\/Shop\.Api\/OrdersApi\.cs:12\) \[through Shop\.Orders\.IOrderService\.Place\(int\)\]\n  Shop\.Tests\.OrderTests\.Places\(\)  \(tests\/Shop\.Tests\/OrderTests\.cs:11\) \[test\]\n/);
   assert.match(method.stdout, /\nruns when this interface member is called \(1\):\n  Shop\.Orders\.IOrderService\.Place\(int\)  \(src\/Shop\.Api\/Program\.cs:8\) \[worked out: registered with AddScoped\]\n/);
   const type = run('show', 'OrderService');
   assert.match(type.stdout, /\ngaps, where this may be incomplete \(1\):\n  code the compiler could not resolve  \(src\/Shop\.Api\/OrderService\.cs:6\)\n/);

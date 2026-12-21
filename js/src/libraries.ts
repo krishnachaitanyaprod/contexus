@@ -13,6 +13,8 @@ export interface Host {
   declarations(n: ts.Node): ts.Declaration[];
   importsOf(sf: ts.SourceFile): Map<string, { spec: string; imported: string }>;
   idOf(fn: ts.Node): string | undefined;
+  /** The file of the repository an import names, if it is one. */
+  moduleOf(spec: string, from: ts.SourceFile): ts.SourceFile | null;
 }
 
 interface Model { table: string; via: string; file: string; line: number; model: string; collection?: boolean; paranoid?: boolean; statics?: ts.ObjectLiteralExpression }
@@ -1086,6 +1088,30 @@ export class Libraries {
     return null;
   }
 
+  private readonly knexFiles = new Map<ts.SourceFile, boolean>();
+  /** Whether a file's whole export is a Knex instance made there. */
+  private exportsKnex(sf: ts.SourceFile): boolean {
+    let v = this.knexFiles.get(sf);
+    if (v !== undefined) return v;
+    v = false;
+    const made = (x: ts.Expression): boolean => {
+      const c = strip(x);
+      if (ts.isIdentifier(c)) return this.h.declarations(c).some(d => ts.isVariableDeclaration(d) && !!d.initializer && made(d.initializer));
+      if (!ts.isCallExpression(c)) return false;
+      const f = strip(c.expression);
+      if (ts.isCallExpression(f)) return /^require\(\s*['"]knex['"]\s*\)$/.test(f.getText(sf));
+      const name = ts.isIdentifier(f) ? f : ts.isPropertyAccessExpression(f) && ts.isIdentifier(f.expression) ? f.expression : null;
+      return !!name && this.spec(sf, name.text) === 'knex';
+    };
+    for (const s of sf.statements) {
+      if (ts.isExportAssignment(s) && made(s.expression)) v = true;
+      else if (ts.isExpressionStatement(s) && ts.isBinaryExpression(s.expression) && s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        && /^module\.exports$/.test(s.expression.left.getText(sf)) && made(s.expression.right)) v = true;
+    }
+    this.knexFiles.set(sf, v);
+    return v;
+  }
+
   /** A Knex instance: typed Knex or Knex.Transaction, made by knex(...), or named knex in a file that imports it. */
   private isKnex(sf: ts.SourceFile, e: ts.Expression): boolean {
     const key = ts.isPropertyAccessExpression(e) ? e.name : ts.isIdentifier(e) ? e : null;
@@ -1096,6 +1122,13 @@ export class Libraries {
       const init = (d as ts.VariableDeclaration).initializer;
       if (init && /^(knex|Knex|require\(\s*['"]knex['"]\s*\))\s*\(/.test(init.getText().trim())) return true;
       if (ts.isImportSpecifier(d) || ts.isImportClause(d)) { const spec = this.spec(sf, key.text); if (spec === 'knex') return true; }
+    }
+    // const db = require('./db'), import db from '../db': a file of the repository whose whole export is a Knex instance
+    // (module.exports = knex({…}), export default knex({…})).
+    const from = this.h.importsOf(sf).get(key.text);
+    if (from && (from.imported === 'default' || from.imported === '*' || from.imported === key.text) && /^[.@~#/]/.test(from.spec) && ts.isIdentifier(e)) {
+      const target = this.h.moduleOf(from.spec, sf);
+      if (target && this.exportsKnex(target)) return true;
     }
     return /^(knex|trx)$/i.test(key.text) && this.importsFrom(sf, /^knex$/);
   }

@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { readFileSync, statSync, existsSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { join, posix, dirname, resolve as resolvePath, relative } from 'node:path';
-import { Facts, fileHash, type Edge } from './facts.js';
+import { Facts, fileHash, sha, type Edge } from './facts.js';
 import * as routes from './routes.js';
 import { Workspace, Project, isTest, WithoutRules } from './workspace.js';
 import * as locks from './locks.js';
@@ -195,6 +195,14 @@ export class Reader {
   private readonly virtual = new Map<string, string>();           // absolute program file name -> text (Vue, Svelte script blocks)
   private readonly declToId = new Map<ts.Node, string>();         // a declaration -> the entity it is
   private readonly bodyToId = new Map<ts.Node, string>();         // a function-like node or class -> the entity code inside it belongs to
+  /** Names of get and set accessors written in the repository: reading or writing such a property runs code. */
+  private readonly accessorNames = new Set<string>();
+  /** Calls on a value whose type the checker does not know, by the code they are in: said as unresolved, one gap for each. */
+  private readonly unboundCalls = new Map<string, { file: string; calls: { text: string; line: number }[] }>();
+  /** { provide: TOKEN, useClass: X } and useFactory: what a container is told to hand out for a token. */
+  private readonly providers: { key: string; classes: string[]; how: string; file: string; line: number; test: boolean }[] = [];
+  /** Calls of an interface's member on an injected value, to be narrowed to what is registered for its token once every file is read. */
+  private readonly injectedCalls: { key: string; edges: { id: string; impl: string }[]; test: boolean }[] = [];
   private readonly knownNames = new Set<string>();                // last names of every function, method and class: a call to anything else is not looked up
   private readonly imports = new Map<string, Map<string, Import>>(); // file -> local name -> what it imports
   private readonly routers = new Map<ts.Node, RouterInfo>();
@@ -283,6 +291,7 @@ export class Reader {
     this.libs = new Libraries({
       facts: this.facts, checker: () => this.checker, rel: sf => this.rel(sf), line: (sf, n) => this.line(sf, n),
       declarations: n => this.declarations(n), importsOf: sf => this.importsOf(sf), idOf: fn => this.bodyToId.get(fn),
+      moduleOf: (spec, from) => { const t = this.resolve(spec, from.fileName); return t ? this.program.getSourceFile(t) ?? null : null; },
     });
     for (const sf of files) this.libs.collect(sf);
     mark('collect');
@@ -294,6 +303,7 @@ export class Reader {
     if (this.ws.linksOut.length > 0)
       this.facts.gap('files reached through a link that leads outside the repository: not read', null, this.ws.linksOut[0], null,
         `${this.ws.linksOut.length} link${this.ws.linksOut.length === 1 ? '' : 's'}, for example ${this.ws.linksOut[0]}`);
+    this.finishCalls();
     this.finishExpress();
     this.finishNest();
     this.finishDecorated();
@@ -920,7 +930,14 @@ export class Reader {
           fnAttrs(id, member, mname);
         } else if ((ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member)) && mname) {
           const id = this.add(sf, 'property', `${className}.${mname}`, member, classId, member);
-          void id;
+          // Reading or writing it runs this code: a use of the property is followed into it.
+          this.facts.entities.get(id)!.attrs.accessor = true;
+          if (modifiers(member).includes('static')) this.facts.entities.get(id)!.attrs.static = true;
+          this.accessorNames.add(mname);
+        } else if (ts.isClassStaticBlockDeclaration(member)) {
+          // static { … }: runs once, when the class is first evaluated, not with every object.
+          const id = this.add(sf, 'static_block', `${className}.<static>`, member, classId, member.body, false);
+          this.facts.entities.get(id)!.attrs.static = true;
         } else if (ts.isPropertyDeclaration(member) && mname) {
           const init = member.initializer && stripExpr(member.initializer);
           if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
@@ -929,6 +946,9 @@ export class Reader {
           } else {
             const id = this.add(sf, 'property', `${className}.${mname}`, member, classId, member.initializer);
             if (member.type) this.facts.entities.get(id)!.attrs.type = member.type.getText(sf).slice(0, 120);
+            // Its initialiser runs when an object is made (once, for a static one), before the constructor's own code.
+            if (member.initializer) this.facts.entities.get(id)!.attrs.initialiser = true;
+            if ((ts.getModifiers(member) ?? []).some(m => m.kind === ts.SyntaxKind.StaticKeyword)) this.facts.entities.get(id)!.attrs.static = true;
             this.trackInstance(member, member.type, member.initializer);
           }
         }
@@ -1115,6 +1135,16 @@ export class Reader {
         if (other) this.addRouter(sf, n, n.name.text, other.kind, own, project, true);
       }
       if (ts.isCallExpression(n)) { this.trpcDeclare(sf, n, moduleId); this.tsRestDeclare(sf, n, moduleId); }
+      // bus.on('order.shipped', (o) => { … }) at the top of a file: the listener is code of its own, not the module's.
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && /^(on|once|addListener|subscribe)$/.test(n.expression.name.text) && n.arguments[0] && ts.isStringLiteralLike(n.arguments[0])
+          && n.arguments[1] && ts.isExpressionStatement(n.parent) && n.parent.parent === sf) {
+        const fn = stripExpr(n.arguments[1]);
+        if ((ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && !this.bodyToId.has(fn)) {
+          const id = this.add(sf, 'function', `${n.expression.getText(sf).replace(/\s+/g, '').slice(0, 60)}('${n.arguments[0].text}')`, fn, moduleId, fn, false);
+          this.facts.entities.get(id)!.attrs.anonymous = true;
+          this.declToId.set(fn, id);
+        }
+      }
       else if (ts.isStringLiteralLike(n) || ts.isTemplateTail(n)) {
         // '/api/trpc', `${base}/api/trpc`: where the tRPC API is served.
         const m = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]+)?((?:\/[\w.-]+)*\/trpc)$/i.exec(n.text);
@@ -2191,7 +2221,8 @@ export class Reader {
         else if (ts.isTaggedTemplateExpression(n)) this.libs.tagged(sf, n, owner());
         else if (ts.isClassLike(n)) { this.heritage(sf, n); this.processor(sf, n, test); this.eventList(sf, n, test); }
         else if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && jsx) this.jsx(sf, n, owner());
-        else if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) this.env(sf, n, owner());
+        else if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) { this.env(sf, n, owner()); if (ts.isPropertyAccessExpression(n) && this.accessorNames.has(n.name.text)) this.accessorUse(sf, n, owner()); }
+        else if (ts.isObjectLiteralExpression(n) && prop(n, 'provide') && (prop(n, 'useClass') || prop(n, 'useFactory') || prop(n, 'useExisting'))) this.provider(sf, n, test);
         else if (ts.isVariableDeclaration(n) && ts.isObjectBindingPattern(n.name) && n.initializer && isProcessEnv(stripExpr(n.initializer)))
           for (const b of n.name.elements) {
             const key = b.propertyName && ts.isIdentifier(b.propertyName) ? b.propertyName.text : ts.isIdentifier(b.name) ? b.name.text : null;
@@ -2561,6 +2592,8 @@ export class Reader {
     const hints = this.hints(sf, project);
     const line = this.line(sf, n);
     const callee = stripExpr(n.expression);
+    // super(conn): the base class's constructor runs first.
+    if (n.expression.kind === ts.SyntaxKind.SuperKeyword) { this.superCall(n, owner, file, line); return; }
 
     // require('x') and import('x') with a name worked out when the program runs.
     if ((ts.isIdentifier(callee) && callee.text === 'require' || n.expression.kind === ts.SyntaxKind.ImportKeyword) && n.arguments.length > 0 && !ts.isStringLiteralLike(n.arguments[0]))
@@ -2652,12 +2685,22 @@ export class Reader {
     if (!known) return;
     // usersRepository.remove(id) on an interface or abstract class: the classes that implement it do the work.
     const how = { ...(conditional(n) ? { cond: true } : {}), ...(background(n) ? { background: background(n) } : {}) };
-    for (const impl of this.implementationsOf(nameNode)) if (impl !== owner) this.markCase(n, Object.assign(this.facts.edge(owner, 'calls', impl, file, line, 'inferred').attrs, { via: 'implementation', rule: 'call.implementation-of-interface', ...(inCatch(n) ? { on_failure: true } : {}), ...how }));
+    // Several classes implement it and nothing here says which the object is: each is possible, none is said to run.
+    const impls = this.implementationsOf(nameNode).filter(impl => impl !== owner);
+    const made: { id: string; impl: string }[] = [];
+    for (const impl of impls) {
+      const e = this.facts.edge(owner, 'calls', impl, file, line, 'inferred');
+      this.markCase(n, Object.assign(e.attrs, { via: 'implementation', rule: 'call.implementation-of-interface', ...(impls.length > 1 ? { possible: true } : {}), ...(inCatch(n) ? { on_failure: true } : {}), ...how }));
+      made.push({ id: e.id, impl });
+    }
+    // this.gateway.charge(…), gateway injected for a token: narrowed to the class registered for the token, once every file is read.
+    if (made.length > 0 && ts.isPropertyAccessExpression(callee)) { const key = this.injectionToken(callee.expression); if (key) this.injectedCalls.push({ key, edges: made, test }); }
     let target = this.entityOf(nameNode);
     if (!target && ts.isPropertyAccessExpression(callee) && this.declarations(nameNode).length === 0) {
       const m = this.libs.methodOfRow(callee.expression, nameNode.text);
       target = (m && this.declToId.get(m)) ?? null;
     }
+    if (!target && impls.length === 0 && ts.isPropertyAccessExpression(callee)) this.unbound(sf, n, callee, owner, file, line, how);
     if (!target || target === owner) return;
     const kind = this.facts.entities.get(target)?.kind;
     const edge = this.facts.edge(owner, kind === 'class' ? 'creates' : 'calls', target, file, line);
@@ -2821,7 +2864,7 @@ export class Reader {
     this.buildImplementors();
     // handler.onUserDelete(user), with handler's type lost in a library that is not installed: the one interface
     // in the repository with a member of that name, when no other class has a method of that name.
-    if (!decl && decls.length === 0 && ts.isPropertyAccessExpression(nameNode.parent)) decl = this.onlyInterfaceMember(nameNode.text);
+    if (!decl && decls.length === 0 && ts.isPropertyAccessExpression(nameNode.parent) && !this.globalObject(nameNode.parent.expression)) decl = this.onlyInterfaceMember(nameNode.text);
     if (!decl || !(ts.isInterfaceDeclaration(decl.parent) || ts.isClassLike(decl.parent))) return [];
     const name = nameNode.text;
     const out: string[] = [];
@@ -2995,7 +3038,142 @@ export class Reader {
     const nameNode = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isIdentifier(callee) ? callee : null;
     if (!nameNode || !this.known(sf, nameNode)) return;
     const target = this.entityOf(nameNode);
-    if (target && target !== owner) this.facts.edge(owner, 'creates', target, file, line);
+    if (target && target !== owner) {
+      const e = this.facts.edge(owner, 'creates', target, file, line);
+      if (conditional(n)) e.attrs.cond = true;
+      const how = background(n);
+      if (how) e.attrs.background = how;
+    }
+  }
+
+  /** Date, Math, JSON, console…: an object of the language or the runtime, where nothing in the repository declares the name. */
+  private globalObject(e: ts.Expression): boolean {
+    const x = stripExpr(e);
+    return ts.isIdentifier(x) && /^(Date|Math|JSON|Object|Array|Promise|Number|String|Boolean|Symbol|Reflect|Intl|console|process|window|document|globalThis|performance|Buffer|crypto|navigator|localStorage|sessionStorage|URL|Error)$/.test(x.text)
+      && this.declarations(x).every(d => d.getSourceFile().isDeclarationFile || !this.sourceOf.has(d.getSourceFile().fileName));
+  }
+
+  /** super(…) in a constructor: the constructor of the nearest base class that writes one. */
+  private superCall(n: ts.CallExpression, owner: string, file: string, line: number): void {
+    let cls: ts.Node | undefined = n;
+    while (cls && !ts.isClassLike(cls)) cls = cls.parent;
+    let base = cls ? this.baseClassOf(cls as ts.ClassLikeDeclaration) : null;
+    for (let i = 0; base && i < 6; i++, base = this.baseClassOf(base)) {
+      const ctor = base.members.find(m => ts.isConstructorDeclaration(m) && !!m.body);
+      const id = ctor && this.declToId.get(ctor);
+      if (id && id !== owner) { this.facts.edge(owner, 'calls', id, file, line).attrs.base = true; return; }
+      if (ctor) return;
+    }
+  }
+
+  /** box.value, box.value = 3, where value is a get or set accessor written in the repository: its code runs. */
+  private accessorUse(sf: ts.SourceFile, n: ts.PropertyAccessExpression, owner: string): void {
+    const d = this.declarations(n.name).find(x => (ts.isGetAccessorDeclaration(x) || ts.isSetAccessorDeclaration(x)) && this.sourceOf.has(x.getSourceFile().fileName));
+    const id = d && this.declToId.get(d);
+    if (!id || id === owner) return;
+    const e = this.facts.edge(owner, 'uses', id, this.rel(sf), this.line(sf, n));
+    if (n.expression.kind === ts.SyntaxKind.ThisKeyword) e.attrs.self = true;
+    if (conditional(n)) e.attrs.cond = true;
+  }
+
+  /** { provide: PAYMENT_GATEWAY, useClass: StripeGateway }, { provide: 'CLOCK', useFactory: clockFactory }: what is handed out for the token. */
+  private provider(sf: ts.SourceFile, o: ts.ObjectLiteralExpression, test: boolean): void {
+    const key = this.tokenKey(prop(o, 'provide')!);
+    if (!key) return;
+    const classes: string[] = [];
+    const cls = prop(o, 'useClass') ?? prop(o, 'useExisting');
+    let how = prop(o, 'useClass') ? 'useClass' : 'useExisting';
+    if (cls) { const x = stripExpr(cls); const id = ts.isIdentifier(x) ? this.entityOf(x) : null; if (id && this.facts.entities.get(id)?.kind === 'class') classes.push(id); }
+    else {
+      // The classes the factory makes: more than one, and which it hands out is decided when it runs.
+      how = 'useFactory';
+      const f = stripExpr(prop(o, 'useFactory')!);
+      const fn = isFunction(f) ? f : ts.isIdentifier(f) ? this.fnOf(f) : null;
+      const look = (x: ts.Node): void => {
+        if (ts.isNewExpression(x)) { const c = stripExpr(x.expression); const id = ts.isIdentifier(c) ? this.entityOf(c) : null; if (id && this.facts.entities.get(id)?.kind === 'class' && !classes.includes(id)) classes.push(id); }
+        ts.forEachChild(x, look);
+      };
+      if (fn) look(fn);
+    }
+    if (classes.length > 0) this.providers.push({ key, classes, how, file: this.rel(sf), line: this.line(sf, o), test });
+  }
+
+  /** A token as text: the string it is ('CLOCK', or the value of a constant), else the name written (a class, a symbol). */
+  private tokenKey(e: ts.Expression): string | null {
+    const x = stripExpr(e);
+    const v = this.withDefaults(() => this.evalString(x));
+    if (v !== null && !v.includes('{}')) return v;
+    return ts.isIdentifier(x) ? x.text : null;
+  }
+
+  /** The token a value was injected for: `this.gateway`, gateway a constructor parameter with @Inject(TOKEN), or its declared type's name. */
+  private injectionToken(receiver: ts.Expression): string | null {
+    const r = stripExpr(receiver);
+    const name = ts.isPropertyAccessExpression(r) && r.expression.kind === ts.SyntaxKind.ThisKeyword ? r.name : ts.isIdentifier(r) ? r : null;
+    if (!name) return null;
+    const d = this.declarations(name).find(x => (ts.isParameter(x) || ts.isPropertyDeclaration(x)) && this.sourceOf.has(x.getSourceFile().fileName)) as ts.ParameterDeclaration | ts.PropertyDeclaration | undefined;
+    if (!d) return null;
+    for (const deco of (ts.canHaveDecorators(d) ? ts.getDecorators(d) ?? [] : [])) {
+      const c = deco.expression;
+      if (ts.isCallExpression(c) && ts.isIdentifier(c.expression) && /^(Inject|inject|InjectToken)$/.test(c.expression.text) && c.arguments[0]) return this.tokenKey(c.arguments[0]);
+    }
+    return d.type && ts.isTypeReferenceNode(d.type) && ts.isIdentifier(d.type.typeName) ? d.type.typeName.text : null;
+  }
+
+  /**
+   * A call on a value the checker has no type for (an untyped parameter, something a container hands out), whose name
+   * is a method of the repository: the call may run that method, and the reader cannot say. `container.resolve(Welcome).go()`
+   * names the class asked for, so that one is followed, as inferred. Every other is kept as unresolved, never dropped silently.
+   */
+  private unbound(sf: ts.SourceFile, n: ts.CallExpression, callee: ts.PropertyAccessExpression, owner: string, file: string, line: number, how: Record<string, unknown>): void {
+    const name = callee.name.text;
+    const recv = stripExpr(callee.expression);
+    let untyped = false;
+    try { const t = this.checker.getTypeAtLocation(recv); untyped = (t.flags & ts.TypeFlags.Any) !== 0; } catch { untyped = true; }
+    if (!untyped || this.globalObject(recv)) return;
+    // tsy.resolve(Welcome).go(), container.get(Welcome).go(): the class asked for is written.
+    if (ts.isCallExpression(recv) && ts.isPropertyAccessExpression(recv.expression) && /^(resolve|get|getInstance|make)$/.test(recv.expression.name.text) && recv.arguments[0]) {
+      const asked = stripExpr(recv.arguments[0]);
+      const cls = ts.isIdentifier(asked) ? this.entityOf(asked) : null;
+      const method = cls && this.facts.entities.get(cls)?.kind === 'class' ? [...this.facts.edges.values()].find(e => e.src === cls && e.rel === 'has_member' && this.facts.entities.get(e.dst)?.kind === 'method' && this.facts.entities.get(e.dst)!.name.endsWith(`.${name}`))?.dst : undefined;
+      if (cls && method && method !== owner) {
+        const via = `${recv.expression.getText(sf).replace(/\s+/g, '')}(${(asked as ts.Identifier).text}) asks a container for the class by name: the object it hands out is taken to be one`;
+        Object.assign(this.facts.edge(owner, 'creates', cls, file, line, 'inferred').attrs, { rule: 'di.container-resolve', via, ...how });
+        Object.assign(this.facts.edge(owner, 'calls', method, file, line, 'inferred').attrs, { rule: 'di.container-resolve', via, ...how });
+        return;
+      }
+    }
+    if (!this.knownNames.has(name)) return;
+    const u = this.unboundCalls.get(owner) ?? this.unboundCalls.set(owner, { file, calls: [] }).get(owner)!;
+    u.calls.push({ text: maskCode(callee.getText(sf)).replace(/\s+/g, ' ').slice(0, 60), line });
+  }
+
+  /** After every file is read: the calls narrowed by a registration, and the calls that stayed unresolved, said. */
+  private finishCalls(): void {
+    for (const c of this.injectedCalls) {
+      const regs = this.providers.filter(p => p.key === c.key && (c.test || !p.test));
+      if (regs.length === 0) continue;
+      const classOf = (method: string) => [...regs].find(r => r.classes.some(cls => this.facts.edges.has(sha(cls, 'has_member', method, '', 'parsed')) || method.startsWith(cls.replace('js:class:', 'js:method:') + '.')));
+      const chosen = c.edges.filter(x => classOf(x.impl));
+      if (chosen.length === 0) continue;
+      const several = new Set(chosen.map(x => x.impl)).size > 1;
+      for (const x of c.edges) {
+        const e = this.facts.edges.get(x.id);
+        if (!e) continue;
+        const reg = classOf(x.impl);
+        // Not the class registered for the token: this call does not run it.
+        if (!reg) { this.facts.edges.delete(x.id); continue; }
+        Object.assign(e.attrs, { rule: 'di.registration', via: `registered for ${c.key} (${reg.how}) at ${reg.file}:${reg.line}${reg.how === 'useFactory' && reg.classes.length > 1 ? `; the factory makes ${reg.classes.length} classes, and which it hands out is decided when it runs` : ''}` });
+        if (several) e.attrs.possible = true; else delete e.attrs.possible;
+      }
+    }
+    for (const [owner, u] of this.unboundCalls) {
+      const lines = [...new Set(u.calls.map(c => c.line))].sort((a, b) => a - b);
+      const texts = [...new Set(u.calls.map(c => c.text))];
+      const g = this.facts.gap('calls on a value whose type the reader does not know (an untyped parameter, something a container hands out): what they run is not followed', owner, u.file, lines[0],
+        `${u.calls.length} call${u.calls.length === 1 ? '' : 's'}: ${texts.slice(0, 6).join(', ')}${texts.length > 6 ? `, and ${texts.length - 6} more` : ''}`);
+      g.attrs.lines = lines;
+    }
   }
 
   private heritage(sf: ts.SourceFile, cls: ts.ClassLikeDeclaration): void {
@@ -3065,6 +3243,8 @@ export class Reader {
     const how = background(n);
     if (how) e.attrs.background = how;
     if (conditional(n)) e.attrs.cond = true;
+    // promise.catch(onError), promise.then(ok, onError): the handler runs only when the work before it fails.
+    if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression) && (p.expression.name.text === 'catch' && p.arguments[0] === n || p.expression.name.text === 'then' && p.arguments[1] === n)) { e.attrs.cond = true; e.attrs.on_failure = true; }
   }
 
   private env(sf: ts.SourceFile, n: ts.PropertyAccessExpression | ts.ElementAccessExpression, owner: string): void {

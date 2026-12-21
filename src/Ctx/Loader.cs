@@ -12,7 +12,11 @@ namespace Ctx;
 /// source-only: MSBuild would not load the project here, so it was read from its project file and source files (see SourceProject).
 /// </param>
 public sealed record LoadedProject(string Path, string Name, string Language, Compilation Compilation,
-                                   string Mode, IReadOnlyList<string> TargetFrameworks, IReadOnlyList<string> Problems);
+                                   string Mode, IReadOnlyList<string> TargetFrameworks, IReadOnlyList<string> Problems)
+{
+    /// <summary>Assemblies of packages read in a version other than the one asked for (SourceProject.Result.Approximate).</summary>
+    public IReadOnlyDictionary<string, string>? Approximate { get; init; }
+}
 
 public sealed class LoadResult : IDisposable
 {
@@ -232,7 +236,7 @@ public static class Loader
             var sdkStyle = SdkOf(Xml(p)) != null;
             result.Projects.Add(new LoadedProject(p, name, lang, source.Compilation, "source-only",
                                                   TargetFrameworksFromFile(p).Select(t => SourceProject.Tfm(t, sdkStyle)).Distinct().ToList(),
-                                                  [$"{reason}; {source.Note}"]));
+                                                  [$"{reason}; {source.Note}"]) { Approximate = source.Approximate });
         }
 
         // 3. Source files that belong to no project at all.

@@ -9,7 +9,10 @@ public sealed partial class CoreReader
 {
     readonly List<(Seen S, bool Test)> _seen = [];
     readonly List<(Note N, bool Test)> _notes = [];
-    readonly List<(string Owner, string Target, string File, int From, int To)> _nullBranches = [];
+    readonly List<(string Owner, string Target, string File, int From, int To, int Start, int End)> _nullBranches = [];
+    /// <summary>Where in its file each use behind a fact is written (start and end, in characters): a line can hold a null check's
+    /// block and code after it, and only what is inside the block does not run.</summary>
+    readonly Dictionary<Edge, List<(int Start, int End)>> _written = new(ReferenceEqualityComparer.Instance);
     readonly HashSet<string> _neverNull = new(StringComparer.Ordinal), _maybeNull = new(StringComparer.Ordinal);
     readonly List<(INamedTypeSymbol Context, IPropertySymbol Set, INamedTypeSymbol Row)> _dbSets = [];
     internal readonly List<(string Owner, string Controller, string? Name, bool Partial, string File, int Line)> ViewCalls = [];
@@ -450,6 +453,8 @@ public sealed partial class CoreReader
                     reg.Attrs["in"] = facts.Entities[src].Name;
                     if (n.Extra != null) reg.Attrs["how"] = n.Extra;
                     if (n.More is [var when]) reg.Attrs["when"] = when;
+                    if (n.Key != null) reg.Attrs["key"] = n.Key;
+                    if (n.Flag) reg.Attrs["only_if_none"] = true;
                     break;
                 case "table-use":
                     var row = (INamedTypeSymbol)n.A!.OriginalDefinition;
@@ -896,7 +901,9 @@ public sealed partial class CoreReader
         if (dead.Count == 0) return;
         // Kept, and marked with what the claim rests on: a fact is not taken away because of an analysis.
         foreach (var e in facts.Edges.Values.Where(e => e.Line is { } l && dead.Contains(e.Src)).ToList())
-            if (dead[e.Src].FirstOrDefault(b => b.File == e.File && e.Line >= b.From && e.Line <= b.To) is { Target: not null } block)
+            if (dead[e.Src].FirstOrDefault(b => b.File == e.File && e.Line >= b.From && e.Line <= b.To
+                    // Every place the fact was read from is inside the block; a fact with no place kept is taken by its line.
+                    && (!_written.TryGetValue(e, out var at) || at.All(w => w.Start >= b.Start && w.End <= b.End))) is { Target: not null } block)
                 e.Attrs["unreachable"] = $"inside a check for null of what {(facts.Entities.TryGetValue(block.Target, out var t) ? t.Name : "a method")} returns, and no return of it, nor of what implements or overrides it, gives null by the compiler's nullable analysis";
     }
 
@@ -1058,20 +1065,40 @@ public sealed partial class CoreReader
         {
             var iface = typeOf[g.Key];
             var members = g.Select(e => e.Src).Distinct().Order(StringComparer.Ordinal).ToList();
-            var chosen = new List<(string Member, string Why)>();
+            var chosen = new List<(string Member, string Why, Edge? By)>();
             foreach (var m in members)
                 if (registered[iface].Where(r => r.Src == typeOf[m]).OrderBy(r => r.File, StringComparer.Ordinal).ThenBy(r => r.Line).ToList() is [var r, .. var others])
                 {
                     // Two applications of one repository each register it: both places are named, so neither reads as the other's.
                     var also = others.Where(o => o.File != r.File).Select(o => $"{o.File}:{o.Line}").Distinct().ToList();
-                    chosen.Add((m, $"registered for {facts.Entities[iface].Name}{(r.Attrs.GetValueOrDefault("lifetime") is string life && life.Length > 0 ? $" ({life})" : "")} at {r.File}:{r.Line}{(r.Attrs.GetValueOrDefault("when") is string when ? ", " + when : "")}{(also.Count > 0 ? $"; also registered at {string.Join(", ", also.Take(4))}{(also.Count > 4 ? ", …" : "")}" : "")}"));
+                    chosen.Add((m, $"registered for {facts.Entities[iface].Name}{(r.Attrs.GetValueOrDefault("lifetime") is string life && life.Length > 0 ? $" ({life})" : "")} at {r.File}:{r.Line}{(r.Attrs.GetValueOrDefault("when") is string when ? ", " + when : "")}{(also.Count > 0 ? $"; also registered at {string.Join(", ", also.Take(4))}{(also.Count > 4 ? ", …" : "")}" : "")}", r));
                 }
             if (chosen.Count == 0 && members.Where(m => !InTests(m)).ToList() is [var only] && !InTests(g.Key))
-                chosen.Add((only, "no registration was found; it is the only class outside the tests that implements the interface"));
-            foreach (var (member, why) in chosen)
+                chosen.Add((only, "no registration was found; it is the only class outside the tests that implements the interface", null));
+            // Several classes registered for one interface without a key: one injection gets the last one registered, and
+            // IEnumerable<T> gets them all. The order is known only for registrations written in one method; a condition
+            // around one, or TryAdd, leaves it open. What is not decided is said as possible, never as what runs.
+            var plain = chosen.Where(c => c.By != null && !c.By.Attrs.ContainsKey("key") && !InTests(c.Member)).ToList();
+            var open = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (plain.Select(c => typeOf[c.Member]).Distinct(StringComparer.Ordinal).Count() > 1)
+            {
+                var ordered = plain.Select(c => c.By!).Distinct().ToList();
+                var sure = ordered.All(x => x.File == ordered[0].File && Equals(x.Attrs.GetValueOrDefault("in"), ordered[0].Attrs.GetValueOrDefault("in"))
+                                            && !x.Attrs.ContainsKey("when") && !x.Attrs.ContainsKey("only_if_none"));
+                var last = sure ? ordered.OrderBy(x => x.Line).Last() : null;
+                foreach (var c in plain)
+                    if (c.By != last)
+                        open[c.Member] = last != null
+                            ? $"; registered before {facts.Entities[last.Src].Name} ({last.File}:{last.Line}), which is the one a single injection gets: this one runs only where every registration is asked for (IEnumerable<{facts.Entities[iface].Name.Split('.')[^1]}>)"
+                            : $"; one of {ordered.Count} registrations for it whose order the reader cannot tell (other files or methods, a condition, TryAdd): which one an injection gets is not known";
+            }
+            foreach (var (member, why, by) in chosen)
             {
                 var target = facts.Entities[member];
-                facts.Edge(g.Key, "resolves_to", member, target.File, target.LineStart, "inferred").Rule(why.StartsWith("no registration", StringComparison.Ordinal) ? "di.only-implementation" : "di.registration").Attrs["via"] = why;
+                var edge = facts.Edge(g.Key, "resolves_to", member, target.File, target.LineStart, "inferred").Rule(why.StartsWith("no registration", StringComparison.Ordinal) ? "di.only-implementation" : "di.registration");
+                edge.Attrs["via"] = why + open.GetValueOrDefault(member, "");
+                if (open.ContainsKey(member)) edge.Attrs["possible"] = true;
+                if (by?.Attrs.GetValueOrDefault("key") is string key) edge.Attrs["key"] = key;
             }
         }
     }

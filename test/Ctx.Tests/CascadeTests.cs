@@ -178,7 +178,8 @@ public sealed partial class LinkTests
         foreach (var name in new[] { "Blogs", "Categories", "Comments", "Posts" }) Assert.Contains($"### {name}\n", data);
         Assert.Contains("- Columns: `Id: int (key)`, `Locked: bool`", data);
         var comments = data[data.IndexOf("### Comments", StringComparison.Ordinal)..data.IndexOf("### Posts", StringComparison.Ordinal)];
-        Assert.Contains("- Read by: `BlogContext.Comments` (`Blogs/Model.cs:22`)", comments);
+        // The property that hands out the table (DbSet<Comment> Comments => Set<Comment>()) is not a read of it.
+        Assert.DoesNotContain("Read by", comments);
         Assert.DoesNotContain("Written by", comments);
     }
 
@@ -485,8 +486,8 @@ public sealed partial class LinkTests
         Assert.DoesNotContain("BadLoginException", before);
         // The other commands keep the call too, and say the same of it.
         string Run(params string[] q) { var (o, e) = (new StringWriter(), new StringWriter()); Query.Run(q[0], [.. q.Skip(1), "--in", dir], o, e, null); return System.Text.RegularExpressions.Regex.Replace(o.ToString() + e.ToString(), @"\s+", " "); }
-        Assert.Matches(@"LoginController\.Post \([^)]*\) \[does not run, by the reader's analysis\]", Run("callers", "LoginFailedAsync"));
-        Assert.Matches(@"LoginFailedAsync[^\[]*\[does not run, by the reader's analysis\]", Run("show", "LoginController.Post"));
+        Assert.Matches(@"LoginController\.Post \([^)]*\) \[[^\]]*does not run, by the reader's analysis: [^\]]*CheckAsync[^\]]*\]", Run("callers", "LoginFailedAsync"));
+        Assert.Matches(@"LoginFailedAsync.{0,120}?\[does not run, by the reader's analysis: [^\]]*CheckAsync[^\]]*\]", Run("show", "LoginController.Post"));
     }
 
     [Fact]
@@ -728,12 +729,12 @@ public sealed partial class LinkTests
         Assert.Contains("Invites/Invites.cs:22 writes_table Invites (insert) [via Entity Framework]", said);
         Assert.Contains("Invites/Invites.cs:37 writes_table Seats (insert) [under a condition; via Entity Framework]", said);
         Assert.Contains("Invites/Invites.cs:27 writes_table Invites (delete; on failure) [under a condition; via Entity Framework]", said);
-        Assert.Contains("Invites/Invites.cs:29 InvitesController.ReleaseSeat (on failure) [under a condition] below: 1 reads_table, 1 writes_table", said);
+        Assert.Contains("Invites/Invites.cs:29 InvitesController.ReleaseSeat (on failure; self) [under a condition] below: 1 reads_table, 1 writes_table", said);
         Assert.Matches(@"InvitesController\.ReleaseSeat Invites/Invites\.cs \[1 call in; under a condition\] \S+ Invites/Invites\.cs:35 reads_table Seats [^|]*\| [^|]* Invites/Invites\.cs:35 writes_table Seats \(update\) \[under a condition; via Entity Framework\]", said);
         // EnsureOwner only refuses: a check. EnsureSeat makes the row that is missing: nothing below it refuses.
-        Assert.Contains("Invites/Invites.cs:19 InvitesController.EnsureOwner below: 1 throws", said);
+        Assert.Contains("Invites/Invites.cs:19 InvitesController.EnsureOwner (self) below: 1 throws", said);
         Assert.Contains("Invites/Invites.cs:36 throws System.UnauthorizedAccessException (when User.Identity?.Name == null; framework; \"not the owner\")", said);
-        Assert.Contains("Invites/Invites.cs:20 InvitesController.EnsureSeat below: 1 reads_table, 1 writes_table", said);
+        Assert.Contains("Invites/Invites.cs:20 InvitesController.EnsureSeat (self) below: 1 reads_table, 1 writes_table", said);
     }
 
     [Fact]
@@ -797,7 +798,7 @@ public sealed partial class LinkTests
         Query.Run("brief", ["DELETE /api/users/{id}", "--in", dir], output, error, null);
         var said = BriefText.Flat(output.ToString() + error.ToString());
         // Four calls in, each call before only hands the work on, and the check is the service's own helper.
-        Assert.Contains("Users/Users.cs:13 StatusService.EnsureAllowedAsync below: 2 throws", said);
+        Assert.Contains("Users/Users.cs:13 StatusService.EnsureAllowedAsync (self) below: 2 throws", said);
         // The status the exception class gives itself, in another project or in its constructor, and what it says.
         Assert.Contains("Users/Users.cs:17 throws Core.ForbiddenException (when id == 1; \"Only administrators can change user status.\"; status 403)", said);
         Assert.Contains("Users/Users.cs:18 throws Users.LockedException (when id == 2; \"User {id} is locked\"; status 423)", said);

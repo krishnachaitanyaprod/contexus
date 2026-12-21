@@ -47,6 +47,8 @@ export interface Change {
   group: Group; change: 'added' | 'removed' | 'changed'; what: 'fact' | 'entity' | 'unresolved';
   statement: string; rel: string; src: string | null; dst: string | null; basis: 'resolved' | 'inferred' | 'unresolved';
   before?: Side; after?: Side; detail?: string;
+  /** What the fact says of itself, as every other reply gives it: the rule it was inferred by and how, under a condition, one of several, in code that does not run. */
+  rule?: string; how?: string; conditional?: boolean; possible?: boolean; unreachable?: string;
   /** Set when this may be a difference in how the two sides were read and not in the code: why. */
   unsure?: string; minor?: boolean;
 }
@@ -302,7 +304,10 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
     const unsure = uneven(file) ?? (x && y ? uneven(x.file) : undefined)
       ?? (missA.length > 0 ? `before, the reader could not resolve code in ${srcA!.name} (${srcA!.file}:${missA.slice(0, 3).join(', ')}): the fact may have been there unread` : undefined)
       ?? (missB.length > 0 ? `after, the reader could not resolve code in ${srcB!.name} (${srcB!.file}:${missB.slice(0, 3).join(', ')}): the fact may still be there unread` : undefined);
-    const base = { group, what: 'fact' as const, statement: said.text, rel, src: said.src, dst: said.dst, basis: basisOf(prov), unsure, minor };
+    const own = parse((y ?? x)!.attrs);
+    const base = { group, what: 'fact' as const, statement: said.text, rel, src: said.src, dst: said.dst, basis: basisOf(prov), unsure, minor,
+      rule: typeof own.rule === 'string' ? own.rule : undefined, how: prov !== 'parsed' && typeof own.via === 'string' ? own.via : undefined,
+      conditional: own.cond === true || undefined, possible: own.possible === true || undefined, unreachable: typeof own.unreachable === 'string' ? own.unreachable : undefined };
     const sideOf = (e: Edge | null, n: number): Side | undefined => (e ? { file: e.file, line: e.line, id: 'f:' + e.id, places: n } : undefined);
     // The same fact on both sides, resolved on one and inferred on the other: the code may be the same and the reading not.
     const other = (side: 'a_' | 'b_', s0: string, d0: string) =>
@@ -392,7 +397,7 @@ export function text(c: Comparison, budget = 3000, all = false, only: readonly s
     const head = `\n${g}:`;
     let wrote = false;
     for (const x of list) {
-      const line = `  ${x.change === 'added' ? '+' : x.change === 'removed' ? '-' : '~'} ${x.statement}${x.detail ? ` — ${x.detail}` : ''}${x.basis === 'inferred' ? ' (inferred)' : ''}${at(x.before, 'was')}${at(x.after, 'now')}${x.unsure ? `  ?may be the reading: ${x.unsure}` : ''}`;
+      const line = `  ${x.change === 'added' ? '+' : x.change === 'removed' ? '-' : '~'} ${x.statement}${x.detail ? ` — ${x.detail}` : ''}${x.basis === 'inferred' ? ` (${x.possible ? 'possible, ' : ''}inferred${x.rule ? ` by ${x.rule}` : ''}${x.how ? `: ${x.how.slice(0, 140)}` : ''})` : ''}${x.conditional ? ' (under a condition)' : ''}${x.unreachable ? ` (does not run, by the reader's analysis: ${x.unreachable})` : ''}${at(x.before, 'was')}${at(x.after, 'now')}${x.unsure ? `  ?may be the reading: ${x.unsure}` : ''}`;
       if (used + tokens(line) + (wrote ? 0 : tokens(head)) > budget) { left++; cut[g] = (cut[g] ?? 0) + 1; continue; }
       if (!wrote) { out.push(head); used += tokens(head); wrote = true; }
       out.push(line); used += tokens(line) + 1;

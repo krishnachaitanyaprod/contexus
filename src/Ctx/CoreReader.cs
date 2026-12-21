@@ -25,6 +25,8 @@ public sealed partial class CoreReader(string root, Facts facts)
     string? _solutionDir;
     // Assembly name -> project entity id, to say which project declares a type.
     readonly Dictionary<string, string> _assemblyProject = new(StringComparer.Ordinal);
+    /// <summary>Assemblies of packages read in a version other than the one asked for, and what was read in place of what.</summary>
+    readonly Dictionary<string, string> _approximate = new(StringComparer.OrdinalIgnoreCase);
 
     static readonly SymbolDisplayFormat NameFormat = new(
         globalNamespaceStyle: SymbolDisplayGlobalNamespaceStyle.Omitted,
@@ -45,6 +47,7 @@ public sealed partial class CoreReader(string root, Facts facts)
             var id = $"dotnet:project:{Rel(p.Path)}";
             _projectIds[p.Path] = id;
             _assemblyProject[p.Compilation.AssemblyName ?? p.Name] = id;
+            foreach (var (assembly, text) in p.Approximate ?? new Dictionary<string, string>()) _approximate.TryAdd(assembly, text);
         }
         ReadSolutions();
         foreach (var (path, reason) in load.Skipped)
@@ -72,6 +75,10 @@ public sealed partial class CoreReader(string root, Facts facts)
         foreach (var p in load.Projects) await ReadBodiesAsync(p);
         Timing.Mark("read bodies");
         Finish();
+        // A fact resolved through a package read in another version than the one asked for is degraded, and says which.
+        foreach (var edge in facts.Edges.Values)
+            foreach (var end in new[] { edge.Dst, edge.Src })
+                if (facts.Entities.TryGetValue(end, out var ext) && ext.Kind == "external" && ext.Attrs.GetValueOrDefault("degraded") is string how) { edge.Attrs["degraded"] = how; break; }
         Timing.Mark("finish");
         Views.Read(_root, facts, ViewCalls, PageRoutes);
         Infra.Read(_root, facts);
@@ -251,6 +258,11 @@ public sealed partial class CoreReader(string root, Facts facts)
         {
             e.Provenance = "inferred";
             facts.Gap("project not loaded by the build", id, rel, 1, string.Join("; ", p.Problems));
+            if (p.Approximate is { Count: > 0 } approx)
+            {
+                e.Attrs["degraded"] = approx.Values.Distinct().Order(StringComparer.Ordinal).ToList();
+                facts.Gap("package read in a version other than the one asked for (degraded)", id, rel, 1, string.Join("; ", approx.Values.Distinct().Order(StringComparer.Ordinal)));
+            }
         }
 
         XDocument doc;
@@ -788,6 +800,8 @@ public sealed partial class CoreReader(string root, Facts facts)
             var e = facts.Entity(id, "external", NameOf(s));
             e.Attrs["symbol_kind"] = KindOf(s);
             e.Attrs["assembly"] = assembly;
+            // Read from a version of the package that is not the one asked for: degraded, and every fact that points here says so.
+            if (assembly != null && _approximate.TryGetValue(assembly, out var standIn)) e.Attrs["degraded"] = standIn;
             // Source that is generated during the build (not a file in the repo).
             if (s.Locations.Any(l => l.IsInSource)) e.Attrs["generated"] = true;
         }
@@ -796,7 +810,15 @@ public sealed partial class CoreReader(string root, Facts facts)
 
     // ---------------------------------------------------------------- bodies: calls, creations, reads and writes
 
-    sealed record Use(ISymbol Owner, string Rel, ISymbol Target, Location Location, bool Write, ImmutableArray<ITypeSymbol> TypeArgs, ISymbol? Constructor = null, bool OnlyCandidate = false, ISymbol? To = null);
+    sealed record Use(ISymbol Owner, string Rel, ISymbol Target, Location Location, bool Write, ImmutableArray<ITypeSymbol> TypeArgs, ISymbol? Constructor = null, bool OnlyCandidate = false, ISymbol? To = null)
+    {
+        /// <summary>What the member is called on: "self" (this, or no receiver), "base", or null for another object.</summary>
+        public string? Self { get; init; }
+        /// <summary>The class of the object it is called on, as the code types it, when that is not the class that declares the member.</summary>
+        public ITypeSymbol? On { get; init; }
+        /// <summary>The key the object was asked of the container with: [FromKeyedServices("redis")].</summary>
+        public string? Key { get; init; }
+    }
 
     [DiagnosticAnalyzer(LanguageNames.CSharp, LanguageNames.VisualBasic)]
     sealed class Collector : DiagnosticAnalyzer
@@ -862,17 +884,18 @@ public sealed partial class CoreReader(string root, Facts facts)
             {
                 case IInvocationOperation i:
                     if (i.TargetMethod.MethodKind is MethodKind.LocalFunction or MethodKind.AnonymousFunction or MethodKind.DelegateInvoke) return;
-                    Uses.Add(new Use(owner, "calls", i.TargetMethod, loc, false, i.TargetMethod.TypeArguments));
+                    Uses.Add(new Use(owner, "calls", i.TargetMethod, loc, false, i.TargetMethod.TypeArguments) { Self = SelfOf(i.Instance), On = ReceiverType(i.Instance, i.TargetMethod), Key = KeyOf(i.Instance) });
+                    if (Reflected(i.TargetMethod) is { } reflected) Unresolved.Add((loc, reflected, owner));
                     break;
                 case IObjectCreationOperation o when o.Type is INamedTypeSymbol created:
                     Uses.Add(new Use(owner, "creates", created, loc, false, created.TypeArguments, o.Constructor is { IsImplicitlyDeclared: false } made ? made : null));
                     break;
                 case IMethodReferenceOperation m:
                     if (m.Method.MethodKind is MethodKind.LocalFunction or MethodKind.AnonymousFunction) return;
-                    Uses.Add(new Use(owner, "references", m.Method, loc, false, m.Method.TypeArguments));
+                    Uses.Add(new Use(owner, "references", m.Method, loc, false, m.Method.TypeArguments) { Self = SelfOf(m.Instance), On = ReceiverType(m.Instance, m.Method), Key = KeyOf(m.Instance) });
                     break;
                 case IMemberReferenceOperation r: // property, field, event
-                    Uses.Add(new Use(owner, "uses", r.Member, loc, IsWrite(r), []));
+                    Uses.Add(new Use(owner, "uses", r.Member, loc, IsWrite(r), []) { Self = r.Member is IPropertySymbol ? SelfOf(r.Instance) : null });
                     break;
                 case ITypeOfOperation t:
                     Uses.Add(new Use(owner, "uses_type", t.TypeOperand, loc, false, []));
@@ -889,6 +912,46 @@ public sealed partial class CoreReader(string root, Facts facts)
                     Unresolved.Add((loc, "dynamic: the target is only known when the program runs", owner));
                     break;
             }
+        }
+
+        /// <summary>this.M(), M() and base.M(): the same object goes on with its work. Anything else is another object.</summary>
+        static string? SelfOf(IOperation? instance) => instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } r
+            ? r.Syntax.GetType().Name is "BaseExpressionSyntax" or "MyBaseExpressionSyntax" ? "base" : "self" : null;
+
+        /// <summary>The class the code types the receiver as, when a member inherited from or declared in a base class is called on it.</summary>
+        static ITypeSymbol? ReceiverType(IOperation? instance, IMethodSymbol target)
+        {
+            while (instance is IConversionOperation { IsImplicit: true } or IParenthesizedOperation)
+                instance = instance is IConversionOperation c ? c.Operand : ((IParenthesizedOperation)instance).Operand;
+            if (instance is null or IInstanceReferenceOperation || instance.Type is not INamedTypeSymbol { TypeKind: TypeKind.Class } on) return null;
+            return SymbolEqualityComparer.Default.Equals(on.OriginalDefinition, target.ContainingType?.OriginalDefinition) ? null : on.OriginalDefinition;
+        }
+
+        /// <summary>The key a parameter is asked of the container with, when the member is called on that parameter.</summary>
+        static string? KeyOf(IOperation? instance)
+        {
+            while (instance is IConversionOperation { IsImplicit: true } or IParenthesizedOperation)
+                instance = instance is IConversionOperation c ? c.Operand : ((IParenthesizedOperation)instance).Operand;
+            if (instance is not IParameterReferenceOperation { Parameter: { } p }) return null;
+            var keyed = p.GetAttributes().FirstOrDefault(a => a.AttributeClass?.Name == "FromKeyedServicesAttribute");
+            return keyed == null ? null : keyed.ConstructorArguments is [{ Value: { } key }] ? key.ToString() : "?";
+        }
+
+        /// <summary>A call that makes or runs something named only when the program runs: the reader sees the call and cannot say what it reaches.</summary>
+        static string? Reflected(IMethodSymbol m)
+        {
+            var type = m.ContainingType?.ToDisplayString();
+            return (type, m.Name) switch
+            {
+                ("System.Activator", "CreateInstance" or "CreateInstanceFrom") when !m.IsGenericMethod => "reflection: what is created here is only known when the program runs",
+                ("System.Reflection.MethodBase" or "System.Reflection.MethodInfo" or "System.Reflection.ConstructorInfo", "Invoke") => "reflection: what is called here is only known when the program runs",
+                ("System.Type", "InvokeMember") => "reflection: what is called here is only known when the program runs",
+                ("System.Delegate", "DynamicInvoke") => "reflection: what is called here is only known when the program runs",
+                ("Microsoft.Extensions.DependencyInjection.ActivatorUtilities", "CreateInstance" or "GetServiceOrCreateInstance") when !m.IsGenericMethod => "reflection: what is created here is only known when the program runs",
+                ("System.IServiceProvider", "GetService") or ("Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions", "GetService" or "GetRequiredService" or "GetServices") when !m.IsGenericMethod
+                    => "a service asked of the container by a type value: which class answers is only known when the program runs",
+                _ => null,
+            };
         }
 
         static bool IsWrite(IOperation op) => op.Parent switch
@@ -927,6 +990,15 @@ public sealed partial class CoreReader(string root, Facts facts)
         foreach (var c in crashes.Distinct().Order(StringComparer.Ordinal))
             facts.Gap("reader error: some code in this project was not read", pid, Rel(p.Path), 1, c);
 
+        var plain = new HashSet<Edge>();
+        var unkeyed = new HashSet<Edge>();
+        static void AddTo(Edge edge, string key, string value)
+        {
+            var list = edge.Attrs.TryGetValue(key, out var had) && had is List<string> known ? known : [];
+            if (!list.Contains(value)) list.Add(value);
+            list.Sort(StringComparer.Ordinal);
+            edge.Attrs[key] = list;
+        }
         // Sorted, so the same code always produces the same facts in the same order.
         foreach (var u in collector.Uses.OrderBy(u => u.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(u => u.Location.SourceSpan.Start))
         {
@@ -972,6 +1044,8 @@ public sealed partial class CoreReader(string root, Facts facts)
             {
                 var edge = u.OnlyCandidate ? facts.Edge(src, u.Rel, dst, file, line, "inferred").Rule("call.only-candidate") : facts.Edge(src, u.Rel, dst, file, line);
                 if (u.OnlyCandidate) edge.Attrs["via"] = "the compiler could not bind this call (a type it needs was not loaded); it names this one method";
+                if (!_written.TryGetValue(edge, out var places)) _written[edge] = places = [];
+                places.Add((u.Location.SourceSpan.Start, u.Location.SourceSpan.End));
                 if (u.Write) edge.Attrs["write"] = true;
                 // A call made in a catch: what it changes undoes a failed step.
                 if (u.Rel == "calls" && BodyNotes.InCatch(u.Location)) edge.Attrs["on_failure"] = true;
@@ -987,6 +1061,19 @@ public sealed partial class CoreReader(string root, Facts facts)
                 if (u.Rel == "calls" && u.Owner is IMethodSymbol { Name: "OnActionExecuting" or "OnActionExecutionAsync", IsOverride: true } && BodyNotes.Conditions(u.Location) is { } cond)
                     edge.Attrs["when"] = Redact.Value(cond) is var shown && shown.Length > 120 ? shown[..120] + "…" : shown;
                 if (u.TypeArgs.Length > 0) edge.Attrs["type_arguments"] = u.TypeArgs.Select(t => t.ToDisplayString(Short)).ToList();
+                // What the member is called on, for the walk to tell which override runs: the same object (self, base),
+                // an object the code types as a derived class (receivers), one asked of the container by a key.
+                // Several calls of one member from one place are one fact: a call on some other object beside these is said too.
+                if (u.Rel is "calls" or "references" || (u.Rel == "uses" && u.Self != null))
+                {
+                    var on = u.On != null && InRepo(Canon(u.On)) && InRepo(Canon(u.Target)) ? Target(u.On) : null;
+                    if (u.Self == "self") edge.Attrs["self"] = true;
+                    else if (u.Self == "base") edge.Attrs["base"] = true;
+                    else if (on != null) AddTo(edge, "receivers", on);
+                    else if (u.Rel != "uses") plain.Add(edge);
+                    if (u.Key != null) AddTo(edge, "service_keys", u.Key);
+                    else if (u.Rel != "uses" && u.Self == null) unkeyed.Add(edge);
+                }
                 // Which of its constructors: what runs when it is created is that one, not all of them.
                 if (u.Constructor != null && InRepo(Canon(u.Constructor)) && Target(u.Constructor) is { } ctor)
                 {
@@ -999,6 +1086,9 @@ public sealed partial class CoreReader(string root, Facts facts)
             UsesTypes(src, u.TypeArgs, file, line);
         }
 
+        foreach (var e in plain) if (e.Attrs.ContainsKey("self") || e.Attrs.ContainsKey("base") || e.Attrs.ContainsKey("receivers")) e.Attrs["other_receivers"] = true;
+        foreach (var e in unkeyed) if (e.Attrs.ContainsKey("service_keys")) e.Attrs["unkeyed_too"] = true;
+
         // Null checks that may never be true: decided once every project's methods are known (see DropDeadBranches).
         foreach (var (m, never) in collector.Returns)
             if (InRepo(m) && Target(m) is { } mid) (never ? _neverNull : _maybeNull).Add(mid);
@@ -1006,7 +1096,7 @@ public sealed partial class CoreReader(string root, Facts facts)
             if (RepoPath(block.SourceTree?.FilePath) is { } bf && InRepo(o) && Target(t, allowSystem: true) is { } tid)
             {
                 var span = block.GetLineSpan();
-                _nullBranches.Add((DeclareSymbol(o), tid, bf, span.StartLinePosition.Line + 1, span.EndLinePosition.Line + 1));
+                _nullBranches.Add((DeclareSymbol(o), tid, bf, span.StartLinePosition.Line + 1, span.EndLinePosition.Line + 1, block.SourceSpan.Start, block.SourceSpan.End));
             }
 
         // Ways in and out, registrations, table uses: kept until every project has been read (see Finish).
@@ -1025,7 +1115,7 @@ public sealed partial class CoreReader(string root, Facts facts)
                      .OrderBy(g => g.Key.File, StringComparer.Ordinal))
         {
             var lines = g.Select(x => x.Location.GetLineSpan().StartLinePosition.Line + 1).Distinct().Order().ToList();
-            if (g.Key.Reason.StartsWith("dynamic", StringComparison.Ordinal))
+            if (g.Key.Reason.StartsWith("dynamic", StringComparison.Ordinal) || g.Key.Reason.StartsWith("reflection", StringComparison.Ordinal) || g.Key.Reason.StartsWith("a service asked", StringComparison.Ordinal))
                 foreach (var x in g.OrderBy(x => x.Location.SourceSpan.Start))
                     facts.Gap(g.Key.Reason, x.Owner != null && InRepo(x.Owner) ? DeclareSymbol(x.Owner) : null, g.Key.File,
                               x.Location.GetLineSpan().StartLinePosition.Line + 1);

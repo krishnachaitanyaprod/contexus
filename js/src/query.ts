@@ -11,6 +11,7 @@ import * as names from './names.js';
 import * as ask from './ask.js';
 import * as history from './versions/history.js';
 import * as versions from './versions/db.js';
+import { Walker, type At, type E, type N, type Way } from './walk.js';
 
 // find, show, callers, flow, brief, code and sql, answered from .ctx/store.db opened read-only.
 export interface Row { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; attrs: string | null; provenance: string }
@@ -27,7 +28,7 @@ const Words: Record<string, [string, string]> = {
   reads_config: ['reads the settings', 'read by'], sets: ['sets', 'set in'], consumes: ['consumes', 'consumed by'], publishes: ['publishes', 'published by'],
 };
 
-const CodeKinds = new Set(['function', 'method', 'constructor', 'class', 'object', 'interface', 'type', 'enum', 'property', 'variable', 'module']);
+const CodeKinds = new Set(['function', 'method', 'constructor', 'static_block', 'class', 'object', 'interface', 'type', 'enum', 'property', 'variable', 'module']);
 const Callable = new Set(['function', 'method', 'constructor', 'module', 'class']);
 const Runnable = new Set(['function', 'method', 'constructor']);
 
@@ -143,12 +144,26 @@ export function run(command: string, args: string[], out: Out, err: Out, stale: 
   if (wantsJson) {
     try {
       const value = JSON.parse(text) as Record<string, unknown>;
+      // Each item that cites a changed file says so itself, as a line of the text answer does with [STALE].
+      const changed = new Set(inAnswer);
+      const mark = (v: unknown): void => {
+        if (Array.isArray(v)) { v.forEach(mark); return; }
+        if (v === null || typeof v !== 'object') return;
+        const o = v as Record<string, unknown>;
+        const file = typeof o.file === 'string' ? o.file : typeof o.File === 'string' ? o.File : typeof o.at === 'string' ? o.at.replace(/:\d+$/, '') : null;
+        if (file !== null && changed.has(file)) o.stale = true;
+        Object.values(o).forEach(mark);
+      };
+      mark(value);
       out(JSON.stringify({ ...value, changed_since_read: fresh.toJson(stale, inAnswer) }, null, 2));
       return code;
     } catch { /* not one JSON value: printed as it is, with the note */ }
   }
   err(fresh.note(stale, inAnswer));
-  if (lines.length > 0) out(text);
+  // A line that cites a file changed since the read says so itself, as the retrieval replies mark such a fact: the note
+  // above goes to another stream and is lost where only the answer is kept.
+  const cites = (line: string, p: string) => { for (let at = line.indexOf(p); at >= 0; at = line.indexOf(p, at + 1)) if (at === 0 || !/[\w./-]/.test(line[at - 1])) return true; return false; };
+  if (lines.length > 0) out(text.split('\n').map(l => (inAnswer.some(p => cites(l, p)) ? `${l}  [STALE]` : l)).join('\n'));
   return code;
 }
 
@@ -691,7 +706,7 @@ function show(c: Ctx, target: Row, limit: number, only: string[] | null): number
         const [d, rel] = k.split('\u0000');
         const list = groups.get(k)!.sort((a, b) => ordinal(nameOf(a.other), nameOf(b.other)) || ordinal(a.e.evidence_file, b.e.evidence_file) || (a.e.evidence_line ?? 0) - (b.e.evidence_line ?? 0));
         return { what: label(d === '0', rel), relation: rel, direction: d === '0' ? 'out' : 'in', count: list.length,
-          items: list.slice(0, limit).map(f => ({ name: nameOf(f.other), id: f.other, file: f.e.evidence_file, line: f.e.evidence_line, worked_out: f.e.provenance === 'inferred' ? true : undefined, ...said(f.e) })) };
+          items: list.slice(0, limit).map(f => ({ name: nameOf(f.other), id: f.other, file: f.e.evidence_file, line: f.e.evidence_line, worked_out: f.e.provenance === 'inferred' ? true : undefined, ...said(f.e), ...saysOfItself(attrs(f.e), f.e.provenance), test: !f.out && isTest(c.row(f.other) ?? ({} as Row)) ? true : undefined })) };
       }),
       gaps: showGaps ? gaps : [],
     }, null, 2));
@@ -713,7 +728,8 @@ function show(c: Ctx, target: Row, limit: number, only: string[] | null): number
       for (const f of fs) if (f.e.evidence_file) (sites.get(f.e.evidence_file) ?? sites.set(f.e.evidence_file, []).get(f.e.evidence_file)!).push(f.e.evidence_line ?? 0);
       const s = [...sites.entries()].sort((a, b) => ordinal(a[0], b[0])).map(([file, ls]) => `${file}:${more([...new Set(ls)].sort((x, y) => x - y).map(String), 12, ',')}`);
       const notes = [...new Set(fs.flatMap(f => Object.values(said(f.e)).filter((x): x is string => typeof x === 'string')))];
-      const worked = fs.some(f => f.e.provenance === 'inferred') ? ' [worked out]' : '';
+      const own = [...new Set([...fs.flatMap(f => marksOf(f.e)), ...(d !== '0' && fs.some(f => isTest(c.row(f.other) ?? ({} as Row))) ? ['test'] : [])])];
+      const worked = own.length > 0 ? ` [${own.join('; ')}]` : '';
       c.out(`  ${nameOf(o)}${s.length > 0 ? `  (${more(s, 6, '; ')})` : ''}${notes.length > 0 ? `  [${notes.join('; ')}]` : ''}${worked}`);
     }
     if (others.length > limit) c.out(`  … ${others.length - limit} more (raise --limit)`);
@@ -759,13 +775,24 @@ interface Fact { out: boolean; rel: string; other: string; file: string | null; 
 
 /** Everything known about one thing of .NET code, as the .NET tool says it. */
 function showDotnet(c: Ctx, target: Row, limit: number, only: string[] | null): number {
+  let reached: { e: EdgeRow; possible: boolean }[] | undefined;
   const facts = c.db.prepare(`
     SELECT 1 AS o, rel, dst AS other, evidence_file AS file, evidence_line AS line, attrs, provenance, NULL AS through FROM edges WHERE src = ?
     UNION ALL SELECT 0, rel, src, evidence_file, evidence_line, attrs, provenance, NULL FROM edges WHERE dst = ?
     UNION ALL SELECT 0, c.rel, c.src, c.evidence_file, c.evidence_line, c.attrs, c.provenance, i.dst
         FROM edges i JOIN edges c ON c.dst = i.dst AND c.rel IN ('calls', 'references')
         WHERE i.src = ? AND i.rel IN ('implements', 'overrides') AND c.src <> ?`).all(target.id, target.id, target.id, target.id)
-    .map(r => ({ ...(r as unknown as Fact), out: (r as { o: number }).o === 1 }));
+    .map(r => ({ ...(r as unknown as Fact), out: (r as { o: number }).o === 1 }))
+    // A caller of the interface's member reaches this one only where the walk every other reply uses says so (walk.ts): not
+    // when another class is registered for it, and as possible when which class runs is not known.
+    .filter(f => {
+      if (f.through === null || f.rel !== 'calls') return true;
+      reached ??= callsOf(c, target);
+      const hit = reached.filter(x => x.e.src === f.other && x.e.evidence_line === f.line && x.e.evidence_file === f.file);
+      if (hit.length === 0) return false;
+      if (hit.every(x => x.possible)) f.attrs = JSON.stringify({ ...attrs(f), possible: true });
+      return true;
+    });
   // A class answers what its methods answer: the routes, messages and events of its members, said with the member.
   if (isNetType(target))
     facts.push(...c.db.prepare(`
@@ -784,6 +811,9 @@ function showDotnet(c: Ctx, target: Row, limit: number, only: string[] | null): 
   const when = (f: Fact) => { const w = parse(f)?.when; return typeof w === 'string' ? w : null; };
   const via = (f: Fact) => { const v = parse(f)?.via; return typeof v === 'string' ? v : null; };
   const byLine = (x: number | null, y: number | null) => (x === y ? 0 : x === null ? -1 : y === null ? 1 : x - y);
+  // Code of a test project, by the project the reader found it in.
+  const testDirs = c.rows("kind = 'project'").filter(p => attrs(p).tests === true && p.file !== null).map(p => p.file!.slice(0, Math.max(0, p.file!.lastIndexOf('/'))).toLowerCase());
+  const inTests = (f: Fact) => { const file = (others.get(f.other)?.file ?? f.file ?? '').toLowerCase(); return file.length > 0 && testDirs.some(d => d.length === 0 || file.startsWith(d + '/')); };
   const grouped = new Map<string, Fact[]>();
   for (const f of facts) { const k = `${f.out ? 0 : 1}\u0000${f.rel}`; (grouped.get(k) ?? grouped.set(k, []).get(k)!).push(f); }
   let groups = [...grouped.entries()].sort((x, y) => ordinal(x[0], y[0])).map(([, list]) => ({ out: list[0].out, rel: list[0].rel, list }));
@@ -811,7 +841,7 @@ function showDotnet(c: Ctx, target: Row, limit: number, only: string[] | null): 
         what: label(g.out, g.rel), relation: g.rel, direction: g.out ? 'out' : 'in', count: g.list.length,
         items: [...g.list].sort((x, y) => ordinal(otherName(x.other), otherName(y.other)) || ordinal(x.file, y.file) || byLine(x.line, y.line)).slice(0, limit)
           .map(f => ({ name: otherName(f.other), id: f.other, file: f.file, line: f.line, worked_out: f.provenance === 'inferred' ? true : null,
-            how: f.provenance === 'inferred' ? via(f) : null, through: f.through === null ? null : otherName(f.through), when: when(f) })),
+            how: f.provenance === 'inferred' ? via(f) : null, through: f.through === null ? null : otherName(f.through), when: when(f), ...saysOfItself(parse(f) ?? {}, f.provenance, true), test: !f.out && inTests(f) ? true : undefined })),
       })),
       gaps,
     }, null, 2));
@@ -840,8 +870,13 @@ function showDotnet(c: Ctx, target: Row, limit: number, only: string[] | null): 
         for (const f of x) if (f.file !== null) (byFile.get(f.file) ?? byFile.set(f.file, []).get(f.file)!).push(f);
         const sites = [...byFile.entries()].sort((p, q) => ordinal(p[0], q[0])).map(([file, fs]) => `${file}:${[...new Set(fs.map(f => f.line))].sort(byLine).slice(0, 12).map(n => n ?? '').join(',')}`);
         const how = x.filter(f => f.provenance === 'inferred').map(via).find(v => v !== null);
-        let note = x.some(f => f.provenance === 'inferred') ? (how ? ` [worked out: ${how}]` : ' [worked out]') : '';
-        if (x.some(f => f.attrs !== null && f.attrs.includes('"unreachable"'))) note += ' [does not run, by the reader\'s analysis]';
+        const rule = x.map(f => parse(f)?.rule).find(v => typeof v === 'string') as string | undefined;
+        let note = x.some(f => f.provenance === 'inferred') ? ` [worked out${rule ? ` (${rule})` : ''}${how ? `: ${how}` : ''}]` : '';
+        if (x.some(f => parse(f)?.possible === true)) note += ' [possible: which code runs is not known]';
+        if (x.every(f => parse(f)?.cond === true)) note += ' [under a condition]';
+        const dead = x.map(f => parse(f)?.unreachable).find(v => typeof v === 'string') as string | undefined;
+        if (dead !== undefined) note += ` [does not run, by the reader's analysis: ${dead}]`;
+        if (!g.out && x.some(inTests)) note += ' [test]';
         const conditional = x.find(f => f.attrs !== null && f.attrs.includes('"when"'));
         if (conditional && parse(conditional) && 'when' in parse(conditional)!) note += ` [${ask.text(parse(conditional)!.when)}]`;
         // The member of the class that answers it. The member that maps a route to another member of the class is not
@@ -916,6 +951,13 @@ function saidDotnet(rel: string, facts: Fact[], parse: (f: Fact) => Record<strin
   return { said: all.length > 0 ? `  [${all.join('; ')}]` : '', below: [...new Set(below)] };
 }
 
+/** What a fact says of itself, in the fields every JSON reply uses: the rule, one of several, under a condition, not run. */
+function saysOfItself(a: Record<string, unknown>, provenance: string, nulls = false): Record<string, unknown> {
+  const none = nulls ? null : undefined;
+  return { rule: typeof a.rule === 'string' ? a.rule : none, how: provenance === 'inferred' && typeof a.via === 'string' ? a.via : none, possible: a.possible === true ? true : none,
+    only_if: a.cond === true ? true : none, does_not_run: typeof a.unreachable === 'string' ? a.unreachable : none };
+}
+
 function said(e: EdgeRow): Record<string, string | undefined> {
   const a = attrs(e);
   const s = (k: string) => (typeof a[k] === 'string' ? (a[k] as string) : Array.isArray(a[k]) ? (a[k] as string[]).join(', ') : undefined);
@@ -931,12 +973,70 @@ function said(e: EdgeRow): Record<string, string | undefined> {
 
 const CallRels = "('calls', 'references', 'creates', 'renders')";
 
+// The one way of walking (walk.ts), over the store of this answer: callers and flow take their steps from it, as slice
+// and impact do, so a call that does not run, a constructor or one of several implementations is treated alike.
+const walkers = new WeakMap<Ctx, { walker: Walker; row: (e: E) => EdgeRow }>();
+function walkOf(c: Ctx): { walker: Walker; row: (e: E) => EdgeRow } {
+  let w = walkers.get(c);
+  if (w) return w;
+  const from = new Map<string, E[]>(), to = new Map<string, E[]>(), nodes = new Map<string, N | null>();
+  const read = (where: string, id: string): E[] => (c.db.prepare(`SELECT id, src, rel, dst, evidence_file AS file, evidence_line AS line, attrs, provenance FROM edges WHERE ${where} = ?`).all(id) as unknown as (Omit<E, 'attrs'> & { attrs: string | null })[])
+    .map(r => ({ ...r, attrs: attrs(r) }));
+  const pick = (all: E[], rels: readonly string[]) => all.filter(e => rels.includes(e.rel));
+  w = {
+    walker: new Walker({
+      from: (id, rels) => pick(from.get(id) ?? from.set(id, read('src', id)).get(id)!, rels),
+      to: (id, rels) => pick(to.get(id) ?? to.set(id, read('dst', id)).get(id)!, rels),
+      node: id => {
+        if (!nodes.has(id)) { const r = c.row(id); nodes.set(id, r ? { id: r.id, kind: r.kind, name: r.name, file: r.file, line_start: r.line_start, attrs: attrs(r) } : null); }
+        return nodes.get(id)!;
+      },
+      inTests: id => { const r = c.row(id); return r ? isTest(r) : false; },
+    }),
+    row: e => ({ src: e.src, rel: e.rel, dst: e.dst, evidence_file: e.file, evidence_line: e.line, attrs: JSON.stringify(e.attrs), provenance: e.provenance }),
+  };
+  walkers.set(c, w);
+  return w;
+}
+
+/** What a fact says about itself beyond the call: worked out and by which rule, one of several, under a condition, not run. */
+function marksOf(e: EdgeRow, possible = false): string[] {
+  const a = attrs(e);
+  return [
+    e.provenance === 'inferred' ? `worked out${typeof a.rule === 'string' ? ` (${a.rule})` : ''}${typeof a.via === 'string' ? `: ${a.via}` : ''}` : null,
+    possible || a.possible === true ? 'possible: which code runs for this call is not known' : null,
+    a.cond === true ? 'under a condition' : null,
+    typeof a.unreachable === 'string' ? `does not run, by the reader's analysis: ${a.unreachable}` : null,
+  ].filter((x): x is string => x !== null);
+}
+
+/** The calls of a piece of code, one step back, as the walk gives them: with the calls that do not run, each saying so itself. */
+function callsOf(c: Ctx, target: Row): { e: EdgeRow; possible: boolean }[] {
+  const { walker, row } = walkOf(c);
+  const out: { e: EdgeRow; possible: boolean }[] = [];
+  const back = walker.up(target.id);
+  for (const w of back.ways) {
+    if (w.for === undefined) { out.push({ e: row(w.by), possible: w.possible === true }); continue; }
+    const above = walker.up(w.node, { for: target.id });
+    for (const x of above.ways) if (x.for === undefined) out.push({ e: row(x.by), possible: x.possible === true || w.possible === true });
+    for (const e of above.notRun) out.push({ e: row(e), possible: false });
+  }
+  for (const e of back.notRun) out.push({ e: row(e), possible: false });
+  // A class is used where it is created; a view where it is shown.
+  if (!['method', 'constructor', 'property'].includes(target.kind))
+    for (const e of c.edges("dst = ? AND rel = 'creates'", target.id)) out.push({ e, possible: false });
+  const seen = new Set<string>();
+  return out.filter(x => { const k = `${x.e.src}\n${x.e.rel}\n${x.e.evidence_file}\n${x.e.evidence_line}`; if (x.e.src === target.id || seen.has(k)) return false; seen.add(k); return true; });
+}
+
 const CallersPage = 25;
 
 function callers(c: Ctx, target: Row, up: boolean, limit: number | null = null, page = 1, steps = false): number {
   // A route is called over HTTP: by the pages and code that send the request.
   const bySite = (a: EdgeRow, b: EdgeRow) => ordinal(a.evidence_file ?? '', b.evidence_file ?? '') || (a.evidence_line ?? 0) - (b.evidence_line ?? 0);
-  const calls = c.edges(`dst = ? AND rel IN ${target.kind === 'http_route' ? "('calls_http')" : CallRels}`, target.id).filter(e => e.src !== target.id).sort(bySite);
+  const found = target.kind === 'http_route' ? c.edges("dst = ? AND rel = 'calls_http'", target.id).filter(e => e.src !== target.id).map(e => ({ e, possible: false })) : callsOf(c, target);
+  const possible = new Set(found.filter(x => x.possible).map(x => x.e));
+  const calls = found.map(x => x.e).sort(bySite);
   const tests = calls.filter(e => { const r = c.row(e.src); return r ? isTest(r) : false; });
   const app = calls.filter(e => !tests.includes(e));
   const projectOf = projectsOf(c);
@@ -959,7 +1059,9 @@ function callers(c: Ctx, target: Row, up: boolean, limit: number | null = null, 
       id: target.id, name: target.name, file: target.file, line: target.line_start,
       callers_total: app.length, tests_total: tests.length, by_project: Object.fromEntries(perProject),
       page, pages, per_page: size === Infinity ? undefined : size, next: next ?? undefined,
-      callers: onPage(app).map(e => ({ caller: c.name(e.src), id: e.src, how: e.rel, project: projectOf(e.src), file: e.evidence_file, line: e.evidence_line })),
+      callers: onPage(app).map(e => ({ caller: c.name(e.src), id: e.src, how: e.rel, project: projectOf(e.src), file: e.evidence_file, line: e.evidence_line,
+        worked_out: e.provenance === 'inferred' ? (attrs(e).via as string | undefined) ?? 'yes' : undefined, rule: attrs(e).rule as string | undefined, possible: possible.has(e) || attrs(e).possible === true ? true : undefined,
+        only_if: attrs(e).cond === true ? true : undefined, does_not_run: attrs(e).unreachable as string | undefined })),
       tests: onPage(tests).map(e => ({ caller: c.name(e.src), id: e.src, file: e.evidence_file, line: e.evidence_line })),
       serves: doors.length > 0 ? doors : undefined,
       ways_in_total: ways ? ways.paths.length : undefined,
@@ -993,7 +1095,8 @@ function callers(c: Ctx, target: Row, up: boolean, limit: number | null = null, 
         for (const e of byProject.get(p)!.get(dir)!) (bySrc.get(e.src) ?? bySrc.set(e.src, []).get(e.src)!).push(e);
         for (const src of [...bySrc.keys()].sort((a, b) => ordinal(c.name(a), c.name(b)))) {
           const es = bySrc.get(src)!;
-          const how = [...new Set(es.map(e => e.rel))].filter(r => r !== 'calls' && r !== 'calls_http').map(r => (r === 'references' ? 'hands it on' : r === 'renders' ? 'shows it' : 'creates it'));
+          const how = [...new Set([...es.map(e => e.rel).filter(r => r !== 'calls' && r !== 'calls_http').map(r => (r === 'references' ? 'hands it on' : r === 'renders' ? 'shows it' : 'creates it')),
+            ...es.flatMap(e => marksOf(e, possible.has(e)))])];
           c.out(`  ${c.name(src)}  (${es[0].evidence_file}:${[...new Set(es.map(e => e.evidence_line))].sort((x, y) => (x ?? 0) - (y ?? 0)).join(',')})${how.length > 0 ? `  [${how.join('; ')}]` : ''}`);
         }
       }
@@ -1044,7 +1147,8 @@ export function waysIn(c: Ctx, target: Row, most = 30): { paths: string[][]; loo
     if (serves.length > 0 && !c.edges(`dst = ? AND rel IN ${CallRels}`, id).some(e => { const r = c.row(e.src); return r && !isTest(r); })) continue;
     // A server action is a way in of its own, like a route: the page that calls it is the sender.
     if (attrs(c.row(id) ?? ({} as Row)).server_action) { if (id !== target.id) { loose.add(c.name(id)); looseIds.add(id); } continue; }
-    const ups = c.edges(`dst = ? AND rel IN ${CallRels}`, id).filter(e => { const r = c.row(e.src); return r && !isTest(r); });
+    const here = c.row(id);
+    const ups = (here ? callsOf(c, here).map(x => x.e) : []).filter(e => { const r = c.row(e.src); return r && !isTest(r) && typeof attrs(e).unreachable !== 'string'; });
     if (ups.length === 0 && id !== target.id) { loose.add(c.name(id)); looseIds.add(id); continue; }
     if (path.length > 10) continue;
     for (const e of ups) {
@@ -1058,7 +1162,7 @@ export function waysIn(c: Ctx, target: Row, most = 30): { paths: string[][]; loo
   return { paths: [...unique.values()].sort((a, b) => a.length - b.length || ordinal(a[0], b[0])), loose: [...loose].sort(ordinal), looseIds: [...looseIds].sort(ordinal), serves: served, cut: queue.length > 0 };
 }
 
-export interface Step { id: string; depth: number }
+export interface Step { id: string; depth: number; marks?: string[] }
 
 function flow(c: Ctx, start: Row, steps: boolean): number {
   let starts: { id: string; title: string }[];
@@ -1099,7 +1203,7 @@ function flow(c: Ctx, start: Row, steps: boolean): number {
       return { call, handlers: served.length > 0 ? c.edges("dst = ? AND rel = 'serves_http'", served[0].r.id) : [] };
     });
     if (c.json) {
-      report.push({ start: c.name(id), title, functions: steps ? path.map(p => ({ name: c.name(p.id), id: p.id, depth: p.depth, at: at(c, p.id) })) : called,
+      report.push({ start: c.name(id), title, functions: steps ? path.map(p => ({ name: c.name(p.id), id: p.id, depth: p.depth, at: at(c, p.id), marks: p.marks })) : called,
         http_calls: then.map(t => ({ call: attrs(t.call).text, via: attrs(t.call).via, from: c.name(t.call.src), file: t.call.evidence_file, line: t.call.evidence_line,
           handled_here_by: t.handlers.map(h => c.name(h.src)) })), settings, packages: Object.fromEntries([...external.entries()].map(([k, v]) => [k, [...v].sort(ordinal)])), shows });
     } else {
@@ -1107,7 +1211,7 @@ function flow(c: Ctx, start: Row, steps: boolean): number {
       if (!steps) c.out(`${indent}  ${called.length === 0 ? 'calls nothing else in this repository' : `calls ${[...new Set(called)].join(', ')}`}`);
       else {
         c.out(`${indent}  every function on the path:`);
-        for (const p of path) c.out(`${indent}  ${'  '.repeat(p.depth)}${c.name(p.id)} (${at(c, p.id)})`);
+        for (const p of path) c.out(`${indent}  ${'  '.repeat(p.depth)}${c.name(p.id)} (${at(c, p.id)})${p.marks ? ` [${p.marks.join('; ')}]` : ''}`);
       }
       for (const t of then)
         c.out(`${indent}  calls over HTTP: ${attrs(t.call).text} (${attrs(t.call).via}, from ${c.name(t.call.src)} at ${t.call.evidence_file}:${t.call.evidence_line})${t.handlers.length > 0 ? ` → answered here by ${[...new Set(t.handlers.map(h => c.name(h.src)))].join(', ')}` : ' → nothing in this repository answers it (.ctx/neighbours.md, from contexus link, names the service that does)'}`);
@@ -1136,25 +1240,26 @@ function flow(c: Ctx, start: Row, steps: boolean): number {
 }
 
 export function walkCalls(c: Ctx, start: string): Step[] {
+  const { walker, row } = walkOf(c);
   const out: Step[] = [];
-  const seen = new Set<string>();
-  const visit = (id: string, depth: number) => {
-    if (seen.has(id) || out.length > 400) return;
-    seen.add(id);
-    out.push({ id, depth });
+  const seen = new Set<string>(), done = new Set<string>();
+  const visit = (id: string, depth: number, at: At, marks: string[]) => {
+    // A piece of code is walked once for each thing known of the object it is reached with, and listed once.
+    const k = `${id}\n${at.self ?? ''}\n${at.exact ? 1 : 0}\n${at.call?.id ?? ''}\n${at.body ?? ''}`;
+    if (done.has(k) || out.length > 400 || done.size > 1200) return;
+    done.add(k);
+    const own = at.body !== 'none';
+    if (own && !seen.has(id)) { seen.add(id); out.push({ id, depth, marks: marks.length > 0 ? marks : undefined }); }
     if (depth > 14) return;
-    for (const e of c.edges("src = ? AND rel IN ('calls', 'references', 'creates')", id).sort((a, b) => (a.evidence_line ?? 0) - (b.evidence_line ?? 0))) {
-      const r = c.row(e.dst);
-      if (!r || !CodeKinds.has(r.kind) || r.kind === 'module') continue;
-      if (r.kind === 'class') {
-        const ctor = c.rows("kind = 'constructor' AND id IN (SELECT dst FROM edges WHERE src = ? AND rel = 'has_member')", r.id)[0];
-        if (ctor) visit(ctor.id, depth + 1);
-        continue;
-      }
-      if (Callable.has(r.kind)) visit(r.id, depth + 1);
+    const line = (w: Way) => (w.line !== undefined ? w.line : w.by.line) ?? 0;
+    // A call the reader's analysis says does not run is not followed.
+    for (const w of walker.down(id, at).ways.sort((a, b) => line(a) - line(b))) {
+      const r = c.row(w.node);
+      if (!r || !CodeKinds.has(r.kind) || r.kind === 'module' || r.kind === 'class' || !Callable.has(r.kind) && r.kind !== 'property' && r.kind !== 'static_block') continue;
+      visit(r.id, own ? depth + 1 : depth, { self: w.self, exact: w.exact, call: w.call, from: id, body: w.body, types: w.types }, [...marksOf(row(w.by), w.possible === true || at.body === 'possible'), ...(w.conditional && w.by.attrs.cond !== true ? ['under a condition'] : [])]);
     }
   };
-  visit(start, 0);
+  visit(start, 0, {}, []);
   return out;
 }
 
