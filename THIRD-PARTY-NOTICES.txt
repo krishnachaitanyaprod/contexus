@@ -30,6 +30,12 @@ SQLitePCLRaw: core, bundle_e_sqlite3, lib.e_sqlite3, provider.e_sqlite3
   https://github.com/ericsink/SQLitePCL.raw
   The text of the Apache License 2.0 is in LICENSE.
 
+TypeScript (the compiler, carried with the core under core/node_modules/typescript in the .NET tool package,
+and installed as a dependency of the npm package)
+  Apache License 2.0. Copyright (c) Microsoft Corporation.
+  https://github.com/microsoft/TypeScript
+  Its own LICENSE.txt and ThirdPartyNoticeText.txt are carried with it. The text of the Apache License 2.0 is in LICENSE.
+
 SQLite (the e_sqlite3 native library)
   Public domain.
   https://sqlite.org/copyright.html

@@ -54,8 +54,29 @@ something would make results unreliable. Run it with `--source` before any bench
   a fact with its file, line, cited source line and an id that `retrieve evidence` takes. It does not put facts
   into sentences and does not decide what they mean. A name that fits several things is answered with the
   candidates. A store of JavaScript alone still gets the earlier brief; it moves when its tests are converted.
+- `brief <name> --history` adds the last commits that changed the code named. `context` and `impact` add them
+  only when asked (`history=true`) or, for `context`, when the task's words are about change over time;
+  `history=false` always leaves them out. When the newest of those commits and its parent are both kept
+  revisions, what it changed in routes, messages and members comes first.
 - `diff <from> [<to>]` is `compare` with command-line options. It works in a repository that was never indexed.
 - `brief` with no name prints `.ctx/README.md`.
+
+## Across repositories and languages
+
+- Both readers record what the two ends of a connection carry, as attributes of the edge: what a call, a publish
+  or a queued job sends (`sends`), what a call reads of the answer (`reads`), what a route or a listener takes
+  (`takes`) and answers with (`answers`). C# members carry their name on the wire (`wire_name`) when an
+  attribute sets one. Each list has an `_open` flag: the reader saw that there may be more than it could name.
+- The core carries these into `.ctx/boundary.json` and lays the two sides next to each other in `links.json`,
+  the connections page and the replies of `impact` and `context`. Names are compared as written on the wire when
+  both sides give wire names, otherwise loosely (case and separators aside), and the reply says which. A side
+  that is open is said to be not compared. A difference is reported as a fact with both sides' evidence; the
+  tool does not call it a fault.
+- A question about an older commit (`rev=`) uses the links kept with that revision at that commit. When none
+  were kept, each neighbour is taken at its own last commit before the asked commit: the revision its store keeps
+  of it, else the `.ctx/boundary.json` committed there. The reply names each neighbour's commit and how it was
+  taken, and names the neighbours that could not be placed. What is linked now is never used for the past.
+- SCIP was assessed and is not adopted now: docs/scip-assessment.md.
 
 ## Runtime dependencies
 

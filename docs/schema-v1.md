@@ -4,6 +4,20 @@ This is the contract between the layers of Contexus. A harvester writes it, the 
 neither knows the other's code. It describes the store as both harvesters write it today (`schema_version` 3 in
 `meta`), and marks what v1 requires that is not there yet.
 
+## Since this was written
+
+- A reader's own file (`.ctx/parts/<engine>.db`) is schema 4: ids no longer hold the line. The merged
+  `.ctx/store.db` is schema 5: the same tables with an `engine` column on rows, `entity_parts`, and `meta.parts`,
+  `meta.not_read`, `meta.records` (docs/one-core.md).
+- More than one revision is kept, in `.ctx/versions.db` (docs/schema-v2.md).
+- Edge attributes for what a connection carries: `sends`, `sends_named` (`wire` or `declared`), `sends_wire`,
+  `sends_type`, `reads` on the sending side; `takes`, `answers` on the receiving side; each with an `_open` flag
+  written only when true. Member entities of C# carry `wire_name` when an attribute sets one. Lists hold names
+  only, never values, sorted, at most 40. `meta.records` says which of these a reader records, so that a list
+  that is absent is told apart from a reader that does not look.
+- Other attributes the slice rules use: `serves_http.attrs.body_lines` and `controller`, `calls.attrs.queued`,
+  `catches` edges with `try_lines` and `throws_again`.
+
 ## The layers
 
 | Layer | Job | Does not |

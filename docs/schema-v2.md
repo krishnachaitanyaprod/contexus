@@ -94,6 +94,11 @@ link_sides(rev, service, source, other_boundary, other_commit, other_rev)
 For one revision the store makes views named `meta`, `files`, `entities`, `edges`, `gaps`, `search` on its own
 connection, with the columns of `.ctx/store.db`. Every query written for a store reads a kept revision unchanged.
 
+`link_sets.json` is the links file as it was, with `kept_at_commit`: the commit the folder was at when they were
+kept. Another commit with the same code is the same revision but does not take these links: for it, and for any
+revision with none kept, each neighbour is taken at its own last commit before the asked one (docs/one-core.md).
+The `v_` tables and the views carry the `engine` column of store schema 5; schema 4 and 5 stores are kept.
+
 ## Source evidence
 
 A kept revision never shows the working folder's text.
