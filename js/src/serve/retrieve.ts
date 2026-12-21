@@ -95,6 +95,12 @@ export interface Item {
   /** How the work was let go, as the reader recorded it (Task.Run, a discard, a queue). */
   background_how?: string;
   test?: boolean;
+  /**
+   * For a test: what the store says it has to do with the code asked about. direct: its own code calls, creates or
+   * requests it. indirect: it does that to code that reaches it, `depth` calls away. inferred: only a name says so.
+   * Read from the text of the code: never a statement that the test runs it or covers it.
+   */
+  relationship?: 'direct' | 'indirect' | 'inferred';
   /** moved: that side's doors are no longer the ones the link was made from (true), still are (false), or cannot be checked from here (null). */
   other_repository?: { dir: 'in' | 'out';
     /** What the other side is to this fact: it calls this route (caller), sends the message this code handles (sender), answers a call made here (callee) or handles a message sent here (receiver). A sender or a callee does not depend on this code. */
@@ -419,8 +425,9 @@ export class Retriever {
     return true;
   }
 
-  private up(starts: string[], maxDepth: number, maxNodes: number): { seen: Map<string, Step>; cut: boolean } {
-    const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false, by: null }]));
+  private up(starts: string[], maxDepth: number, maxNodes: number, via?: Map<string, Edge>): { seen: Map<string, Step>; cut: boolean } {
+    // A start that is a user of what was asked about is known by the fact that makes it one (the line of its call).
+    const seen = new Map<string, Step>(starts.map(s => [s, { depth: 0, parent: null, conditional: false, background: false, by: via?.get(s) ?? null }]));
     let queue = [...starts], cut = false;
     while (queue.length > 0) {
       const next: string[] = [];
@@ -524,8 +531,8 @@ export class Retriever {
   }
 
   /** What starts the code: routes, jobs, events and messages that reach the starts, nearest first. */
-  private waysIn(starts: string[], maxDepth: number, base: number, items: Item[], notes: string[]): Map<string, Step> {
-    const { seen, cut } = this.up(starts, maxDepth, 3000);
+  private waysIn(starts: string[], maxDepth: number, base: number, items: Item[], notes: string[], via?: Map<string, Edge>): Map<string, Step> {
+    const { seen, cut } = this.up(starts, maxDepth, 3000, via);
     for (const [id] of seen) {
       const info = this.stepInfo(seen, id);
       if (info.through) info.through.reverse();
@@ -642,7 +649,7 @@ export class Retriever {
     const r = this.find(term);
     if (r.match.length === 0) return this.unknown(`impact ${term}`, term, r.candidates);
     const items: Item[] = [], notes: string[] = [];
-    const starts = new Set<string>();
+    const starts = new Set<string>(), via = new Map<string, Edge>();
     for (const e of r.match) {
       items.push(this.thing(e, 'changed', 3));
       const own = Callable.has(e.kind) || this.isTrigger(e) ? [e.id] : this.members(e);
@@ -650,14 +657,18 @@ export class Retriever {
         for (const x of this.store.to(id, [...Uses, ...Data])) {
           if (x.src === e.id) continue;
           const handles = this.isTrigger(e) && (Triggers as readonly string[]).includes(x.rel);
-          const it = this.fact(x, handles ? 'handlers' : this.isTest(this.ent(x.src), x) ? 'tests' : 'direct users', 2, handles ? {} : { depth: 1 });
+          const inTest = !handles && this.isTest(this.ent(x.src), x);
+          // A test case's own call is said once, as what the test has to do with it (below).
+          if (inTest && this.derivedTests && this.store.from(x.src, ['tests']).some(t => t.dst === x.dst)) continue;
+          const it = this.fact(x, handles ? 'handlers' : inTest ? 'tests' : 'direct users', 2, handles ? {} : { depth: 1 });
+          if (inTest && this.derivedTests) it.relationship = 'direct';
           const fields = this.isTrigger(e) && !handles ? this.fieldsBetween(x, e) : [];
           if (fields.length > 0) it.fields = fields;
           items.push(it);
           this.atCall(x, 1.8, items);
           // What this repository sends from here, another one receives.
           if (/^(publishes|enqueues|calls_)/.test(x.rel)) for (const l of this.links().out.get(`${x.file}:${x.line}`) ?? []) items.push(this.elsewhere(this.fact(x, '', 0), l, 2.4, 'out'));
-          starts.add(x.src);
+          if (!inTest || !this.derivedTests) { starts.add(x.src); if ((Walk as readonly string[]).includes(x.rel) && !via.has(x.src)) via.set(x.src, x); }
         }
         if (Callable.has(this.ent(id)?.kind ?? '')) starts.add(id);
         for (const l of this.store.to(id, ['links_to'])) items.push(this.fact(l, SentFrom, 2, { depth: 1 }));
@@ -669,9 +680,10 @@ export class Retriever {
     }
     const own = new Set(r.match.map(e => e.id));
     const before = items.length;
-    const seen = this.waysIn([...starts], depth, 1.5, items, notes);
+    const seen = this.waysIn([...starts], depth, 1.5, items, notes, via);
     for (let i = items.length - 1; i >= before; i--) if (items[i].section === 'entry points' && items[i].depth === 0 && r.match.some(e => e.name === items[i].dst && own.has(e.id))) items.splice(i, 1);
-    for (const [id, s] of seen) {
+    if (this.derivedTests) this.testsFor(new Set(r.match.flatMap(e => [e.id, ...(Callable.has(e.kind) || this.isTrigger(e) ? [] : this.members(e))])), seen, 1, 1.4, items, notes);
+    else for (const [id, s] of seen) {
       const e = this.ent(id);
       if (s.depth > 0 && e && this.isTest(e) && Callable.has(e.kind) && e.kind !== 'module')
         items.push(this.thing(e, 'tests', 1.2 * Math.pow(0.85, s.depth), { depth: s.depth + 1, through: this.path(seen, id).reverse() }));
@@ -679,6 +691,55 @@ export class Retriever {
     if (history) this.lately(r.match.flatMap(e => this.isTrigger(e) ? this.store.to(e.id, Triggers).map(h => this.ent(h.src)).filter((x): x is Ent => x !== null) : [e]), items, notes);
     notes.push('Uses made through reflection, strings or code the store lists as unresolved are not here.');
     return this.reply(`impact ${term}`, items, notes);
+  }
+
+  /** Whether the store holds what the core works out about tests (a store written before that has none, and tests are told by their files as before). */
+  private get derivedTests(): boolean { return typeof this.store.meta.derived === 'string' && this.store.meta.derived.includes('"tests"'); }
+
+  /**
+   * The tests the store relates to the code asked about, each with which relationship it is.
+   * own: the code asked about (distance 0). seen: what reaches it by calls, from the walk up; a node there is
+   * `depth + offset` calls from it. A test that touches such a node, or a route it answers, is indirect.
+   */
+  private testsFor(own: Set<string>, seen: Map<string, Step>, offset: number, base: number, items: Item[], notes: string[]): void {
+    const rank = { direct: 0, indirect: 1, inferred: 2 } as const;
+    const best = new Map<string, Item>();
+    const take = (t: Edge, relationship: 'direct' | 'indirect' | 'inferred', dist: number, through?: string[]) => {
+      const it = this.fact(t, 'tests', base * (relationship === 'direct' ? 1 : relationship === 'indirect' ? Math.pow(0.85, dist) : 0.5), { relationship, depth: dist > 0 ? dist : undefined, through, test: true });
+      const was = best.get(t.src);
+      if (!was || rank[relationship] < rank[was.relationship!] || (relationship === was.relationship && (it.depth ?? 0) < (was.depth ?? 0))) best.set(t.src, it);
+    };
+    const at = (node: string, dist: number, through?: string[]) => {
+      for (const t of this.store.to(node, ['tests'])) {
+        const said = t.attrs.relationship === 'inferred' ? 'inferred' : 'direct';
+        if (dist === 0) take(t, said, 0);
+        else if (said === 'direct') take(t, 'indirect', dist, through);
+      }
+    };
+    for (const id of own) {
+      at(id, 0);
+      // A request to the route this code answers reaches it in one step.
+      for (const h of this.store.from(id, Triggers)) if (!own.has(h.dst)) at(h.dst, 1, [short(this.ent(h.dst)?.name ?? h.dst)]);
+    }
+    for (const [id, s] of seen) {
+      if (own.has(id)) continue;
+      const dist = s.depth + offset;
+      const through = this.path(seen, id).reverse();
+      at(id, dist, through);
+      for (const h of this.store.from(id, Triggers)) {
+        // A route answered by a lambda is a way in only to what its own lines call.
+        const body = range(h.attrs.body_lines);
+        if (body && (s.by === null || !within(s.by.line, body))) continue;
+        at(h.dst, dist + 1, [short(this.ent(h.dst)?.name ?? h.dst), ...through]);
+      }
+    }
+    // A test named after the type or file this is in, with no call of it: said last, and only by its name.
+    for (const id of own) for (const holder of this.store.to(id, ['has_member', 'declares'])) if (!own.has(holder.src))
+      for (const t of this.store.to(holder.src, ['tests'])) if (t.attrs.relationship === 'inferred' && !best.has(t.src)) take(t, 'inferred', 0);
+    items.push(...best.values());
+    notes.push(best.size > 0
+      ? 'Tests are related to code by what the text of the code says: direct (the test\'s own code calls, creates or requests it), indirect (it does that to code that reaches it, so many calls away) or inferred (only a name says so). Nothing was run: this is not coverage, and it does not say that a test passes or checks the behaviour asked about.'
+      : 'No test in the store calls, creates, requests or is named after this, itself or through the calls followed. Nothing was run: a test may still reach it in a way the text does not show (reflection, a running server, data).');
   }
 
   /** A call of a route or message this repository serves itself: the fields the two sides' readers saw, side by side, from the boundary file of the last read. */
@@ -802,6 +863,7 @@ export class Retriever {
       if (this.isTrigger(e)) {
         const handlers = this.store.to(id, Triggers);
         for (const h of handlers) items.push(this.fact(h, 'entry points', 3 * w));
+        if (this.derivedTests) this.testsFor(new Set([id, ...handlers.map(h => h.src)]), new Map(), 0, 1.4 * w, items, notes);
         this.effectsOf([...new Set(handlers.flatMap(h => this.members(this.ent(h.src)!)))], depth, 'effects', 2 * w, items, notes);
         for (const l of this.links().in.get(e.name) ?? []) items.push(this.elsewhere(this.thing(e, '', 0), l, 2.5 * w, 'in'));
         continue;
@@ -813,10 +875,13 @@ export class Retriever {
       const own = this.members(e);
       this.effectsOf(own, depth, 'effects', 2 * w, items, notes);
       for (const m of own) for (const x of this.store.to(m, Uses)) {
-        items.push(this.fact(x, this.isTest(this.ent(x.src), x) ? 'tests' : 'direct users', 1.6 * w, { depth: 1 }));
+        const inTest = this.isTest(this.ent(x.src), x);
+        if (inTest && this.derivedTests && this.store.from(x.src, ['tests']).some(t => t.dst === x.dst)) continue;
+        items.push(this.fact(x, inTest ? 'tests' : 'direct users', 1.6 * w, { depth: 1, ...(inTest && this.derivedTests ? { relationship: 'direct' as const } : {}) }));
         this.atCall(x, 1.5 * w, items);
       }
-      this.waysIn(own, depth + 3, 2.2 * w, items, notes);
+      const above = this.waysIn(own, depth + 3, 2.2 * w, items, notes);
+      if (this.derivedTests) this.testsFor(new Set([id, ...own]), above, 0, 1.4 * w, items, notes);
     }
     // History is part of the reply when it was asked for, or when the task's own words are about change over time; never otherwise.
     const byWords = a.history === undefined && typeof a.task === 'string' && AsksAboutTime.test(a.task);
@@ -973,7 +1038,7 @@ const cmp = (a: string | null, b: string | null) => (a ?? '') < (b ?? '') ? -1 :
 
 /** Class.member of a dotted name; routes, tables and paths are left whole. */
 /** Said elsewhere on the line (or ids and line ranges, which are for the tools): not repeated in the detail. */
-const SaidElsewhere = new Set(['unreachable', 'op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
+const SaidElsewhere = new Set(['relationship', 'unreachable', 'op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
   'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'to', 'handed_on_in', 'constructors', 'handler']);
 const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v };
 /**

@@ -31,6 +31,7 @@ export function revision(r: Revision): string[] {
 function marks(i: Item, withDepth: boolean): string[] {
   const f: string[] = [];
   if (withDepth && i.depth !== undefined && i.depth > 0) f.push(`${i.depth} ${i.depth === 1 ? 'call' : 'calls'} in${i.through && i.through.length > 2 ? ` via ${i.through.slice(1, -1).join(' > ')}` : ''}`);
+  if (i.relationship) f.push(i.relationship === 'inferred' ? 'by name only' : i.relationship);
   if (i.conditional) f.push('under a condition');
   if (i.unreachable) f.push(`does not run, by the reader's analysis: ${i.unreachable}; not followed`);
   if (i.background) f.push(`not awaited or run later${i.background_how ? ` (${i.background_how})` : ''}`);

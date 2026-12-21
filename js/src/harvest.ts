@@ -11,6 +11,7 @@ import * as fingerprint from './fingerprint.js';
 import * as gitSafe from './git.js';
 import { Database, DatabaseSync, openReadOnly } from './sqlite.js';
 import * as store from './store.js';
+import * as testing from './testing.js';
 import type { WorkspaceInfo } from './workspace.js';
 
 export type Meta = Record<string, string>;
@@ -300,6 +301,10 @@ export function merge(parts: readonly Part[], out: string, notRead: readonly Not
     const m = db.prepare('INSERT INTO meta(key, value) VALUES (?, ?)');
     for (const k of Object.keys(meta).sort(ordinal)) m.run(k, meta[k]);
     db.exec(Indexes);
+    // What the core works out from the readers' facts, the same way for every language: which test has to do with which code.
+    const tests = testing.derive(db);
+    meta.derived = JSON.stringify({ tests });
+    m.run('derived', meta.derived);
     db.exec('COMMIT');
     parts.forEach((_, i) => db.exec(`DETACH DATABASE p${i}`));
     db.close();

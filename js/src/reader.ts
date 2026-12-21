@@ -1149,6 +1149,30 @@ export class Reader {
           }
         }
       }
+      // it('adds one', () => ...), test.each(rows)('...', fn), it.todo('...'): a test case, named with the describe
+      // blocks it is written in. What it calls is said of it, not of the whole file.
+      if (ts.isCallExpression(n) && this.facts.tests.has(this.rel(sf))) {
+        const t = testCall(n);
+        if (t && !t.suite) {
+          const suites: string[] = [];
+          for (let p: ts.Node | undefined = n.parent; p; p = p.parent) { const s = ts.isCallExpression(p) ? testCall(p) : null; if (s?.suite) suites.unshift(s.name); }
+          const fn = n.arguments[1] ? handlerFunction(n.arguments[1]) : null;
+          if (!fn || !this.bodyToId.has(fn)) {
+            let name = `test('${[...suites, t.name].join(' > ').slice(0, 160)}')`;
+            if (this.facts.entities.has(`js:function:${this.rel(sf)}#${name}`)) name += `@${this.line(sf, n)}`;
+            const id = this.add(sf, 'function', name, fn ?? n, moduleId, fn ?? undefined, false);
+            const e = this.facts.entities.get(id)!;
+            e.attrs.anonymous = true;
+            e.attrs.test_case = true;
+            e.attrs.test_name = t.name;
+            if (suites.length > 0) e.attrs.suite = suites;
+            const from = [...imports.values()].map(i => i.spec).find(x => TestFrameworks.has(x));
+            if (from) e.attrs.framework = from;
+            if (t.mark) e.attrs[t.mark] = true;
+            if (fn) this.declToId.set(fn, id);
+          }
+        }
+      }
       ts.forEachChild(n, c => visit(c, own));
     };
     visit(sf, moduleId);
@@ -2536,6 +2560,16 @@ export class Reader {
     if ((ts.isIdentifier(callee) && callee.text === 'require' || n.expression.kind === ts.SyntaxKind.ImportKeyword) && n.arguments.length > 0 && !ts.isStringLiteralLike(n.arguments[0]))
       this.facts.gap('module loaded by a name worked out when the program runs', owner, file, line);
 
+    // request(app).post('/cart') with supertest: a request a test sends to the app it is handed, in its own process.
+    if (ts.isPropertyAccessExpression(callee) && HttpVerbs.includes(callee.name.text) && n.arguments.length > 0) {
+      const base = stripExpr(callee.expression);
+      const head = ts.isCallExpression(base) ? stripExpr(base.expression) : base;
+      const root = ts.isPropertyAccessExpression(head) ? stripExpr(head.expression) : head;
+      if (ts.isIdentifier(root) && this.importsOf(sf).get(root.text)?.spec === 'supertest') {
+        const path = this.evalString(n.arguments[0]);
+        if (path !== null) { this.recordCall(owner, file, line, 'supertest', callee.name.text, null, path, true, false, null); return; }
+      }
+    }
     if (this.httpCall(sf, n, owner, test, hints)) return;
     if (this.describedRequest(sf, n, owner, test)) return;
     const passport = this.passportNames(n);
@@ -5858,6 +5892,26 @@ function passesOn(fn: ts.FunctionLikeDeclaration): boolean {
   };
   visit(fn.body);
   return found;
+}
+
+const TestFrameworks = new Set(['vitest', '@jest/globals', 'mocha', 'node:test', '@playwright/test', 'bun:test', 'ava', 'tap']);
+/** it('name', fn), test.skip('name', fn), it.each(rows)('name', fn), describe('name', fn): the call that declares a test case or a block of them. */
+function testCall(n: ts.CallExpression): { suite: boolean; name: string; mark: 'skipped' | 'todo' | null } | null {
+  let c = stripExpr(n.expression);
+  // it.each(rows)('name', fn)
+  if (ts.isCallExpression(c)) c = stripExpr(c.expression);
+  const parts: string[] = [];
+  while (ts.isPropertyAccessExpression(c)) { parts.unshift(c.name.text); c = stripExpr(c.expression); }
+  if (!ts.isIdentifier(c)) return null;
+  const head = c.text;
+  const suite = /^(describe|context|suite|xdescribe|fdescribe)$/.test(head);
+  if (!suite && !/^(it|test|specify|xit|xtest|fit)$/.test(head)) return null;
+  if (!parts.every(p => /^(skip|only|todo|each|concurrent|sequential|failing|fails|serial|parallel|skipIf|runIf|fixme)$/.test(p))) return null;
+  const first = n.arguments[0];
+  if (!first || !(ts.isStringLiteralLike(first) || ts.isTemplateExpression(first))) return null;
+  const name = first.getText().slice(1, -1).replace(/\s+/g, ' ');
+  const mark = parts.includes('todo') ? 'todo' : parts.includes('skip') || parts.includes('fixme') || /^x/.test(head) ? 'skipped' : null;
+  return { suite, name, mark };
 }
 
 function handlerFunction(arg: ts.Expression): ts.FunctionLikeDeclaration | null {
