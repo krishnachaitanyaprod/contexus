@@ -207,8 +207,8 @@ static partial class BodyNotes
         {
             switch (op)
             {
-                case IInvocationOperation i: ErrorAnswer(i, owner, notes); GuardClause(i, owner, notes); Invocation(i, owner, notes, missed); break;
-                case IObjectCreationOperation c: ErrorAnswer(c, owner, notes); Creation(c, owner, notes, missed); break;
+                case IInvocationOperation i: Mock(i, owner, notes); ErrorAnswer(i, owner, notes); GuardClause(i, owner, notes); Invocation(i, owner, notes, missed); break;
+                case IObjectCreationOperation c: Mock(c, owner, notes); ErrorAnswer(c, owner, notes); Creation(c, owner, notes, missed); break;
                 case IReturnOperation r: EarlyExit(r, owner, notes); break;
                 case IPropertyReferenceOperation p: Property(p, owner, notes); break;
                 case ISimpleAssignmentOperation a: Assignment(a, owner, notes, missed); break;
@@ -887,6 +887,28 @@ static partial class BodyNotes
     static ITypeSymbol? TypeOf(IOperation? op) => Eval.Strip(op) is ITypeOfOperation t ? t.TypeOperand : null;
 
     // ---------------------------------------------------------------- calls
+
+    /// <summary>A stand-in made by a mocking library for a type: Substitute.For&lt;T&gt;() (NSubstitute), new Mock&lt;T&gt;() and
+    /// Mock.Of&lt;T&gt;() (Moq), A.Fake&lt;T&gt;() (FakeItEasy), of an interface or an abstract class. The code of what implements T does not run through it.</summary>
+    static void Mock(IOperation op, ISymbol owner, ConcurrentBag<Note> notes)
+    {
+        var (type, lib) = op switch
+        {
+            IInvocationOperation { TargetMethod: { IsGenericMethod: true, TypeArguments: [var a, ..], ContainingType: { } on } m } =>
+                (on.Name, m.Name) switch
+                {
+                    ("Substitute", "For") => (a, "NSubstitute"),
+                    ("A", "Fake") => (a, "FakeItEasy"),
+                    ("Mock", "Of") or ("MockRepository", "Create" or "Of") => (a, "Moq"),
+                    _ => (null, ""),
+                },
+            IObjectCreationOperation { Type: INamedTypeSymbol { Name: "Mock", TypeArguments: [var a] } } => (a, "Moq"),
+            _ => ((ITypeSymbol?)null, ""),
+        };
+        // Only an interface or an abstract class: of a concrete class the members that are not virtual still run, so it is
+        // not said to be replaced (nor is Substitute.ForPartsOf, which keeps the real code by design).
+        if (type is INamedTypeSymbol { TypeKind: not TypeKind.Error } mocked && (mocked.TypeKind == TypeKind.Interface || mocked.IsAbstract)) notes.Add(new Note("mock", owner, op.Syntax.GetLocation(), mocked, Text: lib));
+    }
 
     static void Invocation(IInvocationOperation i, ISymbol owner, ConcurrentBag<Note> notes, ConcurrentBag<(Location Location, string Reason, ISymbol? Owner)> missed)
     {

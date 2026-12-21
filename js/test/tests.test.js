@@ -68,11 +68,11 @@ test('direct, indirect and by name only are told apart, with how far and through
 
 test('the reply never calls it coverage, and says so when no test is found', () => {
   const with_ = impact('addToCart');
-  assert.ok(with_.notes.some(n => /Nothing was run: this is not coverage/.test(n)), JSON.stringify(with_.notes));
+  assert.ok(with_.notes.some(n => /Nothing was run: a related test is one to look at or run, not one that is known to fail when this code changes, and this is not coverage/.test(n)), JSON.stringify(with_.notes));
   // DELETE /cart/{} has no test: said, with what that does and does not mean.
   const none = impact('DELETE /cart/{}');
   assert.equal(tests(none).length, 0);
-  assert.ok(none.notes.some(n => /^No test in the store calls, creates, requests or is named after DELETE \/cart\/\{\}/.test(n) && /Nothing was run/.test(n)), JSON.stringify(none.notes));
+  assert.ok(none.notes.some(n => /^No relationship was found between DELETE \/cart\/\{\} and the 3 test cases in the store/.test(n) && /nothing was run/.test(n)), JSON.stringify(none.notes));
   // A request a test sends is not a way out of the application.
   const b = JSON.stringify(JSON.parse(run(dir, 'retrieve', 'slice', 'entity=POST /cart', 'format=json').stdout).items);
   assert.ok(!/supertest/.test(b));
@@ -133,6 +133,6 @@ test('for a review: compare gives the changes as facts, and context gives the te
     // The new function: only the file's name relates a test to it, and the reply says that is all.
     assert.ok(t.some(i => i.src === 'web/src/price.test.ts' && i.relationship === 'inferred' && /which holds rounded/.test(i.detail)), JSON.stringify(t));
     assert.ok(!t.some(i => i.relationship === 'direct' && /rounded/.test(i.dst)));
-    assert.ok(ctx.notes.some(n => /Nothing was run: this is not coverage/.test(n)));
+    assert.ok(ctx.notes.some(n => /Nothing was run: a related test is one to look at or run, not one that is known to fail when this code changes, and this is not coverage/.test(n)));
   } finally { rmSync(repo, { recursive: true, force: true }); }
 });

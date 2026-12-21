@@ -118,6 +118,9 @@ export class Store {
   entity(id: string): Ent | null {
     return this.ent(this.db.prepare('SELECT * FROM entities WHERE id = ?').get(id) as Record<string, unknown> | undefined);
   }
+
+  /** One number asked of the store (the query names its result n). */
+  count(sql: string): number { return Number((this.db.prepare(sql).get() as { n: number } | undefined)?.n ?? 0); }
   edgeById(id: string): Edge | null {
     const r = this.db.prepare('SELECT * FROM edges WHERE id = ?').get(id) as Record<string, unknown> | undefined;
     return r ? this.edge(r) : null;

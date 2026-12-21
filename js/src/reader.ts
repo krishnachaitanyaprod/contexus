@@ -1185,6 +1185,23 @@ export class Reader {
           }
         }
       }
+      // beforeEach(() => ...), beforeAll(async () => ...): set-up that runs before the test cases of the describe block it
+      // is written in (of the file, at the top). Code of its own, so that what it does is said of those cases.
+      if (ts.isCallExpression(n) && this.facts.tests.has(this.rel(sf)) && ts.isIdentifier(n.expression) && /^(beforeEach|beforeAll|before|setup|suiteSetup)$/.test(n.expression.text)) {
+        const fn = n.arguments.map(a => handlerFunction(a)).find(f => f !== null) ?? null;
+        if (fn && !this.bodyToId.has(fn)) {
+          const suites: string[] = [];
+          for (let p: ts.Node | undefined = n.parent; p; p = p.parent) { const x = ts.isCallExpression(p) ? testCall(p) : null; if (x?.suite) suites.unshift(x.name); }
+          let name = `${n.expression.text}(${suites.length > 0 ? `'${suites.join(' > ').slice(0, 160)}'` : ''})`;
+          if (this.facts.entities.has(`js:function:${this.rel(sf)}#${name}`)) name += `@${this.line(sf, n)}`;
+          const id = this.add(sf, 'function', name, fn, moduleId, fn, false);
+          const e = this.facts.entities.get(id)!;
+          e.attrs.anonymous = true;
+          e.attrs.test_hook = n.expression.text;
+          e.attrs.suite = suites;
+          this.declToId.set(fn, id);
+        }
+      }
       // it('adds one', () => ...), test.each(rows)('...', fn), it.todo('...'): a test case, named with the describe
       // blocks it is written in. What it calls is said of it, not of the whole file.
       if (ts.isCallExpression(n) && this.facts.tests.has(this.rel(sf))) {
@@ -2211,6 +2228,7 @@ export class Reader {
       const own = this.bodyToId.get(n);
       if (own && n !== sf) stack.push(own);
       try {
+        if (test && (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isObjectLiteralExpression(n))) this.mocked(sf, n, owner());
         if (ts.isCallExpression(n) && !ts.isDecorator(n.parent)) this.call(sf, n, owner(), test, project);
         // @OnEvent('note.removed'): the only decorator read here.
         else if (ts.isCallExpression(n)) this.eventCall(sf, n, owner(), this.rel(sf), this.line(sf, n), test);
@@ -3020,6 +3038,74 @@ export class Reader {
     };
     if (ctor?.body) ts.forEachChild(ctor.body, look);
     return found;
+  }
+
+  /**
+   * What a test puts a stand-in in place of, so that its code does not run in that test: a file (jest.mock, vi.mock), a
+   * class a container hands out ({ provide: X, useValue }, overrideProvider(X)), a method (jest.spyOn(x, 'm') given
+   * another implementation), or a class whose place in a constructor is taken by a value that is not one.
+   */
+  private mocked(sf: ts.SourceFile, n: ts.CallExpression | ts.NewExpression | ts.ObjectLiteralExpression, owner: string): void {
+    const file = this.rel(sf), line = this.line(sf, n);
+    const put = (target: string | null, how: string) => { if (target && target !== owner) this.facts.edge(owner, 'mocks', target, file, line).attrs.via = how; };
+    const classId = (x: ts.Expression): string | null => { const e = stripExpr(x); const id = ts.isIdentifier(e) && this.known(sf, e) ? this.entityOf(e) : null; return id && this.facts.entities.get(id)?.kind === 'class' ? id : null; };
+    if (ts.isObjectLiteralExpression(n)) {
+      const token = prop(n, 'provide');
+      if (token && (prop(n, 'useValue') || prop(n, 'useFactory'))) put(classId(token), prop(n, 'useValue') ? 'useValue' : 'useFactory');
+      return;
+    }
+    if (ts.isNewExpression(n)) {
+      // new OrderService(fakeRepo as any, { find: jest.fn() }): the class each such parameter is typed with is stood in for.
+      const callee = stripExpr(n.expression);
+      const nameNode = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isIdentifier(callee) ? callee : null;
+      const cls = nameNode ? this.declarations(nameNode).find(ts.isClassDeclaration) : undefined;
+      const ctor = cls?.members.find(ts.isConstructorDeclaration);
+      if (!ctor || !n.arguments) return;
+      n.arguments.forEach((arg, i) => {
+        const p = ctor.parameters[i];
+        if (!p?.type || !ts.isTypeReferenceNode(p.type) || !ts.isIdentifier(p.type.typeName)) return;
+        const want = this.declarations(p.type.typeName).find(ts.isClassDeclaration);
+        const id = want ? this.declToId.get(want) : undefined;
+        if (!id) return;
+        const a = stripExpr(arg);
+        let t: ts.Type | null = null;
+        try { t = this.checker.getTypeAtLocation(a); } catch { /* no type */ }
+        // The class itself, or one that extends it, is the real thing; anything else (an object written in place, a value
+        // of no type, a mock, another class) stands in for it.
+        const real = (d: ts.Declaration | undefined, depth = 0): boolean => {
+          if (!d || !ts.isClassDeclaration(d) || depth > 8) return false;
+          if (d === want) return true;
+          const base = d.heritageClauses?.find(h => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+          return base ? this.declarations(base).some(b => real(b, depth + 1)) : false;
+        };
+        const standIn = ts.isObjectLiteralExpression(a) || (t !== null && ((t.flags & ts.TypeFlags.Any) !== 0 || !(t.symbol?.declarations ?? []).some(d => real(d))));
+        if (standIn) put(id, `handed to the constructor of ${cls!.name?.text ?? 'the class'} in its place`);
+      });
+      return;
+    }
+    const callee = stripExpr(n.expression);
+    if (!ts.isPropertyAccessExpression(callee)) return;
+    const on = stripExpr(callee.expression), name = callee.name.text;
+    if (ts.isIdentifier(on) && /^(jest|vi|vitest)$/.test(on.text) && /^(mock|doMock|unstable_mockModule)$/.test(name) && n.arguments[0]) {
+      const spec = this.evalString(n.arguments[0]);
+      const to = spec ? this.resolve(spec, sf.fileName) : null;
+      if (to && this.sourceOf.has(to)) put(`js:module:${this.sourceOf.get(to)!}`, `${on.text}.${name}`);
+      return;
+    }
+    if (name === 'overrideProvider' && n.arguments[0]) { put(classId(n.arguments[0]), 'overrideProvider'); return; }
+    // jest.spyOn(service, 'find').mockResolvedValue(...): the method is replaced. A spy alone lets the method run.
+    if (/^mock(Implementation|ReturnValue|ResolvedValue|RejectedValue)(Once)?$/.test(name) && ts.isCallExpression(on)) {
+      const spy = stripExpr(on.expression);
+      if (ts.isPropertyAccessExpression(spy) && spy.name.text === 'spyOn' && on.arguments[0] && on.arguments[1]) {
+        const method = this.evalString(on.arguments[1]);
+        const target = stripExpr(on.arguments[0]);
+        const classes = ts.isPropertyAccessExpression(target) && target.name.text === 'prototype' ? this.declarations(target.expression).filter(ts.isClassDeclaration) : this.classOf(target);
+        for (const c of classes) {
+          const m = c.members.find(x => x.name !== undefined && ts.isIdentifier(x.name) && x.name.text === method);
+          if (m) put(this.declToId.get(m) ?? null, `spyOn with ${name}`);
+        }
+      }
+    }
   }
 
   private created(sf: ts.SourceFile, n: ts.NewExpression, owner: string): void {

@@ -1,0 +1,414 @@
+[
+ {
+  "id": "js:function:apps/server/src/integrations/link-preview/link-preview.utils.ts#detectCharset",
+  "failed": 27,
+  "by_kind": {
+   "direct/observed": {
+    "said": 4,
+    "failed": 4
+   },
+   "indirect/observed": {
+    "said": 47,
+    "failed": 21
+   }
+  },
+  "said_cases": 51,
+  "said_that_do_not_run_or_are_not_stable": 2,
+  "suites_not_run_this_time": 61,
+  "said_and_failed": 25,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.ee-missing.spec.ts",
+   "apps/server/src/core/user/dto/update-user.dto.spec.ts"
+  ],
+  "said": {
+   "direct/observed": 4,
+   "indirect/observed": 47
+  },
+  "failed_and_said": 25,
+  "failed_in_said_file": 27,
+  "missed": [],
+  "said_sample": [
+   [
+    "apps/server/src/integrations/link-preview/link-preview.utils.spec.ts",
+    "detectCharset reads the Content-Type charset"
+   ],
+   [
+    "apps/server/src/integrations/link-preview/link-preview.utils.spec.ts",
+    "detectCharset reads <meta charset>"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/integrations/link-preview/link-preview.service.spec.ts",
+    "LinkPreviewService titles a fragment link with its section, reading past the head"
+   ],
+   [
+    "apps/server/src/integrations/link-preview/link-preview.service.spec.ts",
+    "LinkPreviewService falls through to the guard when DNS has no answer (ENOTFOUND)"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/collaboration/content-comparison.util.ts#dropTrailingEmptyParagraphs",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 46,
+  "suites_not_run_this_time": 61,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/common/proxy-fetch.spec.ts",
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/common/helpers/prosemirror/utils.ts#extractPageMentions",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 20,
+  "suites_not_run_this_time": 60,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/collaboration/block-edit/block-document.ts#documentInsertion",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 119,
+  "suites_not_run_this_time": 61,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts",
+   "apps/server/src/core/integration/integration.processor.spec.ts"
+  ],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/integrations/outbound/outbound-url.guard.ts#defaultLookup",
+  "failed": 0,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 28,
+    "failed": 0
+   }
+  },
+  "said_cases": 28,
+  "said_that_do_not_run_or_are_not_stable": 8,
+  "suites_not_run_this_time": 60,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect/observed": 28
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [
+   [
+    "apps/server/src/integrations/outbound/outbound-url.guard.spec.ts",
+    "OutboundUrlGuard.validate with NAT64 addresses refuses a NAT64 address that carries 127.0.0.1"
+   ],
+   [
+    "apps/server/src/integrations/outbound/outbound-url.guard.spec.ts",
+    "OutboundUrlGuard.validate refuses the whole host when any one of its addresses is refused"
+   ]
+  ],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/core/workspace/workspace.util.ts#getWorkspaceDefaultPageEditMode",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 2,
+  "suites_not_run_this_time": 70,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/collaboration/block-edit/block-columns.spec.ts",
+   "apps/server/src/core/attachment/attachment.controller.spec.ts",
+   "apps/server/src/core/auth/auth.controller.spec.ts",
+   "apps/server/src/core/auth/services/auth.service.spec.ts",
+   "apps/server/src/core/integration/utils/provider-fetch.spec.ts",
+   "apps/server/src/core/workspace/services/workspace-invitation.service.spec.ts",
+   "apps/server/src/core/workspace/services/workspace-seat.service.spec.ts",
+   "apps/server/src/core/workspace/services/workspace.service.seat-limit.spec.ts",
+   "apps/server/src/core/workspace/services/workspace.service.spec.ts",
+   "apps/server/src/core/workspace/services/workspace.service.trash-retention.spec.ts",
+   "apps/server/src/core/workspace/workspace.util.spec.ts"
+  ],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/collaboration/block-edit/block-edits.ts#contentError",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 119,
+  "suites_not_run_this_time": 60,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/integrations/transactional/emails/comment-resolved-email.tsx#CommentResolvedEmail",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 20,
+  "suites_not_run_this_time": 60,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/integrations/link-preview/link-preview.utils.ts#cleanTitle",
+  "failed": 1,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 52,
+    "failed": 1
+   }
+  },
+  "said_cases": 52,
+  "said_that_do_not_run_or_are_not_stable": 2,
+  "suites_not_run_this_time": 61,
+  "said_and_failed": 1,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts",
+   "apps/server/src/core/integration/utils/provider-fetch.spec.ts"
+  ],
+  "said": {
+   "indirect/observed": 52
+  },
+  "failed_and_said": 1,
+  "failed_in_said_file": 1,
+  "missed": [],
+  "said_sample": [
+   [
+    "apps/server/src/integrations/link-preview/link-preview.utils.spec.ts",
+    "buildFallbackTitle drops the trailing slash"
+   ],
+   [
+    "apps/server/src/integrations/link-preview/link-preview.utils.spec.ts",
+    "fallback title cleaning has no newline for an encoded one"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/integrations/link-preview/link-preview.utils.spec.ts",
+    "fallback title cleaning caps the last-resort fallback at 300 code points"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/common/helpers/prosemirror/utils.ts#getAttachmentIds",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 24,
+  "suites_not_run_this_time": 60,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/common/helpers/utils.ts#createRetryStrategy",
+  "failed": 0,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 1,
+    "failed": 0
+   }
+  },
+  "said_cases": 1,
+  "said_that_do_not_run_or_are_not_stable": 6,
+  "suites_not_run_this_time": 60,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect/observed": 1
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [
+   [
+    "apps/server/src/collaboration/extensions/redis-sync/redis-sync.extension.spec.ts",
+    "Redis collaboration relay identifies the Redis connection that emitted an error"
+   ]
+  ],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/collaboration/block-edit/block-footnotes.ts#footnotesIn",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 119,
+  "suites_not_run_this_time": 61,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts",
+   "apps/server/src/integrations/security/version.service.spec.ts"
+  ],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:apps/server/src/core/casl/abilities/workspace-ability.factory.ts#buildWorkspaceOwnerAbility",
+  "failed": 5,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 52,
+    "failed": 0
+   }
+  },
+  "said_cases": 52,
+  "said_that_do_not_run_or_are_not_stable": 19,
+  "suites_not_run_this_time": 60,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/integration/integration-access.service.spec.ts"
+  ],
+  "said": {
+   "indirect/observed": 52
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 5,
+  "missed": [],
+  "said_sample": [
+   [
+    "apps/server/src/core/integration/oauth/oauth.controller.spec.ts",
+    "OAuthController install authorization refuses a workspace member"
+   ],
+   [
+    "apps/server/src/core/space/space-trash.controller.spec.ts",
+    "SpaceController.deleteSpace moves the space to the trash for a space admin"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/space/space-trash.controller.spec.ts",
+    "SpaceController.deleteSpace permanently deletes for workspace { id: 'owner-1', role: 'owner' } who is not a member"
+   ],
+   [
+    "apps/server/src/core/space/space-trash.controller.spec.ts",
+    "SpaceController.restoreSpace restores for workspace { id: 'owner-1', role: 'owner' }"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/core/casl/abilities/space-ability.factory.ts#buildSpaceWriterAbility",
+  "failed": 3,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 2,
+    "failed": 0
+   }
+  },
+  "said_cases": 2,
+  "said_that_do_not_run_or_are_not_stable": 4,
+  "suites_not_run_this_time": 60,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1530,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect/observed": 2
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 1,
+  "missed": [
+   "apps/server/src/core/space/space-archive.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/core/space/space-trash.controller.spec.ts",
+    "SpaceController.deleteSpace moves the space to the trash for a space admin"
+   ],
+   [
+    "apps/server/src/core/space/space-trash.controller.spec.ts",
+    "SpaceController.deleteSpace refuses permanent delete to a workspace member even as space admin"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/space/space-archive.controller.spec.ts",
+    "SpaceController.unarchiveSpace refuses a space writer with 403"
+   ],
+   [
+    "apps/server/src/core/space/space-trash.controller.spec.ts",
+    "SpaceController.deleteSpace refuses a space writer with 403"
+   ]
+  ]
+ }
+]

@@ -93,21 +93,38 @@ public sealed partial class CoreReader
 
     void Dispatches(List<(Note N, bool Test)> notes)
     {
+        // What a mocking library stands in for, said of the code that makes the stand-in.
+        foreach (var (m, _) in notes.Where(x => x.N.Kind == "mock" && x.N.A is INamedTypeSymbol))
+            if (Site(m.Owner, m.Location) is var (mf, ml, msrc) && Target(m.A!, allowSystem: true) is { } mocked)
+                facts.Edge(msrc, "mocks", mocked, mf, ml).Attrs["via"] = m.Text;
         if (_handlers.Count == 0 && _behaviours.Count == 0) return;
         var byKey = _handlers.OrderBy(h => IdOf(h.Class), StringComparer.Ordinal).ToLookup(h => h.Key, StringComparer.Ordinal);
         var sends = notes.Where(x => x.N.Kind == "dispatch" && x.N.A is ITypeSymbol).ToList();
         // Sends written in a generic class, of a type only known when the class is closed.
         var open = sends.Where(x => TypeKey((ITypeSymbol)x.N.A!).Contains('?')).ToLookup(x => IdOf(x.N.Owner), StringComparer.Ordinal);
         var reached = new HashSet<string>(StringComparer.Ordinal);
+        // A stand-in for the mediator, made in a test class: what that class sends reaches no handler. Kept by the class that
+        // makes it (a field, the constructor, a test method), with the classes it is nested in.
+        var standIns = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (m, _) in notes.Where(x => x.N.Kind == "mock" && x.N.A is INamedTypeSymbol t && (Dispatch.InMediatR(t) || t.Name is "ISender" or "IPublisher" or "IMediator" or "ICommandBus" or "IQueryBus" or "IDispatcher" or "ICommandDispatcher" or "IQueryDispatcher")))
+            for (var c = m.Owner as INamedTypeSymbol ?? m.Owner.ContainingType; c != null; c = c.ContainingType) standIns.Add(c.OriginalDefinition.ToDisplayString());
+        bool StandIn(ISymbol owner)
+        {
+            for (var c = owner as INamedTypeSymbol ?? owner.ContainingType; c != null; c = c.BaseType ?? c.ContainingType)
+                if (standIns.Contains(c.OriginalDefinition.ToDisplayString())) return true;
+            return false;
+        }
 
         // `handedIn`: the methods the request went through on the way, each with the line it sends on from ("id\tline", outer first).
-        void Link(string src, string file, int line, string key, string through, int depth, bool test, List<string>? handedIn = null, bool published = false, bool queued = false)
+        void Link(string src, string file, int line, string key, string through, int depth, bool test, List<string>? handedIn = null, bool published = false, bool queued = false, bool standIn = false)
         {
             foreach (var h in byKey[key])
             {
-                // A test hands its request to a stand-in for the mediator, and a handler written for a test
-                // does not answer the application: the two sides have to be on the same side.
-                if (h.Test != test) continue;
+                // A handler written for a test does not answer the application. A test that sends a request reaches the
+                // application's handler (a test of the application through its mediator), unless its class made a stand-in
+                // for the mediator: then nothing handles it.
+                if (h.Test && !test) continue;
+                if (standIn) continue;
                 if (Target(h.Handle) is not { } dst) continue;
                 reached.Add(IdOf(h.Class) + "\n" + key);
                 var edge = facts.Edge(src, "calls", dst, file, line, "inferred").Rule("mediator.handler");
@@ -123,24 +140,39 @@ public sealed partial class CoreReader
                 foreach (var (inner, _) in open[IdOf(h.Handle)])
                     if (TypeKey((ITypeSymbol)inner.A!, map) is var next && !next.Contains('?'))
                         Link(src, file, line, next, $", handed on by {closed.Name}.{h.Handle.Name}", depth + 1, test,
-                             Site(inner.Owner, inner.Location) is var (_, innerLine, innerSrc) ? [.. handedIn ?? [], $"{innerSrc}\t{innerLine}"] : handedIn, published, queued);
+                             Site(inner.Owner, inner.Location) is var (_, innerLine, innerSrc) ? [.. handedIn ?? [], $"{innerSrc}\t{innerLine}"] : handedIn, published, queued, standIn);
             }
         }
 
         var projectOf = Graph.Projects(facts);
         var refs = facts.Edges.Values.Where(e => e.Rel == "references_project").ToLookup(e => e.Src, e => e.Dst, StringComparer.Ordinal);
+        // A project uses what the projects it references reference: a test project that references the API has the application's behaviours.
+        bool Reaches(string from, string to)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal) { from };
+            var queue = new Queue<string>([from]);
+            while (queue.Count > 0)
+                foreach (var next in refs[queue.Dequeue()])
+                {
+                    if (next == to) return true;
+                    if (seen.Add(next)) queue.Enqueue(next);
+                }
+            return false;
+        }
         foreach (var (n, test) in sends)
         {
             var key = TypeKey((ITypeSymbol)n.A!);
             if (key.Contains('?') || Site(n.Owner, n.Location) is not var (file, line, src)) continue;
-            Link(src, file, line, key, "", 0, test, published: n.Extra?.StartsWith("Publish", StringComparison.Ordinal) == true, queued: n.Extra == "Push");
+            var standIn = StandIn(n.Owner);
+            Link(src, file, line, key, "", 0, test, published: n.Extra?.StartsWith("Publish", StringComparison.Ordinal) == true, queued: n.Extra == "Push", standIn: standIn);
+            if (standIn) continue;
             if (!n.Flag || n.Text != "MediatR") continue;
             // The behaviours of the sender's application wrap the request: those of its project and of the projects it references,
             // when the request is of the kind a behaviour is for (where TRequest : ICommand).
             var mine = projectOf.GetValueOrDefault(src);
-            foreach (var b in _behaviours.Where(b => b.Test == test).OrderBy(b => b.Class.Name, StringComparer.Ordinal))
+            foreach (var b in _behaviours.Where(b => b.Test == test || (test && !b.Test)).OrderBy(b => b.Class.Name, StringComparer.Ordinal))
             {
-                if (Target(b.Handle) is not { } around || projectOf.GetValueOrDefault(around) is not { } theirs || (theirs != mine && (mine == null || !refs[mine].Contains(theirs)))) continue;
+                if (Target(b.Handle) is not { } around || projectOf.GetValueOrDefault(around) is not { } theirs || (theirs != mine && (mine == null || !Reaches(mine, theirs)))) continue;
                 var request = (ITypeSymbol)n.A!;
                 var limits = b.Class.TypeParameters.FirstOrDefault()?.ConstraintTypes.Where(c => c.Locations.Any(l => l.IsInSource)).ToList() ?? [];
                 // By name: the request was read from the code of a method and the behaviour from the declarations,

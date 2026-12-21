@@ -102,9 +102,45 @@ says so.
   the JavaScript reader takes for a test file. Test cases made another way are not known as such: a custom
   attribute that derives from `FactAttribute`, SpecFlow and Reqnroll steps, a table of cases built at run time,
   a `test()` call through a wrapper of the repository's own.
-- What a test touches is what its own code, or a helper written with the tests up to three calls in, calls,
-  creates or requests. Not seen: code reached through a mock or a container (`services.GetRequiredService<T>()`),
-  through reflection, through a base test class's set-up method, or through `beforeEach`.
+- What a test touches is what its own code, a helper written with the tests up to three calls in, or the
+  set-up that runs before it, calls, creates or requests. Not seen: code reached through a container
+  (`services.GetRequiredService<T>()`) or through reflection.
+- Set-up (package A, 2026-12-21). .NET: the constructors and fields of the test class and of the test classes
+  it derives from, methods with `[SetUp]`, `[OneTimeSetUp]`, `[TestInitialize]`, `[ClassInitialize]`,
+  `InitializeAsync`, and for a class the constructor is given (a fixture written with the tests) its
+  constructors, `InitializeAsync` and overrides. JavaScript: `beforeEach`, `beforeAll`, `before`, `setup` of
+  the describe blocks a case is in (each is code of its own, `test_hook`), and what the file does as it is
+  loaded. The fact says which (`setup`). Not seen: `IClassFixture<T>` with no constructor parameter, a set-up
+  file named in the test runner's configuration (`setupFilesAfterEach`, `globalSetup`), `afterEach`.
+- A request sent through a mediator by a test reaches the application's handler and its pipeline behaviours
+  (`mediator.handler`, inferred), whether the request is created in the call or held in a variable. Not when
+  the test class, a class it derives from or one it is nested in makes a stand-in for the mediator.
+- Stand-ins: a `mocks` fact says what code puts a stand-in in place of. .NET: `Substitute.For<T>()`,
+  `new Mock<T>()`, `Mock.Of<T>()`, `A.Fake<T>()`, of an interface or an abstract class, when the library's
+  package resolved. Of a concrete class none is said (its members that are not virtual still run; the virtual
+  ones that do not are then related though they are replaced), nor of `Substitute.ForPartsOf<T>()`. JavaScript:
+  `jest.mock`/`vi.mock` of a file of the repository, `{ provide: X, useValue | useFactory }` and
+  `overrideProvider(X)` in a test file, `jest.spyOn(x, 'm')` given another implementation, and a value that is
+  not an instance of the class handed to a constructor whose parameter is typed with that class. In both: a
+  class written with the tests that implements an interface of the application, when the test or its set-up
+  makes one (a hand-written fake). The core says them of each test case they hold for (`origin: derived`). A test case is not related to what it calls on a
+  stand-in, nor to code it reaches only through one; the reply counts such cases in a note. Not seen: a fake made by a
+  container registration in the test's host (`services.AddScoped<IMailer, FakeMailer>()` inside a
+  `WebApplicationFactory`: the real implementations stay `possible`), `jest.mock` of a package, automatic mocks from a `__mocks__` folder, a mock made by a helper more than three calls in.
+- A test class given a fixture that derives from `WebApplicationFactory<T>` starts the application `T` is in:
+  each of its cases is related to that application's entry point (`test.starts-application`, inferred), and so
+  to what the entry point calls as it starts. Not to what a route written in the entry point does when it is
+  asked. What start-up reaches by reflection (`ApplyConfigurationsFromAssembly`) is not reached.
+  The rule needs the fixture's base class to be read: where the test project's packages are not on the
+  machine (`Microsoft.AspNetCore.Mvc.Testing` unresolved) the fixture has no `inherits` fact and no case is
+  said to start the application (seen on eShopOnWeb's functional tests, all 43 packages missing).
+- A class whose method has a type in its signature that did not resolve gets no `implements` fact for that
+  method, so a walk through the interface stops there (seen on clean-architecture read without `ErrorOr`).
+- How sure (`certainty` on the fact and on the reply's item): `observed` when every step from the test to the
+  code was read as written, `inferred` when a step was worked out by a rule, `possible` when a step is one of
+  several things that may run. Where a walk keeps one way to a piece of code, the certainty is of that way.
+- A reply with no related test says which it is: no test cases in what was read, or test cases there and no
+  relationship found. A related test is one to look at or run: it is not said to fail when the code changes.
 - Requests: `HttpClient` calls in .NET test code, and `supertest` in JavaScript when the verb is called on
   `request(app)` itself. An agent kept in a variable (`const agent = request.agent(app)`), Playwright and Cypress
   page visits, and `fetch` against a server the test starts are not tied to a route.

@@ -23,9 +23,15 @@ def tests():
             (ok if a['status'] == 'passed' else bad if a['status'] == 'failed' else set()).add((f, norm(a['fullName'])))
     return ok, bad, dead
 base_ok, _, base_dead = tests()
+# Only tests that pass every time the unchanged code is run count (baseline-js.py): a test that fails by itself now and then says nothing.
+if len(sys.argv) > 5:
+    stable = {tuple(x.split(' :: ', 1)) for x in json.load(open(sys.argv[5]))['stable']}
+    base_ok = {t for t in base_ok if t in stable}
 print('baseline passing', len(base_ok), 'suites that do not run', len(base_dead), flush=True)
 rows = json.loads(ctx('sql', "select id,name,file,line_start,line_end from entities where kind in ('method','function') and file like 'apps/server/src/%' and file not like '%.spec.ts' and file not like '%/migrations/%' and line_end>line_start+1", '--json'))
 rows.sort(key=lambda r: hashlib.sha1(r['id'].encode()).hexdigest())
+case_files = {}
+for c in json.loads(ctx('sql', "select name, file from entities where attrs like '%\"test_case\":true%'", '--json')): case_files.setdefault(c['name'], []).append(c['file'])
 res = []
 for r in rows:
     if len([x for x in res if 'failed' in x]) >= n: break
@@ -37,18 +43,29 @@ for r in rows:
     for i in reply.get('items', []):
         if i.get('relationship') and i.get('src'):
             m = re.search(r"test\('(.*)'\)$", i['src'], re.S)
-            src_file = i.get('src_file') or i.get('file')
+            # The file the test case is in: the fact's own line may be in a helper or a set-up file.
+            homes = case_files.get(i['src'], [])
+            src_file = i.get('file') if i.get('file') in homes or not homes else homes[0] if len(homes) == 1 else i.get('file')
             said_files.add(src_file)
-            said.setdefault((src_file, norm(m.group(1)) if m else i['src']), i['relationship'])
+            if i.get('section') == 'tests' and m: said.setdefault((src_file, norm(m.group(1))), i['relationship'] + ('/' + i['certainty'] if i.get('certainty') else ''))
     old = '\n'.join(lines)
     open(path, 'w').write('\n'.join(lines[:at + 1] + ['throw new Error("mutant");'] + lines[at + 1:]))
     try: ok, bad, dead = tests()
     finally: open(path, 'w').write(old)
-    failed = (base_ok - ok); newdead = dead - base_dead
+    newdead = dead - base_dead
+    # A suite that did not compile this time was not run: its tests are not counted as failing (docmost's suites that
+    # import the package that is not built compile in one run and not in the next).
+    failed = {t for t in (base_ok - ok) if t[0] not in dead}
+    # Only a test that runs and passes unchanged can be seen to fail: the others said are counted apart.
+    not_runnable = {t: k for t, k in said.items() if t not in base_ok or t[0] in dead}
+    said = {t: k for t, k in said.items() if t not in not_runnable}
     hit = [t for t in failed if t in said]; hit_file = [t for t in failed if t[0] in said_files]
     rel = {}
     for k in said.values(): rel[k] = rel.get(k, 0) + 1
-    res.append({'id': r['id'], 'failed': len(failed), 'new_dead_suites': sorted(newdead), 'said': rel, 'failed_and_said': len(hit), 'failed_in_said_file': len(hit_file),
+    kinds = {}
+    for t, k in said.items():
+        c = kinds.setdefault(k, {'said': 0, 'failed': 0}); c['said'] += 1; c['failed'] += t in failed
+    res.append({'id': r['id'], 'failed': len(failed), 'by_kind': kinds, 'said_cases': len(said), 'said_that_do_not_run_or_are_not_stable': len(not_runnable), 'suites_not_run_this_time': len(dead), 'said_and_failed': sum(t in failed for t in said), 'tests_that_pass_unchanged': len(base_ok), 'new_dead_suites': sorted(newdead), 'said': rel, 'failed_and_said': len(hit), 'failed_in_said_file': len(hit_file),
                 'missed': sorted(set(t[0] for t in failed if t[0] not in said_files))[:5], 'said_sample': [list(k) for k in list(said)[:2]], 'failed_sample': [list(t) for t in list(failed)[:2]]})
     print(r['name'], res[-1]['failed'], rel, len(hit), len(hit_file), flush=True)
     json.dump(res, open(out, 'w'), indent=1)

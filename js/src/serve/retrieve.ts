@@ -103,6 +103,12 @@ export interface Item {
    * Read from the text of the code: never a statement that the test runs it or covers it.
    */
   relationship?: 'direct' | 'indirect' | 'inferred';
+  /**
+   * For a test: how sure the text of the code makes the relationship. observed: every step from the test to the code was
+   * read as written. inferred: a step was worked out by a rule (a registration, a mediator's handler, the shape of a
+   * route, a name). possible: a step is one of several things that may run, and nothing says which.
+   */
+  certainty?: 'observed' | 'inferred' | 'possible';
   /** moved: that side's doors are no longer the ones the link was made from (true), still are (false), or cannot be checked from here (null). */
   other_repository?: { dir: 'in' | 'out';
     /** What the other side is to this fact: it calls this route (caller), sends the message this code handles (sender), answers a call made here (callee) or handles a message sent here (receiver). A sender or a callee does not depend on this code. */
@@ -822,47 +828,90 @@ export class Retriever {
    */
   private testsFor(own: Set<string>, seen: Map<string, Step>, offset: number, base: number, items: Item[], notes: string[]): void {
     const rank = { direct: 0, indirect: 1, inferred: 2 } as const;
+    const sure = { observed: 0, inferred: 1, possible: 2 } as const;
+    type Sure = keyof typeof sure;
     const first = this.ent([...own][0] ?? '');
     const about = { name: first ? short(first.name) : 'it', ref: first ? this.store.ref(first.id) : '' };
     const best = new Map<string, Item>();
-    const take = (t: Edge, relationship: 'direct' | 'indirect' | 'inferred', dist: number, through?: string[]) => {
-      const it = this.fact(t, 'tests', base * (relationship === 'direct' ? 1 : relationship === 'indirect' ? Math.pow(0.85, dist) : 0.5), { relationship, depth: dist > 0 ? dist : undefined, through, test: true });
+    // Tests that reach the code only through something they put a stand-in in place of: that code does not run for them.
+    const replaced = new Set<string>();
+    const stoodBy = new Map<string, Set<string>>();
+    const stood = (test: string) => stoodBy.get(test) ?? stoodBy.set(test, new Set(this.store.from(test, ['mocks']).map(m => m.dst))).get(test)!;
+    const heldBy = (id: string): string[] => { const out = [id]; for (let at = id, n = 0; n < 3; n++) { const h = this.store.to(at, ['has_member', 'declares'])[0]?.src; if (!h) break; out.push(h); at = h; } return out; };
+    const take = (t: Edge, relationship: 'direct' | 'indirect' | 'inferred', dist: number, through?: string[], path?: { ids: string[]; certainty: Sure }) => {
+      if (path && stood(t.src).size > 0 && path.ids.some(id => heldBy(id).some(h => stood(t.src).has(h)))) { replaced.add(t.src); return; }
+      const said: Sure = t.attrs.certainty === 'possible' || t.attrs.possible === true ? 'possible' : t.attrs.certainty === 'observed' ? 'observed' : t.attrs.certainty === 'inferred' || t.provenance === 'inferred' ? 'inferred' : 'observed';
+      const certainty: Sure = path && sure[path.certainty] > sure[said] ? path.certainty : said;
+      const it = this.fact(t, 'tests', base * (relationship === 'direct' ? 1 : relationship === 'indirect' ? Math.pow(0.85, dist) : 0.5) * (certainty === 'possible' ? 0.7 : 1), { relationship, certainty, depth: dist > 0 ? dist : undefined, through, test: true });
       // What the test touches is not what was asked about: said, so that the line stands on its own.
       if (this.store.ref(t.dst) !== about.ref) it.detail = [it.detail, `${relationship === 'inferred' ? 'which holds' : 'which reaches'} ${about.name}`].filter(Boolean).join('; ');
       const was = best.get(t.src);
-      if (!was || rank[relationship] < rank[was.relationship!] || (relationship === was.relationship && (it.depth ?? 0) < (was.depth ?? 0))) best.set(t.src, it);
+      if (!was || rank[relationship] < rank[was.relationship!] || (relationship === was.relationship && (sure[certainty] < sure[was.certainty ?? 'observed'] || (certainty === was.certainty && (it.depth ?? 0) < (was.depth ?? 0))))) best.set(t.src, it);
     };
-    const at = (node: string, dist: number, through?: string[]) => {
+    const at = (node: string, dist: number, through?: string[], path?: { ids: string[]; certainty: Sure }, atStart = true) => {
       for (const t of this.store.to(node, ['tests'])) {
+        // A test that starts the application runs what the entry point does as it starts, not what a route written in it does when asked.
+        if (t.attrs.rule === 'test.starts-application' && !atStart) continue;
         const said = t.attrs.relationship === 'inferred' ? 'inferred' : 'direct';
         if (dist === 0) take(t, said, 0);
-        else if (said === 'direct') take(t, 'indirect', dist, through);
+        else if (said === 'direct') take(t, 'indirect', dist, through, path);
       }
+    };
+    // The code between a piece of code the walk reached and what was asked about, and how sure its steps are.
+    const pathOf = (id: string): { ids: string[]; certainty: Sure } => {
+      const ids: string[] = [];
+      let certainty: Sure = 'observed';
+      for (let cur: string | null = id; cur !== null; cur = seen.get(cur)?.parent ?? null) {
+        ids.push(cur);
+        const step = seen.get(cur);
+        if (!step || step.parent === null) break;
+        if (step.possible || step.by?.attrs.possible === true) certainty = 'possible';
+        else if (certainty === 'observed' && (step.by?.provenance === 'inferred' || step.for !== undefined)) certainty = 'inferred';
+      }
+      return { ids, certainty };
     };
     for (const id of own) {
       at(id, 0);
       // A request to the route this code answers reaches it in one step.
-      for (const h of this.store.from(id, Triggers)) if (!own.has(h.dst)) at(h.dst, 1, [short(this.ent(h.dst)?.name ?? h.dst)]);
+      for (const h of this.store.from(id, Triggers)) if (!own.has(h.dst)) at(h.dst, 1, [short(this.ent(h.dst)?.name ?? h.dst)], { ids: [id], certainty: h.provenance === 'inferred' ? 'inferred' : 'observed' });
     }
     for (const [id, s] of seen) {
       if (own.has(id)) continue;
       const dist = s.depth + offset;
       const through = this.path(seen, id).reverse();
-      at(id, dist, through);
+      const path = pathOf(id);
+      const lambdas = this.store.from(id, Triggers).map(h => range(h.attrs.body_lines)).filter((b): b is [number, number] => b !== null);
+      const atStart = lambdas.length === 0 || [s.by, ...(s.also ?? [])].some(v => v !== null && v.src === id && !lambdas.some(b => within(v.line, b)));
+      at(id, dist, through, path, atStart);
+      // A test that makes an object runs its constructor: the relationship is stored on the class it makes.
+      if (this.ent(id)?.kind === 'constructor') for (const h of this.store.to(id, ['has_member'])) if (!own.has(h.src) && !seen.has(h.src)) at(h.src, dist, through, path);
       for (const h of this.store.from(id, Triggers)) {
         // A route answered by a lambda is a way in only to what its own lines call.
         const body = range(h.attrs.body_lines);
         if (body && ![s.by, ...(s.also ?? [])].some(v => v !== null && v.src === id && within(v.line, body))) continue;
-        at(h.dst, dist + 1, [short(this.ent(h.dst)?.name ?? h.dst), ...through]);
+        at(h.dst, dist + 1, [short(this.ent(h.dst)?.name ?? h.dst), ...through], path);
       }
     }
     // A test named after the type or file this is in, with no call of it: said last, and only by its name.
     for (const id of own) for (const holder of this.store.to(id, ['has_member', 'declares'])) if (!own.has(holder.src))
       for (const t of this.store.to(holder.src, ['tests'])) if (t.attrs.relationship === 'inferred' && !best.has(t.src)) take(t, 'inferred', 0);
     items.push(...best.values());
-    notes.push(best.size > 0
-      ? 'Tests are related to code by what the text of the code says: direct (the test\'s own code calls, creates or requests it), indirect (it does that to code that reaches it, so many calls away) or inferred (only a name says so). Nothing was run: this is not coverage, and it does not say that a test passes or checks the behaviour asked about.'
-      : `No test in the store calls, creates, requests or is named after ${about.name}, itself or through the calls followed. Nothing was run: a test may still reach it in a way the text does not show (reflection, a running server, data).`);
+    const left = [...replaced].filter(t => !best.has(t)).length;
+    if (left > 0) notes.push(`${left} test ${left === 1 ? 'case reaches' : 'cases reach'} ${about.name} only through code ${left === 1 ? 'it puts' : 'they put'} a stand-in in place of (a mock, a fake handed in): ${left === 1 ? 'it is' : 'they are'} not listed, since that code does not run for ${left === 1 ? 'it' : 'them'}.`);
+    if (best.size > 0) {
+      notes.push('Tests are related to code by what the text of the code says: direct (the test\'s own code or its set-up calls, creates or requests it), indirect (it does that to code that reaches it, so many calls away) or by name only. Each says how sure the text makes it: observed (every step read as written), inferred (a step worked out by a rule) or possible (a step is one of several things that may run). Nothing was run: a related test is one to look at or run, not one that is known to fail when this code changes, and this is not coverage.');
+      return;
+    }
+    const cases = this.testCaseCount();
+    notes.push(cases === 0
+      ? `No test cases were found in what was read (none in the repository, or written for a test framework the reader does not know): nothing can be said of tests for ${about.name}.`
+      : `No relationship was found between ${about.name} and the ${cases} test ${cases === 1 ? 'case' : 'cases'} in the store: none calls, creates, requests or is named after it, itself, in its set-up or through the calls followed. That is not the same as no test running it: nothing was run, and a test may reach it in a way the text does not show (reflection, a running server, data).`);
+  }
+
+  private testCases: number | null = null;
+  /** How many test cases the store has a relationship or a mark for: to tell "no test relates to this" from "no tests here". */
+  private testCaseCount(): number {
+    return this.testCases ??= this.store.count("SELECT COUNT(*) AS n FROM (SELECT src FROM edges WHERE rel = 'tests' AND attrs NOT LIKE '%\"relationship\":\"inferred\"%' UNION SELECT id FROM entities WHERE attrs LIKE '%\"test_case\":true%' UNION SELECT e.src FROM edges e JOIN entities d ON d.id = e.dst WHERE e.rel = 'annotated_with' AND (d.name LIKE 'Xunit.%' OR d.name LIKE 'NUnit.Framework.%' OR d.name LIKE 'Microsoft.VisualStudio.TestTools.UnitTesting.%'))");
   }
 
   /** A call of a route or message this repository serves itself: the fields the two sides' readers saw, side by side, from the boundary file of the last read. */
@@ -1165,11 +1214,11 @@ const cmp = (a: string | null, b: string | null) => (a ?? '') < (b ?? '') ? -1 :
 
 /** Class.member of a dotted name; routes, tables and paths are left whole. */
 /** Said elsewhere on the line (or ids and line ranges, which are for the tools): not repeated in the detail. */
-const SaidElsewhere = new Set(['relationship', 'unreachable', 'op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
+const SaidElsewhere = new Set(['relationship', 'certainty', 'unreachable', 'op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
   'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'to', 'handed_on_in', 'constructors', 'handler',
   // What a member is called on, for the walk (walk.ts): it shows in which code the walk says runs. `self` stays in words, as it always was.
   'receivers', 'other_receivers', 'unkeyed_too']);
-const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v, service_keys: v => `asked of the container with the key ${v}`, key: v => `registered with the key ${v}`, case_by: v => `taken for a test by ${v}`, degraded: v => `degraded: resolved through ${v}` };
+const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v, service_keys: v => `asked of the container with the key ${v}`, key: v => `registered with the key ${v}`, case_by: v => `taken for a test by ${v}`, setup: v => `in ${v}`, degraded: v => `degraded: resolved through ${v}` };
 /**
  * Whatever else the reader stored on a fact, each as it was stored: a fact is given whole, so that nothing the
  * store holds about it has to be looked up in the database. Short values only; lists up to eight.
