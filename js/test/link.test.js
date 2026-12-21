@@ -47,3 +47,16 @@ test('a fetched repository gives its committed boundary and its commit, or says 
     assert.match(linker.fetchGit(bare).problem, /has no \.ctx\/boundary\.json/);
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
+
+test('link with nothing named and nothing listed says that none are listed', () => {
+  const work = mkdtempSync(join(tmpdir(), 'ctx-link-none-'));
+  try {
+    writeFileSync(join(work, 'package.json'), JSON.stringify({ name: 'alone', dependencies: { express: '4' } }));
+    writeFileSync(join(work, 'app.js'), "const express = require('express');\nconst app = express();\napp.get('/x', (req, res) => res.json({}));\n");
+    const env = { ...process.env, CONTEXUS_DOTNET: 'none' };
+    assert.equal(spawnSync(process.execPath, [bin, 'index', '.'], { cwd: work, encoding: 'utf8', env }).status, 0);
+    const r = spawnSync(process.execPath, [bin, 'link'], { cwd: work, encoding: 'utf8', env });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout + r.stderr, /No other services are listed in \.ctx\/services\.txt yet\./);
+  } finally { rmSync(work, { recursive: true, force: true }); }
+});
