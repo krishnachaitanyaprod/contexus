@@ -1,0 +1,308 @@
+[
+ {
+  "sha": "6e61d77c52",
+  "subject": "Merge pull request #10 from amantinband/amantinband/add-delete-reminde",
+  "src_changed": 12,
+  "src_in_compare": 8,
+  "src_in_context": 0,
+  "tests_edited": 11,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [
+   "tests/CleanArchitecture.Application.SubcutaneousTests/Reminders/Commands/DeleteReminder/DeleteReminderTests.cs",
+   "tests/CleanArchitecture.Application.SubcutaneousTests/Reminders/Commands/DismissReminder/DismissReminderTests.cs",
+   "tests/CleanArchitecture.Application.SubcutaneousTests/Reminders/Commands/SetReminder/SetReminderTests.cs",
+   "tests/CleanArchitecture.Application.SubcutaneousTests/Reminders/Queries/GetReminder/GetReminderTests.cs",
+   "tests/CleanArchitecture.Application.SubcutaneousTests/Reminders/Queries/ListReminders/ListRemindersTests.cs",
+   "tests/CleanArchitecture.Application.SubcutaneousTests/Subscriptions/Commands/CancelSubscription/CancelSubscriptionTests.cs"
+  ],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 3,
+  "no_test_notes": 0,
+  "not_placed": null,
+  "reply_chars_default": 1010,
+  "compare_totals": {
+   "contracts": 26,
+   "architecture": 1,
+   "flows": 156,
+   "database": 2,
+   "other": 6,
+   "tests": 23,
+   "unresolved": 1
+  },
+  "seconds": {
+   "index": 0.2,
+   "compare": 10.8,
+   "context": 0.2
+  }
+ },
+ {
+  "sha": "ca0adbeb62",
+  "subject": "Refactor SaveChangesAsync",
+  "src_changed": 1,
+  "src_in_compare": 0,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "indirect": 4
+  },
+  "tests_total": 4,
+  "tests_shown_default": 4,
+  "tests_cut_default": 0,
+  "notes": 1,
+  "no_test_notes": 0,
+  "not_placed": null,
+  "reply_chars_default": 6745,
+  "compare_totals": {},
+  "seconds": {
+   "index": 5.2,
+   "compare": 5.9,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "42444d867c",
+  "subject": "disable email notifications background service for tests",
+  "src_changed": 1,
+  "src_in_compare": 0,
+  "src_in_context": 0,
+  "tests_edited": 2,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [
+   "tests/CleanArchitecture.Api.IntegrationTests/Common/WebApplicationFactory/WebAppFactory.cs",
+   "tests/CleanArchitecture.Application.SubcutaneousTests/Common/WebAppFactory.cs"
+  ],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 1,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 2255,
+  "compare_totals": {
+   "flows": 20
+  },
+  "seconds": {
+   "index": 5.7,
+   "compare": 5.9,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "0dd9e758c8",
+  "subject": "Rename AddInfrastureMiddleware to UseInfrastructure",
+  "src_changed": 2,
+  "src_in_compare": 2,
+  "src_in_context": 2,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 3,
+  "no_test_notes": 3,
+  "not_placed": null,
+  "reply_chars_default": 4694,
+  "compare_totals": {
+   "contracts": 2,
+   "flows": 4,
+   "other": 0
+  },
+  "seconds": {
+   "index": 5.4,
+   "compare": 5.4,
+   "context": 0.2
+  }
+ },
+ {
+  "sha": "06ddf50218",
+  "subject": "Small readme udpates",
+  "src_changed": 1,
+  "src_in_compare": 0,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 1,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 1889,
+  "compare_totals": {},
+  "seconds": {
+   "index": 5.1,
+   "compare": 10.1,
+   "context": 0.2
+  }
+ },
+ {
+  "sha": "973e7fdd3f",
+  "subject": "Send email when reminder is due",
+  "src_changed": 14,
+  "src_in_compare": 14,
+  "src_in_context": 12,
+  "tests_edited": 6,
+  "tests_edited_listed": 1,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [
+   "tests/CleanArchitecture.Api.IntegrationTests/Common/Subscriptions/SubscriptionRequestFactory.cs",
+   "tests/CleanArchitecture.Application.SubcutaneousTests/Common/WebAppFactory.cs",
+   "tests/TestCommon/Security/TestCurrentUserProvider.cs",
+   "tests/TestCommon/Subscriptions/SubscriptionCommandFactory.cs",
+   "tests/TestCommon/Users/UserFactory.cs"
+  ],
+  "tests_related": {
+   "direct": 16,
+   "indirect": 4
+  },
+  "tests_total": 20,
+  "tests_shown_default": 0,
+  "tests_cut_default": 20,
+  "notes": 48,
+  "no_test_notes": 45,
+  "not_placed": "2 changed places are in files that differ both from fa79af1f",
+  "reply_chars_default": 20821,
+  "compare_totals": {
+   "architecture": 27,
+   "contracts": 19,
+   "settings": 31,
+   "dependencies": 5,
+   "flows": 95,
+   "other": 0,
+   "database": 3,
+   "validation": 1,
+   "unresolved": 3
+  },
+  "seconds": {
+   "index": 4.7,
+   "compare": 10.8,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "ab6d787476",
+  "subject": "First iteration on README",
+  "src_changed": 1,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "indirect": 9
+  },
+  "tests_total": 9,
+  "tests_shown_default": 7,
+  "tests_cut_default": 2,
+  "notes": 2,
+  "no_test_notes": 0,
+  "not_placed": "2 changed places are in files that differ both from fc574b07",
+  "reply_chars_default": 8528,
+  "compare_totals": {
+   "contracts": 2,
+   "flows": 12,
+   "other": 1
+  },
+  "seconds": {
+   "index": 5.5,
+   "compare": 10.2,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "b84b41490b",
+  "subject": "Add a few more subcutaneous tests",
+  "src_changed": 4,
+  "src_in_compare": 4,
+  "src_in_context": 4,
+  "tests_edited": 5,
+  "tests_edited_listed": 1,
+  "tests_added": 10,
+  "tests_added_listed": 5,
+  "edited_not_listed": [
+   "tests/CleanArchitecture.Application.SubcutaneousTests/Common/MediatorFactory.cs",
+   "tests/TestCommon/Security/CurrentUserFactory.cs",
+   "tests/TestCommon/Subscriptions/SubscriptionCommandFactory.cs",
+   "tests/TestCommon/TestConstants/Constants.User.cs"
+  ],
+  "tests_related": {
+   "direct": 36
+  },
+  "tests_total": 81,
+  "tests_shown_default": 0,
+  "tests_cut_default": 81,
+  "notes": 48,
+  "no_test_notes": 46,
+  "not_placed": "3 changed places are in files that differ both from d95f656f",
+  "reply_chars_default": 21777,
+  "compare_totals": {
+   "architecture": 20,
+   "contracts": 26,
+   "flows": 286,
+   "database": 1,
+   "other": 0,
+   "tests": 39,
+   "dependencies": 2
+  },
+  "seconds": {
+   "index": 4.5,
+   "compare": 8.7,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "df9efaf07b",
+  "subject": "Update get subscription to take user id only",
+  "src_changed": 5,
+  "src_in_compare": 5,
+  "src_in_context": 5,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 12,
+  "no_test_notes": 10,
+  "not_placed": "1 changed places are in files that differ both from 03b3b524",
+  "reply_chars_default": 10756,
+  "compare_totals": {
+   "contracts": 10,
+   "architecture": 4,
+   "flows": 24,
+   "other": 2,
+   "unresolved": 2
+  },
+  "seconds": {
+   "index": 3.7,
+   "compare": 7.3,
+   "context": 0.3
+  }
+ }
+]

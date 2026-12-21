@@ -1,0 +1,495 @@
+[
+ {
+  "id": "js:function:apps/server/src/integrations/link-preview/link-preview.utils.ts#detectCharset",
+  "failed": 316,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "direct": 4,
+   "indirect": 51
+  },
+  "failed_and_said": 25,
+  "failed_in_said_file": 27,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/integrations/link-preview/link-preview.utils.spec.ts",
+    "detectCharset reads the Content-Type charset"
+   ],
+   [
+    "apps/server/src/integrations/link-preview/link-preview.utils.spec.ts",
+    "detectCharset reads <meta charset>"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on local storage private diagram drafts rejects discard with checkpoint ID \"invalid\""
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/collaboration/content-comparison.util.ts#dropTrailingEmptyParagraphs",
+  "failed": 289,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect": 42
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/collaboration/content-comparison.util.spec.ts",
+    "toReviewDocument removes comment marks and keeps other marks"
+   ],
+   [
+    "apps/server/src/collaboration/content-comparison.util.spec.ts",
+    "toReviewDocument sets details open to true"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/common/helpers/prosemirror/utils.ts#extractPageMentions",
+  "failed": 289,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts",
+   "apps/server/src/core/group/services/group.service.spec.ts"
+  ],
+  "said": {
+   "indirect": 16
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/collaboration/services/page-history-recorder.service.spec.ts",
+    "PageHistoryRecorderService reuses the latest version when content and title are equal"
+   ],
+   [
+    "apps/server/src/collaboration/services/page-history-recorder.service.spec.ts",
+    "PageHistoryRecorderService reuses the latest version when only block ids and defaults changed"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/collaboration/block-edit/block-document.ts#documentInsertion",
+  "failed": 289,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect": 113
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/collaboration/block-edit/block-edits-concurrency.spec.ts",
+    "merges an icon edit with offline typing and a callout style change in either delivery order"
+   ],
+   [
+    "apps/server/src/collaboration/block-edit/block-edits-concurrency.spec.ts",
+    "preserves withheld peer typing for $name in both delivery orders"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/integrations/outbound/outbound-url.guard.ts#defaultLookup",
+  "failed": 289,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/core/workspace/workspace.util.ts#getWorkspaceDefaultPageEditMode",
+  "failed": 344,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts",
+   "apps/server/src/core/auth/auth.controller.spec.ts",
+   "apps/server/src/core/auth/services/auth.service.spec.ts",
+   "apps/server/src/core/workspace/services/workspace-invitation.service.spec.ts",
+   "apps/server/src/core/workspace/services/workspace-seat.service.spec.ts",
+   "apps/server/src/core/workspace/services/workspace.service.seat-limit.spec.ts",
+   "apps/server/src/core/workspace/services/workspace.service.spec.ts",
+   "apps/server/src/core/workspace/services/workspace.service.trash-retention.spec.ts",
+   "apps/server/src/core/workspace/workspace.util.spec.ts"
+  ],
+  "said": {
+   "indirect": 2
+  },
+  "failed_and_said": 2,
+  "failed_in_said_file": 19,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts",
+   "apps/server/src/core/workspace/services/workspace-seat.service.spec.ts",
+   "apps/server/src/core/workspace/services/workspace.service.seat-limit.spec.ts",
+   "apps/server/src/core/workspace/services/workspace.service.spec.ts",
+   "apps/server/src/core/workspace/services/workspace.service.trash-retention.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/core/workspace/services/workspace-invitation.service.spec.ts",
+    "WorkspaceInvitationService expiry refuses to accept an expired invitation even with the right token"
+   ],
+   [
+    "apps/server/src/core/workspace/services/workspace-invitation.service.spec.ts",
+    "WorkspaceInvitationService seat limit keeps the invitation when the workspace has no free seat"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on local storage private diagram drafts rejects discard with checkpoint ID \"invalid\""
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/collaboration/block-edit/block-edits.ts#contentError",
+  "failed": 289,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts",
+   "apps/server/src/core/auth/auth.controller.spec.ts",
+   "apps/server/src/core/user/user.controller.spec.ts",
+   "apps/server/src/integrations/storage/storage.service.spec.ts"
+  ],
+  "said": {
+   "indirect": 113
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/collaboration/block-edit/block-edits-concurrency.spec.ts",
+    "merges an icon edit with offline typing and a callout style change in either delivery order"
+   ],
+   [
+    "apps/server/src/collaboration/block-edit/block-edits-concurrency.spec.ts",
+    "preserves withheld peer typing for $name in both delivery orders"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/integrations/transactional/emails/comment-resolved-email.tsx#CommentResolvedEmail",
+  "failed": 289,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect": 42
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/collaboration/extensions/persistence.extension.spec.ts",
+    "PersistenceExtension document storage restores the latest Yjs edit while keeping the last good editor content"
+   ],
+   [
+    "apps/server/src/collaboration/extensions/persistence.extension.spec.ts",
+    "PersistenceExtension document storage saves a repair that converts back to the previously published JSON"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/integrations/link-preview/link-preview.utils.ts#cleanTitle",
+  "failed": 290,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect": 56
+  },
+  "failed_and_said": 1,
+  "failed_in_said_file": 1,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/integrations/link-preview/link-preview.utils.spec.ts",
+    "buildFallbackTitle drops the trailing slash"
+   ],
+   [
+    "apps/server/src/integrations/link-preview/link-preview.utils.spec.ts",
+    "fallback title cleaning has no newline for an encoded one"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/common/helpers/prosemirror/utils.ts#getAttachmentIds",
+  "failed": 289,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect": 42
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/core/page/services/page.service.duplicate-attachments.spec.ts",
+    "PageService.duplicatePage copies the metadata of the permitted pages in the transaction creating the copies"
+   ],
+   [
+    "apps/server/src/core/page/services/page.service.duplicate-attachments.spec.ts",
+    "PageService.duplicatePage points file and image nodes at the copied attachments"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/common/helpers/utils.ts#createRetryStrategy",
+  "failed": 289,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect": 1
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/collaboration/extensions/redis-sync/redis-sync.extension.spec.ts",
+    "Redis collaboration relay identifies the Redis connection that emitted an error"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/collaboration/block-edit/block-footnotes.ts#footnotesIn",
+  "failed": 289,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect": 113,
+   "inferred": 1
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/collaboration/block-edit/block-edits-concurrency.spec.ts",
+    "merges an icon edit with offline typing and a callout style change in either delivery order"
+   ],
+   [
+    "apps/server/src/collaboration/block-edit/block-edits-concurrency.spec.ts",
+    "preserves withheld peer typing for $name in both delivery orders"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/core/casl/abilities/workspace-ability.factory.ts#buildWorkspaceOwnerAbility",
+  "failed": 294,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect": 40
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 5,
+  "missed": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/core/integration/oauth/oauth.controller.spec.ts",
+    "OAuthController install authorization refuses a workspace member"
+   ],
+   [
+    "apps/server/src/core/integration/oauth/oauth.controller.spec.ts",
+    "OAuthController install authorization allows a workspace %s"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:apps/server/src/core/casl/abilities/space-ability.factory.ts#buildSpaceWriterAbility",
+  "failed": 292,
+  "new_dead_suites": [
+   "apps/server/src/core/attachment/attachment.controller.spec.ts"
+  ],
+  "said": {
+   "indirect": 33
+  },
+  "failed_and_said": 0,
+  "failed_in_said_file": 290,
+  "missed": [
+   "apps/server/src/core/space/space-archive.controller.spec.ts"
+  ],
+  "said_sample": [
+   [
+    "apps/server/src/core/page/page.controller.duplicate.spec.ts",
+    "PageController.duplicatePage requires write scope for %s copies"
+   ],
+   [
+    "apps/server/src/core/page/page.controller.duplicate.spec.ts",
+    "PageController.duplicatePage requires edit access in %s when copying to %s"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on azure storage updating an attachment publishes a new revision for a backfilled diagram whose importer stored an uppercase extension"
+   ],
+   [
+    "apps/server/src/core/attachment/attachment.controller.spec.ts",
+    "AttachmentController uploads on s3 storage private diagram drafts rejects malformed or misplaced draft fields {\"type\":\"drawio\",\"baseAttachmentId\":\"40000000-0000-4000-8000-000000000004\"}"
+   ]
+  ]
+ }
+]

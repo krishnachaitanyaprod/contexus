@@ -1,0 +1,322 @@
+[
+ {
+  "sha": "79a75aa64f",
+  "subject": "feat: session binding (#2918)",
+  "src_changed": 10,
+  "src_in_compare": 9,
+  "src_in_context": 10,
+  "tests_edited": 3,
+  "tests_edited_listed": 3,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "direct": 18
+  },
+  "tests_total": 156,
+  "tests_shown_default": 0,
+  "tests_cut_default": 156,
+  "notes": 26,
+  "no_test_notes": 23,
+  "not_placed": null,
+  "reply_chars_default": 15699,
+  "compare_totals": {
+   "contracts": 20,
+   "architecture": 1,
+   "flows": 24,
+   "dependencies": 0,
+   "tests": 14
+  },
+  "seconds": {
+   "index": 13.4,
+   "compare": 30.3,
+   "context": 1.3
+  }
+ },
+ {
+  "sha": "a337fa64fb",
+  "subject": "fix: replace inline light-dark() colors for older Safari (#2917)",
+  "src_changed": 6,
+  "src_in_compare": 2,
+  "src_in_context": 6,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "direct": 7,
+   "indirect": 83
+  },
+  "tests_total": 277,
+  "tests_shown_default": 4,
+  "tests_cut_default": 273,
+  "notes": 6,
+  "no_test_notes": 3,
+  "not_placed": null,
+  "reply_chars_default": 9492,
+  "compare_totals": {
+   "other": 1,
+   "contracts": 0,
+   "flows": 1,
+   "dependencies": 0
+  },
+  "seconds": {
+   "index": 13.7,
+   "compare": 14.5,
+   "context": 1.0
+  }
+ },
+ {
+  "sha": "67ba40329b",
+  "subject": "fix: dark mode followups (#2916)",
+  "src_changed": 3,
+  "src_in_compare": 0,
+  "src_in_context": 3,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "indirect": 4
+  },
+  "tests_total": 4,
+  "tests_shown_default": 4,
+  "tests_cut_default": 0,
+  "notes": 2,
+  "no_test_notes": 0,
+  "not_placed": null,
+  "reply_chars_default": 4949,
+  "compare_totals": {},
+  "seconds": {
+   "index": 13.9,
+   "compare": 14.6,
+   "context": 1.0
+  }
+ },
+ {
+  "sha": "fd72e106fe",
+  "subject": "fix: strip query strings from more request log urls (#2914)",
+  "src_changed": 1,
+  "src_in_compare": 0,
+  "src_in_context": 1,
+  "tests_edited": 1,
+  "tests_edited_listed": 1,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "direct": 10,
+   "indirect": 26
+  },
+  "tests_total": 251,
+  "tests_shown_default": 4,
+  "tests_cut_default": 247,
+  "notes": 3,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 9656,
+  "compare_totals": {
+   "contracts": 1,
+   "flows": 1,
+   "tests": 1
+  },
+  "seconds": {
+   "index": 14.0,
+   "compare": 14.7,
+   "context": 1.1
+  }
+ },
+ {
+  "sha": "a15b57f4dd",
+  "subject": "fix: recent changes editor (#2911)",
+  "src_changed": 5,
+  "src_in_compare": 5,
+  "src_in_context": 5,
+  "tests_edited": 1,
+  "tests_edited_listed": 1,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "direct": 1
+  },
+  "tests_total": 1,
+  "tests_shown_default": 1,
+  "tests_cut_default": 0,
+  "notes": 7,
+  "no_test_notes": 5,
+  "not_placed": null,
+  "reply_chars_default": 10192,
+  "compare_totals": {
+   "contracts": 1,
+   "architecture": 1,
+   "flows": 39,
+   "dependencies": 0
+  },
+  "seconds": {
+   "index": 13.9,
+   "compare": 29.3,
+   "context": 1.0
+  }
+ },
+ {
+  "sha": "aadf89e0f8",
+  "subject": "feat: add Person to page properties (#2904)",
+  "src_changed": 16,
+  "src_in_compare": 8,
+  "src_in_context": 16,
+  "tests_edited": 1,
+  "tests_edited_listed": 1,
+  "tests_added": 1,
+  "tests_added_listed": 1,
+  "edited_not_listed": [],
+  "tests_related": {
+   "direct": 24
+  },
+  "tests_total": 122,
+  "tests_shown_default": 0,
+  "tests_cut_default": 122,
+  "notes": 20,
+  "no_test_notes": 18,
+  "not_placed": null,
+  "reply_chars_default": 14169,
+  "compare_totals": {
+   "contracts": 11,
+   "architecture": 3,
+   "dependencies": 0,
+   "flows": 160,
+   "tests": 20
+  },
+  "seconds": {
+   "index": 14.0,
+   "compare": 15.4,
+   "context": 1.3
+  }
+ },
+ {
+  "sha": "c3aacf46b8",
+  "subject": "fix: redis keepalive (#2901)",
+  "src_changed": 9,
+  "src_in_compare": 5,
+  "src_in_context": 9,
+  "tests_edited": 1,
+  "tests_edited_listed": 1,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "indirect": 75
+  },
+  "tests_total": 164,
+  "tests_shown_default": 1,
+  "tests_cut_default": 163,
+  "notes": 10,
+  "no_test_notes": 8,
+  "not_placed": null,
+  "reply_chars_default": 11029,
+  "compare_totals": {
+   "contracts": 4,
+   "architecture": 3,
+   "other": 1,
+   "flows": 5,
+   "tests": 1,
+   "dependencies": 0
+  },
+  "seconds": {
+   "index": 13.8,
+   "compare": 29.2,
+   "context": 1.1
+  }
+ },
+ {
+  "sha": "3674516f60",
+  "subject": "fix: readable initials avatars in dark mode (#2900)",
+  "src_changed": 1,
+  "src_in_compare": 0,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "indirect": 99
+  },
+  "tests_total": 240,
+  "tests_shown_default": 13,
+  "tests_cut_default": 227,
+  "notes": 2,
+  "no_test_notes": 0,
+  "not_placed": null,
+  "reply_chars_default": 8823,
+  "compare_totals": {},
+  "seconds": {
+   "index": 13.8,
+   "compare": 14.5,
+   "context": 1.0
+  }
+ },
+ {
+  "sha": "7f49f3d7d6",
+  "subject": "fix: editor placeholder mobile (#2899)",
+  "src_changed": 2,
+  "src_in_compare": 1,
+  "src_in_context": 2,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "indirect": 6
+  },
+  "tests_total": 6,
+  "tests_shown_default": 6,
+  "tests_cut_default": 0,
+  "notes": 3,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 8590,
+  "compare_totals": {
+   "flows": 2
+  },
+  "seconds": {
+   "index": 13.6,
+   "compare": 14.6,
+   "context": 0.9
+  }
+ },
+ {
+  "sha": "772bbc740e",
+  "subject": "fix: remove relative day text from page property dates (#2896)",
+  "src_changed": 1,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 1,
+  "tests_edited_listed": 1,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "indirect": 41
+  },
+  "tests_total": 41,
+  "tests_shown_default": 14,
+  "tests_cut_default": 27,
+  "notes": 3,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 9147,
+  "compare_totals": {
+   "dependencies": 0,
+   "flows": 5
+  },
+  "seconds": {
+   "index": 13.8,
+   "compare": 29.1,
+   "context": 1.0
+  }
+ }
+]

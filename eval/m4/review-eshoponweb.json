@@ -1,0 +1,469 @@
+[
+ {
+  "sha": "36746a52b7",
+  "subject": "Remove the interface ISingleResultSpecification  usage from any specif",
+  "src_changed": 2,
+  "src_in_compare": 2,
+  "src_in_context": 2,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "direct": 12,
+   "indirect": 14
+  },
+  "tests_total": 26,
+  "tests_shown_default": 12,
+  "tests_cut_default": 14,
+  "notes": 1,
+  "no_test_notes": 0,
+  "not_placed": null,
+  "reply_chars_default": 8855,
+  "compare_totals": {
+   "architecture": 2
+  },
+  "seconds": {
+   "index": 7.7,
+   "compare": 14.8,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "804ee89688",
+  "subject": "Merge pull request #932 from zedy-wj/main",
+  "src_changed": 1,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 2,
+  "no_test_notes": 2,
+  "not_placed": null,
+  "reply_chars_default": 6292,
+  "compare_totals": {
+   "flows": 3,
+   "settings": 2
+  },
+  "seconds": {
+   "index": 7.2,
+   "compare": 14.4,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "4355c53427",
+  "subject": "Merge pull request #844 from zedy-wj/main",
+  "src_changed": 1,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 27,
+  "no_test_notes": 27,
+  "not_placed": null,
+  "reply_chars_default": 14450,
+  "compare_totals": {
+   "architecture": 31,
+   "settings": 8,
+   "dependencies": 4,
+   "flows": 9
+  },
+  "seconds": {
+   "index": 6.8,
+   "compare": 14.1,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "e7d71ea572",
+  "subject": "Separate OrderViewModel from OrderDetailsViewModel (#904)",
+  "src_changed": 7,
+  "src_in_compare": 6,
+  "src_in_context": 6,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "direct": 3
+  },
+  "tests_total": 3,
+  "tests_shown_default": 3,
+  "tests_cut_default": 0,
+  "notes": 5,
+  "no_test_notes": 4,
+  "not_placed": null,
+  "reply_chars_default": 8450,
+  "compare_totals": {
+   "contracts": 2,
+   "dependencies": 35,
+   "architecture": 7,
+   "flows": 26,
+   "other": 0,
+   "database": 2
+  },
+  "seconds": {
+   "index": 6.7,
+   "compare": 13.7,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "0542c52d79",
+  "subject": "update mediatR",
+  "src_changed": 1,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 1,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 1060,
+  "compare_totals": {
+   "dependencies": 3,
+   "architecture": 1,
+   "flows": 10
+  },
+  "seconds": {
+   "index": 6.5,
+   "compare": 13.4,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "be413887a1",
+  "subject": "bugfix unhandled ex in case of duplicateexception (#862)",
+  "src_changed": 1,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 1,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 1458,
+  "compare_totals": {
+   "flows": 3
+  },
+  "seconds": {
+   "index": 6.1,
+   "compare": 13.6,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "9a955a29af",
+  "subject": "Merge pull request #818 from twerthi/main",
+  "src_changed": 2,
+  "src_in_compare": 2,
+  "src_in_context": 2,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 2,
+  "no_test_notes": 2,
+  "not_placed": null,
+  "reply_chars_default": 6669,
+  "compare_totals": {
+   "flows": 2
+  },
+  "seconds": {
+   "index": 6.6,
+   "compare": 13.2,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "61d2d6cdd0",
+  "subject": "Feature/admin (#831)",
+  "src_changed": 3,
+  "src_in_compare": 1,
+  "src_in_context": 2,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 7,
+  "no_test_notes": 7,
+  "not_placed": null,
+  "reply_chars_default": 5960,
+  "compare_totals": {
+   "contracts": 11,
+   "architecture": 1,
+   "flows": 18,
+   "other": 0,
+   "unresolved": 1
+  },
+  "seconds": {
+   "index": 5.9,
+   "compare": 6.8,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "2e6fc6ca44",
+  "subject": "clean MediatR useless references (#830)",
+  "src_changed": 4,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 1,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 4601,
+  "compare_totals": {
+   "dependencies": 3,
+   "flows": 12,
+   "other": 0,
+   "settings": 1
+  },
+  "seconds": {
+   "index": 6.2,
+   "compare": 6.6,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "707f8696f9",
+  "subject": "Fix/issue 826 support cross thread minimal api (#827)",
+  "src_changed": 7,
+  "src_in_compare": 7,
+  "src_in_context": 7,
+  "tests_edited": 1,
+  "tests_edited_listed": 1,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "indirect": 8,
+   "inferred": 3
+  },
+  "tests_total": 11,
+  "tests_shown_default": 0,
+  "tests_cut_default": 11,
+  "notes": 9,
+  "no_test_notes": 8,
+  "not_placed": null,
+  "reply_chars_default": 10379,
+  "compare_totals": {
+   "contracts": 26,
+   "database": 4,
+   "flows": 46,
+   "other": 2,
+   "architecture": 28,
+   "tests": 2,
+   "dependencies": 1
+  },
+  "seconds": {
+   "index": 5.8,
+   "compare": 12.0,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "36dbc2f256",
+  "subject": "Fixed half of warnings having to do with allowing Null string objects.",
+  "src_changed": 27,
+  "src_in_compare": 25,
+  "src_in_context": 27,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "direct": 1,
+   "indirect": 7
+  },
+  "tests_total": 8,
+  "tests_shown_default": 0,
+  "tests_cut_default": 8,
+  "notes": 62,
+  "no_test_notes": 61,
+  "not_placed": null,
+  "reply_chars_default": 24024,
+  "compare_totals": {
+   "contracts": 62
+  },
+  "seconds": {
+   "index": 6.0,
+   "compare": 13.2,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "da4b81e4ef",
+  "subject": "Removed redundant ternary (#719)",
+  "src_changed": 1,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 1,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 2047,
+  "compare_totals": {
+   "flows": 2
+  },
+  "seconds": {
+   "index": 6.0,
+   "compare": 12.3,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "a787c8bb52",
+  "subject": "Unnecessary using was removed. (#774)",
+  "src_changed": 1,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 1,
+  "no_test_notes": 1,
+  "not_placed": null,
+  "reply_chars_default": 4601,
+  "compare_totals": {
+   "flows": 4,
+   "settings": 1
+  },
+  "seconds": {
+   "index": 5.7,
+   "compare": 6.0,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "31be1d4d74",
+  "subject": "fix fraud posibility the client sent the unit price (#702)",
+  "src_changed": 3,
+  "src_in_compare": 1,
+  "src_in_context": 1,
+  "tests_edited": 1,
+  "tests_edited_listed": 1,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {
+   "indirect": 4
+  },
+  "tests_total": 4,
+  "tests_shown_default": 2,
+  "tests_cut_default": 2,
+  "notes": 6,
+  "no_test_notes": 4,
+  "not_placed": null,
+  "reply_chars_default": 9840,
+  "compare_totals": {
+   "contracts": 2,
+   "dependencies": 32,
+   "flows": 8,
+   "other": 0,
+   "database": 1
+  },
+  "seconds": {
+   "index": 6.1,
+   "compare": 12.2,
+   "context": 0.3
+  }
+ },
+ {
+  "sha": "07d7275860",
+  "subject": "Fix docker environment issues (#694)",
+  "src_changed": 3,
+  "src_in_compare": 3,
+  "src_in_context": 3,
+  "tests_edited": 0,
+  "tests_edited_listed": 0,
+  "tests_added": 0,
+  "tests_added_listed": 0,
+  "edited_not_listed": [],
+  "tests_related": {},
+  "tests_total": 0,
+  "tests_shown_default": 0,
+  "tests_cut_default": 0,
+  "notes": 5,
+  "no_test_notes": 4,
+  "not_placed": "1 changed places are in files that differ both from a87f571f",
+  "reply_chars_default": 8560,
+  "compare_totals": {
+   "settings": 4,
+   "contracts": 1,
+   "dependencies": 42,
+   "flows": 3,
+   "other": 0,
+   "unresolved": 1
+  },
+  "seconds": {
+   "index": 5.9,
+   "compare": 12.8,
+   "context": 0.3
+  }
+ }
+]

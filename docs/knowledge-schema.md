@@ -59,3 +59,71 @@ staleness carry over for knowledge kept as files in the repository. What would n
 non-code reader is useful: the reader registry (1), relations declared rather than listed in tools (2), a third
 basis (3), and for knowledge outside the repository, evidence by address (4) and a notion of time that is not a
 commit (5). None of it is built now.
+
+## Stated and resolved: how the two are kept apart (design, not built)
+
+Written for the audit of 2026-12-20. Nothing here is implemented, and no reader of documents exists.
+
+A fact about code and a sentence in a document are different kinds of claim, and the store must never let one
+pass for the other:
+
+- **Resolved**: the code is the fact. `OrderService.Place calls Pricing.Total` holds because the text of the
+  code has the call and the compiler binds it. It can be out of date; it cannot be mistaken about what it read.
+- **Inferred**: a rule of a harvester worked it out from code (a registration followed, a name matched). It
+  names its rule.
+- **Stated**: a source says so. "Orders above 500 need approval" in `docs/rules.md:14` is a fact about the
+  document: it says that. Whether the code does it is another fact, which may or may not be in the store.
+
+Today there are two values (`provenance = parsed | inferred`), and retrieval maps `parsed` to "resolved" and
+everything else to "inferred" (`retrieve.ts`, `compare.ts`). A document reader therefore has only wrong
+choices: `parsed` shows its sentences as resolved; anything else shows them as inferred by a rule. This is
+limit 3 above.
+
+### What a stated fact has to carry
+
+| Field | Meaning | Where it fits today |
+|---|---|---|
+| basis `stated` | A third value of `provenance`, shown by every reply as "stated", never as resolved or inferred. | The column is text; the two mapping functions and the renderer's marks need the third value. |
+| the source | What states it: the document (file and line, or address), its kind (requirement, decision record, comment, README), and the section or id it gives itself (`ADR-7`, `REQ-12`). | `evidence_file`, `evidence_line`, `attrs.source`. |
+| when it was stated | The commit that last changed the cited lines, and its date. A statement is as old as its lines, not as the read. | `commit_sha` holds the read's commit today; the line's own commit is new (`attrs.stated_at`). |
+| its standing, as the source gives it | `proposed`, `accepted`, `superseded by ADR-9`, a requirement's version: only when the document says so. | `attrs.standing`; `supersedes` is an edge. |
+| how the tie to code was made | A statement names code in words. The tie (`specifies`, `decides`) is a second fact with its own basis: resolved when the document gives an exact symbol or path that exists, inferred with a rule when a name was matched. | An ordinary edge, already expressible. |
+
+So a requirement tied to a function is two facts: "the document states R" (stated, evidence in the document)
+and "R is about `Pricing.Total`" (inferred by `doc.symbol-mention`, or resolved for an exact link). The second
+never lends its basis to the first.
+
+### Rules that keep them apart
+
+1. **No promotion.** A stated fact is never rewritten as resolved, whatever the code says. When the store also
+   holds a resolved fact on the same subject, both rows are kept, each with its own evidence.
+2. **Agreement is a third fact, and a plain one.** Where a statement is exact enough to check against the store
+   ("`POST /orders` requires the `admin` role"; "service A does not call service B"), a derived fact can say:
+   the statement, the resolved facts found on the same subject with their lines, or that none was found. It says
+   what was found. It does not say which is right: the code may be wrong and the document right.
+3. **Two ways of being out of date.** A resolved fact is stale when its file changed after the read. A stated
+   fact is stale the same way, and has a second condition of its own: the code it is tied to changed after the
+   statement was last written. That is said as dates and commits ("stated 2026-03-02; `Pricing.Total` last
+   changed 2026-11-20"), not as a verdict that the statement is outdated.
+4. **Merging never crosses the line.** The rule that the reader with a thing "in its own code" leads (limit 7)
+   applies between code readers only. A stated row and a resolved row are never merged into one.
+5. **Asked apart.** Replies show stated facts in their own section, and a caller can ask for resolved only.
+   A walk (`slice`, `impact`) follows resolved and inferred relations; a stated relation is listed beside
+   what it is about, and not followed as if it were a call.
+6. **History.** A kept revision holds what the document said at that commit, so "what was stated when this was
+   written" is answerable for documents in the repository, with the same caveat as limit 5 for anything else.
+
+### What exists today that this must not break
+
+- `tests` facts derived by the core (`origin: derived`) already show the pattern of a second fact that keeps
+  the first's evidence: the same mechanism serves rule 2.
+- `deployed` versions are already a stated fact in all but name: taken only from a record, shown with the record
+  it came from, or as "not recorded", and never inferred. It would become `stated` with its source.
+- `review` on an edge (a person confirmed or rejected a fact) is not a basis and stays separate: a confirmed
+  inferred fact is still inferred.
+
+### Smallest change that would be needed first
+
+Before any non-code reader is written: the third `provenance` value, shown through every path (the audit found
+the paths do not yet show the two existing values alike, see docs/audit-2026-12-20.md), and a guard in the two
+mapping functions so that an unknown value is shown as itself and not as "inferred".
