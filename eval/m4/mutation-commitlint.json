@@ -1,0 +1,793 @@
+[
+ {
+  "id": "js:function:@commitlint/resolve-extends/src/index.ts#loadParserPreset",
+  "failed": 19,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 72,
+    "failed": 10
+   }
+  },
+  "said_cases": 72,
+  "said_that_do_not_run_or_are_not_stable": 1,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 10,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "indirect/observed": 72
+  },
+  "failed_and_said": 10,
+  "failed_in_said_file": 10,
+  "missed": [
+   "@commitlint/cli/src/cli.test.ts"
+  ],
+  "said_sample": [
+   [
+    "@commitlint/load/src/load.test.ts",
+    "extends-empty should have no rules"
+   ],
+   [
+    "@commitlint/load/src/load.test.ts",
+    "uses seed as configured"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/load/src/load.test.ts",
+    "recursive resolves parser preset from conventional atom"
+   ],
+   [
+    "@commitlint/load/src/load.test.ts",
+    "parser preset overwrites completely instead of merging"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/travis-cli/src/cli.ts#log",
+  "failed": 2,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 2,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": [
+   [
+    "@commitlint/travis-cli/src/cli.test.ts",
+    "should call git with expected args (test might fail locally)"
+   ],
+   [
+    "@commitlint/travis-cli/src/cli.test.ts",
+    "should exit non-zero when commitlint fails"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/cz-commitlint/src/store/prompts.ts#getPromptSettings",
+  "failed": 14,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 18,
+    "failed": 11
+   }
+  },
+  "said_cases": 18,
+  "said_that_do_not_run_or_are_not_stable": 1,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 11,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "indirect/observed": 18
+  },
+  "failed_and_said": 11,
+  "failed_in_said_file": 14,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/cz-commitlint/src/SectionHeader.test.ts",
+    "getQuestionConfig should 'scope' supports multiple select separated with settings.scopeEnumSeparator and enableMultipleScopes"
+   ],
+   [
+    "@commitlint/cz-commitlint/src/SectionHeader.test.ts",
+    "getQuestionConfig should 'scope' disable multiple select by default"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/cz-commitlint/src/SectionHeader.test.ts",
+    "combineCommitMessage should add ! without subject when isBreaking and useExclamationMark is enabled"
+   ],
+   [
+    "@commitlint/cz-commitlint/src/SectionHeader.test.ts",
+    "HeaderQuestion should reserve 1 char for '!' when useExclamationMark is enabled"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/rules/src/body-empty.ts#bodyEmpty",
+  "failed": 17,
+  "by_kind": {
+   "direct/observed": {
+    "said": 6,
+    "failed": 6
+   }
+  },
+  "said_cases": 6,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 6,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 6
+  },
+  "failed_and_said": 6,
+  "failed_in_said_file": 6,
+  "missed": [
+   "@commitlint/cli/src/cli.test.ts",
+   "@commitlint/lint/src/lint.test.ts"
+  ],
+  "said_sample": [
+   [
+    "@commitlint/rules/src/body-empty.test.ts",
+    "with empty body should succeed for empty keyword"
+   ],
+   [
+    "@commitlint/rules/src/body-empty.test.ts",
+    "with empty body should fail for \"never\""
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/rules/src/body-empty.test.ts",
+    "with body should fail for \"always\""
+   ],
+   [
+    "@commitlint/rules/src/body-empty.test.ts",
+    "with body should succeed for \"never\""
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/cli/src/cli.ts#checkFromHistory",
+  "failed": 66,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 64,
+  "missed": [
+   "@alias/commitlint/cli.test.js"
+  ],
+  "said_sample": [],
+  "failed_sample": [
+   [
+    "@commitlint/cli/src/cli.test.ts",
+    "should produce last commit and success output with --verbose flag"
+   ],
+   [
+    "@commitlint/cli/src/cli.test.ts",
+    "should pick up config from inside git repo with precedence and succeed accordingly"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/rules/src/scope-max-length.ts#scopeMaxLength",
+  "failed": 3,
+  "by_kind": {
+   "direct/observed": {
+    "said": 3,
+    "failed": 3
+   }
+  },
+  "said_cases": 3,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 3,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 3
+  },
+  "failed_and_said": 3,
+  "failed_in_said_file": 3,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/rules/src/scope-max-length.test.ts",
+    "with empty should succeed"
+   ],
+   [
+    "@commitlint/rules/src/scope-max-length.test.ts",
+    "with short should succeed"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/rules/src/scope-max-length.test.ts",
+    "with short should succeed"
+   ],
+   [
+    "@commitlint/rules/src/scope-max-length.test.ts",
+    "with long should fail"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/rules/src/body-leading-blank.ts#bodyLeadingBlank",
+  "failed": 9,
+  "by_kind": {
+   "direct/observed": {
+    "said": 9,
+    "failed": 9
+   }
+  },
+  "said_cases": 9,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 9,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 9
+  },
+  "failed_and_said": 9,
+  "failed_in_said_file": 9,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/rules/src/body-leading-blank.test.ts",
+    "with simple message should succeed for empty keyword"
+   ],
+   [
+    "@commitlint/rules/src/body-leading-blank.test.ts",
+    "with simple message should succeed for \"never\""
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/rules/src/body-leading-blank.test.ts",
+    "without blank line before body should fail for empty keyword"
+   ],
+   [
+    "@commitlint/rules/src/body-leading-blank.test.ts",
+    "with blank line before body should fail for \"never\""
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/cz-commitlint/src/store/prompts.ts#getPromptQuestions",
+  "failed": 50,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 52,
+    "failed": 46
+   }
+  },
+  "said_cases": 52,
+  "said_that_do_not_run_or_are_not_stable": 1,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 46,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "indirect/observed": 52
+  },
+  "failed_and_said": 46,
+  "failed_in_said_file": 50,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/cz-commitlint/src/SectionFooter.test.ts",
+    "getQuestions should only ask questions that listed in prompt question config"
+   ],
+   [
+    "@commitlint/cz-commitlint/src/SectionFooter.test.ts",
+    "getQuestions should not have break change as default"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/cz-commitlint/src/SectionHeader.test.ts",
+    "HeaderQuestion should reserve 1 char for '!' when useExclamationMark is enabled"
+   ],
+   [
+    "@commitlint/cz-commitlint/src/SectionHeader.test.ts",
+    "getQuestionConfig should 'scope' disable multiple select by default"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/prompt/src/library/get-prompt.ts#getPrompt",
+  "failed": 5,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 5,
+    "failed": 4
+   }
+  },
+  "said_cases": 5,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 4,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "indirect/observed": 5
+  },
+  "failed_and_said": 4,
+  "failed_in_said_file": 4,
+  "missed": [
+   "@commitlint/prompt-cli/cli.test.js"
+  ],
+  "said_sample": [
+   [
+    "@commitlint/prompt/src/input.test.ts",
+    "should work with all fields filled"
+   ],
+   [
+    "@commitlint/prompt/src/input.test.ts",
+    "should not add leading blank line to body and footer if rules are disabled"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/prompt-cli/cli.test.js",
+    "should apply the rules of the config file given via --config"
+   ],
+   [
+    "@commitlint/prompt/src/input.test.ts",
+    "should fail without type"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/rules/src/type-max-length.ts#typeMaxLength",
+  "failed": 3,
+  "by_kind": {
+   "direct/observed": {
+    "said": 3,
+    "failed": 3
+   }
+  },
+  "said_cases": 3,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 3,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 3
+  },
+  "failed_and_said": 3,
+  "failed_in_said_file": 3,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/rules/src/type-max-length.test.ts",
+    "with empty should succeed"
+   ],
+   [
+    "@commitlint/rules/src/type-max-length.test.ts",
+    "with short should succeed"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/rules/src/type-max-length.test.ts",
+    "with short should succeed"
+   ],
+   [
+    "@commitlint/rules/src/type-max-length.test.ts",
+    "with long should fail"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/rules/src/header-case.ts#headerCase",
+  "failed": 49,
+  "by_kind": {
+   "direct/observed": {
+    "said": 49,
+    "failed": 49
+   }
+  },
+  "said_cases": 49,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 49,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 49
+  },
+  "failed_and_said": 49,
+  "failed_in_said_file": 49,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/rules/src/header-case.test.ts",
+    "with lowercase header should fail for \"never lowercase\""
+   ],
+   [
+    "@commitlint/rules/src/header-case.test.ts",
+    "with lowercase header should succeed for \"always lowercase\""
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/rules/src/header-case.test.ts",
+    "with snakecase header should fail for \"always camelcase\""
+   ],
+   [
+    "@commitlint/rules/src/header-case.test.ts",
+    "with lowercase header should succeed for \"always uppercase\""
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/rules/src/scope-delimiter-style.ts#scopeDelimiterStyle",
+  "failed": 32,
+  "by_kind": {
+   "direct/observed": {
+    "said": 12,
+    "failed": 12
+   }
+  },
+  "said_cases": 12,
+  "said_that_do_not_run_or_are_not_stable": 5,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 12,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 12
+  },
+  "failed_and_said": 12,
+  "failed_in_said_file": 32,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/rules/src/scope-delimiter-style.test.ts",
+    "Scope Delimiter Validation Messages without scopes Succeeds for \"always\" when there is no scope"
+   ],
+   [
+    "@commitlint/rules/src/scope-delimiter-style.test.ts",
+    "Scope Delimiter Validation Messages without scopes Succeeds for \"never\" when there is no scope"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/rules/src/scope-delimiter-style.test.ts",
+    "Scope Delimiter Validation Custom configuration In \"never\" mode fails when explicitly forbidden delimiter is used"
+   ],
+   [
+    "@commitlint/rules/src/scope-delimiter-style.test.ts",
+    "Scope Delimiter Validation Messages without scopes Succeeds for \"never\" when there is no scope"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/prompt/src/library/get-forced-case-fn.ts#getForcedCaseFn",
+  "failed": 8,
+  "by_kind": {
+   "direct/observed": {
+    "said": 3,
+    "failed": 3
+   },
+   "indirect/observed": {
+    "said": 5,
+    "failed": 4
+   }
+  },
+  "said_cases": 8,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 7,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 3,
+   "indirect/observed": 5
+  },
+  "failed_and_said": 7,
+  "failed_in_said_file": 7,
+  "missed": [
+   "@commitlint/prompt-cli/cli.test.js"
+  ],
+  "said_sample": [
+   [
+    "@commitlint/prompt/src/library/get-forced-case-fn.test.ts",
+    "should not apply"
+   ],
+   [
+    "@commitlint/prompt/src/library/get-forced-case-fn.test.ts",
+    "should throw error on invalid casing"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/prompt-cli/cli.test.js",
+    "should apply the rules of the config file given via --config"
+   ],
+   [
+    "@commitlint/prompt/src/input.test.ts",
+    "should fail without type"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/resolve-extends/src/index.ts#resolveFrom",
+  "failed": 104,
+  "by_kind": {
+   "direct/observed": {
+    "said": 6,
+    "failed": 6
+   },
+   "indirect/observed": {
+    "said": 71,
+    "failed": 23
+   }
+  },
+  "said_cases": 77,
+  "said_that_do_not_run_or_are_not_stable": 1,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 29,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 6,
+   "indirect/observed": 71
+  },
+  "failed_and_said": 29,
+  "failed_in_said_file": 41,
+  "missed": [
+   "@alias/commitlint/cli.test.js",
+   "@commitlint/cli/src/cli.test.ts"
+  ],
+  "said_sample": [
+   [
+    "@commitlint/load/src/load.test.ts",
+    "resolves formatter relative from config directory"
+   ],
+   [
+    "@commitlint/resolve-extends/src/index.test.ts",
+    "resolveFrom resolves a pure-ESM package exposing only the import condition"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/cli/src/cli.test.ts",
+    "should fail without config file and without --default-config flag"
+   ],
+   [
+    "@commitlint/cli/src/cli.test.ts",
+    "should not print commit message fully or partially when input succeeds"
+   ]
+  ]
+ },
+ {
+  "id": "js:method:@commitlint/prompt/src/inquirer/InputCustomPrompt.ts#InputCustomPrompt.updateLine",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ },
+ {
+  "id": "js:function:@commitlint/execute-rule/src/index.ts#executable",
+  "failed": 121,
+  "by_kind": {
+   "indirect/observed": {
+    "said": 49,
+    "failed": 26
+   }
+  },
+  "said_cases": 49,
+  "said_that_do_not_run_or_are_not_stable": 1,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 26,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "indirect/observed": 49
+  },
+  "failed_and_said": 26,
+  "failed_in_said_file": 56,
+  "missed": [
+   "@alias/commitlint/cli.test.js",
+   "@commitlint/cli/src/cli.test.ts",
+   "@commitlint/prompt-cli/cli.test.js"
+  ],
+  "said_sample": [
+   [
+    "@commitlint/execute-rule/src/index.test.ts",
+    "returns plain config"
+   ],
+   [
+    "@commitlint/execute-rule/src/index.test.ts",
+    "unwraps promised config"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/load/src/load.test.ts",
+    "basic config .commitlintrc.yml, ESM: false"
+   ],
+   [
+    "@commitlint/load/src/load.test.ts",
+    "uses seed as configured"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/rules/src/type-case.ts#typeCase",
+  "failed": 50,
+  "by_kind": {
+   "direct/observed": {
+    "said": 50,
+    "failed": 50
+   }
+  },
+  "said_cases": 50,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 50,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 50
+  },
+  "failed_and_said": 50,
+  "failed_in_said_file": 50,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/rules/src/type-case.test.ts",
+    "with empty type should succeed for \"never lowercase\""
+   ],
+   [
+    "@commitlint/rules/src/type-case.test.ts",
+    "with empty type should succeed for \"always lowercase\""
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/rules/src/type-case.test.ts",
+    "with lowercase type should fail for \"never lowercase\""
+   ],
+   [
+    "@commitlint/rules/src/type-case.test.ts",
+    "with mixedcase scope should pass for \"never [uppercase, lowercase]\""
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/rules/src/header-breaking-change.ts#headerBreakingChange",
+  "failed": 9,
+  "by_kind": {
+   "direct/observed": {
+    "said": 9,
+    "failed": 9
+   }
+  },
+  "said_cases": 9,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 9,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 9
+  },
+  "failed_and_said": 9,
+  "failed_in_said_file": 9,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/rules/src/header-breaking-change.test.ts",
+    "BREAKING CHANGE later in the header should succeed for \"never\""
+   ],
+   [
+    "@commitlint/rules/src/header-breaking-change.test.ts",
+    "BREAKING-CHANGE in the header should succeed for \"always\""
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/rules/src/header-breaking-change.test.ts",
+    "BREAKING CHANGE later in the header should succeed for \"never\""
+   ],
+   [
+    "@commitlint/rules/src/header-breaking-change.test.ts",
+    "BREAKING CHANGE in the header should fail for \"never\""
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/cz-commitlint/src/utils/rules.ts#getMinLength",
+  "failed": 46,
+  "by_kind": {
+   "direct/observed": {
+    "said": 1,
+    "failed": 1
+   },
+   "indirect/observed": {
+    "said": 52,
+    "failed": 44
+   }
+  },
+  "said_cases": 53,
+  "said_that_do_not_run_or_are_not_stable": 1,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 45,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {
+   "direct/observed": 1,
+   "indirect/observed": 52
+  },
+  "failed_and_said": 45,
+  "failed_in_said_file": 46,
+  "missed": [],
+  "said_sample": [
+   [
+    "@commitlint/cz-commitlint/src/utils/rules.test.ts",
+    "getMinLength"
+   ],
+   [
+    "@commitlint/cz-commitlint/src/services/getRuleQuestionConfig.test.ts",
+    "empty rule should return null when must be empty"
+   ]
+  ],
+  "failed_sample": [
+   [
+    "@commitlint/cz-commitlint/src/SectionHeader.test.ts",
+    "HeaderQuestion should reserve 1 char for '!' when useExclamationMark is enabled"
+   ],
+   [
+    "@commitlint/cz-commitlint/src/SectionHeader.test.ts",
+    "getQuestionConfig should 'scope' disable multiple select by default"
+   ]
+  ]
+ },
+ {
+  "id": "js:function:@commitlint/cz-commitlint/src/index.ts#prompter",
+  "failed": 0,
+  "by_kind": {},
+  "said_cases": 0,
+  "said_that_do_not_run_or_are_not_stable": 0,
+  "suites_not_run_this_time": 0,
+  "said_and_failed": 0,
+  "tests_that_pass_unchanged": 1497,
+  "new_dead_suites": [],
+  "said": {},
+  "failed_and_said": 0,
+  "failed_in_said_file": 0,
+  "missed": [],
+  "said_sample": [],
+  "failed_sample": []
+ }
+]

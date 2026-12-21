@@ -141,6 +141,9 @@ says so.
   several things that may run. Where a walk keeps one way to a piece of code, the certainty is of that way.
 - A reply with no related test says which it is: no test cases in what was read, or test cases there and no
   relationship found. A related test is one to look at or run: it is not said to fail when the code changes.
+- A test that starts the program as another process (`execa('node', [cli])`, a spawned command-line tool) is
+  not related to what the program runs, and code a test reaches through a table it is looked up in by name (a
+  map of rules) is related only as far as the table is read (seen on commitlint, 2026-12-21).
 - Requests: `HttpClient` calls in .NET test code, and `supertest` in JavaScript when the verb is called on
   `request(app)` itself. An agent kept in a variable (`const agent = request.agent(app)`), Playwright and Cypress
   page visits, and `fetch` against a server the test starts are not tied to a route.

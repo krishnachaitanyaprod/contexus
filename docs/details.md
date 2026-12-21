@@ -64,6 +64,37 @@ out count too; merges are passed over for the commit under them), with its date 
 each time it is asked and never stored. The subject is masked like a value in code (addresses, phone and card
 numbers, keys, `@names`, the branch owner of a merged pull request); who made the commit is never read out.
 
+## Speed, size and kept revisions
+
+A read is always a full read: every file is read again, whatever changed. That is what keeps an answer the same
+as a first read would give, and two reads of the same files write the same store row for row. Its cost, measured
+on a repository of 2,612 TypeScript files (docmost, December 2026, one laptop):
+
+| | |
+|---|---|
+| A read, first or after any change | 16.5 s, 1.2 GB of memory at most |
+| A read when nothing changed | 0.3 s |
+| A question (`impact`, `context`, `find`) | 0.2 to 0.4 s |
+| `.ctx/` after a read | 111 MB: the store (93 MB) and the reader's own file, packed (18 MB) |
+| `.ctx/versions.db` once revisions are kept | 88 MB for the first, about 0.25 MB more for each later one that differs by a file |
+
+These are one repository's numbers, not a promise for another. A read grows with the size of the repository;
+there is no read of only the changed files, and none is planned until one can be shown to equal a full read.
+The size is mostly the store's text keys; making it smaller is a change of the store's layout, put off.
+
+**Kept revisions.** `.ctx/versions.db` keeps the facts of states of the code that were read: the working folder
+when a session of the MCP server starts or `contexus revisions prune` is run, and each commit `compare` or
+`revisions read` reads.
+Facts are stored once per file however many revisions hold them, so a revision costs what differs in it.
+
+- Nothing is ever dropped by itself. `contexus revisions prune` lists what the settings would drop and drops
+  nothing; `contexus revisions prune --apply` drops it. Named revisions can be dropped the same way.
+- The settings are what prune keeps, not a limit that is enforced: 50 revisions by default, least recently used
+  dropped first; `contexus revisions keep revisions=<n|none> megabytes=<n|none> days=<n|none>` changes them.
+- A pinned revision (`contexus revisions pin <revision or commit>`) and the revision in use are never dropped.
+- `.ctx/versions.db` and `.ctx/store.db` are ignored by git and can be deleted: the next read writes the store
+  again, and a commit is read again the first time it is asked about.
+
 ## Several repositories
 
 `link` fetches only the `.ctx/boundary.json` each listed service has committed on its default branch (never

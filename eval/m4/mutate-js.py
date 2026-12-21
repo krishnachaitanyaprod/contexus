@@ -5,16 +5,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 read, run, n, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 ENV = dict(os.environ, CONTEXUS_NO_BACKGROUND='1', CONTEXUS_DOTNET='none')
 CTX = ['node', os.path.join(ROOT, 'js/bin/contexus.js')]
-MOUNTS = open(os.path.expanduser('~/Downloads/contexus-m1/isolated/w/audit/dm-mounts.txt')).read().split('\n')
-MOUNTS = [x for x in MOUNTS if x]
+# Another repository than docmost: MUT_JS_DIR (the folder the tests are run from, in the repository), MUT_JS_CMD (the
+# command, writing jest's or vitest's JSON to /work/.jest.json), MUT_JS_MOUNTS (a file of docker mounts, or empty),
+# MUT_JS_SOURCE (SQL: which files' functions are made to throw), MUT_JS_LIMIT (docker memory).
+DIR = os.environ.get('MUT_JS_DIR', 'apps/server')
+CMD = os.environ.get('MUT_JS_CMD', 'node_modules/.bin/jest --json --outputFile=/work/.jest.json --silent')
+_m = os.environ.get('MUT_JS_MOUNTS', os.path.expanduser('~/Downloads/contexus-m1/isolated/w/audit/dm-mounts.txt'))
+MOUNTS = [x for x in open(_m).read().split('\n') if x] if _m else []
+SOURCE = os.environ.get('MUT_JS_SOURCE', "file like 'apps/server/src/%' and file not like '%.spec.ts' and file not like '%/migrations/%'")
 def ctx(*a): return subprocess.run(CTX + list(a), cwd=read, env=ENV, capture_output=True, text=True).stdout
 def norm(s): return re.sub(r'\s+', ' ', s.replace(' > ', ' ')).strip()
 def tests():
     j = run + '/.jest.json'
     if os.path.exists(j): os.remove(j)
     subprocess.run(['docker', '--context', 'colima-ctxiso', 'run', '--rm', '--network=none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--memory', '5g',
-        '-v', run + ':/work'] + MOUNTS + ['-e', 'HOME=/tmp', '-e', 'CI=1', '-e', 'NO_COLOR=1', '-w', '/work/apps/server', 'node:25', 'sh', '-c',
-        'node_modules/.bin/jest --json --outputFile=/work/.jest.json --silent >/dev/null 2>&1'], capture_output=True, text=True)
+        '-v', run + ':/work'] + MOUNTS + ['-e', 'HOME=/tmp', '-e', 'CI=1', '-e', 'NO_COLOR=1', '-w', '/work/' + DIR, 'node:25', 'sh', '-c',
+        CMD + ' >/dev/null 2>&1'], capture_output=True, text=True)
     r = json.load(open(j)); ok, bad, dead = set(), set(), set()
     for s in r['testResults']:
         f = s['name'].replace('/work/', '')
@@ -28,7 +34,7 @@ if len(sys.argv) > 5:
     stable = {tuple(x.split(' :: ', 1)) for x in json.load(open(sys.argv[5]))['stable']}
     base_ok = {t for t in base_ok if t in stable}
 print('baseline passing', len(base_ok), 'suites that do not run', len(base_dead), flush=True)
-rows = json.loads(ctx('sql', "select id,name,file,line_start,line_end from entities where kind in ('method','function') and file like 'apps/server/src/%' and file not like '%.spec.ts' and file not like '%/migrations/%' and line_end>line_start+1", '--json'))
+rows = json.loads(ctx('sql', "select id,name,file,line_start,line_end from entities where kind in ('method','function') and " + SOURCE + " and line_end>line_start+1", '--json'))
 rows.sort(key=lambda r: hashlib.sha1(r['id'].encode()).hexdigest())
 case_files = {}
 for c in json.loads(ctx('sql', "select name, file from entities where attrs like '%\"test_case\":true%'", '--json')): case_files.setdefault(c['name'], []).append(c['file'])
