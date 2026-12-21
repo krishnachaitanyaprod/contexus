@@ -726,9 +726,13 @@ export class Retriever {
    */
   private testsFor(own: Set<string>, seen: Map<string, Step>, offset: number, base: number, items: Item[], notes: string[]): void {
     const rank = { direct: 0, indirect: 1, inferred: 2 } as const;
+    const first = this.ent([...own][0] ?? '');
+    const about = { name: first ? short(first.name) : 'it', ref: first ? this.store.ref(first.id) : '' };
     const best = new Map<string, Item>();
     const take = (t: Edge, relationship: 'direct' | 'indirect' | 'inferred', dist: number, through?: string[]) => {
       const it = this.fact(t, 'tests', base * (relationship === 'direct' ? 1 : relationship === 'indirect' ? Math.pow(0.85, dist) : 0.5), { relationship, depth: dist > 0 ? dist : undefined, through, test: true });
+      // What the test touches is not what was asked about: said, so that the line stands on its own.
+      if (this.store.ref(t.dst) !== about.ref) it.detail = [it.detail, `${relationship === 'inferred' ? 'which holds' : 'which reaches'} ${about.name}`].filter(Boolean).join('; ');
       const was = best.get(t.src);
       if (!was || rank[relationship] < rank[was.relationship!] || (relationship === was.relationship && (it.depth ?? 0) < (was.depth ?? 0))) best.set(t.src, it);
     };
@@ -762,7 +766,7 @@ export class Retriever {
     items.push(...best.values());
     notes.push(best.size > 0
       ? 'Tests are related to code by what the text of the code says: direct (the test\'s own code calls, creates or requests it), indirect (it does that to code that reaches it, so many calls away) or inferred (only a name says so). Nothing was run: this is not coverage, and it does not say that a test passes or checks the behaviour asked about.'
-      : 'No test in the store calls, creates, requests or is named after this, itself or through the calls followed. Nothing was run: a test may still reach it in a way the text does not show (reflection, a running server, data).');
+      : `No test in the store calls, creates, requests or is named after ${about.name}, itself or through the calls followed. Nothing was run: a test may still reach it in a way the text does not show (reflection, a running server, data).`);
   }
 
   /** A call of a route or message this repository serves itself: the fields the two sides' readers saw, side by side, from the boundary file of the last read. */
@@ -904,7 +908,7 @@ export class Retriever {
         this.atCall(x, 1.5 * w, items);
       }
       const above = this.waysIn(own, depth + 3, 2.2 * w, items, notes);
-      if (this.derivedTests) this.testsFor(new Set([id, ...own]), above, 0, 1.4 * w, items, notes);
+      if (this.derivedTests && e.kind !== 'project') this.testsFor(new Set([id, ...own]), above, 0, 1.4 * w, items, notes);
     }
     // History is part of the reply when it was asked for, or when the task's own words are about change over time; never otherwise.
     const byWords = a.history === undefined && typeof a.task === 'string' && AsksAboutTime.test(a.task);

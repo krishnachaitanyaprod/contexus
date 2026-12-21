@@ -80,14 +80,14 @@ public sealed partial class LinkTests
 
         // Indirect: the tests of Place reach Total one call on; the test named after Pricing has no call of it at all.
         var total = Ask("brief", "Pricing.Total");
-        Assert.Matches(@"Place_gives_the_total tests OrderService\.Place \(by a call; framework xunit\) \S+:7 \[1 call in; indirect; test\]", total);
-        Assert.Matches(@"PricingTests tests Api\.Pricing \(cases 1\) \S+:12 \[by name only; test; inferred by test\.type-name: the type is named after it; no call of it was found in its test cases\]", total);
+        Assert.Matches(@"Place_gives_the_total tests OrderService\.Place \(by a call; framework xunit; which reaches Pricing\.Total\) \S+:7 \[1 call in; indirect; test\]", total);
+        Assert.Matches(@"PricingTests tests Api\.Pricing \(cases 1; which holds Pricing\.Total\) \S+:12 \[by name only; test; inferred by test\.type-name: the type is named after it; no call of it was found in its test cases\]", total);
         Assert.DoesNotMatch(@"\[direct; test\]", total);
 
         // A request written with its values is the one route whose shape it fits: said as inferred, and it reaches
         // Cancel through the lambda that answers that route, not through the other lambda of the same method.
         var cancel = Ask("brief", "OrderService.Cancel");
-        Assert.Matches(@"OrdersApiTests\.Delete_answers_ok tests DELETE /orders/\{\} \(DELETE /orders/3; by a request it sends; framework xunit\) \S+:20 \[2 calls in; indirect; test; inferred by route\.shape", cancel);
+        Assert.Matches(@"OrdersApiTests\.Delete_answers_ok tests DELETE /orders/\{\} \(DELETE /orders/3; by a request it sends; framework xunit; which reaches OrderService\.Cancel\) \S+:20 \[2 calls in; indirect; test; inferred by route\.shape", cancel);
         Assert.Contains("Program.<Main>$ serves_http DELETE /orders/{}", cancel);
         Assert.DoesNotContain("POST /orders", cancel);
         Assert.DoesNotContain("Place_gives_the_total", cancel);

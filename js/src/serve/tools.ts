@@ -34,7 +34,7 @@ const entity = { type: 'string', description: 'A name (Class.method, a function,
 export const Tools: Tool[] = [
   {
     name: 'context', example: 'context symbols=OrderService.place,"POST /api/orders" files=src/orders/service.ts',
-    description: 'Facts relevant to a task, within a token budget: the code named or changed, what starts it (routes, jobs, events), what it does (tables, HTTP calls, messages, settings, checks), who uses it, tests, other repositories that depend on it, and what could not be resolved. Give at least one of symbols, files, diff or task. Call before changing code and again after edits.',
+    description: 'Facts relevant to a task, within a token budget: the code named or changed, what starts it (routes, jobs, events), what it does (tables, HTTP calls, messages, settings, checks), who uses it, the tests related to it (direct, indirect or by name only; read from the text, never coverage), other repositories that depend on it, and what could not be resolved. Give at least one of symbols, files, diff or task. Call before changing code and again after edits; for a review, diff=<base> gives this for the changed code and `compare` gives the changes themselves.',
     properties: {
       task: { type: 'string', description: 'The task in a few words. Matched by name only, so prefer symbols or files when known.' },
       symbols: { type: 'array', items: { type: 'string' }, description: 'Names, routes or handles the task is about.' },
@@ -62,7 +62,7 @@ export const Tools: Tool[] = [
     run: (r, a) => out(a, r.slice(str(a, 'entity'), num(a, 'depth'))),
   },
   {
-    name: 'impact', example: 'impact entity=OrderService.place', description: 'What depends on an entity, for a change to it: direct users, the routes, jobs and events that reach it, tests, and code in other linked repositories that calls its routes or handles its messages.',
+    name: 'impact', example: 'impact entity=OrderService.place', description: 'What depends on an entity, for a change to it: direct users, the routes, jobs and events that reach it, the tests the store relates to it (direct, indirect or by name only; read from the text, never coverage), and code in other linked repositories that calls its routes or handles its messages.',
     properties: { entity, depth: { type: 'number', description: 'How many calls to follow upward (default 8).' }, history: { type: 'boolean', description: 'Also the last commits that changed it (commit, day, subject; never who). Left out unless true.' }, ...common }, required: ['entity'],
     run: (r, a) => out(a, r.impact(str(a, 'entity'), num(a, 'depth'), flag(a, 'history'))),
   },

@@ -127,6 +127,25 @@ Required by v1 and **not there yet**:
   column named `deletedAt`), `result` on calls whose name looks like a check, test detection by path.
 - `guards`, `refuses`, `validates` are recorded as read; whether a guard is enforced is not a fact the store
   holds, and retrieval does not say it.
+- `tests` edges (Milestone 4), written by the core at the merge and not by a reader (`origin: derived`,
+  `engine: core`): from a test case to code it calls, creates or sends a request to (`attrs.relationship: direct`,
+  `attrs.by`, `attrs.through` for a helper of the tests, the provenance and line of the reader's own fact), and
+  from a test type or file to the one thing it is named after when none of its cases touches that thing
+  (`relationship: inferred`, `rule: test.type-name` or `test.file-name`). A test that reaches code through other
+  code is not stored: retrieval works that out and calls it indirect. No `tests` fact says anything was run.
+  `meta.derived` counts them. A test case is a .NET method with a test attribute of xunit, NUnit or MSTest, or a
+  JavaScript `it`/`test` call, which the reader stores as a function with `attrs.test_case`, `test_name`,
+  `suite`, `framework`, and `skipped` or `todo`.
+- `references_package` edges say three versions apart: `declared` (as the manifest writes it; `declared_in` when a
+  central file sets it), `resolved` with `resolved_from` (a lock file, or a restore's `obj/project.assets.json`),
+  and nothing about what is deployed. `version` stays as before for older readers of the store. What is deployed
+  is read at question time from `.ctx/deployed.json`, a record the repository's own pipeline writes
+  (`js/src/deployed.ts`), and is otherwise said not to be recorded.
+- New ways in from the JavaScript reader: `serves_graphql` to a `graphql_operation` (a resolver, with the guards
+  of its method and class as `calls` with `via: guard`), and `runs_job` to a `job` named `schedule <method>` with
+  `attrs.schedule` (a `@Cron`, `@Interval` or `@Timeout` method).
+- What the store could hold beyond code, and where the design stops: docs/knowledge-schema.md.
+
 - A query the database changes itself (`Where(...).ExecuteUpdate()`) is a write and not a read of its table.
   The .NET harvester follows this; the JavaScript one was not checked for it.
 
@@ -137,7 +156,7 @@ Retrieval treats relations in four groups and nothing more:
 | Group | Relations | Used for |
 |---|---|---|
 | Walk | `calls`, `creates`, `resolves_to`, `references`, `renders`, `includes` | Following code to the code it runs |
-| Triggers | `serves_http`, `serves_grpc`, `serves_wcf`, `runs_job`, `handles_event`, `consumes` | What starts a piece of code |
+| Triggers | `serves_http`, `serves_grpc`, `serves_wcf`, `serves_graphql`, `runs_job`, `handles_event`, `consumes` | What starts a piece of code |
 | Effects | `writes_table`, `reads_table`, `calls_http`, `calls_grpc`, `publishes`, `enqueues`, `reads_config`, `guards`, `refuses`, `validates`, `throws`, cache and procedure relations | What code does besides calling its own code |
 | Uses | Walk plus `uses_type`, `inherits`, `implements`, `overrides`, `injects`, `registered_as` | Impact |
 

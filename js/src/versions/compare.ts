@@ -381,6 +381,7 @@ export function text(c: Comparison, budget = 3000, all = false, only: readonly s
   }
   for (const n of c.notes) tail.push(`note: ${n}`);
   tail.push('Source for a line: `evidence id=<f:…> rev=<commit>` with the commit of that side.');
+  tail.push('What uses the changed code, what reaches it and which tests the store relates to it: `context diff=<the earlier commit>`, asked in the working folder of the later side.');
   used += tokens(tail.join('\n'));
   const at = (s: Side | undefined, label: string) => (s && (s.file || s.id) ? ` ${label} ${s.file ?? ''}${s.file && s.line ? `:${s.line}` : ''}${s.id ? ` [${s.id}]` : ''}` : '');
   let left = 0;

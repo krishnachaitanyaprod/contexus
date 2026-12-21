@@ -2,7 +2,7 @@
 // reaches it) or inferred (only a name says so). Read from the text; never said to be coverage.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, cpSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, cpSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -72,7 +72,7 @@ test('the reply never calls it coverage, and says so when no test is found', () 
   // DELETE /cart/{} has no test: said, with what that does and does not mean.
   const none = impact('DELETE /cart/{}');
   assert.equal(tests(none).length, 0);
-  assert.ok(none.notes.some(n => /^No test in the store calls, creates, requests or is named after this/.test(n) && /Nothing was run/.test(n)), JSON.stringify(none.notes));
+  assert.ok(none.notes.some(n => /^No test in the store calls, creates, requests or is named after DELETE \/cart\/\{\}/.test(n) && /Nothing was run/.test(n)), JSON.stringify(none.notes));
   // A request a test sends is not a way out of the application.
   const b = JSON.stringify(JSON.parse(run(dir, 'retrieve', 'slice', 'entity=POST /cart', 'format=json').stdout).items);
   assert.ok(!/supertest/.test(b));
@@ -95,4 +95,44 @@ test('a package version is said for what it is: declared, resolved from the lock
   const watched = JSON.parse(db.prepare("SELECT value FROM meta WHERE key = 'watched'").get().value);
   db.close();
   assert.ok(Object.hasOwn(watched, 'web/package-lock.json'), JSON.stringify(Object.keys(watched)));
+});
+
+test('for a review: compare gives the changes as facts, and context gives the tests and users of what changed', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'ctx-review-'));
+  try {
+    cpSync(join(here, 'fixtures', 'tests'), repo, { recursive: true });
+    const git = (...a) => { const r = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+    git('init', '-q'); git('add', '-A'); git('commit', '-qm', 'first');
+    // The change under review: an answer's field renamed, a new function no test knows, a package asked for in a newer range.
+    const edit = (f, from, to) => { const p = join(repo, f); const t = readFileSync(p, 'utf8'); assert.ok(t.includes(from), f); writeFileSync(p, t.replace(from, to)); };
+    edit('web/src/app.ts', 'res.json({ total: addToCart([], req.body.sku) });', 'res.json({ sum: addToCart([], req.body.sku) });');
+    edit('web/src/price.ts', 'export function discount', 'export function rounded(t: number) { return Math.round(t); }\nexport function discount');
+    edit('web/package.json', '"express": "^4.19.0"', '"express": "^5.0.0"');
+    assert.equal(run(repo, 'index', '.').status, 0);
+
+    const c = run(repo, 'retrieve', 'compare', 'from=HEAD');
+    assert.equal(c.status, 0, c.stderr + c.stdout);
+    // The contract: which field went and which came, with the line on each side.
+    assert.match(c.stdout, /~ app\.post\('\/cart'\) serves_http POST \/cart — answers: no longer "total", now "sum" was web\/src\/app\.ts:4 .* now web\/src\/app\.ts:4/);
+    assert.match(c.stdout, /\+ function rounded .*now web\/src\/price\.ts:2/);
+    // The package: what is asked for changed; the lock file still says what was picked before, and that is not touched.
+    assert.match(c.stdout, /~ web references_package express — declared: \^4\.19\.0 -> \^5\.0\.0/);
+    assert.doesNotMatch(c.stdout, /resolved: 4\.19\.2 ->/);
+    assert.match(c.stdout, /which tests the store relates to it: `context diff=/);
+    // No judgement of the change anywhere.
+    assert.doesNotMatch(c.stdout, /\b(breaking|risky|safe|should|must fix|looks good)\b/i);
+
+    const r = run(repo, 'retrieve', 'context', 'diff=HEAD', 'format=json', 'budget=8000');
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const ctx = JSON.parse(r.stdout);
+    const seeds = ctx.items.filter(i => i.section === 'seeds').map(i => i.dst);
+    assert.ok(seeds.includes("app.post('/cart')") && seeds.includes('rounded'), JSON.stringify(seeds));
+    // The test that sends the request to the changed route, as what it is.
+    const t = ctx.items.filter(i => i.section === 'tests');
+    assert.ok(t.some(i => i.src === "test('cart > posts to the route')" && i.dst === 'POST /cart' && i.relationship === 'indirect' && /which reaches app\.post/.test(i.detail)), JSON.stringify(t));
+    // The new function: only the file's name relates a test to it, and the reply says that is all.
+    assert.ok(t.some(i => i.src === 'web/src/price.test.ts' && i.relationship === 'inferred' && /which holds rounded/.test(i.detail)), JSON.stringify(t));
+    assert.ok(!t.some(i => i.relationship === 'direct' && /rounded/.test(i.dst)));
+    assert.ok(ctx.notes.some(n => /Nothing was run: this is not coverage/.test(n)));
+  } finally { rmSync(repo, { recursive: true, force: true }); }
 });

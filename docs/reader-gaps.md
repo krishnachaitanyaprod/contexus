@@ -1,6 +1,6 @@
 # What the readers do not read yet
 
-Known gaps of the two readers, as of Milestone 3. A gap here means the fact is absent from the store, not that it
+Known gaps of the two readers and of retrieval, as of Milestone 4. A gap here means the fact is absent from the store, not that it
 is wrong. Where a reader sees that something is there and cannot name it, it says so in the store (an `_open`
 flag, an `unresolved` gap, `possible`), and that is listed under "said as open" and is not a gap in this sense.
 
@@ -71,9 +71,6 @@ function marks `takes_open`, which is conservative and common, also on GET handl
 its titles and sentences, is removed. Its tests now check the facts, their file and line, how each was arrived at
 (resolved, or inferred and by which rule) and what must be absent. What that showed is not served yet:
 
-- A way in that is not a route, job or message: a GraphQL mutation or a `@Cron` method is known only by the
-  decorators on its line (shown with a caller: "X has decorators Cron('0 3 * * *')"). `impact` does not list it as
-  an entry point, and a guard written on a resolver's class is not a step.
 - A `switch` on what the caller gives: the call says "in the case permission is ...", and the caller's call says
   "gives permission = ...". The walk does not narrow to that case: every case is shown, each under a condition.
   The same holds for a listener that switches on an event's name.
@@ -93,8 +90,56 @@ its titles and sentences, is removed. Its tests now check the facts, their file 
 - A route whose handler is an expression the reader could not follow: only the route's own line is walked, and
   the reply says so.
 - `brief` with no name prints `.ctx/README.md`; nothing sums up the databases or the areas of routes.
-- The `unreachable` mark is shown by the retrieval tools, `flow` and the boundary file. `callers`, `show` and
-  the pages do not show it yet.
+- The `unreachable` mark is shown by the retrieval tools, `flow`, `callers`, `show` and the boundary file. The
+  Markdown pages do not show it yet.
+
+## Tests (Milestone 4)
+
+A `tests` fact is a relationship read from the text. It is never coverage: nothing is run, and a reply with tests
+says so.
+
+- A test case is known by an attribute of xunit, NUnit or MSTest, or by an `it`/`test`/`specify` call in a file
+  the JavaScript reader takes for a test file. Test cases made another way are not known as such: a custom
+  attribute that derives from `FactAttribute`, SpecFlow and Reqnroll steps, a table of cases built at run time,
+  a `test()` call through a wrapper of the repository's own.
+- What a test touches is what its own code, or a helper written with the tests up to three calls in, calls,
+  creates or requests. Not seen: code reached through a mock or a container (`services.GetRequiredService<T>()`),
+  through reflection, through a base test class's set-up method, or through `beforeEach`.
+- Requests: `HttpClient` calls in .NET test code, and `supertest` in JavaScript when the verb is called on
+  `request(app)` itself. An agent kept in a variable (`const agent = request.agent(app)`), Playwright and Cypress
+  page visits, and `fetch` against a server the test starts are not tied to a route.
+- A request written with its values (`DELETE /orders/3`) is tied to the one served route whose shape fits best,
+  and said as inferred (`route.shape`). When two fit equally it stays tied to the address as written.
+- Indirect is by the calls the store has: what the walk up cannot follow (an interface with no implementation
+  found, a callback, a message between services) ends it. A test in another repository is not related.
+- By name only: `XTests`, `XTest`, `XSpec`, `XShould`, `XFixture` and one type named `X`; `x.test.ts`, `x.spec.ts`
+  or `__tests__/x.ts` and the file `x` beside it or one folder up. More than one candidate gives no fact.
+- A kept revision written before this milestone has no `tests` facts; for it, tests are told by their files as
+  before, with no relationship named.
+
+## Package versions (Milestone 4)
+
+- Resolved versions are read from `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`,
+  `packages.lock.json` and `obj/project.assets.json`. Not read: `bun.lock`, Paket, `Directory.Build.props`
+  conditions, a version set by an MSBuild property (`$(AspNetVersion)` is given as written).
+- Only packages a project declares are given: what they bring in with them (transitive) is not in the store.
+- A yarn lock is matched by the name and the range the manifest writes; a range written differently in the two
+  files gives "not recorded".
+- Deployed is only what `.ctx/deployed.json` says. Image tags in Dockerfiles, compose files and Kubernetes
+  manifests are not read, and would say what is asked to be deployed, not what runs. Linking to another
+  repository does not use the record: a neighbour's revision is still recorded, pinned or a candidate by time.
+
+## Review (Milestone 4)
+
+No new tool. `compare from=<base>` gives what changed as facts (routes and their fields, tables, checks, calls,
+packages with declared and resolved versions, tests facts, unresolved); `context diff=<base>` gives, for the
+changed code, what it does, what uses it, the ways in, other repositories, and the tests related to it with
+their relationship, and names a changed thing no test is related to. Neither says whether a change is right.
+
+- `context diff=` is about the working folder: for two commits neither of which is checked out, `compare` gives
+  the changes and `context` cannot be asked.
+- A change inside a method that alters no recorded fact (a constant, a calculation) is in neither; `compare`
+  says how many members have other text and the same facts.
 
 ## Other
 
