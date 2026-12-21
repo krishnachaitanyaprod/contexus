@@ -9,7 +9,7 @@ public static class Indexer
     public sealed record Harvested(Facts Facts, int ProjectsRead, int ProjectsFull, int ProjectsSkipped, IReadOnlyList<string> Problems, int Masked);
 
     /// <summary>What this reader records beyond the relations every reader has: the code after the readers asks the store, not the reader's name.</summary>
-    public const string Records = "member_reads,hands_on";
+    public const string Records = "member_reads,hands_on,sends";
 
     /// <summary>The facts of a folder as one store file and nothing else: no pages, nothing written into the
     /// folder. This is the whole of what the reader hands on: everything after it works from this file. `workTree`:

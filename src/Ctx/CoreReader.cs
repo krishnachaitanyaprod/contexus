@@ -534,11 +534,13 @@ public sealed partial class CoreReader(string root, Facts facts)
                 break;
             case IPropertySymbol p:
                 a["type"] = p.Type.ToDisplayString(Short);
+                if (ContractFields.WireName(p) is { } wire) a["wire_name"] = wire;
                 if (p.OverriddenProperty is { } op && Target(op, allowSystem: true) is { } opId) facts.Edge(id, "overrides", opId, file, e.LineStart);
                 UsesTypes(id, [p.Type, .. p.Parameters.Select(x => x.Type)], file, e.LineStart);
                 break;
             case IFieldSymbol f:
                 a["type"] = f.Type.ToDisplayString(Short);
+                if (ContractFields.WireName(f) is { } written) a["wire_name"] = written;
                 // A constant's value is kept (it is part of what the code says) unless it looks like a secret.
                 if (f.HasConstantValue && (f.ConstantValue is string text ? Redact.Constant(f.Name, text) : f.ConstantValue?.ToString()) is { } kept) a["value"] = kept;
                 if (f.ContainingType.TypeKind != TypeKind.Enum) UsesTypes(id, [f.Type], file, e.LineStart);
