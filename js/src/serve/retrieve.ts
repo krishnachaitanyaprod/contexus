@@ -9,6 +9,12 @@ import * as search from '../search.js';
 import * as boundary from '../boundary.js';
 import * as contract from '../contract.js';
 import * as past from '../history.js';
+import * as load from '../load.js';
+import * as linker from '../linker.js';
+import { doors as doorsFrom } from '../indexer.js';
+import { basename } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import * as gitSafe from '../git.js';
 import * as versions from '../versions/db.js';
 import * as compared from '../versions/compare.js';
 import { Edge, Ent, FileState, Gap, Revision, Store } from './store.js';
@@ -225,7 +231,9 @@ export class Retriever {
       const l = this.links();
       notes = [...notes, l.recorded
         ? 'Connections to other repositories are the ones kept with this revision: the other side is as its own context was when they were made, and is not checked against what it is now.'
-        : 'No connections to other repositories were kept with this revision: none are shown, whatever is linked now.'];
+        : l.then !== undefined
+          ? `No connections to other repositories were kept with this revision. The ones shown were worked out now, by the rules of \`contexus link\`, from this revision's own ways in and out and each neighbour's context as it was at its last commit before this revision's commit (${l.then.join('; ') || 'none could be placed'}). What is linked now was not used.${(l.thenMissing ?? []).length > 0 ? ` Not placed, so nothing is said about them: ${l.thenMissing!.join('; ')}.` : ''}`
+          : 'No connections to other repositories were kept with this revision: none are shown, whatever is linked now.'];
     }
     return { query, revision: this.store.revision(), items: list, totals, notes, ...more };
   }
@@ -763,8 +771,13 @@ export class Retriever {
     const data: Links = { in: new Map(), out: new Map(), services: [], ownMoved: false, moved: [] };
     const path = join(this.store.root, '.ctx', 'links.json');
     // A kept revision has the links that were made from its own ways in and out, when any were kept with it; never today's.
-    const kept = this.store.kept ? (this.store.db.prepare('SELECT json FROM link_sets WHERE rev = ?').get(this.store.kept.row.id) as { json: string } | undefined)?.json ?? null : null;
+    let kept = this.store.kept ? (this.store.db.prepare('SELECT json FROM link_sets WHERE rev = ?').get(this.store.kept.row.id) as { json: string } | undefined)?.json ?? null : null;
+    // Links are kept with a revision at the commit the folder was at. An older commit with the same code is the same
+    // revision, but the other repositories were not then what they were when those links were made: not borrowed.
+    if (this.store.kept && kept !== null) { try { const at = (JSON.parse(kept) as { kept_at_commit?: string }).kept_at_commit; if (at && at !== this.store.kept.commit) kept = null; } catch { /* shown as unreadable below */ } }
     data.recorded = this.store.kept ? kept !== null : null;
+    // None kept with it: worked out from each side as it was at that time, never from what is linked now.
+    if (this.store.kept && kept === null) { const then = this.linksThen(path); if (then) { kept = then.json; data.then = then.said; data.thenMissing = then.missing; } }
     if (this.store.kept ? kept !== null : existsSync(path)) {
       try {
         const doc = JSON.parse(kept ?? readFileSync(path, 'utf8')) as { made_from?: string | null; services?: { name: string; at: string | null; source?: string; boundary?: string; folder?: boolean }[]; links?: Record<string, unknown>[] };
@@ -800,11 +813,55 @@ export class Retriever {
     return this.linkData = data;
   }
   linked(): string[] { return this.links().services; }
+
+  /**
+   * For a revision of the past: which neighbours are listed today, and for each one that is a folder in git here, its
+   * last commit before this revision's commit and its ways in and out as its own context had them at that commit (the
+   * revision it kept of it, else the boundary file committed there). A neighbour without either is named as not placed.
+   */
+  private linksThen(listPath: string): { json: string; said: string[]; missing: string[] } | null {
+    const k = this.store.kept;
+    if (!k || !existsSync(listPath)) return null;
+    try {
+      const doc = JSON.parse(readFileSync(listPath, 'utf8')) as { services?: { name: string; source?: string; folder?: boolean }[] };
+      const time = this.store.git('show', '-s', '--format=%ct', k.commit)?.trim() ?? '';
+      if (!/^\d+$/.test(time) || (doc.services ?? []).length === 0) return null;
+      const own = doorsFrom(load.factsIn(this.store.db).facts, this.store.meta);
+      const said: string[] = [], missing: string[] = [];
+      const others: { name: string; source: string; at: string; doors: boundary.Door[] }[] = [];
+      for (const s of doc.services ?? []) {
+        const name = clean(s.name);
+        if (!s.folder || !s.source) { missing.push(`${name} (it is not a folder on this machine: its past is not read over the network by a question)`); continue; }
+        const folder = resolve(this.store.root, s.source);
+        const git = (...a: string[]): string | null => { try { return execFileSync('git', gitSafe.args(folder, a), { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString('utf8'); } catch { return null; } };
+        const commit = git('rev-list', '-1', `--before=${time}`, 'HEAD')?.trim() ?? '';
+        if (!/^[0-9a-f]{40}$/.test(commit)) { missing.push(`${name} (it has no commit that old, or is not in git)`); continue; }
+        // Its own kept revision of that commit, when it has one with its ways in; else the context it had committed there.
+        let text: string | null = null, how = 'the revision its own store keeps of that commit';
+        const theirs = versions.openForReading(folder);
+        if (theirs) {
+          try {
+            for (const r of versions.ofCommit(theirs, commit)) {
+              text = (theirs.prepare('SELECT d.json AS json FROM boundaries b JOIN boundary_docs d ON d.hash = b.hash WHERE b.rev = ?').get(r.id) as { json: string } | undefined)?.json ?? null;
+              if (text !== null) break;
+            }
+          } catch { /* an older versions file */ } finally { theirs.close(); }
+        }
+        if (text === null) { text = git('show', `${commit}:./.ctx/${boundary.Name}`); how = 'its context as committed there'; }
+        if (text === null) { missing.push(`${name} (at its commit ${commit.slice(0, 10)} no context was committed, and it keeps no revision of that commit)`); continue; }
+        try { others.push({ name, source: s.source, at: `commit ${commit.slice(0, 12)}, ${how}`, doors: boundary.parse(text) }); said.push(`${name} at ${commit.slice(0, 10)}, ${how}`); }
+        catch { missing.push(`${name} (its context at commit ${commit.slice(0, 10)} is not readable)`); }
+      }
+      return { json: linker.linksBetween(basename(this.store.root), own, others), said, missing };
+    } catch { return null; }
+  }
 }
 
 interface Links {
   /** For a kept revision: whether links were kept with it. Null for the working folder's store. */
   recorded?: boolean | null;
+  /** For a kept revision with no links kept: each neighbour and the commit of it that was used. And the neighbours that could not be placed, with why. */
+  then?: string[]; thenMissing?: string[];
   in: Map<string, NonNullable<Item['other_repository']>[]>;
   out: Map<string, NonNullable<Item['other_repository']>[]>;
   services: string[];

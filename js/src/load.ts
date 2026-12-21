@@ -1,5 +1,5 @@
 import { Facts, Attrs } from './facts.js';
-import { openReadOnly } from './sqlite.js';
+import { Database, openReadOnly } from './sqlite.js';
 
 /** What a store says about itself and the reader that wrote it. */
 export type Meta = Record<string, string>;
@@ -10,7 +10,12 @@ export type Meta = Record<string, string>;
  */
 export function facts(path: string): { facts: Facts; meta: Meta; lines: Map<string, string> } {
   const db = openReadOnly(path);
-  try {
+  try { return factsIn(db); } finally { db.close(); }
+}
+
+/** The same from tables that are open already: a store, or the views of a kept revision. */
+export function factsIn(db: Database): { facts: Facts; meta: Meta; lines: Map<string, string> } {
+  {
     const f = new Facts();
     const meta: Meta = {};
     for (const r of db.prepare('SELECT key, value FROM meta').all() as { key: string; value: string | null }[]) meta[r.key] = r.value ?? '';
@@ -36,7 +41,5 @@ export function facts(path: string): { facts: Facts; meta: Meta; lines: Map<stri
     const lines = new Map<string, string>();
     for (const r of db.prepare("SELECT id, line FROM search WHERE line <> ''").all() as { id: string; line: string }[]) lines.set(r.id, r.line);
     return { facts: f, meta, lines };
-  } finally {
-    db.close();
   }
 }

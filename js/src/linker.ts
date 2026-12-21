@@ -317,6 +317,17 @@ function ignore(ctx: string): void {
  * The same matches as the page, as data for the retrieval layer: which calls of this repository another one answers
  * (out), which of its routes and messages another one uses (in), and the commit of each neighbour's context.
  */
+/**
+ * The links of a revision of the past, worked out from doors that are given: this repository's as that revision had
+ * them, and each neighbour's as its own context had them at the commit named in `at`. Matched as `link` matches.
+ */
+export function linksBetween(name: string, own: Door[], others: { name: string; source: string; at: string; doors: Door[] }[]): string {
+  const services: Service[] = [{ name, source: 'this repository', at: null, doors: own, problem: null, self: true },
+    ...others.map(o => ({ ...o, problem: null, self: false }))];
+  const { hits, unmatched } = match(services);
+  return linksJson(services, hits, unmatched);
+}
+
 function linksJson(services: Service[], hits: Hit[], unmatched: Door[]): string {
   const side = (d: Door) => ({ key: d.key, text: d.text, member: d.member, file: d.file, line: d.line, inferred: d.inferred || undefined });
   const links: object[] = [];

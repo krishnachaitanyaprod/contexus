@@ -245,7 +245,7 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
                   ON CONFLICT(rev, commit_sha, dirty) DO UPDATE SET seen_at = excluded.seen_at, branch = COALESCE(excluded.branch, branch), as_commit = MAX(as_commit, excluded.as_commit)`)
         .run(idn.id, state.commit, state.dirty, state.uncommitted, state.branch, now(), asCommit ? 1 : 0);
       db.prepare('UPDATE revisions SET used_at = ? WHERE id = ?').run(now(), idn.id);
-      if (ctxDir !== null) keepCorrelation(db, idn.id, ctxDir, snapshot);
+      if (ctxDir !== null) keepCorrelation(db, idn.id, ctxDir, snapshot, state.commit);
       db.exec('COMMIT');
       result.seconds = (Date.now() - started) / 1000;
       return result;
@@ -262,7 +262,7 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
  * The ways in and out this revision had (boundary.json) and the links made from them (links.json), kept with the
  * revision when they were written for it: the boundary no older than the store, the links made from that boundary.
  */
-function keepCorrelation(db: Database, rev: string, ctxDir: string, snapshot: string): void {
+function keepCorrelation(db: Database, rev: string, ctxDir: string, snapshot: string, commit: string | null = null): void {
   const bpath = join(ctxDir, 'boundary.json');
   let hash: string | null = null;
   try {
@@ -280,7 +280,7 @@ function keepCorrelation(db: Database, rev: string, ctxDir: string, snapshot: st
     const doc = JSON.parse(text) as { made_from?: string | null; services?: { name: string; source?: string; boundary?: string; commit?: string }[] };
     if (doc.made_from !== hash) return;
     db.prepare('INSERT INTO link_sets(rev, made_from, json, kept_at) VALUES (?, ?, ?, ?) ON CONFLICT(rev) DO UPDATE SET made_from = excluded.made_from, json = excluded.json, kept_at = excluded.kept_at')
-      .run(rev, doc.made_from, text, now());
+      .run(rev, doc.made_from, commit ? JSON.stringify({ ...doc, kept_at_commit: commit }) : text, now());
     db.prepare('DELETE FROM link_sides WHERE rev = ?').run(rev);
     const side = db.prepare('INSERT OR REPLACE INTO link_sides(rev, service, source, other_boundary, other_commit, other_rev) VALUES (?, ?, ?, ?, ?, ?)');
     for (const s of doc.services ?? []) {
