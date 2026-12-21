@@ -6,7 +6,7 @@ neither knows the other's code. It describes the store as both harvesters write 
 
 ## Since this was written
 
-- A reader's own file (`.ctx/parts/<engine>.db`) is schema 4: ids no longer hold the line. The merged
+- A reader's own file (`.ctx/parts/<engine>.db`, kept packed as `.db.gz` since 2026-12-21) is schema 4: ids no longer hold the line. The merged
   `.ctx/store.db` is schema 5: the same tables with an `engine` column on rows, `entity_parts`, and `meta.parts`,
   `meta.not_read`, `meta.records` (docs/one-core.md).
 - More than one revision is kept, in `.ctx/versions.db` (docs/schema-v2.md).

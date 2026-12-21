@@ -30,7 +30,7 @@ export async function run(root: string, version: string, log: (s: string) => voi
   root = resolve(root);
   const outDir = join(root, '.ctx');
   mkdirSync(outDir, { recursive: true });
-  const got = await harvest.run(root, join(outDir, 'store.db'), join(outDir, 'parts'), { version, log, workTree: true, build: o.build, noRestore: o.noRestore, only: o.only });
+  const got = await harvest.run(root, join(outDir, 'store.db'), join(outDir, 'parts'), { version, log, workTree: true, build: o.build, noRestore: o.noRestore, only: o.only, packParts: true });
   if (got === null) return null;
   if (got.engines.length === 0) return { facts: new Facts(), pages: 0, outDir, connections: { inside: 0, outside: 0, targets: [] }, harvest: got };
   const made = derive(outDir, version, o.typePages === true);

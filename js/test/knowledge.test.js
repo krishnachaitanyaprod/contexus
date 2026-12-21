@@ -4,7 +4,8 @@
 // What works is asserted; what does not is asserted too, and written down in docs/knowledge-schema.md.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, cpSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, cpSync, rmSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -45,7 +46,10 @@ before(() => {
   const part = join(dir, '.ctx', 'parts', 'docs.db');
   store.write(part, f, { schema_version: store.SchemaVersion, engine: 'docs', pipeline_version: '0.0.0-check', fingerprint: 'check', reading: 'source', read_seconds: '0', records: '',
     covers: JSON.stringify({ source: '\\.md$', skip: ['node_modules', '.git', '.ctx'] }), summary: '{}', snapshot: '', branch: '', uncommitted: '[]', watched: '{}', environment: '[]' }, '');
-  harvest.merge([{ engine: 'js', path: join(dir, '.ctx', 'parts', 'js.db') }, { engine: 'docs', path: part }], join(dir, '.ctx', 'store.db'));
+  // The reader's own file is kept packed: unpacked here to be put together with the documents' part.
+  const js = join(dir, '.ctx', 'parts', 'js.db');
+  writeFileSync(js, gunzipSync(readFileSync(js + '.gz')));
+  harvest.merge([{ engine: 'js', path: js }, { engine: 'docs', path: part }], join(dir, '.ctx', 'store.db'));
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
 

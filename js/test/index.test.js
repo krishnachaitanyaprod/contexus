@@ -77,7 +77,7 @@ test('writes the same .ctx layout as the .NET version', () => {
   assert.equal(r.status, 0, r.stderr);
   // The store is put together from the readers' own files (here one: the JavaScript reader's), and says which reader each row came from.
   assert.match(r.stdout, /\n5\n?$/);
-  assert.ok(existsSync(ctx('parts', 'js.db')), "the reader's own file is kept");
+  assert.ok(existsSync(ctx('parts', 'js.db.gz')), "the reader's own file is kept, packed");
   assert.match(run(shop, 'sql', "select value from meta where key = 'pipeline_version'").stdout, /js@\d[^\s+]*\+[0-9a-f]{16}/);
   assert.match(run(shop, 'sql', 'select distinct engine from entities').stdout, /\njs\n?$/);
   assert.equal(boundary().format, 1);
@@ -418,7 +418,7 @@ test('C# code with no .NET reader on the machine is said to be unread, and the r
   const meta = k => withReader(dir, 'none', 'sql', `select value from meta where key = '${k}'`).stdout;
   assert.match(meta('engine'), /\njs\n?$/);
   assert.match(meta('not_read'), /"engine":"dotnet"/);
-  assert.deepEqual(readdirSync(join(dir, '.ctx', 'parts')), ['js.db']);
+  assert.deepEqual(readdirSync(join(dir, '.ctx', 'parts')), ['js.db.gz']);
   // Said again by every index until the code is read: never "up to date" with code left unread.
   assert.doesNotMatch(withReader(dir, 'none', 'index', '.').stdout, /^Nothing changed/);
   const j = JSON.parse(withReader(dir, 'none', 'index', '.', '--json').stdout);
@@ -434,7 +434,7 @@ test('a repository with C# and TypeScript is read by both readers into one store
   const sql = q => withReader(dir, dotnetReader, 'sql', q).stdout;
   assert.match(sql("select value from meta where key = 'engine'"), /\ndotnet\+js\n?$/);
   assert.match(sql("select value from meta where key = 'pipeline_version'"), /dotnet@\S+\+[0-9a-f]{16}, js@\S+\+[0-9a-f]{16}/);
-  assert.deepEqual(readdirSync(join(dir, '.ctx', 'parts')).sort(), ['dotnet.db', 'js.db']);
+  assert.deepEqual(readdirSync(join(dir, '.ctx', 'parts')).sort(), ['dotnet.db.gz', 'js.db.gz']);
   // Each reader's facts are there under its own name; a route one serves and the other calls is one thing that says both, with each reader's own row kept.
   const engines = sql('select engine, count(*) from entities group by engine order by engine');
   assert.match(engines, /dotnet\s+\d+/); assert.match(engines, /\njs\s+\d+/); assert.match(engines, /dotnet,js\s+2/);
@@ -450,25 +450,27 @@ test('a repository with C# and TypeScript is read by both readers into one store
   assert.match(impact.stdout, /ProjectsClient\.RemoveAsync calls_http DELETE \/projects\/\{\}/);
 
   // A change to TypeScript alone: only the JavaScript reader reads again, and the .NET facts are as they were.
-  const dotnetPart = () => readFileSync(join(dir, '.ctx', 'parts', 'dotnet.db'));
-  const before = dotnetPart(), beforeTime = statSync(join(dir, '.ctx', 'parts', 'dotnet.db')).mtimeMs;
+  const dotnetPart = () => readFileSync(join(dir, '.ctx', 'parts', 'dotnet.db.gz'));
+  const before = dotnetPart(), beforeTime = statSync(join(dir, '.ctx', 'parts', 'dotnet.db.gz')).mtimeMs;
   appendFileSync(join(dir, 'web', 'src', 'client.ts'), 'export const more = () => fetch("http://desk.internal/api/reports/all");\n');
   const again = withReader(dir, dotnetReader, 'index', '.');
   assert.equal(again.status, 0, again.stdout + again.stderr);
   assert.doesNotMatch(again.stdout, /Reading the \.NET code/);
   assert.deepEqual(dotnetPart(), before);
-  assert.equal(statSync(join(dir, '.ctx', 'parts', 'dotnet.db')).mtimeMs, beforeTime);
+  assert.equal(statSync(join(dir, '.ctx', 'parts', 'dotnet.db.gz')).mtimeMs, beforeTime);
   assert.match(sql("select count(*) from entities where engine like '%dotnet%' and name = 'ProjectsClient'"), /\n1\n?$/);
   assert.match(sql("select name from entities where name = 'more'"), /more/);
   // And a change to C# alone reads only the .NET code again.
-  const jsBefore = statSync(join(dir, '.ctx', 'parts', 'js.db')).mtimeMs;
+  const jsBefore = statSync(join(dir, '.ctx', 'parts', 'js.db.gz')).mtimeMs;
   appendFileSync(join(dir, 'services', 'desk', 'Program.cs'), 'public class Added { }\n');
   const third = withReader(dir, dotnetReader, 'index', '.');
   assert.match(third.stdout, /Reading the \.NET code/);
-  assert.equal(statSync(join(dir, '.ctx', 'parts', 'js.db')).mtimeMs, jsBefore);
+  assert.equal(statSync(join(dir, '.ctx', 'parts', 'js.db.gz')).mtimeMs, jsBefore);
   assert.match(sql("select name from entities where name = 'Added'"), /Added/);
   assert.match(sql("select name from entities where name = 'more'"), /more/);
   assert.match(withReader(dir, dotnetReader, 'index', '.').stdout, /^Nothing changed since the last read/);
+  // The parts stay packed: one unpacked to put the store together is removed again.
+  assert.deepEqual(readdirSync(join(dir, '.ctx', 'parts')).sort(), ['dotnet.db.gz', 'js.db.gz']);
 
   // The .NET reader is gone from the machine: what it found is kept and said to be from an earlier read, never dropped.
   appendFileSync(join(dir, 'web', 'src', 'client.ts'), 'export const third = 1;\n');

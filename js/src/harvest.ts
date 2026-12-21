@@ -2,7 +2,9 @@
 // own facts (a part: one store file, docs/schema-v1.md). Everything after that is the same code for every language
 // and works from the store made here by putting the parts together: nothing a reader holds in memory is used.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { createGunzip, createGzip } from 'node:zlib';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -108,6 +110,8 @@ export interface Options {
   noRestore?: boolean;
   /** Read only these engines again; the other parts are kept as they are. */
   only?: readonly string[];
+  /** Keep each reader's own file packed (.db.gz) once the store is written: it holds the facts the store holds, and is opened only to put a store together again. */
+  packParts?: boolean;
 }
 
 export interface Result { engines: string[]; parts: Part[]; not_read: NotRead[]; js: JsStats | null; dotnet: DotnetStats | null; meta: Meta }
@@ -143,18 +147,28 @@ export function metaOf(path: string): Meta {
 export async function run(root: string, out: string, partsDir: string, o: Options): Promise<Result | null> {
   root = resolve(root);
   const part = (engine: string) => join(partsDir, `${engine}.db`);
-  const wanted = (engine: string) => !o.only || o.only.includes(engine) || !existsSync(part(engine));
+  const packed = (engine: string) => part(engine) + '.gz';
+  // A part kept packed is the same part: it is unpacked when it is put into a store again, and never read packed.
+  const kept = (engine: string) => existsSync(part(engine)) || existsSync(packed(engine));
+  const drop = (engine: string) => { for (const f of [part(engine), packed(engine)]) if (existsSync(f)) rmSync(f); };
+  const unpack = async (engine: string) => {
+    if (existsSync(part(engine)) || !existsSync(packed(engine))) return;
+    const tmp = `${part(engine)}.unpack${process.pid}`;
+    try { await pipeline(createReadStream(packed(engine)), createGunzip(), createWriteStream(tmp)); renameSync(tmp, part(engine)); }
+    catch (e) { if (existsSync(tmp)) rmSync(tmp); throw new HarvestError(`${packed(engine)} could not be unpacked (${(e as Error).message}): run \`contexus index --force\` to read the code again`); }
+  };
+  const wanted = (engine: string) => !o.only || o.only.includes(engine) || !kept(engine);
   const not_read: NotRead[] = [];
   let js: JsStats | null = null, dotnet: DotnetStats | null = null;
   const parts: Part[] = [];
 
   if (hasDotnet(root)) {
     const p = program('dotnet');
-    if (!wanted('dotnet')) parts.push({ engine: 'dotnet', path: part('dotnet') });
+    if (!wanted('dotnet')) { await unpack('dotnet'); parts.push({ engine: 'dotnet', path: part('dotnet') }); }
     else if (p === null) {
       // What the .NET reader found before is never thrown away because it is not here to read again: its own file
       // is kept and said to be from an earlier read; a store it wrote alone, in the older layout, is left as it is.
-      if (existsSync(part('dotnet'))) { parts.push({ engine: 'dotnet', path: part('dotnet') }); not_read.push({ engine: 'dotnet', why: `${dotnetMissing()}; what it found at its last read is kept and may be out of date` }); }
+      if (kept('dotnet')) { await unpack('dotnet'); parts.push({ engine: 'dotnet', path: part('dotnet') }); not_read.push({ engine: 'dotnet', why: `${dotnetMissing()}; what it found at its last read is kept and may be out of date` }); }
       else if (existsSync(out) && (metaOf(out).engine ?? '').split('+').includes('dotnet'))
         throw new HarvestError(`${out} holds what the .NET reader found, and it cannot be read again here because ${dotnetMissing()}. It was left as it is.`);
       else not_read.push({ engine: 'dotnet', why: dotnetMissing() });
@@ -162,20 +176,29 @@ export async function run(root: string, out: string, partsDir: string, o: Option
     else {
       o.log(`Reading the .NET code (${fingerprint.label('dotnet', p.version, p.fingerprint)})`);
       dotnet = dotnetPart(root, part('dotnet'), o, p);
-      if (dotnet !== null) parts.push({ engine: 'dotnet', path: part('dotnet') }); else if (existsSync(part('dotnet'))) rmSync(part('dotnet'));
+      if (dotnet !== null) { parts.push({ engine: 'dotnet', path: part('dotnet') }); if (existsSync(packed('dotnet'))) rmSync(packed('dotnet')); } else drop('dotnet');
     }
-  } else if (existsSync(part('dotnet'))) rmSync(part('dotnet'));
+  } else drop('dotnet');
 
-  if (!wanted('js')) parts.push({ engine: 'js', path: part('js') });
+  if (!wanted('js')) { await unpack('js'); parts.push({ engine: 'js', path: part('js') }); }
   else {
     // The JavaScript reader is loaded only when there is something for it to read: nothing after the readers needs the compiler it brings.
     js = (await import('./jsread.js')).part(root, part('js') + `.new${process.pid}`, o);
-    if (js !== null) { renameSync(part('js') + `.new${process.pid}`, part('js')); parts.push({ engine: 'js', path: part('js') }); }
-    else if (existsSync(part('js'))) rmSync(part('js'));
+    if (js !== null) { renameSync(part('js') + `.new${process.pid}`, part('js')); parts.push({ engine: 'js', path: part('js') }); if (existsSync(packed('js'))) rmSync(packed('js')); }
+    else drop('js');
   }
   if (parts.length === 0) return not_read.length > 0 ? { engines: [], parts, not_read, js, dotnet, meta: {} } : null;
   parts.sort((a, b) => ordinal(a.engine, b.engine));
   const meta = merge(parts, out, not_read);
+  if (o.packParts) for (const p of parts) {
+    // The store is written: the part is packed, or, when it was only unpacked for this, removed again. A part that
+    // cannot be packed stays as it is.
+    const gz = packed(p.engine), tmp = `${gz}.tmp${process.pid}`;
+    try {
+      if (!existsSync(gz)) { await pipeline(createReadStream(p.path), createGzip({ level: 1 }), createWriteStream(tmp)); renameSync(tmp, gz); }
+      rmSync(p.path);
+    } catch { if (existsSync(tmp)) rmSync(tmp); }
+  }
   return { engines: parts.map(p => p.engine), parts, not_read, js, dotnet, meta };
 }
 

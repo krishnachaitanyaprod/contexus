@@ -14,7 +14,10 @@ revisions and compares them.
 ## Parts and the store
 
 Each reader writes one file with only its own facts: `.ctx/parts/dotnet.db` and `.ctx/parts/js.db`. A part has
-the tables of docs/schema-v1.md (schema 4). The core merges the parts into `.ctx/store.db`, schema 5:
+the tables of docs/schema-v1.md (schema 4). Once the store is written a part is kept packed
+(`.ctx/parts/js.db.gz`): it holds what the store holds, and is unpacked only to put a store together again when
+another reader's code changed. A part left unpacked by an older version is used as it is and packed at the next
+read. The core merges the parts into `.ctx/store.db`, schema 5:
 
 - `files`, `entities`, `edges` and `gaps` have a column `engine`: `dotnet`, `js`, or `dotnet,js` for a row both
   readers wrote (a route one serves and the other calls, say).
