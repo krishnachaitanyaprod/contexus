@@ -16,7 +16,7 @@ namespace Ctx;
 /// <summary>One way in or out of the repository, seen in a method body.</summary>
 sealed record Seen(ISymbol Owner, string Rel, string Kind, string Key, ITypeSymbol? Type, Location Location,
                    string Text, string Via, string? Host = null, bool Partial = false, ISymbol? Handler = null, string? Body = null, ISymbol? HandsTo = null, string? Version = null,
-                   int HandlerParam = -1, List<string>? Checks = null);
+                   int HandlerParam = -1, List<string>? Checks = null, Shape? Gives = null, Shape? Reads = null);
 
 /// <summary>Finds the ways in and out that are written as calls: `http.GetAsync("/orders")`, `app.MapGet(...)`,
 /// `bus.Publish(message)`. Runs inside the same pass over the code as the core reader.</summary>
@@ -69,18 +69,18 @@ static class BodyDoors
     {
         var loc = op.Syntax.GetLocation();
         void Miss(string reason) => missed.Add((loc, reason, owner));
-        void Add(string rel, string kind, string key, string text, string via, ITypeSymbol? type = null, string? host = null, bool partial = false, ISymbol? handler = null, string? body = null, ISymbol? handsTo = null, string? version = null, int handlerParam = -1, List<string>? checks = null) =>
-            seen.Add(new Seen(owner, rel, kind, key, type, loc, text, via, host, partial, handler, body, handsTo, version, handlerParam, checks));
-        void HttpCall(string verb, IOperation? address, string via)
+        void Add(string rel, string kind, string key, string text, string via, ITypeSymbol? type = null, string? host = null, bool partial = false, ISymbol? handler = null, string? body = null, ISymbol? handsTo = null, string? version = null, int handlerParam = -1, List<string>? checks = null, Shape? gives = null, Shape? reads = null) =>
+            seen.Add(new Seen(owner, rel, kind, key, type, loc, text, via, host, partial, handler, body, handsTo, version, handlerParam, checks, gives, reads));
+        void HttpCall(string verb, IOperation? address, string via, Shape? sends = null)
         {
             // Parts that come from configuration are filled in once every project has been read (CoreReader.Finish).
             if (Eval.Text(address) is not { } raw) { Miss(NoAddress); return; }
-            Add("calls_http", "http", "", $"{verb} {raw}", via);
+            Add("calls_http", "http", "", $"{verb} {raw}", via, gives: sends, reads: ContractFields.Reads(op));
         }
-        void Queue(string rel, string? name, string via)
+        void Queue(string rel, string? name, string via, Shape? sends = null)
         {
             if (string.IsNullOrWhiteSpace(name)) { Miss(NoQueueName); return; }
-            Add(rel, "queue", "", name.Trim(), via);
+            Add(rel, "queue", "", name.Trim(), via, gives: sends);
         }
 
         if (op is IObjectCreationOperation created)
@@ -101,7 +101,7 @@ static class BodyDoors
                         null => "GET",
                         _ => "ANY",
                     };
-                    HttpCall(verb, Arg("requestUri") ?? Set("RequestUri"), "HttpClient");
+                    HttpCall(verb, Arg("requestUri") ?? Set("RequestUri"), "HttpClient", ContractFields.RequestBody(created, Set("Content")));
                     break;
                 case "RestRequest" when type.ContainingNamespace?.ToDisplayString() == "RestSharp":
                     var restVerb = Eval.Strip(Arg("method") ?? Set("Method")) is IFieldReferenceOperation f ? f.Field.Name.ToUpperInvariant() : "GET";
@@ -144,7 +144,9 @@ static class BodyDoors
         // ---- HTTP calls
         if (ns is "System.Net.Http" or "System.Net.Http.Json" && container.Name is "HttpClient" or "HttpClientJsonExtensions" or "HttpClientExtensions")
         {
-            if (VerbOf(name) is { } verb && Argument("requestUri") is { } address) HttpCall(verb, address, "HttpClient");
+            // The body given at the call: an object to PostAsJsonAsync, or content made from one.
+            if (VerbOf(name) is { } verb && Argument("requestUri") is { } address)
+                HttpCall(verb, address, "HttpClient", name.Contains("AsJson", StringComparison.Ordinal) ? ContractFields.Value(Argument("value")) : ContractFields.Content(Argument("content")));
             return;
         }
         if (ns == "System.Net" && container.Name == "WebClient")
@@ -195,7 +197,9 @@ static class BodyDoors
             // Written on the lambda itself: MapDelete("/{id}", [Authorize(Roles = "Admin")] async (int id) => …).
             if ((answer is IDelegateCreationOperation { Target: IAnonymousFunctionOperation f } ? f : answer as IAnonymousFunctionOperation) is { Symbol: { } lambda })
                 checks.AddRange(lambda.GetAttributes().Where(a => a.AttributeClass is { } c && GuardAttribute(c)).Select(a => $"[{CoreReader.AttributeText(a)}]"));
-            foreach (var verb in verbs) Add("serves_http", "http", "", $"{verb} {template}", "minimal API", partial: partial, handler: named, body: lines, handsTo: CoreReader.HandsTo(answer), version: version, handlerParam: handlerParam, checks: checks.Count > 0 ? checks : null);
+            // What a lambda answers with is read here; what a named method answers with, once every project is read (see Finish).
+            var answers = (answer is IDelegateCreationOperation { Target: IAnonymousFunctionOperation made } ? made : answer as IAnonymousFunctionOperation) is { } written ? ContractFields.Answers(written.Symbol, () => written) : null;
+            foreach (var verb in verbs) Add("serves_http", "http", "", $"{verb} {template}", "minimal API", partial: partial, handler: named, body: lines, handsTo: CoreReader.HandsTo(answer), version: version, handlerParam: handlerParam, checks: checks.Count > 0 ? checks : null, gives: answers);
             return;
         }
         // ---- FastEndpoints: Get("/orders/{id}") in an endpoint's Configure(); its HandleAsync answers the route.
@@ -264,7 +268,7 @@ static class BodyDoors
                 }
             }
             if (message == null) { Miss(NoMessageType); return; }
-            Add("publishes", "message", "", message.Name, bus, message);
+            Add("publishes", "message", "", message.Name, bus, message, gives: ContractFields.Of(message));
             return;
         }
 
@@ -299,7 +303,7 @@ static class BodyDoors
             }
         }
         else if (ns.StartsWith("DotNetCore.CAP", StringComparison.Ordinal) && name.StartsWith("Publish", StringComparison.Ordinal))
-            Queue("publishes", Eval.Text(Argument("name")), "CAP");
+            Queue("publishes", Eval.Text(Argument("name")), "CAP", ContractFields.Value(Argument("contentObj")));
     }
 
     public const string OwnBusLabel = "event bus (recognised by its name)";
@@ -319,7 +323,7 @@ static class BodyDoors
           !(iface.ContainingNamespace?.ToDisplayString() ?? "").StartsWith("MediatR", StringComparison.Ordinal) ? OwnBusLabel : null;
 
     /// <summary>What a call is made on: `app` in `app.MapGet(...)`, also when MapGet is an extension method.</summary>
-    static IOperation? Receiver(IInvocationOperation i) =>
+    internal static IOperation? Receiver(IInvocationOperation i) =>
         i.Instance ?? (i.TargetMethod is { IsExtensionMethod: true, ReducedFrom: null }
             ? i.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0)?.Value : null);
 
@@ -448,7 +452,7 @@ static class BodyDoors
     static IEnumerable<IOperation> Each(IEnumerable<IOperation> values) =>
         values.SelectMany(v => Eval.Strip(v) is IArrayCreationOperation { Initializer: { } all } ? all.ElementValues : [v]);
 
-    static IOperation Root(IOperation op)
+    internal static IOperation Root(IOperation op)
     {
         while (op.Parent != null) op = op.Parent;
         return op;
@@ -718,7 +722,7 @@ public sealed partial class CoreReader
 
     string RouteEntity(string key) => facts.Entity($"http:route:{key}", "http_route", key).Id;
 
-    void Serve(string src, string verb, string template, string via, string? file, int? line, bool partial = false, bool inferred = false, string? mappedIn = null, string? body = null, string? handsTo = null, string? version = null, List<string>? checks = null, string? servedBy = null)
+    void Serve(string src, string verb, string template, string via, string? file, int? line, bool partial = false, bool inferred = false, string? mappedIn = null, string? body = null, string? handsTo = null, string? version = null, List<string>? checks = null, string? servedBy = null, Shape? answers = null)
     {
         template = Redact.Value(template);
         // api/v{version:apiVersion}/orders with one version known: the address it is served at (v1 for 1.0).
@@ -737,10 +741,11 @@ public sealed partial class CoreReader
             if (checks != null) edge.Attrs["checks"] = checks;
             // An action inherited from a base controller: the controller that serves it here.
             if (servedBy != null) edge.Attrs["controller"] = servedBy;
+            answers?.Put(edge, "answers");
         }
     }
 
-    void Call(string src, string verb, string raw, string via, string? file, int? line)
+    void Call(string src, string verb, string raw, string via, string? file, int? line, Shape? sends = null)
     {
         raw = Redact.Value(raw);
         var (host, path) = Routes.CallPath(raw);
@@ -749,7 +754,11 @@ public sealed partial class CoreReader
         edge.Attrs["text"] = $"{verb} {raw}";
         Door(edge, via);
         if (host != null) edge.Attrs["host"] = host;
+        sends?.Put(edge, "sends");
     }
+
+    /// <summary>What a method of the repository answers a route with, when its code is there to read.</summary>
+    Shape? Answers(ISymbol? handler) => handler is IMethodSymbol m && InRepo(m) ? ContractFields.Answers(m, () => Operation(m)) : null;
 
     Edge? Queue(string src, string rel, string? name, string via, string? file, int? line, bool inferred = false)
     {
@@ -974,6 +983,8 @@ public sealed partial class CoreReader
         var parameterAttrs = m.Parameters.SelectMany(p => p.GetAttributes()).Where(a => a.AttributeClass != null).ToList();
         if (attrs.Count == 0 && parameterAttrs.Count == 0 && (controller == null || controller.Style == "none")) return;
         var e = facts.Entities[DeclareSymbol(m)];
+        // Read only when the method serves a route.
+        var answers = new Lazy<Shape?>(() => Answers(m));
 
         var http = new List<(string Verb, string? Template, AttributeData At)>();
         var routes = new List<(string Template, AttributeData At)>();
@@ -983,7 +994,8 @@ public sealed partial class CoreReader
             var (file, line) = At(a, e);
             if (RefitAttributes.TryGetValue(name, out var refit) && a.AttributeClass!.ContainingNamespace?.ToDisplayString() == "Refit")
             {
-                if (AttrArg(a) is { } path) Call(e.Id, refit, path, "Refit", file, line);
+                // The parameter marked [Body] is what is sent.
+                if (AttrArg(a) is { } path) Call(e.Id, refit, path, "Refit", file, line, ContractFields.Of(m.Parameters.FirstOrDefault(p => p.GetAttributes().Any(b => b.AttributeClass?.Name is "BodyAttribute" or "Body"))?.Type));
             }
             else if (name == "CapSubscribe") Queue(e.Id, "consumes", AttrArg(a), "CAP", file, line);
             else if (HttpVerbAttributes.TryGetValue(name, out var verb)) http.Add((verb, AttrArg(a), a));
@@ -1007,7 +1019,7 @@ public sealed partial class CoreReader
                 var route = a.NamedArguments.FirstOrDefault(n => n.Key == "Route").Value.Value as string;
                 var template = "api/" + (route ?? AttrArg(function) ?? m.Name);
                 foreach (var v in a.ConstructorArguments.SelectMany(Strings).DefaultIfEmpty("ANY"))
-                    Serve(e.Id, v.ToUpperInvariant(), template, "Azure Functions", file, line, inferred: true);
+                    Serve(e.Id, v.ToUpperInvariant(), template, "Azure Functions", file, line, inferred: true, answers: answers.Value);
             }
             else if (Triggers.TryGetValue(name, out var index) && IsAzure(a)) Queue(e.Id, "consumes", AttrArg(a, index), "Azure Functions", file, line);
             else if (Outputs.TryGetValue(name, out index) && IsAzure(a)) Queue(e.Id, "publishes", AttrArg(a, index), "Azure Functions", file, line);
@@ -1049,7 +1061,7 @@ public sealed partial class CoreReader
             {
                 var v = verb ?? (controller.Style == "webapi" ? RefitAttributes.FirstOrDefault(p => m.Name.StartsWith(p.Key, StringComparison.OrdinalIgnoreCase)).Value ?? "POST" : "ANY");
                 foreach (var address in table.SelectMany(t => RouteTables.For(t, controller.Name, action, controller.Area).Select(path => (Path: path, Route: $" ({(t.Name != null ? $"route \"{t.Name}\": " : "")}{t.Text})"))).DistinctBy(x => x.Path))
-                    Serve(e.Id, v, address.Path, $"{(controller.Style == "webapi" ? "Web API" : "MVC")} controller, address from the route table{address.Route}", file, line, inferred: true);
+                    Serve(e.Id, v, address.Path, $"{(controller.Style == "webapi" ? "Web API" : "MVC")} controller, address from the route table{address.Route}", file, line, inferred: true, answers: answers.Value);
                 return;
             }
             if (controller.Style == "webapi")
@@ -1057,13 +1069,13 @@ public sealed partial class CoreReader
                 // ASP.NET Web API: /api/{controller}/{id}, the verb taken from the start of the method name.
                 var v = verb ?? RefitAttributes.FirstOrDefault(p => m.Name.StartsWith(p.Key, StringComparison.OrdinalIgnoreCase)).Value ?? "POST";
                 var hasId = m.Parameters.Any(p => p.Name.Equals("id", StringComparison.OrdinalIgnoreCase));
-                Serve(e.Id, v, $"api/{controller.Name}{(hasId ? "/{id}" : "")}", "Web API controller, route by convention", file, line, inferred: true);
+                Serve(e.Id, v, $"api/{controller.Name}{(hasId ? "/{id}" : "")}", "Web API controller, route by convention", file, line, inferred: true, answers: answers.Value);
             }
             else if (controller.Views)
             {
                 // ASP.NET MVC: /{controller}/{action}/{id?}.
-                Serve(e.Id, verb ?? "ANY", $"{controller.Name}/{action}/{{id?}}", "MVC controller, route by convention", file, line, inferred: true);
-                if (action == "Index") Serve(e.Id, verb ?? "ANY", controller.Name, "MVC controller, route by convention", file, line, inferred: true);
+                Serve(e.Id, verb ?? "ANY", $"{controller.Name}/{action}/{{id?}}", "MVC controller, route by convention", file, line, inferred: true, answers: answers.Value);
+                if (action == "Index") Serve(e.Id, verb ?? "ANY", controller.Name, "MVC controller, route by convention", file, line, inferred: true, answers: answers.Value);
             }
         }
 
@@ -1071,7 +1083,7 @@ public sealed partial class CoreReader
         {
             if (!isAction) return;
             if (controller.Prefixes.Count == 0) { Convention(null, null); return; }
-            foreach (var prefix in controller.Prefixes) Serve(e.Id, "ANY", Fill(prefix), "controller", e.File, e.LineStart);
+            foreach (var prefix in controller.Prefixes) Serve(e.Id, "ANY", Fill(prefix), "controller", e.File, e.LineStart, answers: answers.Value);
             return;
         }
         // The API versions of the action: its own MapToApiVersion, else its controller's ApiVersion attributes.
@@ -1099,7 +1111,7 @@ public sealed partial class CoreReader
                 var path = Combine(prefix, entry.Template);
                 var absolute = entry.Template is { } w && (w.StartsWith('/') || w.StartsWith("~/", StringComparison.Ordinal)) || prefix.StartsWith('/') || prefix.StartsWith("~/", StringComparison.Ordinal);
                 if (_routePrefix != null && controller.Style != "none" && !absolute) path = Combine(_routePrefix, path);
-                Serve(e.Id, entry.Verb, Fill(path), controller.Style == "none" ? "endpoint" : "controller", file, line, version: version, servedBy: servedBy);
+                Serve(e.Id, entry.Verb, Fill(path), controller.Style == "none" ? "endpoint" : "controller", file, line, version: version, servedBy: servedBy, answers: answers.Value);
             }
         }
     }

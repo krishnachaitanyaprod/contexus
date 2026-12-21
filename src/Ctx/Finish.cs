@@ -254,33 +254,35 @@ public sealed partial class CoreReader
                                 : methodArgs[(IdOf(c.N.A!), s.HandlerParam)].FirstOrDefault(m => m.N.Location.Equals(c.N.Location)).N?.B;
                             var inRepo = handler != null && InRepo(handler);
                             Serve(inRepo ? DeclareSymbol(handler!) : caller, s.Text[..space], Eval.Plain(path[..pStart] + c.N.Text + path[(pStart + pLength)..])!,
-                                  $"{s.Via}, mapped through {s.Owner.Name}", cFile, cLine, partial, mappedIn: inRepo ? facts.Entities[caller].Name : null);
+                                  $"{s.Via}, mapped through {s.Owner.Name}", cFile, cLine, partial, mappedIn: inRepo ? facts.Entities[caller].Name : null, answers: Answers(handler));
                         }
                         break;
                     }
                     path = Eval.Plain(path)!;
+                    // A lambda's answer was read where it is written; a method's is read now.
+                    var answers = s.Gives ?? Answers(s.HandsTo) ?? Answers(s.Handler);
                     if (partial && groupsOf.TryGetValue(IdOf(s.Owner.OriginalDefinition), out var groups))
                     {
                         foreach (var g in groups)
                             Serve(named ? DeclareSymbol(s.Handler!) : src, s.Text[..space], g.Prefix.TrimEnd('/') + "/" + path.TrimStart('/'), s.Via, file, line, g.Partial,
                                   mappedIn: named ? facts.Entities[src].Name : null, body: s.Body,
-                                  handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version ?? g.Version, checks: s.Checks);
+                                  handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version ?? g.Version, checks: s.Checks, answers: answers);
                         break;
                     }
                     Serve(named ? DeclareSymbol(s.Handler!) : src, s.Text[..space], path, s.Via, file, line, partial,
                           mappedIn: named ? facts.Entities[src].Name : null, body: s.Body,
                           // A lambda that only hands the request over: the method it hands it to answers the route.
-                          handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version, checks: s.Checks);
+                          handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version, checks: s.Checks, answers: answers);
                     break;
                 case "http":
                     var holder = (s.Owner as INamedTypeSymbol ?? s.Owner.ContainingType)?.OriginalDefinition;
                     var start = holder != null && bases.TryGetValue(IdOf(holder), out var known) && known.Count == 1 ? known.First() : null;
                     foreach (var x in Expand(s.Text, null, test, 0))
                     {
-                        if (x.At == null) { HttpCall(src, x.Text, s.Via, file, line, Fill, start); continue; }
+                        if (x.At == null) { HttpCall(src, x.Text, s.Via, file, line, Fill, start, s.Gives, s.Reads); continue; }
                         if (Site(x.At.Owner, x.At.Location) is not var (callerFile, callerLine, caller)) continue;
                         _inTests = x.Test;
-                        HttpCall(caller, x.Text, $"{s.Via}, sent through {s.Owner.Name}", callerFile, callerLine, Fill, start);
+                        HttpCall(caller, x.Text, $"{s.Via}, sent through {s.Owner.Name}", callerFile, callerLine, Fill, start, s.Gives, s.Reads);
                     }
                     break;
                 case "queue":
@@ -295,12 +297,17 @@ public sealed partial class CoreReader
                         }
                         var used = new List<string>();
                         var name = Fill(x.Text, qFile, used);
-                        Queue(qSrc, s.Rel, name, s.Via + through + (used.Count > 0 ? $", name from config ({string.Join(", ", used.Distinct())})" : ""), qFile, qLine, inferred: used.Count > 0);
+                        var queued = Queue(qSrc, s.Rel, name, s.Via + through + (used.Count > 0 ? $", name from config ({string.Join(", ", used.Distinct())})" : ""), qFile, qLine, inferred: used.Count > 0);
+                        if (queued != null) s.Gives?.Put(queued, "sends");
                     }
                     break;
                 case "message":
                     if (Target(s.Type!, allowSystem: true) is { } message)
-                        Door(facts.Edge(src, s.Rel, message, file, line, s.Via == BodyDoors.OwnBusLabel ? "inferred" : "parsed").Rule("bus.own-wrapper"), s.Via);
+                    {
+                        var sent = facts.Edge(src, s.Rel, message, file, line, s.Via == BodyDoors.OwnBusLabel ? "inferred" : "parsed").Rule("bus.own-wrapper");
+                        Door(sent, s.Via);
+                        s.Gives?.Put(sent, "sends");
+                    }
                     else facts.Gap(BodyDoors.NoMessageType, src, file, line);
                     break;
                 case "grpc":
@@ -903,7 +910,7 @@ public sealed partial class CoreReader
         return e;
     }
 
-    void HttpCall(string src, string text, string via, string file, int line, Func<string, string, List<string>?, string> fill, string? baseAddress)
+    void HttpCall(string src, string text, string via, string file, int line, Func<string, string, List<string>?, string> fill, string? baseAddress, Shape? sends = null, Shape? reads = null)
     {
         var space = text.IndexOf(' ');
         var verb = text[..space];
@@ -924,6 +931,8 @@ public sealed partial class CoreReader
         edge.Attrs["text"] = $"{verb} {raw}";
         Door(edge, via);
         if (host != null) edge.Attrs["host"] = host;
+        sends?.Put(edge, "sends");
+        reads?.Put(edge, "reads");
     }
 
     // ---------------------------------------------------------------- columns
@@ -1103,7 +1112,9 @@ public sealed partial class CoreReader
                 if (Target(n.B!, allowSystem: true) is not { } message || bases.Contains(message)) continue;
                 hit.Add(key);
                 _inTests = test;
-                Door(facts.Edge(src, "publishes", message, file, line, "inferred").Rule("bus.wrapper"), $"{bus}, sent through {names.GetValueOrDefault(key.Item1, n.A!.Name)}");
+                var sent = facts.Edge(src, "publishes", message, file, line, "inferred").Rule("bus.wrapper");
+                Door(sent, $"{bus}, sent through {names.GetValueOrDefault(key.Item1, n.A!.Name)}");
+                ContractFields.Of(n.B as ITypeSymbol)?.Put(sent, "sends");
             }
             for (var changed = true; changed;)
             {
