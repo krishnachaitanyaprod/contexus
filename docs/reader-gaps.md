@@ -65,9 +65,37 @@ function marks `takes_open`, which is conservative and common, also on GET handl
   was in use.
 - Two repositories that are both submodules of a third are not placed through the third's pins.
 
+## What retrieval gives, and where it stops
+
+`brief` is the same rendering for every store since Milestone 3; the earlier brief of JavaScript-only stores, with
+its titles and sentences, is removed. Its tests now check the facts, their file and line, how each was arrived at
+(resolved, or inferred and by which rule) and what must be absent. What that showed is not served yet:
+
+- A way in that is not a route, job or message: a GraphQL mutation or a `@Cron` method is known only by the
+  decorators on its line (shown with a caller: "X has decorators Cron('0 3 * * *')"). `impact` does not list it as
+  an entry point, and a guard written on a resolver's class is not a step.
+- A `switch` on what the caller gives: the call says "in the case permission is ...", and the caller's call says
+  "gives permission = ...". The walk does not narrow to that case: every case is shown, each under a condition.
+  The same holds for a listener that switches on an event's name.
+- An override: a base method's call of its own method (`this.deleteMany()`) is shown to the base method, beside
+  the override that runs for a subclass. The base method is not taken off the way.
+- A constructor is not walked from a route that uses the class: a setting read in a constructor is reached with
+  `slice <Class>.constructor`.
+- Two tables of one name in one repository: a relation, trigger or hook declared in a project apart from the
+  writing code's project (neither names the other as a package or imports from it) is shown apart, as maybe of
+  another database, and not followed. The table's own reply gives all writers as writers of one table, told apart
+  by library and file only.
+- A model class asked about by name is not answered as its table; the table's line names its model.
+- A model hook is listed with a route only when a write there is made through the hook's library; the reply
+  says how many were not listed. Triggers are always listed. Hooks and triggers are listed and not walked.
+- Middleware a route names, with no call the reader made for it, is found by a class or function of exactly
+  that name, and said to be "found by the name the route gives" (inferred).
+- A route whose handler is an expression the reader could not follow: only the route's own line is walked, and
+  the reply says so.
+- `brief` with no name prints `.ctx/README.md`; nothing sums up the databases or the areas of routes.
+- The `unreachable` mark is shown by the retrieval tools, `flow` and the boundary file. `callers`, `show` and
+  the pages do not show it yet.
+
 ## Other
 
-- JavaScript-only stores: `brief` is the retrieval rendering since Milestone 3. The earlier brief's titles and
-  sentences are gone on purpose; facts it worked out by its own rules and that no retrieval tool serves are
-  listed in the Milestone 3 checkpoint report.
 - SCIP indexes are not read (docs/scip-assessment.md).

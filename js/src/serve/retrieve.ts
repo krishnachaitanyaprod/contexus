@@ -127,6 +127,17 @@ export interface Reply {
 
 /** Facts in code the reader's analysis says does not run: kept, apart from what the code does. */
 const NotRun = 'in code that does not run, by the reader\'s analysis';
+/** Middleware a route names, found here by that name alone: followed, and said to be matched by name. */
+const RunsFirst = 'runs before the handler, found by the name the route gives';
+/** A relation declared in a project that the writing code's project neither is nor uses: a table of the same name, perhaps of another database. */
+const OtherProject = 'relations a project apart from the writing code declares for a table of this name: maybe another database, not followed';
+/** Triggers and model hooks on a table the code writes: listed, not walked. */
+const Watching = 'run by the database or the model on a change of a table written here (not followed: slice it)';
+/** What makes code run or says how it may be called, written on it: said with a use of it from above. */
+const Marks = ['decorators', 'server_action', 'wrapped_by'] as const;
+/** What an entity's own line already says, or what is for the tools. */
+const ThingSaid = new Set(['signature', 'language', 'exported', 'modifiers', 'package', 'assembly', 'symbol_kind', 'accessibility', 'parameters', 'code_hash', 'returns', 'namespace', 'project', 'anonymous', 'folder', 'target_frameworks', 'sdk', 'load', 'top_level_statements', 'private', 'type']);
+const callName = (m: string) => m.replace(/\s*\(.*$/s, '');
 interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null; how?: string }
 /** What a walk down is held to: the lines of a start that answers from part of a method (a lambda), and the type arguments its type is closed with. */
 interface Bounds { lines?: Map<string, [number, number]>; closed?: Set<string> }
@@ -155,15 +166,20 @@ export class Retriever {
     const detail = [a.op, a.text !== dst?.name ? a.text : null, typed, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null, ...also(a)]
       .filter(x => typeof x === 'string' && x.length > 0).join('; ');
     const file = e.file ?? src?.file ?? null;
+    const above = (Walk as readonly string[]).includes(e.rel) && (/^in: /.test(section) || section === 'direct users' || section === 'entry points' || section === 'tests');
+    const marked = above && src ? also(Object.fromEntries(Marks.filter(k => src.attrs[k] !== undefined).map(k => [k, src.attrs[k]]))) : [];
+    const said = marked.length > 0 ? [detail, `${short(src!.name)} has ${marked.join(', ')}`].filter(Boolean).join('; ') : detail;
+    // An address joined to a route by its end only was not resolved: the reader says how it joined them.
+    const joined = typeof a.joined === 'string' ? a.joined : null;
     // Two things of one name (overloads): each is told apart by its parameters, so the fact does not read as a call of itself.
     const same = src != null && dst != null && src.id !== dst.id && src.name === dst.name;
     const told = (x: Ent): string => same && Array.isArray(x.attrs.parameters) ? `${x.name}(${(x.attrs.parameters as unknown[]).join(', ')})` : x.name;
     return {
       section, id: 'f:' + e.id, src: src ? told(src) : e.src, src_ref: src ? this.store.ref(src.id) : null, rel: e.rel,
       dst: dst ? told(dst) : e.dst, dst_ref: dst ? this.store.ref(dst.id) : null, dst_kind: dst?.kind ?? null,
-      file, line: e.line ?? src?.line_start ?? null, basis: e.provenance === 'parsed' ? 'resolved' : 'inferred',
-      how: typeof a.how === 'string' ? a.how : typeof a.via === 'string' ? a.via : undefined, rule: typeof a.rule === 'string' ? a.rule : undefined,
-      possible: a.possible === true || undefined, detail: detail.length > 0 ? detail : undefined,
+      file, line: e.line ?? src?.line_start ?? null, basis: e.provenance === 'parsed' && joined === null ? 'resolved' : 'inferred',
+      how: typeof a.how === 'string' ? a.how : typeof a.via === 'string' ? a.via : undefined, rule: typeof a.rule === 'string' ? a.rule : joined !== null ? `joining ${joined}` : undefined,
+      possible: a.possible === true || undefined, detail: said.length > 0 ? said : undefined,
       conditional: a.cond === true || undefined, background: a.background !== undefined || undefined, background_how: typeof a.background === 'string' ? a.background : undefined,
       unreachable: typeof a.unreachable === 'string' ? a.unreachable : undefined,
       test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, ...extra,
@@ -171,7 +187,8 @@ export class Retriever {
   }
 
   private thing(e: Ent, section: string, score: number, extra: Partial<Item> = {}): Item {
-    const sig = typeof e.attrs.signature === 'string' ? e.attrs.signature : undefined;
+    const more = also(Object.fromEntries(Object.entries(e.attrs).filter(([k]) => !ThingSaid.has(k))));
+    const sig = [typeof e.attrs.signature === 'string' ? e.attrs.signature : null, ...more].filter(Boolean).join('; ') || undefined;
     return {
       section, id: this.store.ref(e.id), src: null, src_ref: null, rel: e.kind, dst: e.name, dst_ref: this.store.ref(e.id), dst_kind: e.kind,
       file: e.file, line: e.line_start, basis: e.provenance === 'parsed' ? 'resolved' : 'inferred', detail: sig,
@@ -262,7 +279,13 @@ export class Retriever {
     }
     let found = this.store.byName(term, kind);
     if (found.some(e => e.kind !== 'external')) found = found.filter(e => e.kind !== 'external');
-    const exact = found.filter(e => e.name.toLowerCase() === term.toLowerCase());
+    // As written first; then without regard to capitals.
+    const cased = found.filter(e => e.name === term);
+    const exact = cased.length > 0 ? cased : found.filter(e => e.name.toLowerCase() === term.toLowerCase());
+    // A value of exactly this name and code that has it as its last name (updatePage, Pages.updatePage): which was meant is not known.
+    const lastNamed = exact.length > 0 && exact.every(e => e.kind === 'variable' || e.kind === 'constant' || e.kind === 'object')
+      ? found.filter(e => !exact.includes(e) && e.name.endsWith('.' + term) && Callable.has(e.kind)) : [];
+    if (lastNamed.length > 0) return { match: [], candidates: [...exact, ...lastNamed].slice(0, 20) };
     const pool = exact.length > 0 ? exact : found;
     if (pool.length === 0) {
       // A request as it is sent ("DELETE /api/blogs/3"): the routes whose shape it fits, the one that fits most closely first.
@@ -321,6 +344,32 @@ export class Retriever {
   }
 
   // ---- walking
+
+  private projects: { dirs: string[]; pairs: Map<string, boolean> } | null = null;
+  /** The folder of the project a file is in ('' for the repository's root), from the projects the reader found. */
+  private projectOf(file: string): string {
+    this.projects ??= { dirs: (this.store.db.prepare("SELECT attrs FROM entities WHERE kind = 'project'").all() as { attrs: string | null }[])
+      .map(r => { try { return String((JSON.parse(r.attrs ?? '{}') as Record<string, unknown>).folder ?? ''); } catch { return ''; } }).sort((a, b) => b.length - a.length), pairs: new Map() };
+    return this.projects.dirs.find(d => d === '' || file.startsWith(d + '/')) ?? '';
+  }
+  /** Whether two files are in projects that have nothing to do with each other: different folders, neither the root, and neither names the other as a package or imports from it. */
+  private apart(a: string | null, b: string | null): boolean {
+    if (!a || !b) return false;
+    const pa = this.projectOf(a), pb = this.projectOf(b);
+    if (pa === pb || pa === '' || pb === '') return false;
+    const key = pa < pb ? `${pa}\n${pb}` : `${pb}\n${pa}`;
+    const pairs = this.projects!.pairs;
+    if (!pairs.has(key)) {
+      const rows = this.store.db.prepare("SELECT id, name, attrs FROM entities WHERE kind = 'project'").all() as { id: string; name: string; attrs: string | null }[];
+      const of = (folder: string) => rows.find(r => { try { return String((JSON.parse(r.attrs ?? '{}') as Record<string, unknown>).folder ?? '') === folder; } catch { return false; } });
+      const x = of(pa), y = of(pb);
+      const names = (u: { id: string }, d: { name: string }) => this.store.from(u.id, ['references_package']).some(e => e.dst === `npm:package:${d.name}`);
+      const imports = () => (this.store.db.prepare("SELECT e.evidence_file AS f, t.file AS g FROM edges e JOIN entities t ON t.id = e.dst WHERE e.rel = 'imports'").all() as { f: string | null; g: string | null }[])
+        .some(r => r.f && r.g && ((this.projectOf(r.f) === pa && this.projectOf(r.g) === pb) || (this.projectOf(r.f) === pb && this.projectOf(r.g) === pa)));
+      pairs.set(key, !!x && !!y && !names(x, y) && !names(y, x) && !imports());
+    }
+    return pairs.get(key)!;
+  }
 
   private members(e: Ent): string[] {
     if (Callable.has(e.kind) && e.kind !== 'module') return [e.id];
@@ -522,13 +571,26 @@ export class Retriever {
     for (const e of r.match) {
       if (this.isTrigger(e)) {
         for (const h of this.store.to(e.id, Triggers)) {
-          const mw = Array.isArray(h.attrs.middleware) ? `runs first: ${(h.attrs.middleware as unknown[]).join(', ')}` : undefined;
-          const it = this.fact(h, 'handlers', 2);
-          if (mw) it.detail = it.detail ? `${it.detail}; ${mw}` : mw;
-          items.push(it);
+          items.push(this.fact(h, 'handlers', 2));
           // A lambda answers from its own lines of the method it is written in; a generic controller answers as the closing its route is of.
           const body = range(h.attrs.body_lines);
-          if (body) { starts.push(h.src); (bounds.lines ??= new Map()).set(h.src, body); } else starts.push(...this.members(this.ent(h.src)!));
+          if (body) { starts.push(h.src); (bounds.lines ??= new Map()).set(h.src, body); }
+          else if (typeof h.attrs.handler_text === 'string' && h.line !== null) {
+            // The handler is an expression the reader could not follow. What maps the route is not what answers it:
+            // only what is on the route's own line is followed.
+            starts.push(h.src); (bounds.lines ??= new Map()).set(h.src, [h.line, h.line]);
+            notes.push(`The handler of ${this.ent(h.dst)?.name ?? h.dst} is written as ${h.attrs.handler_text}, which the reader could not follow: what it does is not here. Of ${short(this.ent(h.src)?.name ?? h.src)}, which maps the route, only the route's own line was followed.`);
+          } else starts.push(...this.members(this.ent(h.src)!));
+          // Middleware the route names and no call of the handler stands for: a class or function of exactly that name, when there is one.
+          const before = this.store.from(h.src, ['calls']).filter(c => c.attrs.via === 'guard' || typeof c.attrs.from === 'string');
+          const stood = (m: string) => before.some(c => { const n = this.ent(c.dst)?.name ?? ''; return c.attrs.from === m || n === callName(m) || n.startsWith(callName(m) + '.'); });
+          for (const m of Array.isArray(h.attrs.middleware) ? h.attrs.middleware as unknown[] : []) {
+            if (typeof m !== 'string' || stood(m)) continue;
+            const named = this.store.byName(callName(m), null).filter(x => x.name === callName(m) && (x.kind === 'class' || Callable.has(x.kind)) && x.kind !== 'module');
+            if (named.length !== 1 || starts.includes(named[0].id)) continue;
+            items.push(this.thing(named[0], RunsFirst, 1.9, { basis: 'inferred', rule: 'its name' }));
+            starts.push(...this.members(named[0]));
+          }
           if (typeof h.attrs.controller === 'string')
             for (const b of this.store.from(h.attrs.controller, ['inherits'])) if (Array.isArray(b.attrs.type_argument_ids)) for (const t of b.attrs.type_argument_ids) if (typeof t === 'string' && t) (bounds.closed ??= new Set()).add(t);
           this.aboutHandler(h.src, items);
@@ -542,18 +604,37 @@ export class Retriever {
     this.effectsOf([...new Set(starts)], depth, 'effects', 1, items, notes, r.match.length === 1 ? bounds : {});
     // What the database is told to do with the rows that belong to a deleted row: the relations into each table
     // rows are deleted from here that say it, and, where they say cascade, the relations into those tables too.
-    const seen = new Set<string>(), queue: string[] = [];
-    for (const i of items) if (i.rel === 'writes_table' && /^delete\b/.test(i.detail ?? '') && i.dst_ref) { const id = this.store.fromRef(i.dst_ref); if (id) queue.push(id); }
+    const seen = new Set<string>(), queue: [string, string | null][] = [];
+    for (const i of items) if (i.rel === 'writes_table' && /^delete\b/.test(i.detail ?? '') && i.dst_ref) { const id = this.store.fromRef(i.dst_ref); if (id) queue.push([id, i.file]); }
     while (queue.length > 0) {
-      const table = queue.shift()!;
+      const [table, from] = queue.shift()!;
       if (seen.has(table)) continue;
       seen.add(table);
       for (const rel of this.store.to(table, ['relates_to'])) {
         if (typeof rel.attrs.on_delete !== 'string') continue;
+        // Two apps of one repository can each have a table of one name: a relation declared in a project the
+        // writing code's project neither is nor uses is kept, apart, and what it cascades to is not followed.
+        if (this.apart(rel.file, from)) { items.push(this.fact(rel, OtherProject, 0.4)); continue; }
         items.push(this.fact(rel, DeletedWith, 0.8));
-        if (/cascade/i.test(rel.attrs.on_delete)) queue.push(rel.src);
+        if (/cascade/i.test(rel.attrs.on_delete)) queue.push([rel.src, rel.file]);
       }
     }
+    // What the database or the model runs on a change of a table written here (a trigger, a model hook): the fact
+    // that it watches the table, with its handle. It is not walked from here: `slice` of it gives what it does.
+    const written = new Set<string>();
+    for (const i of items) if (i.rel === 'writes_table' && i.dst_ref && i.section !== NotRun) { const id = this.store.fromRef(i.dst_ref); if (id) written.add(id); }
+    let notThrough = 0;
+    for (const t of written) {
+      const writes = items.filter(i => i.rel === 'writes_table' && i.section !== NotRun && i.dst_ref === this.store.ref(t));
+      for (const w of this.store.to(t, ['watches_table'])) {
+        if (writes.every(i => this.apart(w.file, i.file))) continue;
+        // A model's hook runs with a change made through the model: a write here made another way (a query builder, SQL) is not one.
+        const lib = typeof w.attrs.via === 'string' ? w.attrs.via.toLowerCase() : null;
+        if (w.attrs.hook === true && lib !== null && !writes.some(i => (i.how ?? '').toLowerCase().startsWith(lib))) { notThrough++; continue; }
+        items.push(this.fact(w, Watching, 0.7));
+      }
+    }
+    if (notThrough > 0) notes.push(`${notThrough} model ${notThrough === 1 ? 'hook' : 'hooks'} on tables written here ${notThrough === 1 ? 'is' : 'are'} not listed: no write here is made through the library ${notThrough === 1 ? 'it is' : 'they are'} written for. \`neighbours <table>\` gives ${notThrough === 1 ? 'it' : 'them'}.`);
     return this.reply(`slice ${term}`, items, notes);
   }
 
@@ -899,6 +980,21 @@ const Worded: Record<string, (v: string) => string> = { statuses: v => `status $
  * Whatever else the reader stored on a fact, each as it was stored: a fact is given whole, so that nothing the
  * store holds about it has to be looked up in the database. Short values only; lists up to eight.
  */
+/** A value that is an object or a list of objects, as it was stored: what a route validates, the case a call is in, what a caller gives. */
+function worded(k: string, v: unknown): string | null {
+  if (v === null || typeof v !== 'object') return null;
+  if (k === 'validates' && Array.isArray(v))
+    return v.map(x => { const r = x as Record<string, unknown>; return `validates ${String(r.part ?? 'what it takes')} by ${String(r.by ?? r.dto ?? 'rules')}${r.by && r.dto && r.by !== r.dto ? ` ${String(r.dto)}` : ''}${Array.isArray(r.rules) && r.rules.length > 0 ? ` (${r.rules.slice(0, 12).join('; ')}${r.rules.length > 12 ? `; and ${r.rules.length - 12} more` : ''})` : ''}${r.file ? ` ${String(r.file)}${r.line ? `:${String(r.line)}` : ''}` : ''}`; }).join('; ');
+  const list = (x: unknown) => (Array.isArray(x) ? x.join(', ') : String(x));
+  if (k === 'case' && !Array.isArray(v)) { const r = v as Record<string, unknown>; return `in the case ${String(r.on ?? '')}${r.is !== undefined ? ` is ${list(r.is)}` : ''}${r.not !== undefined ? ` is none of ${list(r.not)}` : ''}`; }
+  if (k === 'given' && !Array.isArray(v)) return `gives ${Object.entries(v as Record<string, unknown>).map(([n, x]) => `${n} = ${x === null ? 'a value the reader could not work out' : String(x)}`).join(', ')}`;
+  // Where the app takes each middleware on: { name: [file, line] }.
+  if (!Array.isArray(v) && Object.values(v as object).every(x => Array.isArray(x) && x.length === 2 && typeof x[0] === 'string' && typeof x[1] === 'number'))
+    return `${k.replace(/_/g, ' ')} ${Object.entries(v as Record<string, [string, number]>).map(([n, [f, l]]) => `${n} ${f}:${l}`).join(', ')}`;
+  const text = JSON.stringify(v);
+  return `${k.replace(/_/g, ' ')} ${text.length > 240 ? text.slice(0, 237) + '...' : text}`;
+}
+
 function also(a: Record<string, unknown>): string[] {
   const out: string[] = [];
   // What the connection carries: the names in one phrase. How they were named and their type are for the comparison
@@ -914,7 +1010,8 @@ function also(a: Record<string, unknown>): string[] {
     if (SaidElsewhere.has(k) || /^(sends|takes|answers|reads)(_open|_named|_wire|_type)?$/.test(k)) continue;
     const v = a[k];
     const text = typeof v === 'string' ? v : typeof v === 'number' ? String(v) : v === true ? '' : Array.isArray(v) && v.every(x => typeof x === 'string' || typeof x === 'number') ? v.slice(0, 8).join(', ') + (v.length > 8 ? ` and ${v.length - 8} more` : '') : null;
-    if (text === null || text.length > 120) continue;
+    if (text === null) { const o = worded(k, v); if (o !== null) out.push(o); continue; }
+    if (text.length > 120) { out.push(`${k.replace(/_/g, ' ')} ${text.slice(0, 117)}...`); continue; }
     out.push(Worded[k] ? Worded[k](text) : text === '' ? k.replace(/_/g, ' ') : `${k.replace(/_/g, ' ')} ${text}`);
   }
   return out;

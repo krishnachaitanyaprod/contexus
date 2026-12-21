@@ -40,7 +40,6 @@ export async function main(argv: string[]): Promise<number> {
   if (argv[0] === '-v' || argv[0] === '--version') { say(`contexus ${version()} (JavaScript and TypeScript)`); return 0; }
   const command = argv[0];
   const rest = argv.slice(1);
-  if (command === 'brief' && !rest.includes('--help') && !rest.includes('-h') && briefFromRetrieval(rest)) return briefing.run(rest, say, tell);
   if (['find', 'show', 'callers', 'flow', 'brief', 'code', 'sql'].includes(command)) return ask(command, rest);
   if (command === 'link') return link(rest);
   if (command === 'mcp') return mcp.serve(resolve(option(rest, '--in') ?? '.'), version());
@@ -190,17 +189,6 @@ async function snapshot(args: string[]): Promise<number> {
 }
 
 /**
- * `brief` is being moved, a step at a time, from sentences written by its own rules to a rendering of what the
- * retrieval tools give. The first step: a store that holds .NET facts. A store of JavaScript alone still gets the
- * earlier brief, until what its tests check is shown to be in the new one.
- */
-function briefFromRetrieval(args: string[]): boolean {
-  const at = args.indexOf('--in');
-  const store = join(tools.locate(resolve(at >= 0 && args[at + 1] ? args[at + 1] : '.')).root, '.ctx', 'store.db');
-  try { return existsSync(store) && (harvest.metaOf(store).engine ?? '').split('+').includes('dotnet'); } catch { return false; }
-}
-
-/**
  * `contexus retrieve <tool> key=value ...`: the tools of the MCP server from a terminal. A value with commas is a
  * list for list arguments. A first word that is not key=value is what the tool is about (the task, for context).
  */
@@ -256,6 +244,8 @@ async function ask(command: string, args: string[]): Promise<number> {
   }
   // A longer read is not waited for: it goes on in the background, and this answer comes from the last read.
   if (stale !== null && !built) stale.reading = fresh.readInBackground(folder) ?? undefined;
+  // brief is a rendering of the retrieval tools, which say themselves what changed since the read.
+  if (command === 'brief') return briefing.run(args, say, tell);
   return query.run(command, args, say, tell, stale);
 }
 

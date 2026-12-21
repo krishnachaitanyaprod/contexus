@@ -49,11 +49,11 @@ something would make results unreliable. Run it with `--source` before any bench
 
 ## What a person reads
 
-- `brief <name>` for a store with .NET facts is a rendering of the retrieval tools: what the thing does
+- `brief <name>` is a rendering of the retrieval tools: what the thing does
   (`slice`, or `neighbours` for a table, a setting or a message) and what depends on it (`impact`). Each line is
   a fact with its file, line, cited source line and an id that `retrieve evidence` takes. It does not put facts
   into sentences and does not decide what they mean. A name that fits several things is answered with the
-  candidates. A store of JavaScript alone still gets the earlier brief; it moves when its tests are converted.
+  candidates.
 - `brief <name> --history` adds the last commits that changed the code named. `context` and `impact` add them
   only when asked (`history=true`) or, for `context`, when the task's words are about change over time;
   `history=false` always leaves them out. When the newest of those commits and its parent are both kept

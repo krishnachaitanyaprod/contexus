@@ -156,14 +156,14 @@ public sealed partial class LinkTests
         // the same name, so the name alone is answered with both and no guess; the table is asked for by its kind.
         var (both, none) = (new StringWriter(), new StringWriter());
         Assert.Equal(1, Query.Run("brief", ["Blogs", "--in", dir], both, none, null));
-        Assert.Matches(@"candidates \(2\)\s+db_table Blogs  Blogs/Model\.cs:5  \S+\s+project Blogs  Blogs/Blogs\.csproj:1  ", both.ToString());
+        // The table's own line carries its columns, as the reader stored them.
+        Assert.Matches(@"candidates \(2\)\s+db_table Blogs \(columns Id: int \(key\), Locked: bool\)  Blogs/Model\.cs:5  \S+\s+project Blogs  Blogs/Blogs\.csproj:1  ", both.ToString());
         var table = Ask("brief", "Blogs", "--kind", "db_table");
         Assert.StartsWith("db_table Blogs ", table);
         Assert.Contains("Blogs.Blog maps_to Blogs (context BlogContext; property Blogs) Blogs/Model.cs:19", table);
         Assert.Contains("Posts relates_to Blogs (on delete Cascade; property BlogId) Blogs/Migrations/BlogContextModelSnapshot.cs:11", table);
         Assert.Contains("BlogsController.Delete writes_table Blogs (delete) Blogs/Model.cs:36", table);
         Assert.Contains("entry points (1) BlogsController.Delete serves_http DELETE /api/blogs/{} (DELETE /api/blogs/{id}) Blogs/Model.cs:31", table);
-        // NOT COVERED: the columns of the table (Id and Locked) are not in its brief; .ctx/data.md has them, checked below.
         // NOT COVERED: the cascade one table further (Comments, deleted with Posts) is not in the table's brief, which gives one step from it.
         // Assert.Contains("The table Blogs (the model Blog) Its columns are Id and Locked. With each deleted row, the database also deletes the rows that belong to it in Comments and Posts. Rows are deleted by DELETE /api/blogs/{id}.", table);
         // With no name, the repository as a whole: the page written from the same store, and the pages it names.

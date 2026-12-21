@@ -6,7 +6,6 @@ import { hint } from './help.js';
 import * as routes from './routes.js';
 import * as search from './search.js';
 import * as redact from './redact.js';
-import { brief, overview } from './brief.js';
 import * as fresh from './fresh.js';
 import * as names from './names.js';
 import * as ask from './ask.js';
@@ -227,7 +226,6 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
       case 'callers': { const r = one(c, term, kind, 'callers'); return typeof r === 'number' ? r : c.dotnet(r) ? ask.callers(c, r, up, limitText === '0' ? 0 : limit, page, steps) : callers(c, r, up, limitText === '0' ? 0 : limit, page, steps); }
       case 'flow': { const r = one(c, term, kind, 'flow'); return typeof r === 'number' ? r : c.dotnet(r) ? ask.flow(c, r, steps) : flow(c, r, steps); }
       case 'code': { const r = one(c, term, kind, 'code'); return typeof r === 'number' ? r : vs !== null ? codeVs(c, r, term, kind, vs) : code(c, r, limit ?? 150, range, about); }
-      case 'brief': { if (term === '') return overview(c); const r = pick(c, term, kind, 'brief'); return typeof r === 'number' ? r : brief(c, r); }
       default: return sql(c, term, limit ?? 200);
     }
   } catch (e) {

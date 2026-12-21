@@ -9,7 +9,7 @@ Commands:
   index     read the code under a folder and write .ctx/
   link      connect this repository to the services it calls and that call it
   find      find things from what they do: "place order", "invoice email"
-  brief     a route, a function, a table or the whole repository in a few plain sentences, and where each part is
+  brief     what a route, a function or a table does and what depends on it: facts, each with its file and line
   flow      what happens when a route or a function runs
   callers   who calls a function, and from which routes and pages
   show      everything known about one thing
@@ -148,69 +148,43 @@ Reading the result:
   line says how many functions were followed. Calls made through values the reader could not resolve
   (callbacks, untyped objects) are not on the path: .ctx/gaps.md lists them.`,
 
-  brief: `Usage: contexus brief [<route, name, table or id>] [--project name] [--in folder] [--json]
+  brief: `Usage: contexus brief [<a route, a method, a table or another name>] [--kind <kind>] [--history] [--rev <commit>] [--budget <tokens>] [--in <folder>] [--json]
 
-For a repository with .NET code: what the thing does (the \`slice\` of \`contexus retrieve\`, or what is one
-step from a table, a setting or a message) and what depends on it (\`impact\`), each line a fact with its
-file, its line and the id \`contexus retrieve evidence\` takes; a name that fits several things is answered
-with the candidates (--kind narrows it), and --rev <commit> and --budget <tokens> are taken. --history adds the last commits that changed it (commit,\nday and subject, never who made it); without it no history is given. For a
-repository of JavaScript and TypeScript alone, as before:
-
-A route or a function in a few plain sentences: who sends the request, the checks it runs, the tables
-it changes, the settings it reads, the services it calls and what else does the same work. A table (or
-its model): the routes, jobs and scripts that add, change and delete its rows, the pages that send
-those requests, the rows the database deletes with it, and what reads it. With no name: the whole
-repository, its projects, database, main parts, outside services and settings. The last sentence says
-when the code it names last changed and in which commit, read from git when asked: the commit's subject
-with addresses, numbers and keys masked, never who made it. Under the sentences, the list of the things
-they come from, each with its file and line. The sentences are put together from what the index found
-and from git; nothing is made up and nothing leaves the machine.
+One thing, for a person to read, made of the same facts \`contexus retrieve\` gives an agent: what it does
+(\`slice\`, or what is one step from a table, a setting or a message, which do nothing themselves) and what
+depends on it (\`impact\`). Each line is a fact with its file, its line, the line of source it was read from
+and an id \`contexus retrieve evidence\` takes. Nothing is put into sentences, summed up or judged: a fact
+worked out by a rule says so, a fact under a condition or in code the reader's analysis says does not run is
+marked, and what the reader could not work out is listed as unresolved. With no name: the repository's page,
+.ctx/README.md.
 
 Examples:
-  # What deleting an order does
+  # What deleting an order does, and what depends on the route
   contexus brief "DELETE /api/orders/{}"
 
   # The same for a function
   contexus brief deleteOrder
 
-  # Everything that changes the orders table, and from where
+  # What is one step from the orders table: what writes it, reads it and relates to it
   contexus brief orders
 
-  # The repository as a whole
-  contexus brief
+  # With the last commits that changed it (commit, day and subject, never who made it)
+  contexus brief deleteOrder --history
 
 Options:
-${Ask}
+  --kind <kind>      only things of this kind (http_route, method, db_table, ...)
+  --history          add the last commits that changed it; without it no history is given
+  --rev <commit>     answer from the facts kept for that commit
+  --budget <tokens>  about how much to give (2000)
+  --in <folder>      the repository (the current folder)
+  --json             the replies of the tools as JSON: about, does or one_step_from_it, depends_on_it, from
 
 Reading the result:
-  The first line names the action. "Where it happens" gives one line per part: page (the page that
-  sends the request), from (code that sends it, or a server template with a form, named with the route
-  that shows it), route, check (guards, middleware, a Passport strategy, and the rules a
-  ValidationPipe, Joi, zod, yup or express-validator checks the request against), marked (a decorator a
-  guard reads), refuses (an error it answers with: what the error says, its status or code, and the
-  condition it is under), stops (where the handler stops before its work, with a redirect or the page
-  shown again, and the condition), entry (a GraphQL resolver or a @Cron method that runs a function no
-  route reaches, and the guards on it), sender (for a function, code in this repository that sends a
-  request to a route that reaches it), through (the main line of the work: the call under which most of
-  what it changes happens, one after the other, until the work splits), deletes / adds / changes (the
-  functions that write), tables (marked "by name" where only a repository method's name says what it
-  does to the table), cascade (rows the database deletes with them), trigger and hook (code
-  the database or the model runs on a change), reads, setting, emits and handled (an event, also one a
-  model hook records for the table, and what listens to it), then (the tables a listener changes in
-  turn: for a switch on the event's name, only its case), mail, queue and service (packages that send
-  email, queue background work or call another service), job and runs (a BullMQ or Bull job it queues
-  and the worker that runs it), sign-in, token, password, audit, push, cache (a cache it clears) and
-  transaction (steps up to a few calls in, in this repository or a package), calls (services outside
-  this repository) and also (other code that does the same work). Code called from many places (request
-  parsing, responses) is not followed: it is not part of this one action. Checks and refusals are
-  looked for up to two calls into the work; a function that only hands the work on, and a private
-  helper of the same class or module, do not count as a call. Tables come from Prisma schemas, .sql
-  files (migrations, procedures, triggers) and the models of TypeORM, Sequelize, Mongoose, Drizzle,
-  MikroORM, Objection and Bookshelf; queries from Knex, Kysely and SQL written in the code. A database
-  is never connected to, and database files are never opened.
+  The first line names the thing; the next say which revision the facts are about and what changed since
+  the read (a quick read is made again first). Each section's header names the retrieve tool that gives it.
 
-  A name that fits more than one thing is not guessed: brief lists each with its file and id and exits
-  with 2 (with --json: answer null and the candidates). Ask again with the full name or the id.`,
+  A name that fits more than one thing is not guessed: brief lists the candidates and exits with 1.
+  Ask again with the full name, --kind or the handle (e:...).`,
 
   callers: `Usage: contexus callers <name or id> [--up [--steps]] [--limit n] [--page n] [--project name] [--in folder] [--json]
 
