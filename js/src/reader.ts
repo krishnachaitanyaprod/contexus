@@ -84,7 +84,35 @@ interface Binding { expr: ts.Expression | null; env: Env | null; rest?: Arg[]; a
 type Env = Map<ts.Node, Binding>;
 interface Arg { expr: ts.Expression; env: Env | null }
 /** An HTTP call as written: open when its method may come from somewhere else (a spread, an object not written here). */
-interface Site { via: string; url: Arg | null; method: string | null; open: boolean; base: string | null; prefixUnknown: boolean }
+interface Site { via: string; url: Arg | null; method: string | null; open: boolean; base: string | null; prefixUnknown: boolean; body?: Arg }
+/** The names of the fields of a body, a message or an answer, as far as the code shows them. open: more may be there. seen: the code gives or reads one at all. */
+interface Fields { names: Set<string>; open: boolean; seen: boolean }
+/** What a value is to the code that follows it: the parsed body itself (data), or something the body is reached through (res.json(), response.data, req.body). */
+interface Shape { data?: boolean; json?: boolean; props?: Record<string, Shape>; chain?: RegExp }
+const BodyShape: Shape = { data: true };
+/** The request a handler is given: req.body (express, fastify), ctx.request.body (koa), await request.json() (fetch's Request), c.req.json() (hono). */
+const RequestShape: Shape = { json: true, props: { body: BodyShape, request: { json: true, props: { body: BodyShape } }, req: { json: true } } };
+const TrpcShape: Shape = { props: { input: BodyShape } };
+const JobShape: Shape = { props: { data: BodyShape } };
+/** The response each client hands back: one whose json() is the body, one that holds it (axios: data, superagent: body), or the body itself (ofetch). */
+const ResponseShapes: Record<string, Shape> = {
+  axios: { props: { data: BodyShape } }, $fetch: BodyShape, ofetch: BodyShape,
+  superagent: { props: { body: BodyShape }, chain: /^(send|set|query|type|accept|auth|timeout|retry|field|attach|withCredentials)$/ },
+  ...Object.fromEntries(['fetch', 'node-fetch', 'cross-fetch', 'isomorphic-fetch', 'isomorphic-unfetch', 'unfetch', 'ky', 'got', 'undici'].map(v => [v, { json: true }])),
+};
+/** Frameworks that send what the handler returns. In the others (express, koa) a returned value answers nothing. */
+const ReturnAnswers = /^(fastify|hono|nest controller|decorator controller|trpc|next route handler|sveltekit endpoint|remix action|remix loader|nuxt server route)$/;
+
+function addField(f: Fields, name: string): void {
+  // A key is a short word; anything else written as one is not kept.
+  if (/^\S{1,64}$/.test(name)) f.names.add(name); else f.open = true;
+}
+
+function mergeFields(into: Fields, f: Fields): void {
+  for (const n of f.names) into.names.add(n);
+  into.open ||= f.open;
+  into.seen ||= f.seen;
+}
 /** A function that makes HTTP calls with an address built from its parameters: the calls inside it that do. */
 interface Helper { inners: ts.CallExpression[] }
 interface TrpcProc { fn: ts.Expression; owner: string | null; verb: string; checks: string[]; file: string; line: number; test: boolean }
@@ -180,6 +208,8 @@ export class Reader {
   private readonly pending: PendingRoute[] = [];
   /** Schemas a function checks what it is given against, in its own body: schema.parse(body), parseRequest(request, schema). */
   private readonly bodyChecks = new Map<string, Validated[]>();
+  private readonly writtenIn = new Map<string, ts.Node>();        // a runs_job edge -> the worker function written in place
+  private siteContent: { sends: Fields | null; reads: Fields | null } = { sends: null, reads: null };   // of the HTTP call being recorded
   private readonly mounts: Mount[] = [];
   private readonly appUses: AppUse[] = [];
   private readonly nestRoutes: NestRoute[] = [];
@@ -203,8 +233,8 @@ export class Reader {
   private readonly hintCache = new Map<ts.SourceFile, Hints>();
   private readonly helpers = new Map<ts.Node, Helper | null>();
   private readonly listens: { handler: string; name: string; file: string; line: number; sure: boolean; test: boolean; lines?: [number, number] | null }[] = [];
-  private readonly queued: { owner: string; queue: string; name: string; file: string; line: number; test: boolean }[] = [];   // queue.add('reset')
-  private readonly workers: { handler: string; queue: string; name: string; file: string; line: number; test: boolean }[] = [];  // @Process('reset')
+  private readonly queued: { owner: string; queue: string; name: string; file: string; line: number; test: boolean; sent?: Fields | null }[] = [];   // queue.add('reset')
+  private readonly workers: { handler: string; queue: string; name: string; file: string; line: number; test: boolean; fn?: ts.Node }[] = [];  // @Process('reset')
   private readonly configVars = new Map<string, string[]>();
   private readonly httpFiles = new Map<ts.SourceFile, boolean>();
   private readonly adjusted = new Map<ts.Node, boolean>();
@@ -288,6 +318,7 @@ export class Reader {
     this.joinLooseCalls();
     this.dropUnservedGuesses();
     this.joinGraphql();
+    this.handlerContent();
     this.envFiles();
     // Values given by name matter only where something switches on that name.
     const switched = new Set<string>();
@@ -1511,7 +1542,7 @@ export class Reader {
     if (ts.isIdentifier(callee) && callee.text === 'emitEventStep' && n.arguments[0]) {
       const o = this.objectOf(n.arguments[0], null);
       const names = o && prop(o.obj, 'eventName') ? this.eventNames(prop(o.obj, 'eventName')!) : [];
-      for (const e of names) this.emitEvent(owner, e, file, line, 'emitEventStep', test);
+      for (const e of names) this.emitEvent(owner, e, file, line, 'emitEventStep', test, o && prop(o.obj, 'data'));
       return names.length > 0;
     }
     if (!ts.isPropertyAccessExpression(callee) || !n.arguments[0]) return false;
@@ -1521,9 +1552,13 @@ export class Reader {
     if (/\$emit|socket|\bio\b|\bws\b|stream|\breq\b|\bres\b|process|window|document/i.test(holder)) return false;
     const a0 = stripExpr(n.arguments[0]);
     if (m === 'emit' || m === 'emitAsync' || m === 'publish' && n.arguments.length >= 2 || (m === 'publish' || m === 'dispatch') && ts.isNewExpression(a0)) {
-      const names = ts.isArrayLiteralExpression(a0) ? a0.elements.flatMap(x => this.namedEvent(x)) : ts.isObjectLiteralExpression(a0) ? this.namedEvent(a0) : this.eventNames(a0);
-      for (const e of names) this.emitEvent(owner, e, file, line, `${holder.replace(/^this\./, '')}.${m}`, test);
-      return names.length > 0;
+      // The message beside each name: { name, data } in an object, the one argument after a name written by itself.
+      const dataOf = (x: ts.Expression) => { const o = this.objectOf(x, null); return o ? prop(o.obj, 'data') : undefined; };
+      const after = n.arguments.length === 2 && !ts.isNewExpression(a0) ? n.arguments[1] : undefined;
+      const sent: [string, ts.Expression | undefined][] = ts.isArrayLiteralExpression(a0) ? a0.elements.flatMap(x => this.namedEvent(x).map((e): [string, ts.Expression | undefined] => [e, dataOf(x)]))
+        : ts.isObjectLiteralExpression(a0) ? this.namedEvent(a0).map(e => [e, dataOf(a0)]) : this.eventNames(a0).map(e => [e, after]);
+      for (const [e, body] of sent) this.emitEvent(owner, e, file, line, `${holder.replace(/^this\./, '')}.${m}`, test, body);
+      return sent.length > 0;
     }
     if (/^(on|once|addListener|subscribe)$/.test(m) && n.arguments[1]) {
       const h = stripExpr(n.arguments[1]);
@@ -1567,9 +1602,9 @@ export class Reader {
       const objs = ts.isArrayLiteralExpression(first) ? [...first.elements]
         : ts.isCallExpression(first) && ts.isPropertyAccessExpression(first.expression) && first.expression.name.text === 'map' && first.arguments[0] && ts.isArrowFunction(first.arguments[0]) ? [first.arguments[0].body as ts.Expression]
         : [first];
-      const names = objs.map(o => stripExpr(o)).filter(ts.isObjectLiteralExpression).map(o => prop(o, 'name')).filter((v): v is ts.Expression => !!v).map(v => this.evalString(v)).filter((v): v is string => !!v);
+      const named = objs.map(o => stripExpr(o)).filter(ts.isObjectLiteralExpression).map(o => ({ o, v: prop(o, 'name') })).filter(x => x.v).map(x => ({ o: x.o, name: this.evalString(x.v!) })).filter((x): x is { o: ts.ObjectLiteralExpression; name: string } => !!x.name);
       // The call itself is kept: what JobRepository.queue does (BullMQ) is part of the work.
-      for (const name of new Set(names)) this.queued.push({ owner, queue: OwnQueue, name, file, line, test });
+      for (const name of new Set(named.map(x => x.name))) this.queued.push({ owner, queue: OwnQueue, name, file, line, test, sent: this.dataIn(named.find(x => x.name === name)!.o) });
       return false;
     }
     if (!ts.isPropertyAccessExpression(callee) || !/^(add|addBulk)$/.test(callee.name.text)) return false;
@@ -1579,8 +1614,21 @@ export class Reader {
     const names = callee.name.text === 'addBulk'
       ? (first && ts.isArrayLiteralExpression(first) ? first.elements.map(x => { const o = this.objectOf(x, null); const v = o && prop(o.obj, 'name'); return (v && this.evalString(v)) ?? '*'; }) : ['*'])
       : [(first && this.withDefaults(() => this.evalString(first))) ?? '*'];
-    for (const name of new Set(names)) this.queued.push({ owner, queue, name, file, line, test });
+    // add('reset', data): the job's data comes after its name; addBulk([{ name, data }]): beside it.
+    const sent = (name: string): Fields | null => {
+      if (callee.name.text === 'add') return name !== '*' && n.arguments[1] ? this.fieldsOf({ expr: n.arguments[1], env: null }) : null;
+      const el = first && ts.isArrayLiteralExpression(first) ? first.elements.find(x => { const o = this.objectOf(x, null); const v = o && prop(o.obj, 'name'); return !!v && this.evalString(v) === name; }) : undefined;
+      return el ? this.dataIn(el) : null;
+    };
+    for (const name of new Set(names)) this.queued.push({ owner, queue, name, file, line, test, sent: sent(name) });
     return true;
+  }
+
+  /** The fields of the data in { name, data }. */
+  private dataIn(x: ts.Expression): Fields | null {
+    const o = this.objectOf(x, null);
+    const d = o ? prop(o.obj, 'data') : undefined;
+    return d ? this.fieldsOf({ expr: d, env: o!.env }) : null;
   }
 
   /** The queue a field, parameter or variable holds: @InjectQueue('mail') q, new Queue('mail'), Bull('mail'). */
@@ -1671,18 +1719,22 @@ export class Reader {
       this.facts.entity(jobId(q.queue, q.name), 'job', q.name === '*' ? q.queue : q.queue === OwnQueue ? q.name : `${q.queue}: ${q.name}`);
       const e = this.facts.edge(q.owner, 'enqueues', jobId(q.queue, q.name), q.file, q.line);
       if (q.test) e.attrs.test = true;
+      this.note(e.attrs, 'sends', q.sent ?? null);
     }
     for (const w of this.workers)
       for (const q of this.queued.filter(q => q.queue === w.queue && (w.name === '*' || q.name === '*' || q.name === w.name))) {
         const e = this.facts.edge(w.handler, 'runs_job', jobId(q.queue, q.name), w.file, w.line);
         if (w.test) e.attrs.test = true;
+        // new Worker('mail', async job => ...): the function written in place is what takes the job.
+        if (w.fn) this.writtenIn.set(e.id, w.fn);
       }
   }
 
-  private emitEvent(owner: string, name: string, file: string, line: number, via: string, test: boolean): void {
+  private emitEvent(owner: string, name: string, file: string, line: number, via: string, test: boolean, body?: ts.Expression | null): void {
     this.facts.entity(`event:${name}`, 'event', name);
     const e = this.facts.edge(owner, 'publishes', `event:${name}`, file, line);
     e.attrs.via = via;
+    this.note(e.attrs, 'sends', body ? this.fieldsOf({ expr: body, env: null }) : null);
     if (test) e.attrs.test = true;
   }
 
@@ -2896,7 +2948,7 @@ export class Reader {
       const h = stripExpr(n.arguments[1]);
       const fn = isFunction(h) ? h : this.fnOf(h);
       const handler = (fn && (this.bodyToId.get(fn) ?? this.declToId.get(fn))) ?? owner;
-      if (queue) this.workers.push({ handler, queue, name: '*', file, line, test: this.facts.tests.has(file) });
+      if (queue) this.workers.push({ handler, queue, name: '*', file, line, test: this.facts.tests.has(file), fn: handler === owner && isFunction(h) ? h : undefined });
     }
     const ext = this.external(sf, callee);
     if (ext) { this.facts.edge(owner, 'creates', ext, file, line); return; }
@@ -3120,7 +3172,12 @@ export class Reader {
   private httpSite(sf: ts.SourceFile, n: ts.CallExpression, env: Env | null, hints: Hints): Site | null {
     const callee = stripExpr(n.expression);
     const args = this.expandArgs(n.arguments, env);
-    let via: string | null = null, url: Arg | undefined, method: string | null = null, open = false, base: string | null = null, prefixUnknown = false;
+    let via: string | null = null, url: Arg | undefined, method: string | null = null, open = false, base: string | null = null, prefixUnknown = false, body: Arg | undefined;
+    // The body as the options name it: body (fetch), json (ky, got), data (axios).
+    const bodyIn = (o: { obj: ts.ObjectLiteralExpression; env: Env | null } | null | undefined, ...keys: string[]): Arg | undefined => {
+      const v = o ? keys.map(k => prop(o.obj, k)).find(x => x) : undefined;
+      return v ? { expr: v, env: o!.env } : undefined;
+    };
     const options = (a: Arg | undefined, fallback: string) => {
       if (!a) return { method: fallback, open: false, obj: null };
       // oazapfts.json({ ...opts, method: 'PUT', body }): the options inside.
@@ -3154,15 +3211,19 @@ export class Reader {
       const first = target && this.evalString(target.expr, 0, target.env);
       if (first && /^(get|post|put|patch|delete|head|options)$/i.test(first) && args[1]) { method = first.toUpperCase(); target = args[1]; init = args[2]; }
       url = target;
-      if (method === null) { const o = options(init, 'GET'); method = o.method; open = o.open; base = baseOf(o.obj); }
-      else base = baseOf(options(init, method).obj);
+      const o = options(init, method ?? 'GET');
+      if (method === null) { method = o.method; open = o.open; }
+      base = baseOf(o.obj);
+      body = client === 'ky' || client === 'got' ? bodyIn(o.obj, 'json', 'body') : bodyIn(o.obj, 'body');
       if (client === 'oazapfts') { base = this.oazapftsBase((callee as ts.PropertyAccessExpression).expression) ?? null; open = false; }
     } else if (pkgVerb && ClientPackages.has(packageName(pkgVerb.spec) ?? '') && HttpVerbs.includes((callee as ts.PropertyAccessExpression).name.text)) {
       // ky.get('/x'), got.post('/x'), superagent.get('/x')
       via = packageName(pkgVerb.spec)!;
       method = (callee as ts.PropertyAccessExpression).name.text.toUpperCase();
       url = args[0];
-      base = baseOf(options(args[1], method).obj);
+      const o = options(args[1], method).obj;
+      base = baseOf(o);
+      body = bodyIn(o, 'json', 'body');
     } else {
       const inst = !hints.axios ? null : ts.isPropertyAccessExpression(callee) ? this.axiosOf(callee.expression, sf) : this.axiosOf(callee, sf);
       if (inst) {
@@ -3178,9 +3239,11 @@ export class Reader {
           open = !m && (!cfg || cfg.obj.properties.some(ts.isSpreadAssignment));
           const b = cfg ? baseOf(cfg) : null;
           if (b) base = b;
+          body = bodyIn(cfg, 'data');
         } else if (HttpVerbs.includes(verb)) {
           url = args[0];
           method = verb.toUpperCase();
+          if (['post', 'put', 'patch'].includes(verb)) body = args[1];
           const cfg = cfgAt(['post', 'put', 'patch'].includes(verb) ? 2 : 1);
           const b = cfg ? baseOf(cfg) : null;
           if (b) base = b;
@@ -3196,6 +3259,7 @@ export class Reader {
         } else {
           method = callee.name.text === 'jsonp' ? 'GET' : callee.name.text.toUpperCase();
           url = args[0];
+          if (['post', 'put', 'patch'].includes(callee.name.text)) body = args[1];
         }
       }
     }
@@ -3244,7 +3308,11 @@ export class Reader {
       if (cls) { via = `${cls}.${callee.name.text}`; method = callee.name.text === 'del' ? 'DELETE' : callee.name.text.toUpperCase(); url = args[0]; prefixUnknown = true; }
     }
     if (via === null) return null;
-    return { via, url: url ?? null, method, open, base, prefixUnknown };
+    // superagent.post('/x').send({ ... }): the body is given further along the chain.
+    if (!body && via === 'superagent')
+      for (let c: ts.Node = n; ts.isPropertyAccessExpression(c.parent) && ts.isCallExpression(c.parent.parent) && c.parent.parent.expression === c.parent; c = c.parent.parent)
+        if (c.parent.name.text === 'send' && c.parent.parent.arguments[0]) body = { expr: c.parent.parent.arguments[0], env };
+    return { via, url: url ?? null, method, open, base, prefixUnknown, body };
   }
 
   /** A request written as an object for a helper to send: createMutation({ method: 'DELETE', path: ({ id }) => `/posts/${id}/` }),
@@ -3408,6 +3476,9 @@ export class Reader {
 
   private recordSite(sf: ts.SourceFile, n: ts.CallExpression, owner: string, test: boolean, site: Site, verb: string | null, through: string | null, inner?: ts.CallExpression): void {
     const file = this.rel(sf), line = this.line(sf, n);
+    // What is sent is read with the bindings of this call; what is read of the response only where the call itself is written
+    // (what a helper hands back to its callers is not followed).
+    this.siteContent = { sends: this.fieldsOf(site.body), reads: through === null && !inner ? this.responseReads(n, site.via) : null };
     let all = site.url ? this.evalVariants(site.url.expr, 0, site.url.env) : null;
     if (!all && site.url) {
       this.looseFront = true;
@@ -3469,6 +3540,8 @@ export class Reader {
     if (test) edge.attrs.test = true;
     if (within) edge.attrs.within = within;
     if (forClass) edge.attrs.for = forClass;
+    this.note(edge.attrs, 'sends', this.siteContent.sends);
+    this.note(edge.attrs, 'reads', this.siteContent.reads);
   }
 
   /**
@@ -3529,6 +3602,248 @@ export class Reader {
     const used = new Set<string>();
     for (const e of this.facts.edges.values()) { used.add(e.src); used.add(e.dst); }
     for (const id of moved) if (!used.has(id)) this.facts.entities.delete(id);
+  }
+
+  /** Adds to the names an edge already holds: two sites recorded as one edge say what either shows. Sorted, at most 40; more than that is left open. */
+  private note(attrs: Record<string, unknown>, key: 'sends' | 'reads' | 'takes' | 'answers', f: Fields | null): void {
+    if (!f || !f.seen && !f.open) return;
+    const all = [...new Set([...((attrs[key] as string[] | undefined) ?? []), ...f.names])].sort();
+    attrs[key] = all.slice(0, 40);
+    if (f.open || all.length > 40) attrs[`${key}_open`] = true;
+    // Keys of an object literal go on the wire as they are written.
+    if (key === 'sends') attrs.sends_named = 'wire';
+  }
+
+  /**
+   * The fields of an object given as a body, a message or an answer: the keys of the object literal, through JSON.stringify,
+   * a spread and a variable set once to a literal. Only keys, never values. Null when what is given has no fields (text, nothing);
+   * open when not all of it is written where the reader can see (a variable of unknown shape, a spread of one, a computed key).
+   */
+  private fieldsOf(a: Arg | null | undefined, depth = 0): Fields | null {
+    if (!a) return null;
+    let e = stripExpr(a.expr);
+    if (ts.isCallExpression(e) && e.arguments.length > 0 && e.expression.getText() === 'JSON.stringify') e = stripExpr(e.arguments[0]);
+    const f: Fields = { names: new Set(), open: false, seen: true };
+    if (ts.isObjectLiteralExpression(e)) {
+      for (const p of e.properties) {
+        if (ts.isSpreadAssignment(p)) {
+          const inner = depth < 4 ? this.fieldsOf({ expr: p.expression, env: a.env }, depth + 1) : null;
+          if (inner) mergeFields(f, inner); else f.open = true;
+        } else if (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name) || ts.isNumericLiteral(p.name))) addField(f, p.name.text);
+        else f.open = true;
+      }
+      return f;
+    }
+    if (ts.isStringLiteralLike(e) || ts.isTemplateExpression(e) || ts.isNumericLiteral(e) || e.kind === ts.SyntaxKind.NullKeyword || ts.isIdentifier(e) && e.text === 'undefined') return null;
+    // data ? JSON.stringify(data) : undefined: what is sent when something is.
+    if (ts.isConditionalExpression(e)) {
+      const yes = this.fieldsOf({ expr: e.whenTrue, env: a.env }, depth + 1), no = this.fieldsOf({ expr: e.whenFalse, env: a.env }, depth + 1);
+      if (yes && no) mergeFields(yes, no);
+      return yes ?? no;
+    }
+    f.open = true;
+    if (!ts.isIdentifier(e) || depth >= 4) return f;
+    if (this.absent(e, a.env)) return null;
+    const b = this.bound(e, a.env);
+    if (b) return this.fieldsOf(b, depth + 1);
+    if (b === null) return f;
+    for (const d of this.declarations(e)) {
+      const init = ts.isVariableDeclaration(d) && d.initializer ? stripExpr(d.initializer) : null;
+      if (!init || !ts.isObjectLiteralExpression(init) && !(ts.isCallExpression(init) && init.expression.getText() === 'JSON.stringify')) continue;
+      const made = this.fieldsOf({ expr: init, env: a.env }, depth + 1);
+      // Named anywhere else, it may be given more fields there.
+      if (made && this.namings(d, (d as ts.VariableDeclaration).name).some(x => x !== e)) made.open = true;
+      return made ?? f;
+    }
+    return f;
+  }
+
+  /** Each place a variable or parameter is named, in the function it belongs to (or its file). */
+  private namings(d: ts.Node, name: ts.BindingName): ts.Identifier[] {
+    if (!ts.isIdentifier(name)) return [];
+    const out: ts.Identifier[] = [];
+    const visit = (x: ts.Node): void => {
+      if (ts.isIdentifier(x) && x !== name && x.text === name.text && this.declarations(x).includes(d as ts.Declaration)) out.push(x);
+      ts.forEachChild(x, visit);
+    };
+    visit(enclosingFunction(d) ?? d.getSourceFile());
+    return out;
+  }
+
+  /** What the code around an HTTP call reads of the response: const data = await res.json(); data.total, response.data.id,
+   *  .then(r => r.json()).then(d => d.x). Null for a client whose response the reader does not know the form of. */
+  private responseReads(n: ts.CallExpression, via: string): Fields | null {
+    const shape = Object.hasOwn(ResponseShapes, via) ? ResponseShapes[via] : null;
+    if (!shape) return null;
+    const out: Fields = { names: new Set(), open: false, seen: false };
+    this.follow(n, shape, out, new Set());
+    return out;
+  }
+
+  /**
+   * What is done with a value where it is written: a member read of the body is a name; the body (or what holds it) returned,
+   * stored, spread or given whole to other code leaves the names open, since what that code reads is not followed.
+   */
+  private follow(e: ts.Node, s: Shape, out: Fields, done: Set<ts.Node>): void {
+    if (s.data) out.seen = true;
+    let p = e.parent;
+    while (ts.isParenthesizedExpression(p) || ts.isAwaitExpression(p) || ts.isAsExpression(p) || ts.isNonNullExpression(p) || ts.isSatisfiesExpression(p)) { e = p; p = p.parent; }
+    if (ts.isPropertyAccessExpression(p) && p.expression === e) {
+      const name = p.name.text, called = ts.isCallExpression(p.parent) && p.parent.expression === p ? p.parent : null;
+      if (called && name === 'then') {
+        // The function given to then takes the value; what it returns is followed from its return, below.
+        const cb = called.arguments[0] && stripExpr(called.arguments[0]);
+        if (cb && isFunction(cb)) { const first = (cb as ts.FunctionLikeDeclaration).parameters[0]; if (first) this.followName(first.name, s, out, done); }
+        else if (cb) out.open = true;
+      } else if (called && (name === 'catch' || name === 'finally')) this.follow(called, s, out, done);
+      // A method called on the body (data.map(...)) and its length say it is used whole, not which fields.
+      else if (s.data) { if (called || name === 'length') out.open = true; else addField(out, name); }
+      else if (called && s.json && name === 'json') this.follow(called, BodyShape, out, done);
+      else if (s.props && Object.hasOwn(s.props, name)) this.follow(p, s.props[name], out, done);
+      else if (called && s.chain?.test(name)) this.follow(called, s, out, done);
+      return;
+    }
+    if (ts.isElementAccessExpression(p) && p.expression === e) {
+      const k = stripExpr(p.argumentExpression);
+      if (!ts.isStringLiteralLike(k)) out.open = true;
+      else if (s.data) addField(out, k.text);
+      else if (s.props && Object.hasOwn(s.props, k.text)) this.follow(p, s.props[k.text], out, done);
+      return;
+    }
+    if (ts.isVariableDeclaration(p) && p.initializer === e) { this.followName(p.name, s, out, done); return; }
+    if (ts.isBinaryExpression(p)) {
+      const op = p.operatorToken.kind;
+      if (op === ts.SyntaxKind.EqualsToken && p.right === e) {
+        // Set to a variable of the function: followed there. Set to anything else (this.order = data): stored.
+        const l = stripExpr(p.left);
+        const d = ts.isIdentifier(l) ? this.declarations(l).find((x): x is ts.VariableDeclaration | ts.ParameterDeclaration => ts.isVariableDeclaration(x) || ts.isParameter(x)) : undefined;
+        if (d && ts.isIdentifier(d.name)) this.followName(d.name, s, out, done); else out.open = true;
+      } else if (op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.AmpersandAmpersandToken) this.follow(p, s, out, done);
+      return;
+    }
+    if (ts.isConditionalExpression(p)) { if (p.condition !== e) this.follow(p, s, out, done); return; }
+    if (ts.isReturnStatement(p) || ts.isArrowFunction(p) && p.body === e) {
+      // Returned from the function given to then: the value of that then. Returned from anything else: handed to the callers.
+      const fn = ts.isArrowFunction(p) ? p : enclosingFunction(p);
+      const then = fn && ts.isCallExpression(fn.parent) && ts.isPropertyAccessExpression(fn.parent.expression) && fn.parent.expression.name.text === 'then' ? fn.parent : null;
+      if (then) this.follow(then, s, out, done); else out.open = true;
+      return;
+    }
+    // Only looked at (if (!data), typeof data, a statement by itself): nothing read, nothing handed on.
+    if (ts.isExpressionStatement(p) || ts.isIfStatement(p) || ts.isPrefixUnaryExpression(p) || ts.isTypeOfExpression(p) || ts.isVoidExpression(p) || ts.isWhileStatement(p) || ts.isDoStatement(p) || ts.isForStatement(p)) return;
+    out.open = true;
+  }
+
+  /** A name the value is given: each place it is named is followed; destructured, the names taken are the fields read. */
+  private followName(name: ts.BindingName, s: Shape, out: Fields, done: Set<ts.Node>): void {
+    if (s.data) out.seen = true;
+    if (ts.isArrayBindingPattern(name)) { out.open = true; return; }
+    if (ts.isObjectBindingPattern(name)) {
+      for (const el of name.elements) {
+        const key = el.dotDotDotToken ? null : el.propertyName ? (ts.isIdentifier(el.propertyName) || ts.isStringLiteralLike(el.propertyName) ? el.propertyName.text : null) : ts.isIdentifier(el.name) ? el.name.text : null;
+        if (key === null) out.open = true;
+        else if (s.data) addField(out, key);
+        else if (s.props && Object.hasOwn(s.props, key)) this.followName(el.name, s.props[key], out, done);
+      }
+      return;
+    }
+    const d = name.parent;
+    if (done.has(d)) return;
+    done.add(d);
+    for (const x of this.namings(d, name)) this.follow(x, s, out, done);
+  }
+
+  /** What each way in takes and answers, read from its handler's own code once every route, listener and worker is known. */
+  private handlerContent(): void {
+    const fns = new Map<string, ts.Node>();
+    for (const [node, id] of this.bodyToId) if (!fns.has(id) && (ts.isSourceFile(node) || ts.isFunctionLike(node) && (node as ts.FunctionLikeDeclaration).body)) fns.set(id, node);
+    const read = new Map<ts.Node, Map<string, { takes: Fields; answers: Fields | null }>>();
+    for (const e of this.facts.edges.values()) {
+      if (e.rel !== 'serves_http' && e.rel !== 'handles_event' && e.rel !== 'runs_job') continue;
+      const via = e.rel === 'serves_http' ? String(e.attrs.via ?? '') : '';
+      // A page or its loader is not asked with a body.
+      if (/(page|load|metadata route)$/.test(via)) continue;
+      let fn = this.writtenIn.get(e.id) ?? fns.get(e.src);
+      const lines = e.attrs.lines as [number, number] | null | undefined;
+      if (!fn || lines === null) continue;
+      // A listener written in place (bus.on('x', msg => ...)): the function on those lines, not the one it is written in.
+      if (lines) fn = this.writtenAt(fn, lines) ?? undefined;
+      if (!fn || !ts.isFunctionLike(fn)) continue;
+      const known = read.get(fn) ?? read.set(fn, new Map()).get(fn)!;
+      const got = known.get(`${e.rel} ${via}`) ?? known.set(`${e.rel} ${via}`, this.handlerFields(fn as ts.FunctionLikeDeclaration, e.rel, via)).get(`${e.rel} ${via}`)!;
+      this.note(e.attrs, 'takes', got.takes);
+      this.note(e.attrs, 'answers', got.answers);
+    }
+  }
+
+  private writtenAt(root: ts.Node, lines: [number, number]): ts.Node | null {
+    const sf = root.getSourceFile();
+    let hit: ts.Node | null = null;
+    const visit = (x: ts.Node): void => {
+      if (hit) return;
+      if (isFunction(x) && this.line(sf, x) === lines[0] && sf.getLineAndCharacterOfPosition(x.end).line + 1 === lines[1]) { hit = x; return; }
+      ts.forEachChild(x, visit);
+    };
+    visit(root);
+    return hit;
+  }
+
+  /**
+   * takes: the fields a handler reads of the body or message it is given (req.body.x, const { a } = req.body, await request.json(),
+   * ctx.request.body, @Body() dto, a listener's first parameter, job.data). answers: the keys of the object it answers with
+   * (res.json({...}), res.status(201).send({...}), ctx.body = {...}, Response.json({...}), and what it returns where the framework
+   * sends that).
+   */
+  private handlerFields(fn: ts.FunctionLikeDeclaration, rel: string, via: string): { takes: Fields; answers: Fields | null } {
+    const takes: Fields = { names: new Set(), open: false, seen: false }, done = new Set<ts.Node>();
+    const first = rel === 'handles_event' ? BodyShape : rel === 'runs_job' ? JobShape : via === 'trpc' ? TrpcShape : RequestShape;
+    // Nest and routing-controllers say what each parameter is with a decorator: @Body() dto, @Body('email') email, @Req() req, @Res() res.
+    const said = (p: ts.ParameterDeclaration) => (ts.getDecorators(p) ?? []).map(d => stripExpr(d.expression)).filter(ts.isCallExpression).map(c => ({ name: ts.isIdentifier(c.expression) ? c.expression.text : '', arg: c.arguments[0] }))[0];
+    const marked = fn.parameters.some(p => said(p));
+    let res: ts.ParameterDeclaration | undefined = marked ? undefined : fn.parameters[1];
+    if (!marked && fn.parameters[0]) this.followName(fn.parameters[0].name, first, takes, done);
+    for (const p of marked ? fn.parameters : []) {
+      const d = said(p);
+      if (!d) continue;
+      if (/^(Body|Payload|MessageBody)$/.test(d.name)) {
+        const k = d.arg && stripExpr(d.arg);
+        if (k && ts.isStringLiteralLike(k)) { addField(takes, k.text); takes.seen = true; } else this.followName(p.name, BodyShape, takes, done);
+      } else if (/^(Req|Request)$/.test(d.name)) this.followName(p.name, RequestShape, takes, done);
+      else if (/^(Res|Response)$/.test(d.name)) res = p;
+    }
+    if (rel !== 'serves_http' || !fn.body) return { takes, answers: null };
+    const answers: Fields = { names: new Set(), open: false, seen: false };
+    const give = (x: ts.Expression | undefined) => { const f = x ? this.fieldsOf({ expr: x, env: null }) : null; if (f) mergeFields(answers, f); };
+    const is = (x: ts.Expression, p: ts.ParameterDeclaration | undefined) => !!p && ts.isIdentifier(x) && this.declarations(x).includes(p);
+    const jsonHelper = /^(@remix-run\/|@sveltejs\/kit$|react-router)/.test(this.importsOf(fn.getSourceFile()).get('json')?.spec ?? '');
+    const answered = new Set<ts.Node>(), returned: ts.Expression[] = [];
+    const visit = (x: ts.Node): void => {
+      if (ts.isCallExpression(x) || ts.isNewExpression(x)) {
+        const callee = stripExpr(x.expression), arg = x.arguments?.[0];
+        if (arg && ts.isCallExpression(x) && ts.isPropertyAccessExpression(callee) && /^(json|jsonp|send)$/.test(callee.name.text)) {
+          // res.status(201).json({...}): the response at the start of the chain.
+          const on = stripExpr(callee.expression);
+          let root = on;
+          while (ts.isCallExpression(root) || ts.isPropertyAccessExpression(root)) root = stripExpr(root.expression);
+          if (is(root, res) || callee.name.text === 'json' && ts.isIdentifier(on) && (/^(Next)?Response$/.test(on.text) || via === 'hono' && is(on, fn.parameters[0]))) { answered.add(x); give(arg); }
+        } else if (arg && ts.isIdentifier(callee) && (ts.isNewExpression(x) ? /^(Next)?Response$/.test(callee.text) : callee.text === 'json' && jsonHelper)) { answered.add(x); give(arg); }
+        // The response given whole to other code: what that code answers with is not seen here.
+        if (x.arguments?.some(a => is(stripExpr(a), res))) answers.open = true;
+      }
+      if (via === 'koa' && ts.isBinaryExpression(x) && x.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        // ctx.body = {...}, ctx.response.body = {...}
+        const l = stripExpr(x.left);
+        let on = ts.isPropertyAccessExpression(l) && l.name.text === 'body' ? stripExpr(l.expression) : null;
+        if (on && ts.isPropertyAccessExpression(on) && on.name.text === 'response') on = stripExpr(on.expression);
+        if (on && is(on, fn.parameters[0])) give(x.right);
+      }
+      if (ReturnAnswers.test(via) && (ts.isReturnStatement(x) ? !!x.expression && enclosingFunction(x) === fn : x === fn.body && !ts.isBlock(x)))
+        returned.push(stripExpr(ts.isReturnStatement(x) ? x.expression! : x as ts.Expression));
+      ts.forEachChild(x, visit);
+    };
+    visit(fn.body);
+    for (const r of returned) if (!answered.has(r) && !is(r, res)) give(r);
+    return { takes, answers };
   }
 
   /** A call read for one subclass is kept only when this repository answers it: the subclass may never send it (an action it does not offer). */
