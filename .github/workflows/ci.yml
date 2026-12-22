@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 jobs:
+  # The .NET reader's tests call the shared core (js/), so the core is built first.
   dotnet:
     strategy:
       fail-fast: false
@@ -17,20 +18,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
             8.0.x
             10.0.x
+      - run: npm ci && npm run build
+        working-directory: js
       - run: dotnet test test/Ctx.Tests -c Release
-      # The package as people get it: installed as a tool, then asked for help and to read a small project.
-      - run: dotnet pack src/Ctx -c Release -o out
-      - run: dotnet tool install --tool-path tools --add-source out Contexus --prerelease
-      - run: tools/contexus-dotnet help
-        shell: bash
-      - run: tools/contexus-dotnet index src/Ctx && tools/contexus-dotnet brief --in src/Ctx
-        shell: bash
 
+  # The core's tests run the .NET reader where a test needs both, so the reader is built first.
   js:
     strategy:
       fail-fast: false
@@ -38,20 +38,49 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: [22, 24]
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: js
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - run: npm ci
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - run: npm ci && npm run build
+        working-directory: js
+      - run: dotnet build src/Ctx -c Release
       - run: npm test
-      # The package as people get it: packed, installed elsewhere, then asked for help and to read this folder.
-      - run: npm pack --pack-destination ..
-      - run: |
-          mkdir ../try && cd ../try && npm init -y > /dev/null && npm install ../contexus-*.tgz
-          npx contexus help
-          npx contexus index ../js && npx contexus brief --in ../js
+        working-directory: js
+
+  # The two packages as people get them: packed, checked for what is in them, installed each alone and both
+  # together into a folder of their own, set up with init, asked through the command line and MCP, and upgraded
+  # from the preview before this one when it can be fetched.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: The preview before this one, for the upgrade check
         shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/old"
+          curl -fsSL -o "$RUNNER_TEMP/old/Contexus.1.0.0-preview.1.nupkg" https://api.nuget.org/v3-flatcontainer/contexus/1.0.0-preview.1/contexus.1.0.0-preview.1.nupkg \
+            && echo "OLD_NUPKG=$RUNNER_TEMP/old" >> "$GITHUB_ENV" || echo "not fetched: the upgrade check is left out of this run"
+      - run: bash scripts/install-check.sh "$RUNNER_TEMP/ic"
+        shell: bash
+      # Machines with only one of the two runtimes, and no network after the install.
+      - if: runner.os == 'Linux'
+        run: bash scripts/clean-machine-check.sh "$RUNNER_TEMP/ic"

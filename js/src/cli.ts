@@ -10,6 +10,7 @@ import * as help from './help.js';
 import * as harvest from './harvest.js';
 import * as indexer from './indexer.js';
 import * as setup from './init.js';
+import * as status from './status.js';
 import { partsOf } from './parts.js';
 import * as linker from './linker.js';
 import * as outside from './outside.js';
@@ -59,6 +60,13 @@ export async function main(argv: string[]): Promise<number> {
     return report.ok ? 0 : 1;
   }
   if (command === 'revisions') return revisions(rest);
+  if (command === 'status') {
+    const unknown = rest.find((r, i) => r.startsWith('-') ? !['--in', '--json'].includes(r) : rest[i - 1] !== '--in');
+    if (unknown) { tell(`contexus: status does not take ${unknown}. ${help.hint('status')}`); return 1; }
+    const st = status.read(resolve(option(rest, '--in') ?? '.'));
+    say(rest.includes('--json') ? JSON.stringify(st, null, 2) : status.text(st, process.env.CONTEXUS_COMMAND ?? 'contexus'));
+    return 0;
+  }
   if (command === 'compare') return compare(rest);
   if (command === 'diff' && !rest.includes('--help') && !rest.includes('-h')) return diff(rest);
   if (command !== 'index') { tell(`contexus: unknown command ${command}\n\n${help.Main}`); return 1; }
@@ -152,7 +160,8 @@ function compare(args: string[]): number {
   const a: Record<string, unknown> = { from: refs[0], ...(refs[1] ? { to: refs[1] } : {}) };
   for (const r of args.filter(x => x.includes('='))) a[r.slice(0, r.indexOf('='))] = r.slice(r.indexOf('=') + 1);
   const r = tools.call('compare', a, resolve('.'));
-  (r.failed ? tell : say)(r.text);
+  // Asked for JSON, a reply that could not be made is JSON on the output too; the exit code is as it always was.
+  (r.failed && !r.structured ? tell : say)(r.text);
   return r.failed ? 1 : 0;
 }
 
@@ -174,7 +183,8 @@ function diff(args: string[]): number {
   a.from = rest[0];
   if (rest[1]) a.to = rest[1];
   const r = tools.call('compare', a, resolve(folder ?? '.'));
-  (r.failed ? tell : say)(r.text);
+  // Asked for JSON, a reply that could not be made is JSON on the output too; the exit code is as it always was.
+  (r.failed && !r.structured ? tell : say)(r.text);
   return r.failed ? 1 : 0;
 }
 
@@ -220,7 +230,8 @@ function retrieve(args: string[]): number {
     else { a[first] = bare[0]; if (bare[1] !== undefined) { if (a.to !== undefined) { tell(`contexus: ${bare[1]} is not key=value.\n  ${tools.usage(tool)}`); return 1; } a.to = bare[1]; } }
   }
   const r = tools.call(name, a, resolve('.'));
-  (r.failed ? tell : say)(r.text);
+  // Asked for JSON, a reply that could not be made is JSON on the output too; the exit code is as it always was.
+  (r.failed && !r.structured ? tell : say)(r.text);
   return r.failed ? 1 : 0;
 }
 

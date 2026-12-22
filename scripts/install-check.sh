@@ -23,6 +23,22 @@ tgz="$(ls "$work"/contexus-*.tgz | head -1)"
 [ -f "$work/out/Contexus.$version.nupkg" ] || fail "the two packages are not the same version ($version on npm; $(ls "$work/out"))"
 echo "contexus $version: $(basename "$tgz"), Contexus.$version.nupkg"
 
+say "what is in the packages"
+tar -tzf "$tgz" | sed 's#^package/##' | sort > "$work/npm-files.txt"
+unzip -Z1 "$work/out/Contexus.$version.nupkg" | sort > "$work/nupkg-files.txt"
+for f in npm-files.txt nupkg-files.txt; do
+  # Only what runs and its notices: no tests, evaluations, sandbox, sources of the reader, or anything from a home folder.
+  bad="$(grep -Ei '(^|/)(test|tests|eval|bench|sandbox|fixtures|scripts|\.ctx|\.git|node_modules/\.bin)(/|$)|\.test\.|\.tsbuildinfo$|(^|/)src/.*\.ts$|(^|/)Ctx\.pdb$|/Users/|/home/' "$work/$f" || true)"
+  [ -z "$bad" ] || { printf '%s\n' "$bad" | head -10 >&2; fail "$f holds files that do not belong in the package"; }
+done
+for need in LICENSE NOTICE README.md package.json bin/contexus.js dist/cli.js dist/build.json; do grep -qx "$need" "$work/npm-files.txt" || fail "the npm package lacks $need"; done
+for need in 'tools/net8.0/any/Ctx.dll' 'tools/net10.0/any/Ctx.dll' 'tools/net8.0/any/core/dist/cli.js' 'tools/net10.0/any/core/bin/contexus.js' 'tools/net8.0/any/core/node_modules/typescript/lib/typescript.js'; do grep -qx "$need" "$work/nupkg-files.txt" || fail "the NuGet package lacks $need"; done
+grep -qiE '^(LICENSE|LICENSE\.txt)$' "$work/nupkg-files.txt" || fail "the NuGet package lacks its licence"
+# No file of either package names the folder it was built in.
+mkdir -p "$work/unpacked" && tar -xzf "$tgz" -C "$work/unpacked" && unzip -q -o "$work/out/Contexus.$version.nupkg" 'tools/*/any/Ctx.dll' 'tools/*/any/core/dist/*' -d "$work/unpacked/nupkg"
+if grep -rIl -- "$here" "$work/unpacked" >/dev/null 2>&1 || grep -rl -a -- "$here/src" "$work/unpacked/nupkg" >/dev/null 2>&1; then grep -rl -a -- "$here" "$work/unpacked" | head -5 >&2; fail "a packaged file names the folder it was built in"; fi
+echo "npm: $(wc -l < "$work/npm-files.txt" | tr -d ' ') files, $(( $(wc -c < "$tgz") / 1024 )) KB; NuGet: $(wc -l < "$work/nupkg-files.txt" | tr -d ' ') files, $(( $(wc -c < "$work/out/Contexus.$version.nupkg") / 1024 )) KB"
+
 say "install each into its own folder"
 mkdir -p "$work/npm" && (cd "$work/npm" && npm init -y >/dev/null && npm install --silent "$tgz")
 dotnet tool install --tool-path "$work/tools" --add-source "$work/out" Contexus --version "$version" >/dev/null
@@ -39,14 +55,19 @@ repo() {  # a small repository with C# and TypeScript, no git
   echo "$d"
 }
 
-say "npm alone: TypeScript read, C# said to be unread"
-d="$(repo npm-alone)"
+say "npm alone: TypeScript read, C# said to be unread, in a folder with a space and letters outside ASCII"
+d="$(repo 'npm alone ü')"
 out="$(CONTEXUS_DOTNET=none "$js" index "$d")"; has "$out" 'Not read: the C# and Visual Basic code' "npm alone did not say the C# code is unread"
 out="$(CONTEXUS_DOTNET=none "$js" --version)"; has "$out" "contexus $version" "npm --version"
 out="$(CONTEXUS_DOTNET=none "$js" retrieve impact entity=load repo="$d")"; has "$out" 'app\.get' "npm alone: no answer about load"
+# Set up as a person would: init, status, and the entry for an agent written once and the same when written again.
+out="$(cd "$d" && CONTEXUS_DOTNET=none "$js" init --agent claude-code --agent codex)"; has "$out" 'added the server contexus for Claude Code' "init did not add the Claude Code entry"; has "$out" 'added the server contexus for Codex' "init did not add the Codex entry"
+cp "$d/.mcp.json" "$work/mcp.before"; out="$(cd "$d" && CONTEXUS_DOTNET=none "$js" init --agent claude-code --agent codex)"; cmp -s "$d/.mcp.json" "$work/mcp.before" || fail "init run again changed .mcp.json"
+out="$(cd "$d" && CONTEXUS_DOTNET=none "$js" status)"; has "$out" 'Next: +a question is answered from the context as it is' "status after init"
+out="$(cd "$d" && printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}' | CONTEXUS_DOTNET=none "$js" mcp)"; has "$out" 'Context: ' "the MCP server did not answer status"
 
-say "NuGet alone: both languages read by contexus-dotnet"
-d="$(repo nuget-alone)"
+say "NuGet alone: both languages read by contexus-dotnet, in a folder with a space and letters outside ASCII"
+d="$(repo 'nuget alone é')"
 out="$("$net" index "$d")"; has "$out" '\.NET: +1 project read' "contexus-dotnet alone did not read the .NET project"; has "$out" 'JS/TS' "contexus-dotnet alone did not read the TypeScript"
 out="$("$net" retrieve impact entity=Reports.One repo="$d")"; has "$out" 'GET /api/reports' "contexus-dotnet alone: no answer about Reports.One"
 out="$("$net" doctor --in "$d" || true)"; has "$out" "$version" "doctor does not name the version"

@@ -13,6 +13,10 @@
     <NoWarn>$(NoWarn);RS1030;RS1036;RS1038;RS1041;RS2008;RS1008</NoWarn>
     <Version>1.0.0-preview.3</Version>
     <PackAsTool>true</PackAsTool>
+    <!-- The package holds no debug symbols and no path of the machine that built it. -->
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+    <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildProjectDirectory)=/src/Ctx</PathMap>
     <ToolCommandName>contexus-dotnet</ToolCommandName>
     <PackageId>Contexus</PackageId>
     <Product>Contexus</Product>

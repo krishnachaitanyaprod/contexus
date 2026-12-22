@@ -151,3 +151,37 @@ next begins.
 Also held: harvesting is local, with no build, restore or code run unless asked for, and nothing about a
 repository sent anywhere. The JavaScript validation and its written limits are accepted; earlier corrections
 are not reopened.
+
+## Results, 2026-12-21
+
+Done in the order planned. Checked on macOS by hand; the Linux and Windows jobs are written and have not run,
+because nothing was pushed.
+
+| Part | What was built | Check, and its result |
+|---|---|---|
+| 1. Install and upgrade | The .NET tool's command is `contexus-dotnet`; both packages are 1.0.0-preview.3; a reader and a core of different versions are not run together, and the reply names both versions and the fix; a read after an upgrade says why | `scripts/install-check.sh`: each alone, both, upgrade from 1.0.0-preview.1: passed. A test for a reader of another version |
+| 2. Set-up | `contexus init`, with `--agent claude-code` and `--agent codex` writing only their own entry, non-destructively and the same when run again; one table of where each setting lives | `js/test/init.test.js`, 4 tests |
+| 4. CLI and MCP | `outcome` in every retrieval's JSON, exit codes unchanged; help pages for every command; `status` as a tool; the marks explained to the agent at start-up | `js/test/cli.test.js`: help for 17 commands, outcomes, the same reply by both ways, server with no store |
+| 3. Freshness and revisions | `contexus status`, read-only; pruning unchanged and said as it is | a session over git: commit, branch switch, edit, a read and a question at once |
+| 5. Across repositories | `init` makes the list; `status` says what is listed, what was not read and when to link again | two repositories linked by folder, one neighbour missing, asked across |
+| 6. Clean install, platforms, release | package contents check; folders with spaces and letters outside ASCII; containers with one runtime and no network after the install; CI jobs; `docs/release-checklist.md` | `install-check.sh` and `clean-machine-check.sh`: passed. `npm publish --dry-run`: 56 files, 376 KB, nothing sent |
+
+Suites at the end: JavaScript 163 of 163, C# 248 of 248 on .NET 8 and 10.
+
+Found by the checks and fixed: the NuGet package carried the tool's debug symbols, which hold paths of the
+machine that built it (removed; the check now fails on them and on any packaged file that names the build
+folder); a store from 1.0.0-preview.1 was read again without saying why; `status` said "linked" when a listed
+service had not been read.
+
+Not done, and why:
+
+- CI has not run: the workflow is changed for these checks and needs a push to run. Linux and Windows are
+  therefore unchecked for everything new here, including the bash scripts on Windows.
+- Long paths and drive letters on Windows, a case-insensitive disk and CRLF sources (part 6.2) have no check of
+  their own: only spaces and letters outside ASCII are checked.
+- The upgrade check in CI fetches 1.0.0-preview.1 from nuget.org and is left out of a run when that fails. There
+  is no upgrade check for the npm package: no earlier npm package was at hand.
+- With both packages installed globally, `contexus` finds the reader at `~/.dotnet/tools/contexus-dotnet`. The
+  check sets the reader by `CONTEXUS_DOTNET` so that nothing global is touched; the global path is not exercised.
+- Whether Claude Code and Codex start the server from the entry `init` writes was checked against their
+  documentation and by starting the server with that entry, not inside either agent.

@@ -222,9 +222,20 @@ export function text(r: Reply, budget = DefaultBudget, withStale = false): strin
   return out.join('\n');
 }
 
+/**
+ * What a retrieval came to, for a program that reads the reply: `answered` (there are items), `ambiguous` (the name
+ * fits several things: `candidates`), `not_found` (nothing in the store is named so), `nothing_found` (the thing is
+ * known and the store holds nothing of what was asked about it). A reply that could not be made at all is
+ * `{ outcome: "not_read" | "wrong_use" | "failed", error }` (tools.ts). The exit code does not carry this.
+ */
+export type Outcome = 'answered' | 'ambiguous' | 'not_found' | 'nothing_found';
+export function outcome(r: Reply): Outcome {
+  return r.items.length > 0 ? 'answered' : (r.candidates?.length ?? 0) > 0 ? 'ambiguous' : (r.not_found?.length ?? 0) > 0 ? 'not_found' : 'nothing_found';
+}
+
 export function json(r: Reply, budget = DefaultBudget, withStale = false): string {
   const { shown, left, branches, hidden } = pick(r, Math.min(Math.max(budget, 200), MaxBudget), withStale);
-  return JSON.stringify({ query: r.query, revision: r.revision, not_found: r.not_found, candidates: r.candidates, items: shown, totals: r.totals, not_shown: left,
+  return JSON.stringify({ query: r.query, outcome: outcome(r), revision: r.revision, not_found: r.not_found, candidates: r.candidates, items: shown, totals: r.totals, not_shown: left,
     not_shown_below: branches.size > 0 ? [...branches.values()] : undefined, stale_left_out: hidden.length > 0 ? { facts: hidden.length, files: [...new Set(hidden.map(i => i.file))] } : undefined, notes: r.notes });
 }
 

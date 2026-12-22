@@ -8,6 +8,7 @@ Usage: contexus <command> [options]
 Commands:
   init      set up a repository: read it, and say how a coding agent is given the context
   index     read the code under a folder and write .ctx/
+  status    what the context is of, and whether the code changed since: reads and writes nothing
   link      connect this repository to the services it calls and that call it
   find      find things from what they do: "place order", "invoice email"
   brief     what a route, a function or a table does and what depends on it: facts, each with its file and line
@@ -17,6 +18,10 @@ Commands:
   code      the lines of one function or class
   diff      what changed between two commits, or since one, as facts
   doctor    which builds are installed, and whether a store was written by them
+  compare   what differs between two commits, or a commit and the working folder, as facts
+  revisions the states of the code whose facts are kept, and pinning and pruning them
+  retrieve  the tools a coding agent has, from the command line: context, slice, impact, evidence and others
+  mcp       serve those tools to a coding agent over MCP (the agent starts it; see \`contexus init\`)
   sql       a read-only query on .ctx/store.db
 
 Every answer first checks the code against the last read. If files changed (after a pull, say) and that
@@ -36,6 +41,78 @@ const Ask = `  --project <name>   only in this package, for a name that is in se
   --json             print the result as JSON`;
 
 const Pages: Record<string, string> = {
+  status: `Usage: contexus status [--in folder] [--json]
+
+Says what the context here is of and whether the code moved since, and reads and writes nothing:
+the commit and the tools the context was read by, the commit checked out now, the files that changed since
+the read, what the next question will do (answer from the context, read the code again first, or answer from
+the last read with a note), the revisions kept, and the services listed for \`contexus link\`.
+
+Examples:
+  # Before a session: is the context of the code as it is?
+  contexus status
+
+  # The same for a program
+  contexus status --json`,
+  compare: `Usage: contexus compare <from> [<to>] [key=value ...]
+
+What differs between two states of the code, as facts: routes and members, tables, checks, calls and
+messages, packages, projects and registrations, settings. <from> and <to> are commits, branches or tags; with
+no <to>, the working folder. Both sides are read the same way, so a difference is in the code. A commit is read
+the first time it is named (as long as one read of the repository) and kept (\`contexus revisions\`).
+
+Examples:
+  # What this branch changes
+  contexus compare main
+
+  # Between two commits, as JSON
+  contexus compare v1.2.0 v1.3.0 format=json`,
+  revisions: `Usage: contexus revisions [--in folder]
+       contexus revisions read <commit>...
+       contexus revisions pin <revision or commit> [note] | unpin <revision or commit>
+       contexus revisions keep revisions=<n|none> megabytes=<n|none> days=<n|none>
+       contexus revisions prune [--apply] [<revision>...]
+
+The states of the code whose facts are kept in .ctx/versions.db: the working folder as a session found it,
+and each commit that \`compare\` or \`revisions read\` read. Facts are stored once however many revisions hold
+them, so a revision costs what differs in it.
+
+Nothing is ever dropped by itself. \`prune\` lists what the settings would drop and drops nothing; \`prune
+--apply\` drops it. \`keep\` sets what prune keeps (50 revisions unless set), least recently used dropped first.
+A pinned revision and the one in use are never dropped. The file is ignored by git and can be deleted: a
+commit is read again the first time it is asked about.
+
+Examples:
+  # What is kept, and what it costs
+  contexus revisions
+
+  # What prune would drop, then drop it
+  contexus revisions prune
+  contexus revisions prune --apply`,
+  retrieve: `Usage: contexus retrieve <tool> key=value ...
+
+The tools a coding agent has over MCP, from the command line, with the same replies: status, context, resolve,
+neighbours, slice, impact, evidence, compare, revisions. \`contexus retrieve\` lists them with what each takes;
+\`contexus retrieve <tool> --help\` is one tool. format=json gives the reply as JSON, with \`outcome\`: answered,
+ambiguous, not_found or nothing_found; a reply that could not be made is { outcome: not_read | wrong_use |
+failed, error }. The exit code is 0 for a reply and 1 for one that could not be made.
+
+Examples:
+  # What depends on a method, for a change to it
+  contexus retrieve impact entity=OrderService.place
+
+  # The same as JSON
+  contexus retrieve impact entity=OrderService.place format=json`,
+  mcp: `Usage: contexus mcp [--in folder]
+
+Serves the retrieval tools to a coding agent over MCP, on standard input and output. The agent starts it:
+\`contexus init --agent claude-code\` or \`--agent codex\` adds the entry to that agent's file for the project,
+and \`contexus init\` prints the entry for any other. It answers for the folder it is started in (or --in), from
+the store \`contexus index\` wrote; with no store it says so and names the command. It sends nothing anywhere.
+
+Examples:
+  # What an agent's configuration runs
+  contexus mcp`,
   init: `Usage: contexus init [folder] [--agent claude-code|codex]... [--global]
 
 Makes a repository ready in one step. It reads the code as \`contexus index\` does (nothing the repository
@@ -360,6 +437,8 @@ export function run(argv: string[], out: (s: string) => void, err: (s: string) =
     return 0;
   }
   const p = page(argv[0]);
+  // `retrieve <tool> --help` is that tool's own help, given by retrieve.
+  if (argv[0] === 'retrieve' && argv.length > 1 && argv[1] !== '--help' && argv[1] !== '-h') return null;
   if (p !== null && argv.slice(1).some(a => a === '--help' || a === '-h')) { out(p); return 0; }
   return null;
 }

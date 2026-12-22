@@ -5,6 +5,8 @@ The short version is in the [README](../README.md). This page has the rest.
 ## Commands
 
 ```sh
+contexus init             # once per repository: read it, make .ctx/services.txt, say how an agent is given it
+contexus status           # what the context is of, whether the code changed since, what the next question does
 contexus index            # in the repository; or: contexus index path/to/repo
 contexus link [address]   # several repositories: how this one connects to the others (asks where each is)
 contexus find <words>     # find code by what it does: "place order"; also show <name>, sql "<select>"
@@ -18,6 +20,75 @@ contexus diff <commit>    # what changed in the code since a commit (or between 
 ```
 
 Every question takes `--json`, for tools, and `--project <name, folder or project file>` when the same name is in several projects.
+
+The commands are the same in both packages. The npm package's command is `contexus`; the .NET tool's is
+`contexus-dotnet`, so both can be installed. `contexus help <command>` has the options and examples of each.
+
+## Install, upgrade, remove
+
+| | npm | NuGet |
+|---|---|---|
+| Install | `npm install -g contexus` | `dotnet tool install -g Contexus --prerelease` |
+| Command | `contexus` | `contexus-dotnet` |
+| Needs | Node.js 22.13 or newer | the .NET 8, 9 or 10 SDK and Node.js 22.13 or newer |
+| Reads alone | JavaScript and TypeScript | C#, Visual Basic, JavaScript and TypeScript |
+| Upgrade | `npm install -g contexus` | `dotnet tool update -g Contexus --prerelease` |
+| Remove | `npm uninstall -g contexus` | `dotnet tool uninstall -g Contexus` |
+
+- With both installed, `contexus` reads C# through the .NET tool. The two must be the same version: when they
+  are not, the C# code is said to be not read, with both versions and the commands that bring them level. Each
+  still works alone.
+- The first `index` after an upgrade reads the code again and says why. A store written by an earlier version
+  is never half used: it is read again whole. A store in a layout a version does not know is not answered
+  from: the reply says so and names `contexus index`. Going back to an older version is not supported; delete
+  `.ctx/store.db` and read again.
+- What an install leaves on a machine besides the package: `.ctx/` in each repository, and the entry in an
+  agent's file if `init --agent` was asked to write one. Removing the package removes neither.
+- `scripts/install-check.sh` packs both from a checkout and installs each alone, both, and as an upgrade, into a
+  folder of its own. CI runs it on Linux, macOS and Windows.
+
+## Setting up a repository, and a coding agent
+
+`contexus init` reads the repository as `index` does, makes `.ctx/services.txt` (empty, with what it is for) when
+there is none, and prints the MCP entry. Nothing outside `.ctx/` is written unless an agent is named:
+
+| | File | |
+|---|---|---|
+| `contexus init --agent claude-code` | `.mcp.json` in the repository | meant for git; Claude Code asks each person before it starts a project's server |
+| `contexus init --agent codex` | `.codex/config.toml` in the repository | read once Codex trusts the project |
+| `--global` with `codex` | `~/.codex/config.toml` | every project of this person |
+| `--global` with `claude-code` | none | prints `claude mcp add --scope user contexus -- contexus mcp` and runs nothing |
+| any other agent | none | paste the printed entry: `{ "command": "contexus", "args": ["mcp"] }` |
+
+Only the entry named `contexus` is added. Everything else in the file is kept; a file that cannot be read, or an
+entry named `contexus` set another way, is left as it is and said. Run again, the files are the same.
+
+Where each setting lives (there is no other configuration):
+
+| Setting | Where | Changed by |
+|---|---|---|
+| The other services of the system | `.ctx/services.txt`, one git address or folder per line; for git | by hand, or `contexus link <address>` |
+| Places outside the system | the same file, under its second heading | `contexus link --external <host>` |
+| What `revisions prune` keeps | inside `.ctx/versions.db` | `contexus revisions keep ...` |
+| Which commit is deployed where | `.ctx/deployed.json`, when you write one | by hand |
+| The .NET reader to use, or none | `CONTEXUS_DOTNET` (a dll, a command, or `none`) | the environment |
+| The core the .NET tool uses | `CONTEXUS_CORE` | the environment |
+| No read in the background | `CONTEXUS_NO_BACKGROUND=1` | the environment |
+
+## For a program: JSON, outcomes and exit codes
+
+- The questions (`find`, `brief`, `flow`, `callers`, `show`, `code`, `diff`, `status`, `doctor`, `index`) take
+  `--json`. The agent tools (`contexus retrieve <tool> key=value`, and the same tools over MCP: `status`,
+  `context`, `resolve`, `neighbours`, `slice`, `impact`, `evidence`, `compare`, `revisions`) take `format=json`.
+  A tool gives the same reply by both ways.
+- A retrieval's JSON has `outcome`: `answered` (there are items), `ambiguous` (the name fits several things,
+  listed in `candidates`; nothing is guessed), `not_found` (nothing in the store is named so), `nothing_found`
+  (the thing is known and the store holds nothing of what was asked). A reply that could not be made is
+  `{ "outcome": "not_read" | "wrong_use" | "failed", "error": "..." }` on the output.
+- Exit codes are as they always were: 0 for a reply, 1 for a wrong use or a reply that could not be made, 2
+  for an error in the tool itself. `not_found` is a reply, so 0: read `outcome`.
+- Marks on a fact: observed, inferred (with the rule), possible, stale (its file changed since the read),
+  degraded (read through a package in another version than the one asked for), does not run.
 
 ## What it writes
 
@@ -98,7 +169,10 @@ Facts are stored once per file however many revisions hold them, so a revision c
 ## Several repositories
 
 `link` fetches only the `.ctx/boundary.json` each listed service has committed on its default branch (never
-its code, and with your own git access), and matches its routes and messages with this repository's. A folder on
+its code, and with your own git access: Contexus stores no credential and asks for none), and matches its
+routes and messages with this repository's. Nothing but the addresses listed is contacted, and a service that
+cannot be read is named with why, while the others are linked. `contexus status` says how many are listed,
+which were not read at the last link, and when this repository was read since and should be linked again. A folder on
 this machine with no context of its own is read here from its source files and kept in `.ctx/cache/`; nothing is
 written into it.
 
