@@ -53,7 +53,8 @@ jobs:
       - run: npm ci && npm run build
         working-directory: js
       - run: dotnet build src/Ctx -c Release
-      - run: npm test
+      # The usual report in the log, and each failure as an annotation on the run's summary page.
+      - run: node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=../.github/scripts/annotate.mjs --test-reporter-destination=stdout "test/*.test.js"
         working-directory: js
 
   # The two packages as people get them: packed, checked for what is in them, installed each alone and both
