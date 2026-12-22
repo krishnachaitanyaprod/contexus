@@ -1244,7 +1244,7 @@ public partial class IndexTests(SampleRepo repo) : IClassFixture<SampleRepo>
     {
         Assert.Equal("msbuild", repo.One("project", "Core").Attrs["load"]);
         Assert.Equal("msbuild", repo.One("project", "App").Attrs["load"]);
-        Assert.Equal(["net10.0"], (List<string>)repo.One("project", "App").Attrs["target_frameworks"]!);
+        Assert.Equal([SampleRepo.Tfm], (List<string>)repo.One("project", "App").Attrs["target_frameworks"]!);
         var reference = Assert.Single(repo.Edges("App", "references_project", "Core"));
         Assert.Equal("src/App/App.csproj", reference.File);
         Assert.Equal(3, repo.Facts.Edges.Values.Count(e => e.Rel == "contains_project")); // Core, App, Billing

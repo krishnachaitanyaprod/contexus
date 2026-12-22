@@ -168,7 +168,7 @@ public sealed partial class LinkTests
         // Assert.Contains("The table Blogs (the model Blog) Its columns are Id and Locked. With each deleted row, the database also deletes the rows that belong to it in Comments and Posts. Rows are deleted by DELETE /api/blogs/{id}.", table);
         // With no name, the repository as a whole: the page written from the same store, and the pages it names.
         var all = Ask("brief");
-        Assert.Contains("| [Blogs](specs/projects/Blogs.md) | `Blogs/Blogs.csproj` | net10.0 | fully | 21 |", all);
+        Assert.Contains($"| [Blogs](specs/projects/Blogs.md) | `Blogs/Blogs.csproj` | {SampleRepo.Tfm} | fully | 21 |", all);
         Assert.Contains("| project | 1 |", all);
         Assert.Contains("| db_table | 4 |", all);
         Assert.Contains("- SDK: Microsoft.NET.Sdk.Web", File.ReadAllText(Path.Combine(dir, ".ctx", "specs", "projects", "Blogs.md")));

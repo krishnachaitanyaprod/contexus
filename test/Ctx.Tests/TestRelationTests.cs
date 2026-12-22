@@ -62,7 +62,7 @@ public sealed partial class LinkTests
                 public async Task Delete_answers_ok() { var r = await client.DeleteAsync("/orders/3"); r.EnsureSuccessStatusCode(); }
             }
             """);
-        Write(tests, "packages.lock.json", """{ "version": 1, "dependencies": { "net10.0": { "xunit": { "type": "Direct", "requested": "[2.9.0, )", "resolved": "2.9.2" } } } }""");
+        Write(tests, "packages.lock.json", $$"""{ "version": 1, "dependencies": { "{{SampleRepo.Tfm}}": { "xunit": { "type": "Direct", "requested": "[2.9.0, )", "resolved": "2.9.2" } } } }""");
         Assert.NotNull(await Indexer.RunAsync(dir, restore: false, "test", _ => { }));
 
         string Ask(params string[] a)

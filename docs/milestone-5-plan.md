@@ -198,3 +198,9 @@ After Milestone 5 was approved, the items above that could be checked without pu
 | Inside Claude Code and Codex | `docs/release-checklist.md`, "By hand, inside the agents" | passed on macOS: both started the server from the entry `init` wrote, called `status` and `impact` and quoted the route |
 | CI | `.github/workflows/ci.yml` now runs on every branch push | pushed; results in the report |
 | The version on the registries | `npm view`, the NuGet flat container | 1.0.0-preview.3 is on neither; the names `contexus` (npm) and `Contexus` (NuGet) already carry 1.0.0-preview.1 |
+
+Correction, found by CI: "C# 248 of 248 on .NET 8 and 10" above was run on a Mac with only the .NET 10 runtime, so
+both runs were on .NET 10. On .NET 8 three tests failed because they wrote `net10.0` where the repository they read
+names the running .NET's version; they now use it, and the suite passes 248 of 248 on each in a Linux machine set up
+as CI's (both SDKs). The install checks failed on CI for two reasons of the scripts, not the packages: no `unzip` in
+Git Bash on Windows, and containers that could not write into the runner's folder on Linux. Both are fixed.
