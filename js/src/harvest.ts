@@ -40,7 +40,9 @@ export function program(engine: string): Program | null {
     h = { engine, command: process.execPath, args: [bin], version: fingerprint.version(), fingerprint: fingerprint.own() };
   } else if (engine === 'dotnet') {
     const named = process.env.CONTEXUS_DOTNET;
-    const tool = join(homedir(), '.dotnet', 'tools', process.platform === 'win32' ? 'contexus.exe' : 'contexus');
+    // The .NET tool's own command, contexus-dotnet; `contexus` is what it was named before 1.0.0-preview.3.
+    const exe = (name: string) => join(homedir(), '.dotnet', 'tools', process.platform === 'win32' ? `${name}.exe` : name);
+    const tool = existsSync(exe('contexus-dotnet')) ? exe('contexus-dotnet') : exe('contexus');
     // CONTEXUS_DOTNET=none: read without it, whatever is installed.
     if (named === 'none') h = null;
     else if (named && existsSync(named)) h = /\.dll$/i.test(named) ? { engine, command: 'dotnet', args: [resolve(named)], version: '', fingerprint: '' } : { engine, command: resolve(named), args: [], version: '', fingerprint: '' };
@@ -51,6 +53,8 @@ export function program(engine: string): Program | null {
       try {
         const doc = JSON.parse(v.stdout ?? '') as { version?: string; fingerprint?: string };
         if (v.status === 0 && typeof doc.version === 'string') { h.version = doc.version; h.fingerprint = doc.fingerprint ?? ''; } else { h = null; tooOld = true; }
+        // A reader and a core of different versions are not run together: what one writes the other may read another way.
+        if (h && h.version !== fingerprint.version() && process.env.CONTEXUS_ANY_VERSION !== '1') { otherVersion = h.version; h = null; }
       } catch { h = null; tooOld = true; }
     }
   }
@@ -59,10 +63,12 @@ export function program(engine: string): Program | null {
 }
 
 let tooOld = false;
+let otherVersion: string | null = null;
 /** Why there is no .NET reader to run: said wherever C# code is left unread. */
 export function dotnetMissing(): string {
-  return tooOld ? 'the .NET reader on this machine is an older version that this one cannot run as a reader: update it with `dotnet tool update -g Contexus`'
-    : 'the .NET reader was not found on this machine: install it with `dotnet tool install -g Contexus` (it needs the .NET SDK 8 or newer), or set CONTEXUS_DOTNET to its dll or command';
+  return otherVersion !== null ? `the .NET reader on this machine is version ${otherVersion} and this is version ${fingerprint.version()}, and the two are not run together: bring both to the same version (\`dotnet tool update -g Contexus\` and \`npm install -g contexus\`)`
+    : tooOld ? 'the .NET reader on this machine is an older version that this one cannot run as a reader: update it with `dotnet tool update -g Contexus`'
+    : 'the .NET reader was not found on this machine: install it with `dotnet tool install -g Contexus` (its command is contexus-dotnet; it needs the .NET SDK 8 or newer), or set CONTEXUS_DOTNET to its dll or command';
 }
 
 /** How the readers on this machine would be named in a store they wrote now: what a kept store or revision is compared with. */

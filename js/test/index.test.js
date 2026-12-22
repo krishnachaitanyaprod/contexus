@@ -2,7 +2,7 @@
 // Run with: npm test (builds first).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, statSync, rmSync, existsSync } from 'node:fs';
+import { chmodSync, cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync, statSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -408,6 +408,18 @@ app.listen(3000);
 // The .NET reader, when it was built here (dotnet build src/Ctx -c Release): the tests that need it are skipped without it.
 const dotnetReader = [join(here, '..', '..', 'src', 'Ctx', 'bin', 'Release', 'net10.0', 'Ctx.dll'), join(here, '..', '..', 'src', 'Ctx', 'bin', 'Release', 'net8.0', 'Ctx.dll')].find(existsSync);
 const withReader = (cwd, reader, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0', CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: reader } });
+
+test('a .NET reader of another version is not run: the C# code is said to be unread, with both versions and the fix', { skip: process.platform === 'win32' ? 'the stand-in reader is a script' : false }, () => {
+  const dir = mixedRepo('mixed-other-version');
+  // A stand-in for the reader that answers `fingerprint --json` as an older version would.
+  const fake = join(work, 'older-reader');
+  writeFileSync(fake, '#!/bin/sh\necho \'{"version":"0.9.0","fingerprint":"0000000000000000"}\'\n');
+  chmodSync(fake, 0o755);
+  const r = withReader(dir, fake, 'index', '.');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Not read: the C# and Visual Basic code here, because the \.NET reader on this machine is version 0\.9\.0 and this is version \d[^ ]*, and the two are not run together: bring both to the same version/);
+  assert.match(withReader(dir, fake, 'sql', "select value from meta where key = 'engine'").stdout, /\njs\n?$/);
+});
 
 test('C# code with no .NET reader on the machine is said to be unread, and the rest is read', () => {
   const dir = mixedRepo('mixed-no-reader');

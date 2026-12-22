@@ -11,9 +11,9 @@
     <RollForward>Major</RollForward>
     <!-- The collector is an analyzer only so the compiler hands us every operation; it is never shipped as one. -->
     <NoWarn>$(NoWarn);RS1030;RS1036;RS1038;RS1041;RS2008;RS1008</NoWarn>
-    <Version>1.0.0-preview.2</Version>
+    <Version>1.0.0-preview.3</Version>
     <PackAsTool>true</PackAsTool>
-    <ToolCommandName>contexus</ToolCommandName>
+    <ToolCommandName>contexus-dotnet</ToolCommandName>
     <PackageId>Contexus</PackageId>
     <Product>Contexus</Product>
     <Description>Shows people and AI coding tools how a whole .NET system fits together: what each service offers and calls, how the services connect across repositories, and what really runs, as the C# compiler sees it. Writes plain files into the repository; nothing leaves the machine.</Description>

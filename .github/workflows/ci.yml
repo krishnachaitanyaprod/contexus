@@ -26,9 +26,9 @@ jobs:
       # The package as people get it: installed as a tool, then asked for help and to read a small project.
       - run: dotnet pack src/Ctx -c Release -o out
       - run: dotnet tool install --tool-path tools --add-source out Contexus --prerelease
-      - run: tools/contexus help
+      - run: tools/contexus-dotnet help
         shell: bash
-      - run: tools/contexus index src/Ctx && tools/contexus brief --in src/Ctx
+      - run: tools/contexus-dotnet index src/Ctx && tools/contexus-dotnet brief --in src/Ctx
         shell: bash
 
   js:

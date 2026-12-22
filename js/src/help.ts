@@ -6,6 +6,7 @@ database the questions below answer from.
 Usage: contexus <command> [options]
 
 Commands:
+  init      set up a repository: read it, and say how a coding agent is given the context
   index     read the code under a folder and write .ctx/
   link      connect this repository to the services it calls and that call it
   find      find things from what they do: "place order", "invoice email"
@@ -35,6 +36,29 @@ const Ask = `  --project <name>   only in this package, for a name that is in se
   --json             print the result as JSON`;
 
 const Pages: Record<string, string> = {
+  init: `Usage: contexus init [folder] [--agent claude-code|codex]... [--global]
+
+Makes a repository ready in one step. It reads the code as \`contexus index\` does (nothing the repository
+defines is run, nothing is installed, nothing goes over the network), makes .ctx/services.txt for the other
+services of the system when there is none, and says what is meant for git.
+
+Without --agent, nothing outside .ctx/ is written: the MCP entry is printed, to paste into any agent that
+takes MCP servers. With --agent, the entry is added to that agent's file for this project:
+
+  claude-code   .mcp.json in the folder (meant for git; Claude Code asks each person before it starts it)
+  codex         .codex/config.toml in the folder (read once Codex trusts the project)
+
+Only the entry named contexus is added. Everything else in the file is kept, a file that cannot be read is
+left as it is, and an entry named contexus that is already there is never changed. Run again, it gives the
+same files. --global is for every project of this person: for codex it adds to ~/.codex/config.toml; for
+claude-code it prints the command to run, and runs nothing.
+
+Examples:
+  # Read this repository and print the entry for an agent
+  contexus init
+
+  # Read it and add the server for Claude Code and for Codex
+  contexus init --agent claude-code --agent codex`,
   index: `Usage: contexus index [folder] [--build [--no-restore]] [--pages full] [--force] [--json]
 
 Reads the code under the folder (default: this one) and writes what it finds to <folder>/.ctx/: Markdown

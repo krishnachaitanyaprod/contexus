@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Door, Name as BoundaryName, parse as parseDoors, clean, json as doorsJson } from './boundary.js';
 import { ordinal } from './facts.js';
 import * as routes from './routes.js';
@@ -67,6 +67,15 @@ export async function run(root: string, add: string[], log: (s: string) => void)
 }
 
 const ExternalWord = 'external ';
+/** The list of other services, made empty with what it is for when there is none: for `contexus init`. True when it was made. */
+export function ensureList(root: string): boolean {
+  const path = join(resolve(root), '.ctx', ListName);
+  if (existsSync(path)) return false;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, ListHeader);
+  return true;
+}
+
 const OutsideHeader = '# Called by this repository but outside the system';
 const ListHeader = '# The other services of the system this repository belongs to: one git address or folder per line.\n# `contexus link` reads the .ctx/boundary.json each of them has committed.\n';
 

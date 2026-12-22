@@ -1,6 +1,6 @@
 {
   "name": "contexus",
-  "version": "1.0.0-preview.2",
+  "version": "1.0.0-preview.3",
   "description": "See how your JavaScript and TypeScript system fits together, and let your AI coding tool see it too: routes, calls, services and settings read from the code into a .ctx/ folder.",
   "type": "module",
   "bin": {

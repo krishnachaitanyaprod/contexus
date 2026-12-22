@@ -90,7 +90,8 @@ something would make results unreliable. Run it with `--source` before any bench
 
 - The .NET tool needs Node.js for every command except `harvest`, `fingerprint` and `--version`. Without it, it
   says so and stops; it never falls back to an older copy of the logic.
-- The npm package finds the .NET reader at `~/.dotnet/tools/contexus` or where `CONTEXUS_DOTNET` points (a dll or
+- The npm package finds the .NET reader at `~/.dotnet/tools/contexus-dotnet` (`contexus` there, for a tool
+  installed before 1.0.0-preview.3) or where `CONTEXUS_DOTNET` points (a dll or
   a command; `none` turns it off). It is never taken from a file of the repository being read.
 - The .NET tool finds the core in `CONTEXUS_CORE`, then beside itself (`core/`, in the package), then, for a
   build inside a checkout, in the checkout's `js/`. Nothing is copied into `bin/`, so a checkout build always

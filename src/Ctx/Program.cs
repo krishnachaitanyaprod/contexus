@@ -7,7 +7,7 @@ var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInforma
 // This tool reads .NET code. Everything else (the store, the pages, the links, the answers, the history, the help) is the
 // shared core, the same for every language, which runs this program again as the .NET reader.
 if (args.Length == 0 || args[0] is not ("-v" or "--version" or "fingerprint" or "harvest")) return Core.Run(args, Console.Error);
-if (args[0] is "-v" or "--version") { Console.WriteLine($"contexus {version}"); return 0; }
+if (args[0] is "-v" or "--version") { Console.WriteLine($"contexus-dotnet {version} (.NET reader, with the core)"); return 0; }
 if (args[0] == "fingerprint")
 {
     // contexus fingerprint [--source <folder with Ctx.csproj>] [--json]: which build this is, and whether it is the build of that source.

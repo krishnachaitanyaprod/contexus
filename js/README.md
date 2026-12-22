@@ -15,7 +15,10 @@ npm install -g contexus
 Needs Node.js 22.13 or later. Or run it once without installing: `npx contexus index`.
 
 A repository that also holds C# or Visual Basic is read in the same run when the .NET tool is installed
-(`dotnet tool install -g Contexus --prerelease`); without it, that code is said to be not read (docs/one-core.md).
+(`dotnet tool install -g Contexus --prerelease`; its own command is `contexus-dotnet`, so the two never meet on
+the path); without it, that code is said to be not read (docs/one-core.md). The two must be the same version:
+upgrade both (`npm install -g contexus`, `dotnet tool update -g Contexus --prerelease`). The first read after an
+upgrade reads the code again and says so.
 
 ## Use
 

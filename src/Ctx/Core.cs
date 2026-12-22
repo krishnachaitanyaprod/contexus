@@ -42,7 +42,7 @@ public static class Core
     {
         if (Entry() is not { } entry)
         {
-            error.WriteLine("contexus: the part of the tool that works from the store was not found beside this program. Install it again (dotnet tool update -g Contexus), or set CONTEXUS_CORE to the folder of the contexus package.");
+            error.WriteLine("contexus-dotnet: the part of the tool that works from the store was not found beside this program. Install it again (dotnet tool update -g Contexus), or set CONTEXUS_CORE to the folder of the contexus package.");
             return 2;
         }
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("CONTEXUS_NODE") is { Length: > 0 } node ? node : "node") { UseShellExecute = false };
@@ -50,6 +50,7 @@ public static class Core
         foreach (var a in args) start.ArgumentList.Add(a);
         // The reader the core runs for .NET code is this build, so the store names the build that answered.
         if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONTEXUS_DOTNET"))) start.Environment["CONTEXUS_DOTNET"] = Self();
+        start.Environment["CONTEXUS_COMMAND"] = "contexus-dotnet";
         try
         {
             using var p = Process.Start(start)!;
@@ -58,7 +59,7 @@ public static class Core
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            error.WriteLine($"contexus: Node.js was not found. Reading .NET code needs only the .NET SDK; the store, the pages and the answers are made by the part of the tool that runs on Node.js {NodeNeeded} or newer (https://nodejs.org). With it installed, run the command again.");
+            error.WriteLine($"contexus-dotnet: Node.js was not found. Reading .NET code needs only the .NET SDK; the store, the pages and the answers are made by the part of the tool that runs on Node.js {NodeNeeded} or newer (https://nodejs.org). With it installed, run the command again.");
             return 2;
         }
     }

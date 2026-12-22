@@ -9,6 +9,7 @@ import * as fresh from './fresh.js';
 import * as help from './help.js';
 import * as harvest from './harvest.js';
 import * as indexer from './indexer.js';
+import * as setup from './init.js';
 import { partsOf } from './parts.js';
 import * as linker from './linker.js';
 import * as outside from './outside.js';
@@ -35,12 +36,17 @@ const tell = (s: string) => process.stderr.write(s + '\n');
 linker.useFolderReader(async (folder, log) => indexer.boundaryOf(folder, log, version()));
 
 export async function main(argv: string[]): Promise<number> {
-  const asked = help.run(argv, say, tell);
+  // Run as the .NET tool (contexus-dotnet): the help is the same, and says once which command to type.
+  const as = process.env.CONTEXUS_COMMAND;
+  let noted = false;
+  const helpSay = (t: string) => { if (as && !noted) { noted = true; say(`This is ${as}, the .NET tool: it takes the same commands. Where a line below says \`contexus\`, type \`${as}\`.\n`); } say(t); };
+  const asked = help.run(argv, helpSay, tell);
   if (asked !== null) return asked;
   if (argv[0] === '-v' || argv[0] === '--version') { say(`contexus ${version()} (JavaScript and TypeScript)`); return 0; }
   const command = argv[0];
   const rest = argv.slice(1);
   if (['find', 'show', 'callers', 'flow', 'brief', 'code', 'sql'].includes(command)) return ask(command, rest);
+  if (command === 'init') return init(rest);
   if (command === 'link') return link(rest);
   if (command === 'mcp') return mcp.serve(resolve(option(rest, '--in') ?? '.'), version());
   if (command === 'retrieve') return retrieve(rest);
@@ -268,6 +274,37 @@ async function background(folder: string): Promise<number> {
   return 0;
 }
 
+/** `contexus init`: read the repository, make the list of other services, and say (or, asked with --agent, write) how a coding agent starts the server. */
+async function init(args: string[]): Promise<number> {
+  const agents: setup.Agent[] = [];
+  for (let at = args.indexOf('--agent'); at >= 0; at = args.indexOf('--agent')) {
+    const name = args[at + 1];
+    if (!setup.Agents.includes(name as setup.Agent)) { tell(`contexus: --agent takes ${setup.Agents.join(' or ')}${name ? `, not ${name}` : ''}. For another agent, run \`contexus init\` and paste the entry it prints. ${help.hint('init')}`); return 1; }
+    if (!agents.includes(name as setup.Agent)) agents.push(name as setup.Agent);
+    args.splice(at, 2);
+  }
+  const global = take(args, '--global');
+  const unknown = args.find(a => a.startsWith('-'));
+  if (unknown) { tell(`contexus: unknown option ${unknown}. ${help.hint('init')}`); return 1; }
+  if (global && agents.length === 0) { tell(`contexus: --global goes with --agent. ${help.hint('init')}`); return 1; }
+  const folder = args[0] ?? '.';
+  const code = await index([folder]);
+  if (code !== 0) return code;
+  const root = resolve(folder);
+  const made = linker.ensureList(root);
+  const command = process.env.CONTEXUS_COMMAND ?? 'contexus';
+  const e = setup.entry(command);
+  say('');
+  say(`Other services: .ctx/services.txt ${made ? 'was made, empty' : 'is kept as it is'}. List the git addresses or folders of the services this one calls or is called by, one per line, then run \`${command} link\`.`);
+  say('For git:        the Markdown in .ctx/ and .ctx/services.txt are yours to commit; the databases are ignored by .ctx/.gitignore and are written again from the code.');
+  if (agents.length === 0) {
+    say(`Coding agents:  nothing outside .ctx/ was written. \`${command} init --agent claude-code\` or \`--agent codex\` adds the server to that agent's file for this project. For any other agent that takes MCP servers, this is the entry:`);
+    say(setup.generic(e));
+  } else for (const a of agents) say(`Coding agents:  ${setup.register(root, a, e, global).say}`);
+  say(`Next:           \`${command} status\` says what the context is of and whether the code changed since; \`${command} brief\` gives the overview; \`${command} help\` lists the questions.`);
+  return 0;
+}
+
 async function index(args: string[]): Promise<number> {
   const json = take(args, '--json');
   const force = take(args, '--force');
@@ -290,9 +327,15 @@ async function index(args: string[]): Promise<number> {
   if (!existsSync(root) || !statSync(root).isDirectory()) { tell(`contexus: ${root} is not a folder`); return 1; }
   // Nothing changed since the last read: reading again would give the same context. Only the readers whose files changed read again.
   let only: string[] | undefined;
+  let again: string | null = null;
   // --build on a store read without it is a different read, never "nothing changed"; on a store read with it, it is the same one.
   const builtLast = () => { try { return harvest.metaOf(join(root, '.ctx', 'store.db')).reading === 'build'; } catch { return false; } };
   if (!force && !typePages && existsSync(join(root, '.ctx', 'store.db')) && (!build || builtLast())) {
+    // A store in an earlier version's layout is read again whole; said, with the two versions.
+    try {
+      const k = harvest.metaOf(join(root, '.ctx', 'store.db'));
+      if (k.schema_version !== harvest.MergedSchema) again = `Reading again: the context here was written by an earlier version of Contexus (${k.pipeline_version || 'version not recorded'}, store layout ${k.schema_version ?? 'unknown'}), and this is ${version()}.`;
+    } catch { /* not a store that can be opened: read again */ }
     try {
       const stale = fresh.check(root);
       const kept = harvest.metaOf(join(root, '.ctx', 'store.db'));
@@ -306,10 +349,14 @@ async function index(args: string[]): Promise<number> {
         return 0;
       }
       if (kept.schema_version === harvest.MergedSchema && !more) only = [...new Set([...(stale?.engines ?? []), ...otherBuild])];
+      // After an upgrade: said, so that a read nobody asked for is not a surprise.
+      const now = harvest.pipelineNow((kept.engine ?? '').split('+').filter(e => e.length > 0));
+      if (stale === null && kept.pipeline_version && kept.pipeline_version !== now) again = `Reading again: the context here was written by ${kept.pipeline_version}, and this is ${now}.`;
     } catch { /* read again */ }
   }
   const log = json ? tell : say;
   const started = Date.now();
+  if (again !== null) log(again);
   log(`Reading ${root}`);
   let result: indexer.IndexResult | null;
   try {

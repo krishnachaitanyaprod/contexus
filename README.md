@@ -12,26 +12,30 @@ route or a message is handled. Every fact names its file and line. Nothing leave
 dotnet tool install -g Contexus --prerelease
 ```
 
-Needs the .NET 8, 9 or 10 SDK and Node.js 22.13 or later: the tool reads .NET code itself, and everything after
+The command it installs is `contexus-dotnet`. Needs the .NET 8, 9 or 10 SDK and Node.js 22.13 or later: the tool reads .NET code itself, and everything after
 that (pages, links, answers, history) is one core shared with the JavaScript version, which runs on Node.js
 (docs/one-core.md). A repository that also holds JavaScript or TypeScript is read in the same run.
 
 ## Use
 
 ```sh
-contexus index            # read the repository and write .ctx/
-contexus link             # connect it to the other services of the system
-contexus find <words>     # find code by what it does: "place order"
-contexus brief <route>    # what a route or method does and what depends on it, each fact with file and line
-contexus brief <table>    # what reads and changes its rows, and from which routes
-contexus brief            # the overview page of the repository
-contexus flow <route>     # what happens when a route, method or message runs
-contexus callers <name>   # who calls a method (--up: back to the routes)
-contexus diff <commit>    # what changed since a commit, as facts: contracts, flows, data, settings
-contexus doctor           # which builds are installed, and whether the store was written by them
+contexus-dotnet index            # read the repository and write .ctx/
+contexus-dotnet link             # connect it to the other services of the system
+contexus-dotnet find <words>     # find code by what it does: "place order"
+contexus-dotnet brief <route>    # what a route or method does and what depends on it, each fact with file and line
+contexus-dotnet brief <table>    # what reads and changes its rows, and from which routes
+contexus-dotnet brief            # the overview page of the repository
+contexus-dotnet flow <route>     # what happens when a route, method or message runs
+contexus-dotnet callers <name>   # who calls a method (--up: back to the routes)
+contexus-dotnet diff <commit>    # what changed since a commit, as facts: contracts, flows, data, settings
+contexus-dotnet doctor           # which builds are installed, and whether the store was written by them
 ```
 
-Every command takes `--json`, so AI tools can use it directly. `contexus --help` lists them all.
+Every command takes `--json`, so AI tools can use it directly. `contexus-dotnet --help` lists them all.
+
+The same commands are in the npm package, as `contexus` (`npm install -g contexus`). The two can be installed
+together: `contexus` then reads C# through this tool, and both must be the same version. Upgrade with
+`dotnet tool update -g Contexus --prerelease`; the first read after an upgrade reads the code again and says so.
 
 ## What it understands
 
@@ -44,7 +48,7 @@ Every command takes `--json`, so AI tools can use it directly. `contexus --help`
 ## Safe by design
 
 Your program is never run, and nothing goes over the network. No database is opened, no data file is read, and
-secrets are masked. The .NET version reads project files as text by default; `contexus index --build` loads them
+secrets are masked. The .NET version reads project files as text by default; `contexus-dotnet index --build` loads them
 through MSBuild, as `dotnet build` and IDEs do, which runs the build steps they define and restores packages: use it
 only for a repository you trust. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
 
