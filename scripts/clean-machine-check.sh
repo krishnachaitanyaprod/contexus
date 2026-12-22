@@ -19,7 +19,8 @@ printf '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net
 printf 'var app = WebApplication.CreateBuilder(args).Build();\napp.MapGet("/api/reports/{id}", (string id) => id);\napp.Run();\n' > "$clean/repo/desk/Program.cs"
 printf '{ "name": "api", "dependencies": { "express": "4.19.2" } }\n' > "$clean/repo/api/package.json"
 printf "import express from 'express';\nconst app = express();\napp.get('/projects/:id', (req, res) => { res.json(load(req.params.id)); });\nexport function load(id: string) { return { id }; }\n" > "$clean/repo/api/src/app.ts"
-run() { local net="$1" image="$2"; shift 2; docker run --rm $net --cap-drop ALL --security-opt no-new-privileges -v "$clean:/w" -e HOME=/tmp -e CI=1 -e CONTEXUS_NO_BACKGROUND=1 -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 -w /w "$image" sh -c "$*" 2>&1; }
+# As the owner of the work folder: a root with every capability dropped cannot write into a folder of another user.
+run() { local net="$1" image="$2"; shift 2; docker run --rm $net --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges -v "$clean:/w" -e HOME=/tmp -e CI=1 -e CONTEXUS_NO_BACKGROUND=1 -e DOTNET_CLI_TELEMETRY_OPTOUT=1 -e DOTNET_NOLOGO=1 -w /w "$image" sh -c "$*" 2>&1; }
 
 say "a machine with Node.js and no .NET ($node_image)"
 run "" "$node_image" 'cd npm && npm init -y >/dev/null && npm install --silent /w/contexus.tgz' >/dev/null || fail "npm install"

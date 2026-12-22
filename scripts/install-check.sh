@@ -16,6 +16,16 @@ say() { printf '\n== %s\n' "$1"; }
 fail() { printf 'FAILED: %s\n' "$1" >&2; exit 1; }
 has() { grep -Eq -- "$2" <<<"$1" || { printf '%s\n' "$1" | tail -20 >&2; fail "$3"; }; }
 exe=""; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=".exe";; esac
+# The .nupkg is a zip: unzip where there is one, else Python (Git Bash on Windows has no unzip).
+if command -v unzip >/dev/null; then
+  zipls() { unzip -Z1 "$1"; }
+  zipx() { local z="$1" d="$2"; shift 2; unzip -q -o "$z" "$@" -d "$d"; }
+else
+  py="$(for p in python3 python; do "$p" -c 'import zipfile' >/dev/null 2>&1 && { echo "$p"; break; }; done)"
+  [ -n "$py" ] || { echo 'FAILED: neither unzip nor Python is here to look inside the .nupkg' >&2; exit 1; }
+  zipls() { "$py" -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$1"; }
+  zipx() { "$py" -c 'import sys, zipfile, fnmatch; z = zipfile.ZipFile(sys.argv[1]); [z.extract(n, sys.argv[2]) for n in z.namelist() if any(fnmatch.fnmatch(n, p) for p in sys.argv[3:])]' "$@"; }
+fi
 
 say "pack"
 (cd "$here/js" && npm ci --silent && npm run build --silent && npm pack --silent --pack-destination "$work" >/dev/null)
@@ -27,7 +37,7 @@ echo "contexus $version: $(basename "$tgz"), Contexus.$version.nupkg"
 
 say "what is in the packages"
 tar -tzf "$tgz" | sed 's#^package/##' | sort > "$work/npm-files.txt"
-unzip -Z1 "$work/out/Contexus.$version.nupkg" | sort > "$work/nupkg-files.txt"
+zipls "$work/out/Contexus.$version.nupkg" | tr -d '\r' | sort > "$work/nupkg-files.txt"
 for f in npm-files.txt nupkg-files.txt; do
   # Only what runs and its notices: no tests, evaluations, sandbox, sources of the reader, or anything from a home folder.
   bad="$(grep -Ei '(^|/)(test|tests|eval|bench|sandbox|fixtures|scripts|\.ctx|\.git|node_modules/\.bin)(/|$)|\.test\.|\.tsbuildinfo$|(^|/)src/.*\.ts$|(^|/)Ctx\.pdb$|/Users/|/home/' "$work/$f" || true)"
@@ -37,7 +47,7 @@ for need in LICENSE NOTICE README.md package.json bin/contexus.js dist/cli.js di
 for need in 'tools/net8.0/any/Ctx.dll' 'tools/net10.0/any/Ctx.dll' 'tools/net8.0/any/core/dist/cli.js' 'tools/net10.0/any/core/bin/contexus.js' 'tools/net8.0/any/core/node_modules/typescript/lib/typescript.js'; do grep -qx "$need" "$work/nupkg-files.txt" || fail "the NuGet package lacks $need"; done
 grep -qiE '^(LICENSE|LICENSE\.txt)$' "$work/nupkg-files.txt" || fail "the NuGet package lacks its licence"
 # No file of either package names the folder it was built in.
-mkdir -p "$work/unpacked" && tar -xzf "$tgz" -C "$work/unpacked" && unzip -q -o "$work/out/Contexus.$version.nupkg" 'tools/*/any/Ctx.dll' 'tools/*/any/core/dist/*' -d "$work/unpacked/nupkg"
+mkdir -p "$work/unpacked" && tar -xzf "$tgz" -C "$work/unpacked" && zipx "$work/out/Contexus.$version.nupkg" "$work/unpacked/nupkg" 'tools/*/any/Ctx.dll' 'tools/*/any/core/dist/*'
 if grep -rIl -- "$here" "$work/unpacked" >/dev/null 2>&1 || grep -rl -a -- "$here/src" "$work/unpacked/nupkg" >/dev/null 2>&1; then grep -rl -a -- "$here" "$work/unpacked" | head -5 >&2; fail "a packaged file names the folder it was built in"; fi
 echo "npm: $(wc -l < "$work/npm-files.txt" | tr -d ' ') files, $(( $(wc -c < "$tgz") / 1024 )) KB; NuGet: $(wc -l < "$work/nupkg-files.txt" | tr -d ' ') files, $(( $(wc -c < "$work/out/Contexus.$version.nupkg") / 1024 )) KB"
 
