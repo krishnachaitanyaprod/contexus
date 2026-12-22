@@ -264,3 +264,17 @@ fixtures inside `test/Ctx.Tests/WalkTests.cs` and `PackageCacheTests.cs`.
 ## Other
 
 - SCIP indexes are not read (docs/scip-assessment.md).
+
+## Paths and line ends (release validation, 2026-12-21)
+
+Checked by `js/test/paths.test.js` on every system CI runs.
+
+- Lines that end CR LF give the same facts at the same lines as LF. The `code_hash` of a C# method is of its text
+  as written, line ends included: the same code checked out with CR LF on one machine and LF on another is
+  compared as changed. A store is compared only with revisions written on the same machine, so this shows only when
+  a `.ctx` folder is copied between machines with different line-end settings.
+- An import written in another case than its file (`'./Load'` for `load.ts`) is not followed, also on disks that
+  take the two for one. It is recorded as a gap at its line ("import of a file the reader did not find"); TypeScript
+  refuses such an import by default (`forceConsistentCasingInFileNames`) and it fails on Linux.
+- Folders deeper than 260 characters, and repositories named with forward slashes, backslashes or a relative path,
+  are read and answered from.

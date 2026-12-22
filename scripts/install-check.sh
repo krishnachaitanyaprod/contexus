@@ -2,7 +2,9 @@
 # install-check.sh [work folder]: the two packages as people get them. Packs both from this checkout, installs each
 # alone and both together into a folder of their own (nothing global is touched), and asks each for a read of a small
 # repository with C# and TypeScript. With OLD_NUPKG=<folder holding an earlier Contexus.*.nupkg> it also checks an
-# upgrade: a store written by the earlier version is read again by this one, and says so.
+# upgrade: a store written by the earlier version is read again by this one, and says so; with OLD_NPM=<version> the
+# same for the npm package, fetched from the registry and upgraded in place. It also installs both for the whole
+# account (-g) under a home folder of its own, and checks that contexus finds the .NET reader there by itself.
 # Needs Node.js, npm and the .NET SDK. Nothing is published and nothing but the package feeds is contacted.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -90,5 +92,40 @@ if [ -n "${OLD_NUPKG:-}" ]; then
   out="$("$net" sql "select value from meta where key = 'pipeline_version'" --in "$d")"; has "$out" "dotnet@$version" "after the upgrade the store is not this version's"
   out="$("$net" retrieve impact entity=Reports.One repo="$d")"; has "$out" 'GET /api/reports' "after the upgrade: no answer"
 fi
+
+if [ -n "${OLD_NPM:-}" ]; then
+  say "npm upgrade from $OLD_NPM, in place"
+  mkdir -p "$work/npm-upgrade" && (cd "$work/npm-upgrade" && npm init -y >/dev/null && npm install --silent "contexus@$OLD_NPM")
+  up="$work/npm-upgrade/node_modules/.bin/contexus"; d="$(repo 'npm upgrade')"
+  out="$(CONTEXUS_DOTNET=none "$up" --version)"; has "$out" "$OLD_NPM" "the earlier npm package is not the one installed"
+  CONTEXUS_DOTNET=none "$up" index "$d" >/dev/null || fail "the earlier npm version could not read the repository"
+  (cd "$work/npm-upgrade" && npm install --silent "$tgz")
+  out="$(CONTEXUS_DOTNET=none "$up" --version)"; has "$out" "contexus $version" "after npm install the command is not this version"
+  out="$(CONTEXUS_DOTNET=none "$up" index "$d")"; has "$out" 'Reading again: the context here was written by' "the read after the npm upgrade does not say why"
+  out="$(CONTEXUS_DOTNET=none "$up" retrieve impact entity=load repo="$d")"; has "$out" 'app\.get' "after the npm upgrade: no answer"
+  out="$(cd "$d" && CONTEXUS_DOTNET=none "$up" status)"; has "$out" 'Next: +a question is answered from the context as it is' "status after the npm upgrade"
+fi
+
+say "installed for the whole account: npm install -g and dotnet tool install -g, in a home folder of this check's own"
+# The real installers and the real places they use, under a home folder made here: nothing of the person's own is touched.
+home="$work/home"; mkdir -p "$home" "$work/global"; homen="$home"; prefix="$work/global"
+[ -z "$exe" ] || { homen="$(cygpath -w "$home")"; prefix="$(cygpath -w "$work/global")"; }
+(
+  unset CONTEXUS_DOTNET CONTEXUS_CORE
+  export HOME="$homen" USERPROFILE="$homen" DOTNET_CLI_HOME="$homen" npm_config_prefix="$prefix" DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1
+  npm install -g --silent "$tgz"
+  dotnet tool install -g --add-source "$work/out" Contexus --version "$version" >/dev/null
+  [ -e "$home/.dotnet/tools/contexus-dotnet$exe" ] || fail "dotnet tool install -g did not put contexus-dotnet in the home folder's .dotnet/tools"
+  if [ -n "$exe" ]; then PATH="$work/global:$home/.dotnet/tools:$PATH"; else PATH="$work/global/bin:$home/.dotnet/tools:$PATH"; fi
+  # Both on the path at once: each name is one program.
+  out="$(contexus --version)"; has "$out" "^contexus $version" "contexus on the path is not the npm package"
+  out="$(contexus-dotnet --version)"; has "$out" "^contexus-dotnet $version" "contexus-dotnet on the path is not the .NET tool"
+  # Nothing names the reader: contexus finds it where dotnet tool install -g put it.
+  d="$(repo 'whole account')"
+  out="$(contexus index "$d")"; has "$out" '\.NET: +1 project read' "contexus did not find the .NET reader installed with -g"
+  out="$(contexus sql "select value from meta where key = 'pipeline_version'" --in "$d")"; has "$out" "dotnet@$version.*js@$version" "the store read with the -g reader does not name both builds"
+  out="$(contexus retrieve impact entity=Reports.One repo="$d")"; has "$out" 'GET /api/reports' "with the -g reader: no answer about Reports.One"
+  out="$(cd "$d" && printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}' | contexus mcp)"; has "$out" 'Context: ' "the MCP server started from the path did not answer status"
+) || exit 1
 
 printf '\nAll install checks passed (%s).\n' "$version"
