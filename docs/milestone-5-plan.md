@@ -185,3 +185,16 @@ Not done, and why:
   check sets the reader by `CONTEXUS_DOTNET` so that nothing global is touched; the global path is not exercised.
 - Whether Claude Code and Codex start the server from the entry `init` writes was checked against their
   documentation and by starting the server with that entry, not inside either agent.
+
+## Release validation, 2026-12-21
+
+After Milestone 5 was approved, the items above that could be checked without publishing were:
+
+| Item | Check | Result |
+|---|---|---|
+| Windows paths | `js/test/paths.test.js` (runs in CI on Windows, Linux, macOS) | macOS: CR LF gives the same facts at the same lines; folders deeper than 260 characters are read and answered from; the store holds no drive letter, backslash or machine folder; an import in another case is a recorded gap, not followed (`docs/reader-gaps.md`) |
+| npm upgrade | `OLD_NPM=1.0.0-preview.1 scripts/install-check.sh` (also in CI) | passed on macOS: preview.1 from the registry, upgraded in place, the read after says why, answers and status as before |
+| Global install and reader discovery | `install-check.sh`, under a home folder of its own: `npm install -g`, `dotnet tool install -g`, nothing named | passed on macOS: both commands on the path, each its own program; `contexus` found `~/.dotnet/tools/contexus-dotnet` by itself and read the C# |
+| Inside Claude Code and Codex | `docs/release-checklist.md`, "By hand, inside the agents" | passed on macOS: both started the server from the entry `init` wrote, called `status` and `impact` and quoted the route |
+| CI | `.github/workflows/ci.yml` now runs on every branch push | pushed; results in the report |
+| The version on the registries | `npm view`, the NuGet flat container | 1.0.0-preview.3 is on neither; the names `contexus` (npm) and `Contexus` (NuGet) already carry 1.0.0-preview.1 |
