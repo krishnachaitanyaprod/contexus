@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { attrsJson, ordinal, sha } from './facts.js';
 import * as fingerprint from './fingerprint.js';
 import * as gitSafe from './git.js';
-import { Database, DatabaseSync, openReadOnly } from './sqlite.js';
+import { Database, checkLinks, openForWriting, openReadOnly } from './sqlite.js';
 import * as store from './store.js';
 import * as testing from './testing.js';
 import type { WorkspaceInfo } from './workspace.js';
@@ -252,7 +252,7 @@ export function merge(parts: readonly Part[], out: string, notRead: readonly Not
   const tmp = `${out}.tmp${process.pid}`;
   for (const f of [tmp, tmp + '-journal']) if (existsSync(f)) rmSync(f);
   mkdirSync(dirname(out), { recursive: true });
-  const db: Database = new DatabaseSync(tmp);
+  const db: Database = openForWriting(tmp);
   const metas: Meta[] = [];
   try {
     db.exec('PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA cache_size = -262144; PRAGMA temp_store = MEMORY;');
@@ -335,6 +335,7 @@ export function merge(parts: readonly Part[], out: string, notRead: readonly Not
     const tests = testing.derive(db);
     meta.derived = JSON.stringify({ tests });
     m.run('derived', meta.derived);
+    checkLinks(db, 'the store made from the parts');
     db.exec('COMMIT');
     parts.forEach((_, i) => db.exec(`DETACH DATABASE p${i}`));
     db.close();
