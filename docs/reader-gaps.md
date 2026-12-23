@@ -69,7 +69,15 @@ function marks `takes_open`, which is conservative and common, also on GET handl
 
 `brief` is the same rendering for every store since Milestone 3; the earlier brief of JavaScript-only stores, with
 its titles and sentences, is removed. Its tests now check the facts, their file and line, how each was arrived at
-(resolved, or inferred and by which rule) and what must be absent. What that showed is not served yet:
+(resolved, or inferred and by which rule) and what must be absent.
+
+A route read without the prefix it is served under (`partial`: its router or plugin is mounted where the reader could
+not see) fits a request only where it takes no word of the request for one of its own values. A value in the request
+(a number, a UUID, a long hexadecimal id) may fill one. A request no route fits otherwise gets the routes that fit it in
+part, as candidates. The note says their prefix was not read and that which one answers is not known, and nothing is
+walked (2026-12-22: Wiki.js `DELETE /_api/users/{}` was answered with the steps of a group's `DELETE /{}/users/{}`).
+
+What the tests showed is not served yet:
 
 - A `switch` on what the caller gives: the call says "in the case permission is ...", and the caller's call says
   "gives permission = ...". The walk does not narrow to that case: every case is shown, each under a condition.

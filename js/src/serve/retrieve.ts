@@ -321,7 +321,7 @@ export class Retriever {
   // ---- resolve
 
   /** The entities a name, handle, route or file:line stands for. One match, or the candidates: never a guess. */
-  find(term: string, kind: string | null = null): { match: Ent[]; candidates: Ent[] } {
+  find(term: string, kind: string | null = null): { match: Ent[]; candidates: Ent[]; note?: string } {
     term = term.trim();
     const none = { match: [], candidates: [] };
     if (term.length === 0) return none;
@@ -351,13 +351,50 @@ export class Retriever {
       if (!sent || (kind !== null && kind !== 'http_route')) return none;
       const asked = `${sent[1].toUpperCase()} ${routes.template(sent[2].split('?')[0])}`;
       const all = this.store.db.prepare("SELECT id, name FROM entities WHERE kind = 'http_route'").all() as { id: string; name: string }[];
-      const fit = (lower: boolean) => all.map(r => ({ id: r.id, score: lower ? routes.match(lowerPath(asked), lowerPath(r.name), false) : routes.match(asked, r.name, false) }))
-        .filter(r => r.score >= 0).sort((x, y) => y.score - x.score || (x.id < y.id ? -1 : 1));
+      // A route the reader found with no prefix (a router or plugin mounted where it could not see) is served at a path
+      // that only ends as stored. It fits a request reliably only where it takes no word of the request for one of its
+      // own values (a number or an id may fill one): `/{}/users/{}` (a group's members) is not known to be `/_api/users/{}`.
+      const where = this.store.db.prepare("SELECT attrs, evidence_file FROM edges WHERE dst = ? AND rel = 'serves_http'");
+      const servedAt = (id: string) => {
+        const rows = where.all(id) as { attrs: string | null; evidence_file: string | null }[];
+        const partial = rows.length > 0 && rows.every(r => { try { return (JSON.parse(r.attrs ?? '{}') as Record<string, unknown>).partial === true; } catch { return false; } });
+        return { partial, files: rows.map(r => r.evidence_file).filter((f): f is string => !!f) };
+      };
+      const fit = (lower: boolean) => {
+        const q = lower ? lowerPath(asked) : asked;
+        const out: { id: string; score: number; sure: boolean; file: number }[] = [];
+        for (const r of all) {
+          const name = lower ? lowerPath(r.name) : r.name;
+          const whole = routes.match(q, name, false);
+          const at = whole >= 0 || routes.match(q, name, true) >= 0 ? servedAt(r.id) : null;
+          if (!at) continue;
+          const score = whole >= 0 ? whole : at.partial ? routes.match(q, name, true) : -1;
+          if (score < 0) continue;
+          const sure = whole >= 0 && !(at.partial && routes.guessed(q, name, false) > 0);
+          // An unsure fit is offered only when the route has a path of its own and the request names each of its fixed parts.
+          if (!sure && (name.indexOf(' /') < 0 || name.endsWith(' /') || routes.unnamed(q, name, whole < 0) > 0)) continue;
+          // Among the unsure: a route written in a file named like a fixed part of the request (users.ts for /_api/users/{}) first.
+          const parts = q.slice(q.indexOf(' ') + 1).split('/').filter(x => x.length > 0 && x !== '{}').map(x => x.toLowerCase());
+          const file = at.files.some(f => parts.includes(basename(f).replace(/\.[^.]+$/, '').toLowerCase())) ? 1 : 0;
+          out.push({ id: r.id, score, sure, file });
+        }
+        return out.sort((x, y) => Number(y.sure) - Number(x.sure) || y.score - x.score || y.file - x.file || (x.id < y.id ? -1 : 1));
+      };
       // As written first; then without regard to capitals, as most servers match a path.
       let fits = fit(false);
       if (fits.length === 0) fits = fit(true);
-      const best = fits.filter(r => r.score === fits[0].score).map(r => this.ent(r.id)!).filter(e => e);
-      return best.length === 1 ? { match: best, candidates: [] } : { match: [], candidates: best.slice(0, 20) };
+      const sure = fits.filter(r => r.sure);
+      if (sure.length > 0) {
+        const best = sure.filter(r => r.score === sure[0].score).map(r => this.ent(r.id)!).filter(e => e);
+        return best.length === 1 ? { match: best, candidates: [] } : { match: [], candidates: best.slice(0, 20) };
+      }
+      const unsure = fits.map(r => this.ent(r.id)!).filter(e => e).slice(0, 20);
+      return unsure.length === 0 ? none : {
+        match: [], candidates: unsure,
+        note: unsure.length === 1
+          ? `No route is known by the whole of "${term}". The route below fits it only in part: it was read without the prefix it is served under (its router or plugin is mounted where the reader could not see), so whether it answers this request is not known. Nothing is said of what the request does. Ask again with its handle to see it.`
+          : `No route is known by the whole of "${term}". The ${unsure.length} routes below fit it only in part: each was read without the prefix it is served under (its router or plugin is mounted where the reader could not see), so which of them, if any, answers this request is not known. Nothing is said of what the request does. Ask again with a handle to see one of them.`,
+      };
     }
     // Overloads and the parts of one declaration share a name and a file: they are asked about together.
     if (pool.every(e => e.name === pool[0].name && e.file === pool[0].file && e.kind === pool[0].kind)) return { match: pool, candidates: [] };
@@ -378,14 +415,14 @@ export class Retriever {
     if (items.length === 0) {
       for (const [i, h] of search.ask(this.store.db, term, kind).slice(0, 10).entries()) { const e = this.ent(h.id); if (e) items.push(this.thing(e, 'found by words', 0.5 - i / 1000)); }
     }
-    return this.reply(`resolve ${term}`, items, items.length === 0 ? [`Nothing in the store is named or described like "${term}".`] : []);
+    return this.reply(`resolve ${term}`, items, items.length === 0 ? [`Nothing in the store is named or described like "${term}".`] : r.note ? [r.note] : []);
   }
 
   // ---- neighbours
 
   neighbours(term: string, rels: string[] | null, direction: 'out' | 'in' | 'both' = 'both'): Reply {
     const r = this.find(term);
-    if (r.match.length === 0) return this.unknown(`neighbours ${term}`, term, r.candidates);
+    if (r.match.length === 0) return this.unknown(`neighbours ${term}`, term, r.candidates, r.note);
     const items: Item[] = [];
     for (const e of r.match) {
       if (direction !== 'in') for (const x of this.store.from(e.id, rels ?? undefined)) if (rels || x.rel !== 'has_member') items.push(this.fact(x, `out: ${x.rel}`, 1));
@@ -401,9 +438,9 @@ export class Retriever {
     return (Walk as readonly string[]).includes(x.rel) && this.isTest(this.ent(x.src), x) ? { relationship: 'direct' } : {};
   }
 
-  private unknown(query: string, term: string, candidates: Ent[]): Reply {
+  private unknown(query: string, term: string, candidates: Ent[], note?: string): Reply {
     if (candidates.length === 0) return this.reply(query, [], [], { not_found: [term] });
-    return this.reply(query, [], [`"${term}" fits ${candidates.length} things. Ask again with one of the handles.`],
+    return this.reply(query, [], [note ?? `"${term}" fits ${candidates.length} things. Ask again with one of the handles.`],
       { candidates: [{ asked: term, of: candidates.map((e, i) => this.thing(e, 'candidates', 1 - i / 1000)) }] });
   }
 
@@ -681,7 +718,7 @@ export class Retriever {
 
   slice(term: string, depth = 8): Reply {
     const r = this.find(term);
-    if (r.match.length === 0) return this.unknown(`slice ${term}`, term, r.candidates);
+    if (r.match.length === 0) return this.unknown(`slice ${term}`, term, r.candidates, r.note);
     const items: Item[] = [], notes: string[] = [];
     const starts: string[] = [];
     const bounds: Bounds = {};
@@ -757,7 +794,7 @@ export class Retriever {
 
   impact(term: string, depth = 8, history = false): Reply {
     const r = this.find(term);
-    if (r.match.length === 0) return this.unknown(`impact ${term}`, term, r.candidates);
+    if (r.match.length === 0) return this.unknown(`impact ${term}`, term, r.candidates, r.note);
     const items: Item[] = [], notes: string[] = [];
     const starts = new Set<string>(), via = new Map<string, Edge>();
     for (const e of r.match) {
@@ -1012,7 +1049,7 @@ export class Retriever {
     for (const s of a.symbols ?? []) {
       const r = this.find(s);
       if (r.match.length > 0) for (const e of r.match) seed(e.id, 1);
-      else if (r.candidates.length > 0) candidates.push({ asked: s, of: r.candidates.map((e, i) => this.thing(e, 'candidates', 1 - i / 1000)) });
+      else if (r.candidates.length > 0) { candidates.push({ asked: s, of: r.candidates.map((e, i) => this.thing(e, 'candidates', 1 - i / 1000)) }); if (r.note) notes.push(r.note); }
       else missing.push(s);
     }
     for (const f of a.files ?? []) {

@@ -102,6 +102,28 @@ export function match(call: string, serve: string, partial: boolean): number {
   return cp.length === sp.length ? score : -1;
 }
 
+/** A part of a request that reads as a value: a number, a UUID, a long hexadecimal id. */
+const ValuePart = /^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{12,})$/i;
+
+/** How many words of the call a served route takes as one of its values (`/_api/users` against `/{}/users`): a
+ * value in the call (`/members/12` against `/members/{}`) is not counted. Compared at the end when partial, as match does. */
+export function guessed(call: string, serve: string, partial: boolean): number {
+  const c = split(call), s = split(serve);
+  const cp = partial ? c.path.slice(Math.max(0, c.path.length - s.path.length)) : c.path;
+  let n = 0;
+  for (let i = 0; i < Math.min(cp.length, s.path.length); i++) if (s.path[i] === '{}' && cp[i] !== '{}' && !ValuePart.test(cp[i])) n++;
+  return n;
+}
+
+/** How many fixed parts of a served route the call fills with a value it does not know (`/{}` against `/cache`). */
+export function unnamed(call: string, serve: string, partial: boolean): number {
+  const c = split(call), s = split(serve);
+  const cp = partial ? c.path.slice(Math.max(0, c.path.length - s.path.length)) : c.path;
+  let n = 0;
+  for (let i = 0; i < Math.min(cp.length, s.path.length); i++) if (cp[i] === '{}' && s.path[i] !== '{}' && s.path[i] !== '{*}') n++;
+  return n;
+}
+
 /** A looser test for a call whose base address is not in the code: the call's path is the end of the served path. */
 export function endsWith(call: string, serve: string): boolean {
   const c = split(call), s = split(serve);
