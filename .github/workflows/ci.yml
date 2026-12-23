@@ -31,6 +31,15 @@ jobs:
       - run: npm ci && npm run build
         working-directory: js
       - run: dotnet test test/Ctx.Tests -c Release
+        env:
+          CTX_TESTS_LOG: ${{ runner.temp }}/answers.log
+      # Every question the tests asked and the whole answer, for a failure the log shows only the start of.
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: answers-${{ matrix.os }}
+          path: ${{ runner.temp }}/answers.log
+          retention-days: 7
 
   # The core's tests run the .NET reader where a test needs both, so the reader is built first.
   js:

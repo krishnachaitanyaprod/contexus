@@ -1365,7 +1365,8 @@ public partial class IndexTests(SampleRepo repo) : IClassFixture<SampleRepo>
     public void An_old_style_framework_project_is_read_with_its_packages_and_framework()
     {
         var old = repo.One("project", "OldApp");
-        Assert.Equal("source-only", old.Attrs["load"]);
+        // Where the .NET Framework is there (Windows) the build reads it; elsewhere its sources are read without the build.
+        Assert.Equal(OperatingSystem.IsWindows() ? "msbuild" : "source-only", old.Attrs["load"]);
         Assert.Equal("OldApp.Web", old.Attrs["assembly"]);
         Assert.Equal(["net472"], (List<string>)old.Attrs["target_frameworks"]!);
         // System.Web and the package both resolved, so nothing is left unresolved.
