@@ -1676,7 +1676,7 @@ public sealed partial class LinkTests : IDisposable
         {
             try
             {
-                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", .. a])
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", .. a])
                     { RedirectStandardOutput = true, RedirectStandardError = true })!;
                 p.WaitForExit();
                 return p.ExitCode == 0;
@@ -1840,7 +1840,7 @@ public sealed partial class LinkTests : IDisposable
         {
             try
             {
-                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", .. a])
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", .. a])
                     { RedirectStandardOutput = true, RedirectStandardError = true })!;
                 p.WaitForExit();
                 return p.ExitCode == 0;

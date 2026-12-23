@@ -72,7 +72,7 @@ public class DiffTests : IDisposable
 
     void Git(params string[] args)
     {
-        var psi = new ProcessStartInfo("git", ["-C", _root, "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", .. args])
+        var psi = new ProcessStartInfo("git", ["-C", _root, "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", .. args])
             { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         using var p = Process.Start(psi)!;
         p.StandardOutput.ReadToEnd();
@@ -335,7 +335,7 @@ public class DiffTests : IDisposable
     /// <summary>The program itself, as a person or an agent runs it: `dotnet Ctx.dll ...`, with reads in the background on.</summary>
     static (int Code, string Out, string Err) Cli(params string[] args)
     {
-        var psi = new ProcessStartInfo("dotnet", [typeof(global::Ctx.Core).Assembly.Location, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        var psi = new ProcessStartInfo("dotnet", [typeof(global::Ctx.Core).Assembly.Location, .. args]) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };
         psi.Environment.Remove("CONTEXUS_NO_BACKGROUND");
         using var p = Process.Start(psi)!;
         var (o, e) = (p.StandardOutput.ReadToEndAsync(), p.StandardError.ReadToEndAsync());

@@ -17,7 +17,7 @@ public static class Tool
     public static Ran RunIn(string? folder, params string[] args)
     {
         var entry = global::Ctx.Core.Entry() ?? throw new InvalidOperationException("The core was not found: build it first (npm run build in js/).");
-        var start = new ProcessStartInfo("node") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+        var start = new ProcessStartInfo("node") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };
         if (folder != null) start.WorkingDirectory = folder;
         start.ArgumentList.Add(entry);
         foreach (var a in args) start.ArgumentList.Add(a);
