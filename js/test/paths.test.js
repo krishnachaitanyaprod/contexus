@@ -115,13 +115,14 @@ test('a repository in a folder deeper than 260 characters is read and answered f
   mkdirSync(d, { recursive: true });
   repo(d);
   assert.ok(join(d, '.ctx', 'parts', 'dotnet.db.gz').length > 300);
-  const out = ok(d, 'index', d);
+  // Windows starts no program in a folder that deep, whatever the program: the folder is named from one above it.
+  const out = ok(work, 'index', d);
   if (dotnetReader) assert.match(out, /\.NET: +1 project read/);
   assert.ok(statSync(join(d, '.ctx', 'store.db')).size > 0);
-  assert.match(ok(d, 'retrieve', 'impact', 'entity=load', `repo=${d}`), /app\.get|GET \/projects/);
-  assert.match(ok(d, 'status'), /Next: +a question is answered from the context as it is/);
+  assert.match(ok(work, 'retrieve', 'impact', 'entity=load', `repo=${d}`), /app\.get|GET \/projects/);
+  assert.match(ok(work, 'status', '--in', d), /Next: +a question is answered from the context as it is/);
   // A second read finds the first one's work there.
-  assert.match(ok(d, 'index', d), /^Nothing changed since the last read/m);
+  assert.match(ok(work, 'index', d), /^Nothing changed since the last read/m);
 });
 
 test('on a disk that takes Load.ts for load.ts, an import written in another case is said to be unfollowed, and no fact names a file that is not there', { skip: existsSync(bin.toUpperCase()) && existsSync(bin.toLowerCase()) ? false : 'this disk tells the two apart' }, () => {

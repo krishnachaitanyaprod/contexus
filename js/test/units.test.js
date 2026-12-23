@@ -2,11 +2,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const history = await import(join(here, '..', 'dist', 'history.js'));
-const names = await import(join(here, '..', 'dist', 'names.js'));
+const history = await import(pathToFileURL(join(here, '..', 'dist', 'history.js')).href);
+const names = await import(pathToFileURL(join(here, '..', 'dist', 'names.js')).href);
 
 test('a commit subject is given without where it was merged from, and with numbers of people masked', () => {
   assert.equal(history.subjectOf("Merge branch 'main' of github.com:someone/repo"), "Merge branch 'main'");

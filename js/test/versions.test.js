@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -15,9 +15,9 @@ const bin = join(here, '..', 'bin', 'contexus.js');
 const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', CONTEXUS_NO_BACKGROUND: '1' };
 const run = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env });
 const git = (dir, ...a) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' });
-const versions = await import(join(here, '..', 'dist', 'versions', 'db.js'));
-const history = await import(join(here, '..', 'dist', 'versions', 'history.js'));
-const cmp = await import(join(here, '..', 'dist', 'versions', 'compare.js'));
+const versions = await import(pathToFileURL(join(here, '..', 'dist', 'versions', 'db.js')).href);
+const history = await import(pathToFileURL(join(here, '..', 'dist', 'versions', 'history.js')).href);
+const cmp = await import(pathToFileURL(join(here, '..', 'dist', 'versions', 'compare.js')).href);
 
 let work, shop;
 const at = {};

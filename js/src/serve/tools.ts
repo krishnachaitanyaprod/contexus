@@ -3,6 +3,7 @@ import * as deployed from '../deployed.js';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as gitSafe from '../git.js';
+import { longPath } from '../files.js';
 import { Retriever } from './retrieve.js';
 import * as render from './render.js';
 import { Kept, Store, StoreError } from './store.js';
@@ -205,7 +206,8 @@ function answer(name: string, given: Args, defaultRoot: string): { text: string;
   const n = normalise(tool, given);
   if (n.error) return { text: n.error, failed: true, why: 'wrong_use' };
   const args = n.args;
-  const asked = resolve(str(args, 'repo') || defaultRoot);
+  // On Windows the folder asked from may be named by its short name (C:\Users\RUNNER~1): the store is found by the long one, as git names it.
+  const asked = longPath(str(args, 'repo') || defaultRoot);
   const { root, searched } = locate(asked);
   // Asked from a folder inside the repository: paths given from there are the repository's paths with that folder in front.
   const inside = root === asked ? '' : relative(root, asked);
