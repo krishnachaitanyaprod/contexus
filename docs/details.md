@@ -45,7 +45,7 @@ The commands are the same in both packages. The npm package's command is `contex
 - What an install leaves on a machine besides the package: `.ctx/` in each repository, and the entry in an
   agent's file if `init --agent` was asked to write one. Removing the package removes neither.
 - `scripts/install-check.sh` packs both from a checkout and installs each alone, both, and as an upgrade, into a
-  folder of its own. CI runs it on Linux, macOS and Windows.
+  folder of its own. CI runs it on Linux and Windows; on macOS it is run by hand (`docs/release-checklist.md`).
 
 ## Setting up a repository, and a coding agent
 

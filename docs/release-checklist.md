@@ -20,14 +20,33 @@ decides to, after all of them.
 | Paths as on Windows | `js/test/paths.test.js`, in the JavaScript suite | CR LF lines, folders deeper than 260 characters, no drive letter or backslash in the store, an import in another case |
 | Machines with one runtime | `scripts/clean-machine-check.sh <the same folder>` (needs docker) | Node.js without .NET, .NET without Node.js, no network after the install |
 | The builds in use | `contexus doctor --source .` | the installed builds are the checkout's |
-| CI | `.github/workflows/ci.yml` on Linux, macOS, Windows; Node.js 22 and 24; .NET 8 and 10 | green on the commit to release |
+| CI | `.github/workflows/ci.yml` on Linux and Windows; Node.js 22 and 24; .NET 8 and 10 | green on the commit to release |
+| macOS | every line above but CI, run by hand on a Mac | not in CI, to save minutes: see "macOS" below |
 
 ## What is in the packages
 
 `install-check.sh` fails when a package holds tests, evaluations, the sandbox, reader sources, debug symbols of
 the tool, or a file that names the folder it was built in; and when a licence, notice or entry file is missing.
-Sizes at 1.0.0-preview.3: npm 367 KB (56 files), NuGet 54.6 MB (489 files: two .NET builds, each with the
+Sizes at 1.0.0-preview.3: npm 370 KB (57 files), NuGet 54.6 MB (491 files: two .NET builds, each with the
 compiler, and the core with the TypeScript compiler).
+
+## macOS
+
+macOS is validated locally, not CI-validated: CI runs Linux and Windows only. For 1.0.0-preview.3 (the commit after
+8b4d31c, where only this file, `docs/details.md` and `ci.yml` changed) on one Mac (macOS 27.2, Apple silicon;
+Node.js 24.14, .NET SDK 10.0.401 running both .NET 8 and 10), on 2026-12-23:
+
+| Check | Result |
+|---|---|
+| `cd js && npm ci && npm test` | 174 of 174 |
+| `dotnet build src/Ctx -c Release && dotnet test test/Ctx.Tests -c Release` | 248 of 248 on .NET 8, 248 of 248 on .NET 10 |
+| `npm test` again with the Release reader built, so the two-reader tests run | 174 of 174 |
+| `OLD_NUPKG=… OLD_NPM=1.0.0-preview.1 scripts/install-check.sh …` | passed: contents, each alone, both, upgrade of each from 1.0.0-preview.1 (the last published), `-g` for both |
+| `scripts/clean-machine-check.sh …` (docker through Colima) | passed: Node.js without .NET, .NET without Node.js, no network after the install |
+| `npm publish --dry-run --tag next` | 57 files, 379.6 kB packed; nothing sent |
+
+Colima shares only the home folder with its containers by default, so the clean-machine check is given a work
+folder under the home folder.
 
 ## A dry run, sending nothing
 
@@ -65,5 +84,6 @@ gave the same entry with `-c` rather than trusting a scratch folder in the perso
   step in the agent, by design.
 
 - Publishing, signing, and the package pages on npm and NuGet.
-- Windows and Linux beyond what CI runs; the checks above were run by hand on macOS only.
+- Windows and Linux beyond what CI runs.
+- macOS in CI: macOS is validated locally, on one Mac, not CI-validated.
 - Node.js and .NET versions newer than the ones in the CI matrix.
