@@ -137,3 +137,14 @@ test('on a disk that takes Load.ts for load.ts, an import written in another cas
   const other = join(dirname(d), 'CASE');
   assert.match(ok(other, 'index', other), /^Nothing changed since the last read/m);
 });
+
+test('on Windows a file named with \\ and with / is one key, as TypeScript and node name it differently', async () => {
+  const { PathMap } = await import('../dist/files.js');
+  const m = new PathMap(true);
+  m.set('C:\\repo\\src\\routes\\+page.svelte.ts', 'script');
+  assert.equal(m.get('C:/repo/src/routes/+page.svelte.ts'), 'script');
+  assert.ok(m.has('C:/repo/src/routes/+page.svelte.ts'));
+  const posix = new PathMap(false);
+  posix.set('a\\b.ts', 'x');
+  assert.equal(posix.get('a/b.ts'), undefined);
+});

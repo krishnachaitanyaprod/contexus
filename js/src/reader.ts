@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { PathMap } from './files.js';
 import { readFileSync, statSync, existsSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { join, posix, dirname, resolve as resolvePath, relative } from 'node:path';
@@ -184,7 +185,7 @@ export function mark(phase: string): void {
 }
 
 export class Reader {
-  private readonly sourceOf = new Map<string, string>();          // absolute program file name -> repo-relative file
+  private readonly sourceOf = new PathMap<string>();        // absolute program file name -> repo-relative file
   // <form method="post"> in templates (Svelte, Vue, JSX, and server templates: EJS, Pug, Handlebars, Nunjucks, HTML):
   // the page or component sends a request when it is submitted.
   private readonly forms: { file: string; line: number; action: string | null; owner?: string; method?: string; link?: boolean }[] = [];
@@ -192,7 +193,7 @@ export class Reader {
   private readonly renders: { owner: string; name: string; file: string; line: number }[] = [];
   private readonly svelteLayouts: { id: string; project: Project; path: string; file: string; line: number }[] = [];
   private readonly sveltePages: { project: Project; path: string }[] = [];
-  private readonly virtual = new Map<string, string>();           // absolute program file name -> text (Vue, Svelte script blocks)
+  private readonly virtual = new PathMap<string>();         // absolute program file name -> text (Vue, Svelte script blocks)
   private readonly declToId = new Map<ts.Node, string>();         // a declaration -> the entity it is
   private readonly bodyToId = new Map<ts.Node, string>();         // a function-like node or class -> the entity code inside it belongs to
   /** Names of get and set accessors written in the repository: reading or writing such a property runs code. */

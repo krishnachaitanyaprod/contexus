@@ -27,3 +27,17 @@ export function replaceFile(tmp: string, out: string): void {
     }
   }
 }
+
+/**
+ * A map from a file's absolute name. On Windows the TypeScript compiler names a file with `/` (`C:/repo/a.ts`) while
+ * node's path functions name it with `\` (`C:\repo\a.ts`): both are one key here, or a file stored under one name is
+ * not found under the other (a Svelte or Vue page's script was never read, though its forms were).
+ */
+export class PathMap<V> extends Map<string, V> {
+  constructor(private readonly windows = process.platform === 'win32') { super(); }
+  private key(k: string): string { return this.windows ? k.replace(/\\/g, '/') : k; }
+  override get(k: string): V | undefined { return super.get(this.key(k)); }
+  override set(k: string, v: V): this { return super.set(this.key(k), v); }
+  override has(k: string): boolean { return super.has(this.key(k)); }
+  override delete(k: string): boolean { return super.delete(this.key(k)); }
+}
