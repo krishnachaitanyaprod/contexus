@@ -276,5 +276,9 @@ Checked by `js/test/paths.test.js` on every system CI runs.
 - An import written in another case than its file (`'./Load'` for `load.ts`) is not followed, also on disks that
   take the two for one. It is recorded as a gap at its line ("import of a file the reader did not find"); TypeScript
   refuses such an import by default (`forceConsistentCasingInFileNames`) and it fails on Linux.
-- Folders deeper than 260 characters, and repositories named with forward slashes, backslashes or a relative path,
-  are read and answered from.
+- Repositories named with forward slashes, backslashes or a relative path are read and answered from. Folders
+  deeper than 260 characters are read on macOS and Linux. **On Windows they are not**: SQLite opens no store at a
+  path that long, and Windows starts no program inside such a folder. Read the repository from a shorter path.
+- With git's `core.autocrlf` (the Windows default), a commit is read from its files as git keeps them, not converted
+  to CR LF, so its facts match the lines read from git at that commit. The working folder is read as checked out:
+  a revision read there and the export of the same commit can be two revisions when the line ends differ.

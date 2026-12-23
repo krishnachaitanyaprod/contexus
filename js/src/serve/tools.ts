@@ -210,9 +210,9 @@ function answer(name: string, given: Args, defaultRoot: string): { text: string;
   const asked = longPath(str(args, 'repo') || defaultRoot);
   const { root, searched } = locate(asked);
   // Asked from a folder inside the repository: paths given from there are the repository's paths with that folder in front.
-  const inside = root === asked ? '' : relative(root, asked);
+  const inside = root === asked ? '' : relative(root, asked).replace(/\\/g, '/');
   if (inside) {
-    const fix = (v: string) => { const path = v.replace(/:\d+(-\d+)?$/, ''); return !existsSync(join(root, path)) && existsSync(join(asked, path)) ? join(inside, v) : v; };
+    const fix = (v: string) => { const path = v.replace(/:\d+(-\d+)?$/, ''); return !existsSync(join(root, path)) && existsSync(join(asked, path)) ? join(inside, v).replace(/\\/g, '/') : v; };
     if (args.files !== undefined) args.files = list(args, 'files').map(fix);
     const subject = Subject[tool.name];
     if (subject && typeof args[subject] === 'string' && /[\\/.]/.test(args[subject] as string)) args[subject] = fix(args[subject] as string);

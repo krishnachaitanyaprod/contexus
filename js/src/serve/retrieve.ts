@@ -1168,7 +1168,7 @@ export class Retriever {
         const folder = resolve(this.store.root, s.source);
         const git = (...a: string[]): string | null => { try { return execFileSync('git', gitSafe.args(folder, a), { maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'], timeout: 15_000 }).toString('utf8'); } catch { return null; } };
         // Established: this commit pins the neighbour as a submodule. Otherwise only a candidate: its last commit before this one by commit time.
-        const rel = relative(this.store.root, folder);
+        const rel = relative(this.store.root, folder).replace(/\\/g, '/');
         const pin = rel !== '' && !rel.startsWith('..') ? /^160000 commit ([0-9a-f]{40})\t/.exec(this.store.git('ls-tree', k.commit, '--', rel) ?? '')?.[1] ?? null : null;
         const commit = pin ?? git('rev-list', '-1', `--before=${time}`, 'HEAD')?.trim() ?? '';
         basis.set(name, pin ? 'pinned' : 'candidate_by_time');

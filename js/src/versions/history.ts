@@ -94,14 +94,17 @@ const toRead = (root: string, engine: string): string[] => (engine !== Any ? eng
 
 export interface Got { rev: string; commit: string; harvested: boolean; seconds: number; row: versions.RevisionRow }
 
-/** A commit's files, alone in a new temporary folder. */
+/**
+ * A commit's files, alone in a new temporary folder, as git keeps them: with core.autocrlf (Windows) git would turn
+ * LF into CR LF, and the facts would not match the lines read from git at that commit.
+ */
 function exportTo(root: string, commit: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'contexus-rev-'));
   const tar = join(dir, 'tree.tar');
   const tree = join(dir, 'tree');
   mkdirSync(tree);
   try {
-    execFileSync('git', gitSafe.args(root, ['archive', '--format=tar', '-o', tar, commit]), { stdio: ['ignore', 'ignore', 'pipe'], timeout: 600_000 });
+    execFileSync('git', gitSafe.args(root, ['-c', 'core.autocrlf=false', 'archive', '--format=tar', '-o', tar, commit]), { stdio: ['ignore', 'ignore', 'pipe'], timeout: 600_000 });
     execFileSync('tar', ['-xf', tar, '-C', tree], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 600_000 });
     rmSync(tar);
   } catch (e) {

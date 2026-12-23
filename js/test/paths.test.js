@@ -109,7 +109,8 @@ test('the store names files from the repository down with forward slashes: no dr
   }
 });
 
-test('a repository in a folder deeper than 260 characters is read and answered from', () => {
+// Windows: SQLite cannot open a store that deep (docs/reader-gaps.md, Paths and line ends).
+test('a repository in a folder deeper than 260 characters is read and answered from', { skip: process.platform === 'win32' ? 'Windows: SQLite opens no file at a path that long' : false }, () => {
   let d = work;
   while (d.length < 300) d = join(d, 'a-folder-with-a-rather-long-name-0123456789');
   mkdirSync(d, { recursive: true });
