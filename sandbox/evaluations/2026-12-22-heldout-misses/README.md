@@ -50,7 +50,8 @@ gave the other route's steps. The g22 grader counted the route fact found for th
 67% was about 3 facts too high.
 
 Since 2026-12-22 a route read without its prefix fits a request only where it takes no word of the request for one
-of its values; a value in the request (a number, a UUID, a long hexadecimal id) still fills one. A request that no
+of its values; a value in the request (a number, a UUID, a long hexadecimal id) still fills one, and the route is
+then answered marked as a partial match, not a confirmed one. A request that no
 route fits otherwise is given the routes that fit it in part, as candidates. The candidates come with a note that their
 prefix was not read and that which one answers is not known, and no code is walked (`js/test/routes-partial.test.js`).
 

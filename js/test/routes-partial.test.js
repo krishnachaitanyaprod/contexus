@@ -113,11 +113,26 @@ test('one route that fits only in part is a candidate too, not an answer', () =>
   assert.doesNotMatch(r.stdout, /WHAT IT DOES|renameGroup/, r.stdout);
 });
 
-test('a request with a value where a route read without its prefix has a variable is answered', () => {
-  const r = run(app, 'brief', 'DELETE /42');
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /^http_route DELETE \/\{\}/, r.stdout);
-  assert.match(r.stdout, /removeUser/, r.stdout);
+test('a number or a UUID filling a variable of a route read without its prefix is answered, and marked as a partial match, not a confirmed one', () => {
+  for (const value of ['42', '3f2b8c1e-0a4d-4c6e-9b1a-2d3e4f5a6b7c']) {
+    const asked = `DELETE /${value}`;
+    const r = run(app, 'brief', asked);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const lines = r.stdout.split('\n');
+    assert.match(lines[0], /^http_route DELETE \/\{\}$/, r.stdout);
+    assert.match(lines[1], /^PARTIAL MATCH: .*only in part.*not confirmed/, r.stdout);
+    assert.match(r.stdout, /removeUser/, r.stdout);
+    const j = JSON.parse(run(app, 'brief', asked, '--json').stdout);
+    assert.equal(j.about.fit, 'partial', JSON.stringify(j.about));
+    assert.match(j.about.note, /not confirmed/);
+    const found = JSON.parse(run(app, 'retrieve', 'resolve', 'format=json', `entity=${asked}`).stdout);
+    assert.equal(found.items.find(i => i.section === 'match')?.fit, 'partial', JSON.stringify(found.items));
+    for (const tool of ['slice', 'impact']) {
+      const t = JSON.parse(run(app, 'retrieve', tool, 'format=json', `entity=${asked}`).stdout);
+      assert.ok(t.items.length > 0, tool);
+      assert.ok(t.notes.some(n => /only in part/.test(n) && /not confirmed/.test(n)), `${tool}: ${t.notes.join(' | ')}`);
+    }
+  }
 });
 
 test('a route asked as it was read is answered, as is a request to a route whose whole path is known', () => {
@@ -129,6 +144,8 @@ test('a route asked as it was read is answered, as is a request to a route whose
   assert.equal(sent.status, 0, sent.stdout + sent.stderr);
   assert.match(sent.stdout, /http_route DELETE \/api\/items\/\{\}/, sent.stdout);
   assert.match(sent.stdout, /removeItem/, sent.stdout);
+  assert.doesNotMatch(sent.stdout, /PARTIAL MATCH|only in part/, sent.stdout);   // its whole path is known
+  assert.equal(JSON.parse(run(app, 'brief', 'DELETE /api/items/3', '--json').stdout).about.fit, undefined);
 });
 
 test('route parts: what a route takes for a value, and what a request leaves open', () => {

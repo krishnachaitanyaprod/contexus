@@ -73,7 +73,9 @@ its titles and sentences, is removed. Its tests now check the facts, their file 
 
 A route read without the prefix it is served under (`partial`: its router or plugin is mounted where the reader could
 not see) fits a request only where it takes no word of the request for one of its own values. A value in the request
-(a number, a UUID, a long hexadecimal id) may fill one. A request no route fits otherwise gets the routes that fit it in
+(a number, a UUID, a long hexadecimal id) may fill one: the route is then answered, marked as a partial match and not
+a confirmed one (`PARTIAL MATCH:` first in `brief`, `fit: partial` on the match, the note in `resolve`, `slice`,
+`impact` and `neighbours`). A request no route fits otherwise gets the routes that fit it in
 part, as candidates. The note says their prefix was not read and that which one answers is not known, and nothing is
 walked (2026-12-22: Wiki.js `DELETE /_api/users/{}` was answered with the steps of a group's `DELETE /{}/users/{}`).
 

@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import * as tools from './serve/tools.js';
 
-interface ReplyJson { items: { section: string; dst_ref: string | null; dst: string | null; dst_kind: string | null }[]; candidates?: unknown[]; not_found?: string[]; totals: Record<string, number> }
+interface ReplyJson { items: { section: string; dst_ref: string | null; dst: string | null; dst_kind: string | null; fit?: string }[]; candidates?: unknown[]; not_found?: string[]; notes?: string[]; totals: Record<string, number> }
 
 export const Usage = 'contexus brief <a route, a method, a table or another name> [--kind <kind>] [--history] [--rev <commit>] [--budget <tokens>] [--in <folder>] [--json]';
 
@@ -56,6 +56,8 @@ export function run(argv: string[], say: (s: string) => void, tell: (s: string) 
     return 1;
   }
   const handle = match[0].dst_ref;
+  // A route that fits what was asked only in part (read without its prefix) is answered, and said to be unconfirmed first.
+  const partly = match[0].fit === 'partial' ? (which.notes ?? []).filter(n => n.includes('only in part')) : [];
 
   // What it does: the way down from it. Something that does nothing itself (a table, a setting, a message) has no
   // way down, and what is one step from it is given in its place.
@@ -67,13 +69,13 @@ export function run(argv: string[], say: (s: string) => void, tell: (s: string) 
   const depends = ask('impact', { entity: handle, format: 'json', history, budget: Math.max(400, Math.floor(budget / 2)) });
   if (does.failed || depends.failed) { tell(`contexus: ${(does.failed ? does : depends).text}`); return 1; }
   if (json) {
-    say(JSON.stringify({ about: { name: match[0].dst, kind: match[0].dst_kind, handle }, [tool === 'slice' ? 'does' : 'one_step_from_it']: JSON.parse(does.text), depends_on_it: JSON.parse(depends.text),
+    say(JSON.stringify({ about: { name: match[0].dst, kind: match[0].dst_kind, handle, ...(partly.length > 0 ? { fit: 'partial', note: partly[0] } : {}) }, [tool === 'slice' ? 'does' : 'one_step_from_it']: JSON.parse(does.text), depends_on_it: JSON.parse(depends.text),
       from: { [tool === 'slice' ? 'does' : 'one_step_from_it']: `contexus retrieve ${tool} entity=${handle}`, depends_on_it: `contexus retrieve impact entity=${handle}` } }));
     return 0;
   }
   const a = parts(ask(tool, { entity: handle, budget }).text);
   const b = parts(ask('impact', { entity: handle, history, budget: Math.max(400, Math.floor(budget / 2)) }).text);
-  say([`${match[0].dst_kind ?? ''} ${match[0].dst ?? term}`.trim(), ...a.revision, '',
+  say([`${match[0].dst_kind ?? ''} ${match[0].dst ?? term}`.trim(), ...partly.map(n => `PARTIAL MATCH: ${n}`), ...a.revision, '',
     tool === 'slice' ? `WHAT IT DOES  (contexus retrieve slice entity=${handle})` : `ONE STEP FROM IT  (contexus retrieve neighbours entity=${handle})`, ...a.body, '',
     `WHAT DEPENDS ON IT  (contexus retrieve impact entity=${handle})`, ...b.body, '', a.closing || b.closing].join('\n'));
   return 0;

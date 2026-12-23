@@ -79,6 +79,8 @@ export interface Item {
   rule?: string;
   /** The rule says it can be so, not that it is: the reader did not see the condition. */
   possible?: boolean;
+  /** How what was asked fits this: `partial`, a route read without its prefix that the request fits only at the end of its path. */
+  fit?: 'partial';
   /** The cited line as the file has it now, for a fact near what was asked and read from an unchanged file. */
   code?: string;
   /** For a step: how many facts of each relation lie at or below it. `slice` on its handle gives them. */
@@ -321,7 +323,7 @@ export class Retriever {
   // ---- resolve
 
   /** The entities a name, handle, route or file:line stands for. One match, or the candidates: never a guess. */
-  find(term: string, kind: string | null = null): { match: Ent[]; candidates: Ent[]; note?: string } {
+  find(term: string, kind: string | null = null): { match: Ent[]; candidates: Ent[]; note?: string; partial?: boolean } {
     term = term.trim();
     const none = { match: [], candidates: [] };
     if (term.length === 0) return none;
@@ -362,7 +364,7 @@ export class Retriever {
       };
       const fit = (lower: boolean) => {
         const q = lower ? lowerPath(asked) : asked;
-        const out: { id: string; score: number; sure: boolean; file: number }[] = [];
+        const out: { id: string; score: number; sure: boolean; file: number; partial: boolean }[] = [];
         for (const r of all) {
           const name = lower ? lowerPath(r.name) : r.name;
           const whole = routes.match(q, name, false);
@@ -376,7 +378,7 @@ export class Retriever {
           // Among the unsure: a route written in a file named like a fixed part of the request (users.ts for /_api/users/{}) first.
           const parts = q.slice(q.indexOf(' ') + 1).split('/').filter(x => x.length > 0 && x !== '{}').map(x => x.toLowerCase());
           const file = at.files.some(f => parts.includes(basename(f).replace(/\.[^.]+$/, '').toLowerCase())) ? 1 : 0;
-          out.push({ id: r.id, score, sure, file });
+          out.push({ id: r.id, score, sure, file, partial: at.partial });
         }
         return out.sort((x, y) => Number(y.sure) - Number(x.sure) || y.score - x.score || y.file - x.file || (x.id < y.id ? -1 : 1));
       };
@@ -385,8 +387,13 @@ export class Retriever {
       if (fits.length === 0) fits = fit(true);
       const sure = fits.filter(r => r.sure);
       if (sure.length > 0) {
-        const best = sure.filter(r => r.score === sure[0].score).map(r => this.ent(r.id)!).filter(e => e);
-        return best.length === 1 ? { match: best, candidates: [] } : { match: [], candidates: best.slice(0, 20) };
+        const top = sure.filter(r => r.score === sure[0].score);
+        const best = top.map(r => this.ent(r.id)!).filter(e => e);
+        if (best.length !== 1) return { match: [], candidates: best.slice(0, 20) };
+        // Read without its prefix, the route fits the end of the request only: that it answers it is not confirmed.
+        return top[0].partial
+          ? { match: best, candidates: [], partial: true, note: `"${term}" fits ${best[0].name} only in part: that route was read without the prefix it is served under (its router or plugin is mounted where the reader could not see), so the request fits the end of its path, and that it is the route that answers the request is not confirmed. What follows is what that route does.` }
+          : { match: best, candidates: [] };
       }
       const unsure = fits.map(r => this.ent(r.id)!).filter(e => e).slice(0, 20);
       return unsure.length === 0 ? none : {
@@ -411,7 +418,7 @@ export class Retriever {
 
   resolve(term: string, kind: string | null = null): Reply {
     const r = this.find(term, kind);
-    const items = [...r.match, ...r.candidates].map((e, i) => this.thing(e, r.match.length > 0 ? 'match' : 'candidates', 1 - i / 1000));
+    const items = [...r.match, ...r.candidates].map((e, i) => this.thing(e, r.match.length > 0 ? 'match' : 'candidates', 1 - i / 1000, r.partial && r.match.length > 0 ? { fit: 'partial' } : {}));
     if (items.length === 0) {
       for (const [i, h] of search.ask(this.store.db, term, kind).slice(0, 10).entries()) { const e = this.ent(h.id); if (e) items.push(this.thing(e, 'found by words', 0.5 - i / 1000)); }
     }
@@ -429,7 +436,7 @@ export class Retriever {
       if (direction !== 'out') for (const x of this.store.to(e.id, rels ?? undefined)) if (rels || x.rel !== 'has_member') items.push(this.fact(x, `in: ${x.rel}`, 1, this.testSays(x)));
       for (const g of this.store.gapsOf([e.id])) items.push(this.gap(g, 1));
     }
-    return this.reply(`neighbours ${term}`, items);
+    return this.reply(`neighbours ${term}`, items, r.note ? [r.note] : []);
   }
 
   /** What a fact from test code has to do with the code it points at, as `impact` says it: direct (the test's own code calls, creates or requests it) or by name only. */
@@ -720,6 +727,7 @@ export class Retriever {
     const r = this.find(term);
     if (r.match.length === 0) return this.unknown(`slice ${term}`, term, r.candidates, r.note);
     const items: Item[] = [], notes: string[] = [];
+    if (r.note) notes.push(r.note);   // a route that fits what was asked only in part
     const starts: string[] = [];
     const bounds: Bounds = {};
     for (const e of r.match) {
@@ -796,6 +804,7 @@ export class Retriever {
     const r = this.find(term);
     if (r.match.length === 0) return this.unknown(`impact ${term}`, term, r.candidates, r.note);
     const items: Item[] = [], notes: string[] = [];
+    if (r.note) notes.push(r.note);   // a route that fits what was asked only in part
     const starts = new Set<string>(), via = new Map<string, Edge>();
     for (const e of r.match) {
       items.push(this.thing(e, 'changed', 3));
