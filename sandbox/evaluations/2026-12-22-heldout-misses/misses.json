@@ -1,0 +1,1620 @@
+[
+ {
+  "n": 0,
+  "id": "btcpayserver-1",
+  "project": "btcpayserver",
+  "ask": "DELETE /api/v1/stores/{}",
+  "about": "check",
+  "fact": "PermissionAuthorizationHandler checks the API key's permission claims, then BuiltInPermissionHandler requires the user's store role to grant the policy (store.HasPolicy); a server admin who is not a store member only gets CanViewStoreSettings, so is refused (403)",
+  "names": [
+   "BuiltInPermissionHandler",
+   "PermissionAuthorizationHandler",
+   "HasPolicy"
+  ],
+  "file": "BTCPayServer/Security/BuiltInPermissionHandler.cs",
+  "line": 47,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "correlation",
+  "why": "an ASP.NET Core authorization handler registered for a policy through dependency injection"
+ },
+ {
+  "n": 1,
+  "id": "btcpayserver-1",
+  "project": "btcpayserver",
+  "ask": "DELETE /api/v1/stores/{}",
+  "about": "caller",
+  "fact": "the web UI's UIUserStoresController.DeleteStorePost (POST /stores/{storeId}/me/delete, cookie auth) runs the same StoreRepository.RemoveStore",
+  "names": [
+   "UIUserStoresController.DeleteStorePost",
+   "DeleteStorePost"
+  ],
+  "file": "BTCPayServer/Controllers/UIUserStoresController.cs",
+  "line": 268,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 2,
+  "id": "btcpayserver-2",
+  "project": "btcpayserver",
+  "ask": "POST /api/v1/stores/{}/invoices",
+  "about": "outside",
+  "fact": "InvoiceCreationContext.FetchingRates asks RateFetcher.FetchRates for the needed currency pairs using the store's rate rules (exchange rate providers); a failed or zero rate disables that payment method",
+  "names": [
+   "RateFetcher",
+   "FetchRates",
+   "FetchingRates"
+  ],
+  "file": "BTCPayServer/Payments/IPaymentMethodHandler.cs",
+  "line": 203,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 3,
+  "id": "btcpayserver-2",
+  "project": "btcpayserver",
+  "ask": "POST /api/v1/stores/{}/invoices",
+  "about": "outside",
+  "fact": "payment prompts call outside services: BitcoinLikePaymentHandler reserves a deposit address from NBXplorer (BTCPayWallet.ReserveAddressAsync, GetUnusedAsync) and LightningLikePaymentHandler asks the store's Lightning node for a BOLT11 invoice (client.CreateInvoice), unless the store's LazyPaymentMethods leaves the prompts inactive until checkout; when no payment method works the request fails with 400",
+  "names": [
+   "ReserveAddressAsync",
+   "BitcoinLikePaymentHandler",
+   "LightningLikePaymentHandler",
+   "GetUnusedAsync"
+  ],
+  "file": "BTCPayServer/Payments/Bitcoin/BitcoinLikePaymentHandler.cs",
+  "line": 124,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 4,
+  "id": "btcpayserver-3",
+  "project": "btcpayserver",
+  "ask": "POST /api/v1/users",
+  "about": "outside",
+  "fact": "publishes UserEvent.Registered (UserEvent.Invited when a signed-in user creates it); UserEventHostedService then emails the invitation link (ServerMailTriggers.InvitePending, unless SendInvitationEmail is false) or the confirmation link (ServerMailTriggers.EmailConfirm), and notifies admins when approval is required (NewUserRequiresApprovalNotification)",
+  "names": [
+   "UserEvent.Registered",
+   "UserEventHostedService",
+   "ServerMailTriggers.EmailConfirm",
+   "ServerMailTriggers.InvitePending"
+  ],
+  "file": "BTCPayServer/Plugins/Emails/HostedServices/UserEventTriggerHostedService.cs",
+  "line": 47,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 5,
+  "id": "calcom-1",
+  "project": "calcom",
+  "ask": "POST /api/cancel",
+  "about": "check",
+  "fact": "checkRateLimitAndThrowError applies the Unkey 'core' limit (10 per 60s) keyed by the signed-in user id or the hashed IP, and answers 429; without UNKEY_ROOT_KEY the limiter lets everything through",
+  "names": [
+   "checkRateLimitAndThrowError",
+   "rateLimiter",
+   "UNKEY_ROOT_KEY"
+  ],
+  "file": "apps/web/app/api/cancel/route.ts",
+  "line": 44,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 6,
+  "id": "calcom-3",
+  "project": "calcom",
+  "ask": "POST /api/book/event",
+  "about": "route",
+  "fact": "POST /api/book/event is answered by the default export of pages/api/book/event.ts (defaultResponder), which calls getRegularBookingService().createBooking with userId = session user id or -1, so no sign-in is needed",
+  "names": [
+   "POST /api/book/event",
+   "getRegularBookingService",
+   "RegularBookingService"
+  ],
+  "file": "apps/web/pages/api/book/event.ts",
+  "line": 50,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 7,
+  "id": "calcom-3",
+  "project": "calcom",
+  "ask": "POST /api/book/event",
+  "about": "check",
+  "fact": "the booking handler refuses a blocked booker email (checkIfBookerEmailIsBlocked, 403), too many active bookings (checkActiveBookingsLimitForBooker), a missing or wrong email verification code, a time out of bounds (validateBookingTimeIsNotOutOfBounds), booking/duration limits (checkBookingAndDurationLimits) and hosts that are not free (ensureAvailableUsers, NoAvailableUsersFound)",
+  "names": [
+   "checkIfBookerEmailIsBlocked",
+   "ensureAvailableUsers",
+   "checkBookingAndDurationLimits",
+   "validateBookingTimeIsNotOutOfBounds",
+   "checkActiveBookingsLimitForBooker"
+  ],
+  "file": "packages/features/bookings/lib/service/RegularBookingService.ts",
+  "line": 582,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "a call made through fn.bind(this)(...) is not recorded"
+ },
+ {
+  "n": 8,
+  "id": "calcom-3",
+  "project": "calcom",
+  "ask": "POST /api/book/event",
+  "about": "table",
+  "fact": "createBooking adds the Booking with its Attendee rows (attendees.createMany) in a prisma transaction (tx.booking.create), first cancelling the original booking on a reschedule; a unique clash (P2002) answers 409 BookingConflict",
+  "names": [
+   "Booking",
+   "tx.booking.create",
+   "Attendee"
+  ],
+  "file": "packages/features/bookings/lib/handleNewBooking/createBooking.ts",
+  "line": 144,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 9,
+  "id": "calcom-3",
+  "project": "calcom",
+  "ask": "POST /api/book/event",
+  "about": "outside",
+  "fact": "when the booking is confirmed by default, eventManager.create makes the calendar events and video meetings (their references are saved as BookingReference) and BookingEmailSmsHandler sends the confirmation emails and SMS; a booking that needs confirmation gets the 'requested' emails instead",
+  "names": [
+   "eventManager.create",
+   "EventManager",
+   "BookingEmailSmsHandler",
+   "emailsAndSmsHandler"
+  ],
+  "file": "packages/features/bookings/lib/service/RegularBookingService.ts",
+  "line": 2051,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "a call made through fn.bind(this)(...) is not recorded"
+ },
+ {
+  "n": 10,
+  "id": "calcom-3",
+  "project": "calcom",
+  "ask": "POST /api/book/event",
+  "about": "outside",
+  "fact": "for a paid event handlePayment starts the payment through the event type's payment app and fires BOOKING_PAYMENT_INITIATED; otherwise handleWebhookTrigger sends BOOKING_CREATED (or BOOKING_REQUESTED) webhooks",
+  "names": [
+   "handlePayment",
+   "handleWebhookTrigger",
+   "BOOKING_CREATED",
+   "BOOKING_PAYMENT_INITIATED"
+  ],
+  "file": "packages/features/bookings/lib/service/RegularBookingService.ts",
+  "line": 2293,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "a call made through fn.bind(this)(...) is not recorded"
+ },
+ {
+  "n": 11,
+  "id": "calcom-3",
+  "project": "calcom",
+  "ask": "POST /api/book/event",
+  "about": "sender",
+  "fact": "the booker's useBookings hook runs the createBooking mutation from create-booking.ts, which posts the booking body to /api/book/event",
+  "names": [
+   "useBookings",
+   "create-booking"
+  ],
+  "file": "packages/features/bookings/lib/create-booking.ts",
+  "line": 13,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "correlation",
+  "why": "a front end that sends through the repository's own HTTP helper"
+ },
+ {
+  "n": 12,
+  "id": "calcom-4",
+  "project": "calcom",
+  "ask": "POST /v2/bookings/{}/confirm",
+  "about": "check",
+  "fact": "confirmHandler lets only someone with access go on (BookingAccessService.doesUserIdHaveAccessToBooking: the organizer, a host, a team owner/admin or an org admin), else UNAUTHORIZED 'User is not authorized to confirm this booking'; an already accepted booking gets 'Booking already confirmed'",
+  "names": [
+   "doesUserIdHaveAccessToBooking",
+   "BookingAccessService",
+   "confirmHandler"
+  ],
+  "file": "packages/trpc/server/routers/viewer/bookings/confirm.handler.ts",
+  "line": 167,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "a call of a function re-exported under another name from a workspace package is not recorded (cause less certain)"
+ },
+ {
+  "n": 13,
+  "id": "calcom-4",
+  "project": "calcom",
+  "ask": "POST /v2/bookings/{}/confirm",
+  "about": "outside",
+  "fact": "handleConfirmation creates the calendar events and meetings with eventManager.create, sends the scheduled emails and SMS with sendScheduledEmailsAndSMS when emails are enabled (a platform OAuth client can turn them off), and sends BOOKING_CREATED webhooks",
+  "names": [
+   "eventManager.create",
+   "sendScheduledEmailsAndSMS",
+   "BOOKING_CREATED"
+  ],
+  "file": "packages/features/bookings/lib/handleConfirmation.ts",
+  "line": 81,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "a call of a function re-exported under another name from a workspace package is not recorded (cause less certain)"
+ },
+ {
+  "n": 14,
+  "id": "docmost-1",
+  "project": "docmost",
+  "ask": "POST /api/spaces/delete",
+  "about": "outside",
+  "fact": "permanentlyDeleteSpace queues a DELETE_SPACE_ATTACHMENTS job on the BullMQ attachment queue; AttachmentProcessor runs handleDeleteSpaceAttachments, which deletes each file through the storage service and its attachments row",
+  "names": [
+   "DELETE_SPACE_ATTACHMENTS",
+   "attachmentQueue",
+   "handleDeleteSpaceAttachments"
+  ],
+  "file": "apps/server/src/core/space/services/space.service.ts",
+  "line": 472,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 15,
+  "id": "docmost-2",
+  "project": "docmost",
+  "ask": "POST /api/workspace/invites/create",
+  "about": "setting",
+  "fact": "the invite link is built from APP_URL by DomainService.getUrl (in cloud mode, from the workspace hostname and SUBDOMAIN_HOST)",
+  "names": [
+   "APP_URL",
+   "getAppUrl",
+   "SUBDOMAIN_HOST"
+  ],
+  "file": "apps/server/src/integrations/environment/domain.service.ts",
+  "line": 10,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 16,
+  "id": "docmost-2",
+  "project": "docmost",
+  "ask": "POST /api/workspace/invites/create",
+  "about": "outside",
+  "fact": "sendInvitationMail renders InvitationEmail and MailService.sendToQueue adds a SEND_EMAIL job to the BullMQ email queue for each created invitation",
+  "names": [
+   "sendInvitationMail",
+   "sendToQueue",
+   "SEND_EMAIL"
+  ],
+  "file": "apps/server/src/core/workspace/services/workspace-invitation.service.ts",
+  "line": 571,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 17,
+  "id": "docmost-3",
+  "project": "docmost",
+  "ask": "POST /api/auth/change-password",
+  "about": "setting",
+  "fact": "JwtStrategy verifies the token with APP_SECRET",
+  "names": [
+   "APP_SECRET",
+   "getAppSecret"
+  ],
+  "file": "apps/server/src/core/auth/strategies/jwt.strategy.ts",
+  "line": 36,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 18,
+  "id": "docmost-4",
+  "project": "docmost",
+  "ask": "recordPageHistory",
+  "about": "setting",
+  "fact": "the job delay is PAGE_HISTORY_INTERVAL (default 5m) for pages older than 5 minutes, 1 minute for newer ones",
+  "names": [
+   "PAGE_HISTORY_INTERVAL",
+   "getPageHistoryInterval"
+  ],
+  "file": "apps/server/src/integrations/environment/environment.service.ts",
+  "line": 79,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 19,
+  "id": "docmost-4",
+  "project": "docmost",
+  "ask": "recordPageHistory",
+  "about": "outside",
+  "fact": "it queues PAGE_BACKLINKS on the general queue and, when there are contributors and an earlier version, PAGE_UPDATED on the notification queue",
+  "names": [
+   "PAGE_BACKLINKS",
+   "PAGE_UPDATED",
+   "generalQueue",
+   "notificationQueue"
+  ],
+  "file": "apps/server/src/collaboration/services/page-history-recorder.service.ts",
+  "line": 102,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 20,
+  "id": "jellyfin-1",
+  "project": "jellyfin",
+  "ask": "DELETE /Users/{}",
+  "about": "route",
+  "fact": "DELETE /Users/{userId} is answered by UserController.DeleteUser (controller [Route(\"Users\")], [HttpDelete(\"{userId}\")]); it answers 404 when GetUserById finds no user and 204 when done",
+  "names": [
+   "DELETE /Users/{}",
+   "UserController.DeleteUser",
+   "DeleteUser"
+  ],
+  "file": "Jellyfin.Api/Controllers/UserController.cs",
+  "line": 151,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 21,
+  "id": "jellyfin-1",
+  "project": "jellyfin",
+  "ask": "DELETE /Users/{}",
+  "about": "work",
+  "fact": "IPlaylistManager.RemovePlaylistsAsync hands each shared playlist to the first share (CanEdit first) and deletes the user's unshared, non-public playlists through LibraryManager.DeleteItem (files kept)",
+  "names": [
+   "RemovePlaylistsAsync",
+   "PlaylistManager.RemovePlaylistsAsync"
+  ],
+  "file": "Emby.Server.Implementations/Playlists/PlaylistManager.cs",
+  "line": 575,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 22,
+  "id": "jellyfin-1",
+  "project": "jellyfin",
+  "ask": "DELETE /Users/{}",
+  "about": "outside",
+  "fact": "publishes UserDeletedEventArgs: UserDeletedLogger adds an ActivityLogs row and UserDeletedNotifier sends a UserDeleted message to the user's sessions",
+  "names": [
+   "UserDeletedEventArgs",
+   "UserDeletedLogger",
+   "UserDeletedNotifier"
+  ],
+  "file": "Jellyfin.Server.Implementations/Users/UserManager.cs",
+  "line": 415,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 23,
+  "id": "jellyfin-2",
+  "project": "jellyfin",
+  "ask": "POST /Users/AuthenticateByName",
+  "about": "table",
+  "fact": "changes the Users row: success sets LastActivityDate and LastLoginDate and resets InvalidLoginAttemptCount to 0; a failure adds 1 to InvalidLoginAttemptCount and, at LoginAttemptsBeforeLockout, sets IsDisabled and publishes UserLockedOutEventArgs",
+  "names": [
+   "InvalidLoginAttemptCount",
+   "LastLoginDate",
+   "LoginAttemptsBeforeLockout",
+   "LastActivityDate"
+  ],
+  "file": "Jellyfin.Server.Implementations/Users/UserManager.cs",
+  "line": 657,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 24,
+  "id": "jellyfin-2",
+  "project": "jellyfin",
+  "ask": "POST /Users/AuthenticateByName",
+  "about": "outside",
+  "fact": "publishes AuthenticationResultEventArgs on success (AuthenticationSucceededLogger adds an ActivityLogs row) and AuthenticationRequestEventArgs on failure (AuthenticationFailedLogger)",
+  "names": [
+   "AuthenticationResultEventArgs",
+   "AuthenticationSucceededLogger",
+   "AuthenticationRequestEventArgs",
+   "AuthenticationFailedLogger"
+  ],
+  "file": "Emby.Server.Implementations/Session/SessionManager.cs",
+  "line": 1780,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 25,
+  "id": "jellyfin-3",
+  "project": "jellyfin",
+  "ask": "DELETE /Items/{}",
+  "about": "work",
+  "fact": "the media files or folders themselves are deleted from disk (GetDeletePaths, DeleteItemPath with File.Delete / Directory.Delete)",
+  "names": [
+   "GetDeletePaths",
+   "DeleteItemPath",
+   "DeleteFileLocation"
+  ],
+  "file": "Emby.Server.Implementations/Library/LibraryManager.cs",
+  "line": 583,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 26,
+  "id": "jellyfin-3",
+  "project": "jellyfin",
+  "ask": "DELETE /Items/{}",
+  "about": "table",
+  "fact": "the users' UserData rows (play state, favorites) are kept: they are moved to BaseItemRepository.PlaceholderId with a RetentionDate (only duplicates are deleted)",
+  "names": [
+   "PlaceholderId",
+   "RetentionDate",
+   "UserData"
+  ],
+  "file": "Jellyfin.Server.Implementations/Item/ItemPersistenceService.cs",
+  "line": 129,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 27,
+  "id": "jellyfin-4",
+  "project": "jellyfin",
+  "ask": "POST /Playlists",
+  "about": "work",
+  "fact": "creates a folder for the playlist on disk under the PlaylistsFolder (Directory.CreateDirectory; a name already taken gets \"1\" appended)",
+  "names": [
+   "Directory.CreateDirectory",
+   "GetPlaylistsFolder",
+   "PlaylistsFolder"
+  ],
+  "file": "Emby.Server.Implementations/Playlists/PlaylistManager.cs",
+  "line": 137,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 28,
+  "id": "jellyfin-5",
+  "project": "jellyfin",
+  "ask": "POST /Packages/Installed/{}",
+  "about": "setting",
+  "fact": "the repositories come from the server configuration's PluginRepositories (only Enabled ones with a Url)",
+  "names": [
+   "PluginRepositories"
+  ],
+  "file": "Emby.Server.Implementations/Updates/InstallationManager.cs",
+  "line": 180,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 29,
+  "id": "jellyfin-5",
+  "project": "jellyfin",
+  "ask": "POST /Packages/Installed/{}",
+  "about": "outside",
+  "fact": "PerformPackageInstallation downloads the .zip from package.SourceUrl, refuses it when its MD5 hash does not match package.Checksum, and extracts it into PluginsPath/<name>_<version> (ZipFile.ExtractToDirectoryAsync)",
+  "names": [
+   "PerformPackageInstallation",
+   "SourceUrl",
+   "Checksum",
+   "ExtractToDirectoryAsync"
+  ],
+  "file": "Emby.Server.Implementations/Updates/InstallationManager.cs",
+  "line": 563,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 30,
+  "id": "kavita-1",
+  "project": "kavita",
+  "ask": "POST /api/Account/login",
+  "about": "setting",
+  "fact": "the JWT is signed with TokenKey from config/appsettings.json (AppSettingsDto.TokenKey, also read as config[\"TokenKey\"] for JwtBearer validation; generated at startup when unset)",
+  "names": [
+   "TokenKey"
+  ],
+  "file": "Kavita.Services/TokenService.cs",
+  "line": 46,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 31,
+  "id": "kavita-2",
+  "project": "kavita",
+  "ask": "POST /api/Account/invite",
+  "about": "table",
+  "fact": "userManager.CreateAsync adds an AspNetUsers row with no password (username = email, built by AppUserBuilder with the default theme); AccountService.SeedUser adds default dashboard and side-nav streams, AppUserAuthKey keys and a default reading profile; on failure the user is deleted again",
+  "names": [
+   "AspNetUsers",
+   "userManager.CreateAsync",
+   "SeedUser"
+  ],
+  "file": "Kavita.Server/Controllers/AccountController.cs",
+  "line": 814,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 32,
+  "id": "kavita-2",
+  "project": "kavita",
+  "ask": "POST /api/Account/invite",
+  "about": "table",
+  "fact": "AddToRoleAsync adds AspNetUserRoles rows for the valid requested roles (Pleb added for non-admins, Read Only dropped for admins), and lib.AppUsers.Add gives library access through AppUserLibrary rows (every library for an admin, dto.Libraries otherwise) plus side-nav streams; AgeRestriction is set",
+  "names": [
+   "AddToRoleAsync",
+   "AppUserLibrary",
+   "AspNetUserRoles"
+  ],
+  "file": "Kavita.Server/Controllers/AccountController.cs",
+  "line": 835,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "unavailable",
+  "why": "the rows are written inside a package (ASP.NET Core Identity AddToRoleAsync)"
+ },
+ {
+  "n": 33,
+  "id": "node-express-boilerplate-1",
+  "project": "node-express-boilerplate",
+  "ask": "DELETE /v1/users/{}",
+  "about": "setting",
+  "fact": "JWT_SECRET (config.jwt.secret) verifies the access token; jwtVerify also rejects tokens whose type is not access",
+  "names": [
+   "JWT_SECRET",
+   "config.jwt.secret"
+  ],
+  "file": "src/config/passport.js",
+  "line": 7,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "correlation",
+  "why": "a setting reached through a configuration object (config.jwt.secret) is not tied to its environment variable"
+ },
+ {
+  "n": 34,
+  "id": "node-express-boilerplate-1",
+  "project": "node-express-boilerplate",
+  "ask": "DELETE /v1/users/{}",
+  "about": "table",
+  "fact": "reads the user with getUserById (User.findById) from the User model (users collection); jwtVerify also loads the caller with User.findById(payload.sub)",
+  "names": [
+   "User.findById",
+   "getUserById"
+  ],
+  "file": "src/services/user.service.js",
+  "line": 37,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 35,
+  "id": "node-express-boilerplate-2",
+  "project": "node-express-boilerplate",
+  "ask": "POST /v1/auth/forgot-password",
+  "about": "setting",
+  "fact": "JWT_RESET_PASSWORD_EXPIRATION_MINUTES (default 10) sets how long the reset token lasts; JWT_SECRET signs it",
+  "names": [
+   "JWT_RESET_PASSWORD_EXPIRATION_MINUTES",
+   "resetPasswordExpirationMinutes"
+  ],
+  "file": "src/config/config.js",
+  "line": 15,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "correlation",
+  "why": "a setting reached through a configuration object (config.jwt.secret) is not tied to its environment variable"
+ },
+ {
+  "n": 36,
+  "id": "node-express-boilerplate-3",
+  "project": "node-express-boilerplate",
+  "ask": "POST /v1/auth/reset-password",
+  "about": "table",
+  "fact": "userService.updateUserById(user.id, { password }) sets the password and calls user.save() on the User model (users collection)",
+  "names": [
+   "updateUserById",
+   "userService.updateUserById",
+   "user.save"
+  ],
+  "file": "src/services/auth.service.js",
+  "line": 67,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 37,
+  "id": "node-express-boilerplate-3",
+  "project": "node-express-boilerplate",
+  "ask": "POST /v1/auth/reset-password",
+  "about": "work",
+  "fact": "the User pre('save') hook hashes the changed password with bcrypt.hash (8 rounds)",
+  "names": [
+   "bcrypt.hash",
+   "bcrypt",
+   "userSchema.pre"
+  ],
+  "file": "src/models/user.model.js",
+  "line": 81,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "correlation",
+  "why": "a Mongoose pre(\"save\") hook is not tied to the save() that runs it"
+ },
+ {
+  "n": 38,
+  "id": "node-express-boilerplate-3",
+  "project": "node-express-boilerplate",
+  "ask": "POST /v1/auth/reset-password",
+  "about": "table",
+  "fact": "Token.deleteMany({ user: user.id, type: tokenTypes.RESET_PASSWORD }) deletes all of the user's reset-password tokens, so the link works once",
+  "names": [
+   "Token.deleteMany",
+   "deleteMany"
+  ],
+  "file": "src/services/auth.service.js",
+  "line": 68,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 39,
+  "id": "node-express-boilerplate-4",
+  "project": "node-express-boilerplate",
+  "ask": "updateUserById",
+  "about": "work",
+  "fact": "the User pre('save') hook hashes a changed password with bcrypt.hash (8 rounds)",
+  "names": [
+   "bcrypt.hash",
+   "bcrypt",
+   "userSchema.pre"
+  ],
+  "file": "src/models/user.model.js",
+  "line": 81,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "correlation",
+  "why": "a Mongoose pre(\"save\") hook is not tied to the save() that runs it"
+ },
+ {
+  "n": 40,
+  "id": "rallly-1",
+  "project": "rallly",
+  "ask": "deleteSpaceAction",
+  "about": "check",
+  "fact": "authActionClient loads the user with loadOptionalUser: no session or a guest session is refused with UNAUTHORIZED; a deleted or banned user raises InvalidSessionError and the session is signed out",
+  "names": [
+   "authActionClient",
+   "loadOptionalUser"
+  ],
+  "file": "apps/web/src/lib/safe-action/server.ts",
+  "line": 174,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 41,
+  "id": "rallly-1",
+  "project": "rallly",
+  "ask": "deleteSpaceAction",
+  "about": "work",
+  "fact": "deleteSpace (Effect space.deleteSpace) in the space mutations deletes the space row and schedules removal of its image",
+  "names": [
+   "deleteSpace",
+   "space.deleteSpace"
+  ],
+  "file": "apps/web/src/features/space/mutations.ts",
+  "line": 182,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 42,
+  "id": "rallly-1",
+  "project": "rallly",
+  "ask": "deleteSpaceAction",
+  "about": "table",
+  "fact": "the space's Poll rows are kept: the Poll.space relation is onDelete SetNull, so their spaceId becomes null",
+  "names": [
+   "Poll",
+   "polls"
+  ],
+  "file": "packages/database/prisma/models/poll.prisma",
+  "line": 81,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 43,
+  "id": "rallly-1",
+  "project": "rallly",
+  "ask": "deleteSpaceAction",
+  "about": "outside",
+  "fact": "when the space has an image, deleteStoredAsset runs after the response and sends an S3 DeleteObjectCommand to S3_BUCKET_NAME; it does nothing when the key is not a storage key or S3 is not configured",
+  "names": [
+   "deleteStoredAsset",
+   "DeleteObjectCommand"
+  ],
+  "file": "apps/web/src/features/space/mutations.ts",
+  "line": 196,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 44,
+  "id": "rallly-2",
+  "project": "rallly",
+  "ask": "createWebhookAction",
+  "about": "check",
+  "fact": "authActionClient refuses a call without a signed-in, non-guest user (UNAUTHORIZED); requireWebhookAccess loads the user again with loadOptionalUser",
+  "names": [
+   "authActionClient",
+   "loadOptionalUser"
+  ],
+  "file": "apps/web/src/lib/safe-action/server.ts",
+  "line": 174,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 45,
+  "id": "rallly-2",
+  "project": "rallly",
+  "ask": "createWebhookAction",
+  "about": "check",
+  "fact": "createWebhookInputSchema validates the input: url must be an https URL of at most 2048 characters without credentials and not localhost or a private address (getWebhookUrlRejection), and events must hold at least one known webhook event type",
+  "names": [
+   "createWebhookInputSchema",
+   "webhookUrlSchema",
+   "getWebhookUrlRejection"
+  ],
+  "file": "apps/web/src/features/webhook/schema.ts",
+  "line": 379,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "unsupported",
+  "why": "next-safe-action checks attached in a builder chain (.use(...), .inputSchema(...))"
+ },
+ {
+  "n": 46,
+  "id": "rallly-2",
+  "project": "rallly",
+  "ask": "createWebhookAction",
+  "about": "check",
+  "fact": "createWebhook counts the space's SpaceWebhook rows; at MAX_WEBHOOKS_PER_SPACE (5) it fails with WebhookLimitReachedError, which the action returns as { ok: false, reason: 'max_webhooks_exceeded' } without creating anything",
+  "names": [
+   "MAX_WEBHOOKS_PER_SPACE",
+   "WebhookLimitReachedError",
+   "max_webhooks_exceeded"
+  ],
+  "file": "apps/web/src/features/webhook/mutations.ts",
+  "line": 556,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 47,
+  "id": "rallly-2",
+  "project": "rallly",
+  "ask": "createWebhookAction",
+  "about": "work",
+  "fact": "createWebhook (Effect webhook.createWebhook) generates a whsec_ secret and creates the endpoint, returning its id and the plaintext secret once",
+  "names": [
+   "createWebhook",
+   "webhook.createWebhook"
+  ],
+  "file": "apps/web/src/features/webhook/mutations.ts",
+  "line": 543,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 48,
+  "id": "rallly-2",
+  "project": "rallly",
+  "ask": "createWebhookAction",
+  "about": "table",
+  "fact": "prisma.spaceWebhook.create adds a SpaceWebhook row with spaceId, url, events, the encrypted secret and version WEBHOOK_VERSION",
+  "names": [
+   "SpaceWebhook",
+   "space_webhooks"
+  ],
+  "file": "apps/web/src/features/webhook/mutations.ts",
+  "line": 563,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 49,
+  "id": "rallly-2",
+  "project": "rallly",
+  "ask": "createWebhookAction",
+  "about": "setting",
+  "fact": "the secret is stored encrypted with SECRET_PASSWORD (encrypt from @rallly/utils/encryption)",
+  "names": [
+   "SECRET_PASSWORD"
+  ],
+  "file": "apps/web/src/features/webhook/mutations.ts",
+  "line": 568,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 50,
+  "id": "rallly-2",
+  "project": "rallly",
+  "ask": "createWebhookAction",
+  "about": "outside",
+  "fact": "on success track sends a developer:webhook_create event to PostHog (only when NEXT_PUBLIC_POSTHOG_API_KEY is set)",
+  "names": [
+   "track",
+   "developer:webhook_create"
+  ],
+  "file": "apps/web/src/features/webhook/actions.ts",
+  "line": 105,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 51,
+  "id": "rallly-3",
+  "project": "rallly",
+  "ask": "setPasswordAction",
+  "about": "check",
+  "fact": "authActionClient refuses a call without a signed-in, non-guest user (UNAUTHORIZED); a deleted or banned user raises InvalidSessionError",
+  "names": [
+   "authActionClient",
+   "loadOptionalUser"
+  ],
+  "file": "apps/web/src/lib/safe-action/server.ts",
+  "line": 174,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 52,
+  "id": "rallly-3",
+  "project": "rallly",
+  "ask": "setPasswordAction",
+  "about": "check",
+  "fact": "createRateLimitMiddleware allows 5 calls per hour per user, otherwise TOO_MANY_REQUESTS; the limiter uses Upstash Redis when KV_REST_API_URL and KV_REST_API_TOKEN are set, in-memory otherwise, and is off when RATE_LIMIT_ENABLED is 'false'",
+  "names": [
+   "createRateLimitMiddleware",
+   "createRateLimitGuard"
+  ],
+  "file": "apps/web/src/features/auth/actions.ts",
+  "line": 68,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "unsupported",
+  "why": "next-safe-action checks attached in a builder chain (.use(...), .inputSchema(...))"
+ },
+ {
+  "n": 53,
+  "id": "rallly-3",
+  "project": "rallly",
+  "ask": "setPasswordAction",
+  "about": "check",
+  "fact": "passwordSchema refuses a password longer than 128 characters or one whose calculatePasswordStrength is below the 'good' threshold ('Password is too weak')",
+  "names": [
+   "passwordSchema",
+   "isStrongEnough"
+  ],
+  "file": "apps/web/src/features/auth/schema.ts",
+  "line": 11,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "unsupported",
+  "why": "next-safe-action checks attached in a builder chain (.use(...), .inputSchema(...))"
+ },
+ {
+  "n": 54,
+  "id": "rallly-3",
+  "project": "rallly",
+  "ask": "setPasswordAction",
+  "about": "outside",
+  "fact": "after the response, sendPasswordAddedEmail mails the user that a password was added, through the nodemailer transport (SMTP by default, SES when EMAIL_PROVIDER is 'ses')",
+  "names": [
+   "sendPasswordAddedEmail"
+  ],
+  "file": "apps/web/src/features/auth/actions.ts",
+  "line": 55,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 55,
+  "id": "rallly-4",
+  "project": "rallly",
+  "ask": "removeDeletedUsers",
+  "about": "caller",
+  "fact": "a Vercel cron in apps/web/vercel.json calls /api/house-keeping/remove-deleted-users daily at 07:00 (\"0 7 * * *\"); self-hosted instances have no such scheduler",
+  "names": [
+   "vercel.json",
+   "0 7 * * *"
+  ],
+  "file": "apps/web/vercel.json",
+  "line": 23,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "unsupported",
+  "why": "a schedule written in vercel.json"
+ },
+ {
+  "n": 56,
+  "id": "rallly-4",
+  "project": "rallly",
+  "ask": "removeDeletedUsers",
+  "about": "check",
+  "fact": "every house-keeping route needs a Bearer token equal to CRON_SECRET (hono bearerAuth); when CRON_SECRET is unset it answers 500",
+  "names": [
+   "bearerAuth",
+   "CRON_SECRET"
+  ],
+  "file": "apps/web/src/app/api/house-keeping/[...method]/route.ts",
+  "line": 38,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 57,
+  "id": "rallly-4",
+  "project": "rallly",
+  "ask": "removeDeletedUsers",
+  "about": "outside",
+  "fact": "Stripe: cancelUserSubscriptions cancels each active subscription (subscriptions.cancel) and deleteStripeCustomer deletes the customer (customers.del) when the user has a customerId; both do nothing when billing is disabled (self-hosted)",
+  "names": [
+   "cancelUserSubscriptions",
+   "deleteStripeCustomer",
+   "StripeClient"
+  ],
+  "file": "apps/web/src/features/billing/mutations.ts",
+  "line": 515,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 58,
+  "id": "rallly-4",
+  "project": "rallly",
+  "ask": "removeDeletedUsers",
+  "about": "setting",
+  "fact": "getStripe reads STRIPE_SECRET_KEY and throws when billing is enabled and it is missing",
+  "names": [
+   "STRIPE_SECRET_KEY"
+  ],
+  "file": "apps/web/src/features/billing/service.ts",
+  "line": 17,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "correlation",
+  "why": "an Effect service layer (yield* StripeClient)"
+ },
+ {
+  "n": 59,
+  "id": "rallly-4",
+  "project": "rallly",
+  "ask": "removeDeletedUsers",
+  "about": "work",
+  "fact": "hardDeleteUser deletes the user's sessions through Better-Auth's internal adapter (deleteUserSessions), deletes an avatar the user uploaded from storage, then deletes the user",
+  "names": [
+   "hardDeleteUser",
+   "deleteUserSessions"
+  ],
+  "file": "apps/web/src/features/user/mutations.ts",
+  "line": 124,
+  "missed_in_g34": false,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 60,
+  "id": "rallly-4",
+  "project": "rallly",
+  "ask": "removeDeletedUsers",
+  "about": "table",
+  "fact": "the user's own Poll rows are removed by the database cascade on Poll.user (as are spaces they own, accounts and sessions)",
+  "names": [
+   "Poll",
+   "polls"
+  ],
+  "file": "packages/database/prisma/models/poll.prisma",
+  "line": 73,
+  "missed_in_g34": false,
+  "found_now": false,
+  "cause": "retrieval",
+  "why": "in the store and reachable from what was asked, not shown in the answer"
+ },
+ {
+  "n": 61,
+  "id": "wikijs-1",
+  "project": "wikijs",
+  "ask": "DELETE /_api/users/{}",
+  "about": "check",
+  "fact": "the route declares config.permissions ['manage:users']; the preParsing hook in index.ts answers 401 to a request with no signed-in session or API key and 403 without manage:users (manage:system passes everything); the route declares no config.scope, so a personal access token is refused",
+  "names": [
+   "manage:users",
+   "preParsing"
+  ],
+  "file": "backend/api/users.ts",
+  "line": 2242,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 62,
+  "id": "wikijs-1",
+  "project": "wikijs",
+  "ask": "DELETE /_api/users/{}",
+  "about": "check",
+  "fact": "a system user (isSystem, the guest account) cannot be deleted (409), and neither can the caller's own account (sessionUserId) (409); an unknown user id gets 404",
+  "names": [
+   "isSystem",
+   "sessionUserId"
+  ],
+  "file": "backend/api/users.ts",
+  "line": 2278,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 63,
+  "id": "wikijs-1",
+  "project": "wikijs",
+  "ask": "DELETE /_api/users/{}",
+  "about": "setting",
+  "fact": "WIKI.config.auth.rootAdminGroupId (a stored setting) names the root administrators group; deleting its last remaining member is refused with 409 (isUserInGroup / countUsersInGroup)",
+  "names": [
+   "rootAdminGroupId",
+   "countUsersInGroup"
+  ],
+  "file": "backend/api/users.ts",
+  "line": 2299,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 64,
+  "id": "wikijs-1",
+  "project": "wikijs",
+  "ask": "DELETE /_api/users/{}",
+  "about": "work",
+  "fact": "WIKI.models.users.deleteUser does the delete in one database transaction",
+  "names": [
+   "deleteUser"
+  ],
+  "file": "backend/models/users.ts",
+  "line": 1753,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 65,
+  "id": "wikijs-1",
+  "project": "wikijs",
+  "ask": "DELETE /_api/users/{}",
+  "about": "table",
+  "fact": "the users row is deleted; pages, assets and edit submissions reference users without a cascade, so a user who still owns them makes the delete fail (23503) and the route answers 409",
+  "names": [
+   "users",
+   "usersTable"
+  ],
+  "file": "backend/models/users.ts",
+  "line": 1757,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 66,
+  "id": "wikijs-1",
+  "project": "wikijs",
+  "ask": "DELETE /_api/users/{}",
+  "about": "table",
+  "fact": "the user's rows in sessions are deleted (signed out everywhere) inside the same transaction",
+  "names": [
+   "sessions",
+   "sessionsTable"
+  ],
+  "file": "backend/models/users.ts",
+  "line": 1756,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 67,
+  "id": "wikijs-1",
+  "project": "wikijs",
+  "ask": "DELETE /_api/users/{}",
+  "about": "table",
+  "fact": "the user's rows in userKeys (login and continuation tokens) are deleted inside the same transaction",
+  "names": [
+   "userKeys"
+  ],
+  "file": "backend/models/users.ts",
+  "line": 1755,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 68,
+  "id": "wikijs-1",
+  "project": "wikijs",
+  "ask": "DELETE /_api/users/{}",
+  "about": "sender",
+  "fact": "the admin UI's UserDeleteDialog (opened from AdminUsers) sends the request in confirm() with API_CLIENT.delete(`users/${id}`), the ky client prefixed with /_api",
+  "names": [
+   "UserDeleteDialog",
+   "confirm"
+  ],
+  "file": "frontend/src/components/UserDeleteDialog.vue",
+  "line": 84,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 69,
+  "id": "wikijs-2",
+  "project": "wikijs",
+  "ask": "POST /_api/sites/{}/pages",
+  "about": "check",
+  "fact": "actorFrom needs a signed-in user or a personal access token (requestUserId); anonymous callers and system API keys get 401 (userRequired: 'Saving a page requires a logged in user')",
+  "names": [
+   "actorFrom",
+   "userRequired"
+  ],
+  "file": "backend/api/pages.ts",
+  "line": 1498,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 70,
+  "id": "wikijs-2",
+  "project": "wikijs",
+  "ask": "POST /_api/sites/{}/pages",
+  "about": "check",
+  "fact": "mayOnPage(req, 'write:pages', ...) asks WIKI.models.groups.checkAccess against the groups' page rules for the path, locale and tags the page will be stored under; without it the answer is 403 'You are not allowed to create a page here.' (manage:system always passes)",
+  "names": [
+   "mayOnPage",
+   "checkAccess",
+   "write:pages"
+  ],
+  "file": "backend/api/pages.ts",
+  "line": 1518,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 71,
+  "id": "wikijs-2",
+  "project": "wikijs",
+  "ask": "POST /_api/sites/{}/pages",
+  "about": "check",
+  "fact": "a page created with tags also needs write:tags on that page, else 403",
+  "names": [
+   "write:tags"
+  ],
+  "file": "backend/api/pages.ts",
+  "line": 1526,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 72,
+  "id": "wikijs-2",
+  "project": "wikijs",
+  "ask": "POST /_api/sites/{}/pages",
+  "about": "work",
+  "fact": "WIKI.models.pages.createPage does the work: it requires a title and non-empty content, refuses a path already taken in that site and locale (409 pageDuplicatePath), and sanitizes the render with rendering.postProcess against the author's permissions",
+  "names": [
+   "createPage"
+  ],
+  "file": "backend/models/pages.ts",
+  "line": 2442,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 73,
+  "id": "wikijs-2",
+  "project": "wikijs",
+  "ask": "POST /_api/sites/{}/pages",
+  "about": "table",
+  "fact": "the page row is inserted into pages",
+  "names": [
+   "pages",
+   "pagesTable"
+  ],
+  "file": "backend/models/pages.ts",
+  "line": 2500,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 74,
+  "id": "wikijs-2",
+  "project": "wikijs",
+  "ask": "POST /_api/sites/{}/pages",
+  "about": "table",
+  "fact": "WIKI.models.tree.addPage adds the page's entry to tree; if that fails the new pages row is deleted again",
+  "names": [
+   "tree",
+   "addPage"
+  ],
+  "file": "backend/models/pages.ts",
+  "line": 2566,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 75,
+  "id": "wikijs-2",
+  "project": "wikijs",
+  "ask": "POST /_api/sites/{}/pages",
+  "about": "table",
+  "fact": "WIKI.models.pageHistory.record adds a pageHistory version with action 'created'",
+  "names": [
+   "pageHistory"
+  ],
+  "file": "backend/models/pages.ts",
+  "line": 2609,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 76,
+  "id": "wikijs-2",
+  "project": "wikijs",
+  "ask": "POST /_api/sites/{}/pages",
+  "about": "outside",
+  "fact": "WIKI.models.storage.mirrorPage writes the page to every page-keeping storage target configured for the site (git, SFTP, disk modules' putPage); what is called depends on the targets configured at runtime, and a failure only marks the target as warning",
+  "names": [
+   "mirrorPage",
+   "putPage"
+  ],
+  "file": "backend/models/pages.ts",
+  "line": 2625,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 77,
+  "id": "wikijs-2",
+  "project": "wikijs",
+  "ask": "POST /_api/sites/{}/pages",
+  "about": "sender",
+  "fact": "the editor's page store sends it in pageSaveFields (called by pageSave) when the editor is in create mode: API_CLIENT.post(`sites/${siteStore.id}/pages`)",
+  "names": [
+   "pageSaveFields",
+   "pageSave"
+  ],
+  "file": "frontend/src/stores/page.js",
+  "line": 1446,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 78,
+  "id": "wikijs-3",
+  "project": "wikijs",
+  "ask": "PUT /_api/sites/{}/auth/login",
+  "about": "check",
+  "fact": "limitAuthAttempts runs as an onRequest hook: it counts every attempt per client IP in rateLimits (WIKI.models.rateLimits.consume) and answers 429 with Retry-After while the address is banned",
+  "names": [
+   "limitAuthAttempts",
+   "rateLimits"
+  ],
+  "file": "backend/helpers/rateLimit.ts",
+  "line": 66,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 79,
+  "id": "wikijs-3",
+  "project": "wikijs",
+  "ask": "PUT /_api/sites/{}/auth/login",
+  "about": "setting",
+  "fact": "the rate limit reads WIKI.config.security: authRateLimitEnabled (false turns it off) and authRateLimitMax / authRateLimitWindow / authRateLimitBan for the policy, each falling back to a default",
+  "names": [
+   "authRateLimitEnabled",
+   "authRateLimitMax"
+  ],
+  "file": "backend/helpers/rateLimit.ts",
+  "line": 67,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 80,
+  "id": "wikijs-3",
+  "project": "wikijs",
+  "ask": "PUT /_api/sites/{}/auth/login",
+  "about": "check",
+  "fact": "LocalAuthentication.authenticate looks the account up by lowercased email (getByEmail), needs a password entry for this strategy in users.auth, compares it with bcrypt, and refuses a wrong password (ERR_LOGIN_FAILED), a deactivated account (ERR_INACTIVE_USER), restrictLogin (ERR_LOGIN_RESTRICTED) and an unverified email (ERR_USER_NOT_VERIFIED)",
+  "names": [
+   "LocalAuthentication",
+   "authenticate",
+   "bcrypt.compare"
+  ],
+  "file": "backend/modules/authentication/local/authentication.ts",
+  "line": 26,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 81,
+  "id": "wikijs-3",
+  "project": "wikijs",
+  "ask": "PUT /_api/sites/{}/auth/login",
+  "about": "check",
+  "fact": "afterLoginChecks re-reads the account and its groups (inactive: ERR_INACTIVE_USER); with 2FA active it returns nextAction provideTfa and a continuation token instead of signing in; with enforceTfa / tfaRequired (strategy, account or group) it returns setupTfa; with mustChangePwd it returns changePassword",
+  "names": [
+   "afterLoginChecks",
+   "provideTfa",
+   "tfaIsActive"
+  ],
+  "file": "backend/models/users.ts",
+  "line": 2419,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 82,
+  "id": "wikijs-3",
+  "project": "wikijs",
+  "ask": "PUT /_api/sites/{}/auth/login",
+  "about": "table",
+  "fact": "on a completed login, users.lastLoginAt is set to now()",
+  "names": [
+   "users",
+   "lastLoginAt"
+  ],
+  "file": "backend/models/users.ts",
+  "line": 2590,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 83,
+  "id": "wikijs-3",
+  "project": "wikijs",
+  "ask": "PUT /_api/sites/{}/auth/login",
+  "about": "table",
+  "fact": "updateSession regenerates the session (new id, against session fixation) and puts authenticated, user, permissions and groups on it; the session store saves it to the sessions table through WIKI.models.sessions.set",
+  "names": [
+   "sessions",
+   "updateSession"
+  ],
+  "file": "backend/models/sessions.ts",
+  "line": 44,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 84,
+  "id": "wikijs-3",
+  "project": "wikijs",
+  "ask": "PUT /_api/sites/{}/auth/login",
+  "about": "outside",
+  "fact": "when the chosen strategy is LDAP (a runtime configuration), LdapAuthentication.profile() checks the credential by binding to the configured LDAP directory with the ldapts client",
+  "names": [
+   "LdapAuthentication",
+   "ldapts"
+  ],
+  "file": "backend/modules/authentication/ldap/authentication.ts",
+  "line": 69,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "harvesting",
+  "why": "Fastify register(import(\"./x.ts\"), { prefix }): the prefix is not put on the plugin's routes, so the route is stored without /_api/<area> and the question does not reach it"
+ },
+ {
+  "n": 85,
+  "id": "wikijs-4",
+  "project": "wikijs",
+  "ask": "sendPendingMail",
+  "about": "caller",
+  "fact": "the worker task in tasks/workers/send-notification-mail.ts (task key sendNotificationMail, run in a worker thread by worker.ts) refreshes the settings with refreshWorkerConfig and calls it with an AbortSignal timeout derived from scheduler.taskTimeout",
+  "names": [
+   "send-notification-mail",
+   "refreshWorkerConfig"
+  ],
+  "file": "backend/tasks/workers/send-notification-mail.ts",
+  "line": 14,
+  "missed_in_g34": true,
+  "found_now": true,
+  "cause": "answered now",
+  "why": "one of its names is in the answer the current build gives from the same store"
+ },
+ {
+  "n": 86,
+  "id": "wikijs-4",
+  "project": "wikijs",
+  "ask": "sendPendingMail",
+  "about": "caller",
+  "fact": "SYSTEM_SCHEDULE in models/jobs.ts schedules sendNotificationMail every five minutes ('*/5 * * * *') as a safety net (synced into jobSchedule by reconcileSchedule)",
+  "names": [
+   "SYSTEM_SCHEDULE",
+   "*/5 * * * *"
+  ],
+  "file": "backend/models/jobs.ts",
+  "line": 70,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "correlation",
+  "why": "a task named by a string in a schedule table"
+ },
+ {
+  "n": 87,
+  "id": "wikijs-4",
+  "project": "wikijs",
+  "ask": "sendPendingMail",
+  "about": "setting",
+  "fact": "WIKI.config.notifications.mailBatchSize sets how many recipients one run sends to (default 100)",
+  "names": [
+   "mailBatchSize"
+  ],
+  "file": "backend/notifications/mailer.ts",
+  "line": 377,
+  "missed_in_g34": true,
+  "found_now": false,
+  "cause": "correlation",
+  "why": "a global configuration object filled at run time (WIKI.config)"
+ }
+]
