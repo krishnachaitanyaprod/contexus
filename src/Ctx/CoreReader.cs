@@ -19,7 +19,7 @@ namespace Ctx;
 /// </summary>
 public sealed partial class CoreReader(string root, Facts facts)
 {
-    readonly string _root = Path.GetFullPath(root);
+    readonly string _root = Loader.LongPath(root);
     // Rooted project path -> its entity id.
     readonly Dictionary<string, string> _projectIds = new(StringComparer.OrdinalIgnoreCase);
     string? _solutionDir;

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { longPath } from './files.js';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { plural } from './facts.js';
@@ -89,7 +90,7 @@ contexus revisions prune --apply [<revision>...]  drop them. Pinned revisions an
 /** `contexus revisions ...`: what is kept in .ctx/versions.db, and keeping, pinning and pruning it. Nothing is ever pruned unless asked for here. */
 function revisions(args: string[]): number {
   const at = args.indexOf('--in');
-  const root = resolve(at >= 0 && at + 1 < args.length ? args[at + 1] : '.');
+  const root = longPath(at >= 0 && at + 1 < args.length ? args[at + 1] : '.');
   const rest = args.filter((a, i) => a !== '--in' && (at < 0 || i !== at + 1));
   const [sub, ...more] = rest;
   if (sub === undefined || sub === 'list') { const r = tools.call('revisions', { repo: root }, root); (r.failed ? tell : say)(r.text); return r.failed ? 1 : 0; }
@@ -274,7 +275,7 @@ function take(args: string[], flag: string): boolean {
 }
 
 async function background(folder: string): Promise<number> {
-  const root = resolve(folder);
+  const root = longPath(folder);
   const release = fresh.lock(root);
   if (release === null) return 0;
   try {
@@ -301,7 +302,7 @@ async function init(args: string[]): Promise<number> {
   const folder = args[0] ?? '.';
   const code = await index([folder]);
   if (code !== 0) return code;
-  const root = resolve(folder);
+  const root = longPath(folder);
   const made = linker.ensureList(root);
   const command = process.env.CONTEXUS_COMMAND ?? 'contexus';
   const e = setup.entry(command);
@@ -334,7 +335,7 @@ async function index(args: string[]): Promise<number> {
   }
   const unknown = args.find(a => a.startsWith('-'));
   if (unknown) { tell(`contexus: unknown option ${unknown}. ${help.hint('index')}`); return 1; }
-  const root = resolve(args[0] ?? '.');
+  const root = longPath(args[0] ?? '.');
   if (!existsSync(root) || !statSync(root).isDirectory()) { tell(`contexus: ${root} is not a folder`); return 1; }
   // Nothing changed since the last read: reading again would give the same context. Only the readers whose files changed read again.
   let only: string[] | undefined;

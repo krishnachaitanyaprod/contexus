@@ -149,10 +149,10 @@ test('a session over a git repository: commit, branch, edit, and two commands at
 
   // A read and a question at the same time: both end well, and the store is whole after.
   const both = await Promise.all([['index', '.', '--force'], ['retrieve', 'impact', 'entity=price']].map(a => new Promise(done => {
-    const p = spawn(process.execPath, [bin, ...a], { cwd: d, env }); let out = '';
-    p.stdout.on('data', c => { out += c; }); p.on('close', code => done({ code, out }));
+    const p = spawn(process.execPath, [bin, ...a], { cwd: d, env }); let out = '', err = '';
+    p.stdout.on('data', c => { out += c; }); p.stderr.on('data', c => { err += c; }); p.on('close', code => done({ code, out, err }));
   })));
-  assert.deepEqual(both.map(b => b.code), [0, 0]);
+  assert.deepEqual(both.map(b => b.code), [0, 0], both.map(b => b.err).join('\n---\n'));
   assert.match(both[1].out, /price/);
   assert.equal(JSON.parse(run(d, 'retrieve', 'impact', 'entity=price', 'format=json').stdout).outcome, 'answered');
 });

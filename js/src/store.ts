@@ -1,4 +1,5 @@
-import { existsSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
+import { replaceFile } from './files.js';
 import { DatabaseSync } from './sqlite.js';
 import { Facts, attrsJson, sha, ordinal, storedEdgeIds } from './facts.js';
 import * as search from './search.js';
@@ -76,5 +77,5 @@ export function write(path: string, facts: Facts, meta: Record<string, string>, 
   } finally {
     db.close();
   }
-  renameSync(tmp, path);
+  replaceFile(tmp, path);
 }

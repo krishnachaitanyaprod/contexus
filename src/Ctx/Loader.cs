@@ -34,6 +34,21 @@ public sealed class LoadResult : IDisposable
 
 public static class Loader
 {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern uint GetLongPathName(string shortPath, char[] longPath, uint size);
+
+    /// <summary>A folder as the file system names it in full. On Windows a folder may be given by its short name
+    /// (`C:\Users\RUNNER~1`, as %TEMP% often is) while MSBuild names the same files by the long one: the two must be
+    /// one name, or files inside the repository would look outside it.</summary>
+    public static string LongPath(string path)
+    {
+        var full = System.IO.Path.GetFullPath(path);
+        if (!OperatingSystem.IsWindows() || !full.Contains('~')) return full;
+        var buffer = new char[32768];
+        var n = GetLongPathName(full, buffer, (uint)buffer.Length);
+        return n > 0 && n < buffer.Length ? new string(buffer, 0, (int)n) : full;
+    }
+
     static readonly HashSet<string> SkipDirs = new(StringComparer.OrdinalIgnoreCase)
         { "bin", "obj", ".git", ".ctx", ".vs", ".idea", "node_modules", "packages", "TestResults" };
 

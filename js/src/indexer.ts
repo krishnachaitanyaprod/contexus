@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { longPath } from './files.js';
 import { Facts } from './facts.js';
 import * as boundary from './boundary.js';
 import * as connections from './connections.js';
@@ -27,7 +28,7 @@ export interface IndexOptions { build?: boolean; noRestore?: boolean; only?: rea
  * any reader reads.
  */
 export async function run(root: string, version: string, log: (s: string) => void, o: IndexOptions = {}): Promise<IndexResult | null> {
-  root = resolve(root);
+  root = longPath(root);
   const outDir = join(root, '.ctx');
   mkdirSync(outDir, { recursive: true });
   const got = await harvest.run(root, join(outDir, 'store.db'), join(outDir, 'parts'), { version, log, workTree: true, build: o.build, noRestore: o.noRestore, only: o.only, packParts: true });

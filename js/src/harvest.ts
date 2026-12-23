@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip } from 'node:zlib';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { longPath, replaceFile } from './files.js';
 import { fileURLToPath } from 'node:url';
 import { attrsJson, ordinal, sha } from './facts.js';
 import * as fingerprint from './fingerprint.js';
@@ -134,7 +135,7 @@ function dotnetPart(root: string, out: string, o: Options, p: Program): DotnetSt
     if (existsSync(tmp)) rmSync(tmp);
     throw new HarvestError(`the .NET reader could not read ${root}: ${(r.stderr || r.stdout || r.error?.message || 'no output').trim().split('\n').slice(-3).join(' ')}`);
   }
-  renameSync(tmp, out);
+  replaceFile(tmp, out);
   const meta = metaOf(out);
   try { return JSON.parse(meta.summary ?? '') as DotnetStats; } catch { return { projects_read: 0, projects_full: 0, projects_not_read: 0, masked: 0, problems: [] }; }
 }
@@ -151,7 +152,7 @@ export function metaOf(path: string): Meta {
  * passed over in silence.
  */
 export async function run(root: string, out: string, partsDir: string, o: Options): Promise<Result | null> {
-  root = resolve(root);
+  root = longPath(root);
   const part = (engine: string) => join(partsDir, `${engine}.db`);
   const packed = (engine: string) => part(engine) + '.gz';
   // A part kept packed is the same part: it is unpacked when it is put into a store again, and never read packed.
@@ -337,7 +338,7 @@ export function merge(parts: readonly Part[], out: string, notRead: readonly Not
     db.exec('COMMIT');
     parts.forEach((_, i) => db.exec(`DETACH DATABASE p${i}`));
     db.close();
-    renameSync(tmp, out);
+    replaceFile(tmp, out);
     return meta;
   } catch (e) {
     try { db.close(); } catch { /* closed already */ }

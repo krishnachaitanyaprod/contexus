@@ -17,7 +17,7 @@ public static class Indexer
     /// otherwise the folder is a commit's files and `commit` is that commit. Null when there is no code to read.</summary>
     public static async Task<Harvested?> HarvestAsync(string root, string store, bool restore, string version, Action<string> log, bool sourceOnly, string commit, bool workTree = false)
     {
-        root = Path.GetFullPath(root);
+        root = Loader.LongPath(root);
         var started = Stopwatch.StartNew();
         using var load = await Loader.LoadAsync(root, restore, log, sourceOnly);
         if (load.Projects.Count == 0 && load.Skipped.Count == 0) return null;
