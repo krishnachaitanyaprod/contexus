@@ -77,7 +77,22 @@ export interface DocSource {
 /** Documents laid beside the code they are about: never walked as code. */
 export const Documents = 'stated in documents';
 
+/**
+ * Where a fact belongs in the memory of a project. intent: what is wanted (a Jira issue; a section headed as
+ * requirements, acceptance criteria, a story, goals). knowledge: how things are (the code, a Confluence page).
+ * history: how they came to be (a commit, an earlier version of a document, a change the source recorded).
+ * Decided by where a fact was written and under which heading, never by reading what its text means.
+ */
+export type Memory = 'intent' | 'knowledge' | 'history';
+export const Memories: readonly Memory[] = ['intent', 'knowledge', 'history'];
+/** Headings that say a section states what is wanted, whatever the page it is on. */
+const IntentHeading = /\b(requirements?|acceptance criteria|user stor(?:y|ies)|goals?|non-goals?|objectives?|success criteria|definition of done|scope)\b/i;
+/** Sections of a reply that are about change over time. */
+const HistorySections = new Set(['changed lately', 'changed', 'what that changed in routes, messages and members', 'versions of documents', 'changes the source recorded']);
+
 export interface Item {
+  /** Which parts of the project's memory the fact belongs to; more than one when it is both (an issue tied to the commit that did it). */
+  memory?: Memory[];
   section: string;
   /** f:<edge id>, g:<gap id> or the entity's handle: pass it to `evidence`. */
   id: string;
@@ -178,6 +193,7 @@ const Marks = ['decorators', 'server_action', 'wrapped_by'] as const;
 /** What an entity's own line already says, or what is for the tools. */
 /** A document tie's attributes said elsewhere in its item (source, rule, how, possible). */
 const DocTieSaid = new Set(['evidence', 'commit', 'commit_time', 'commits', 'file', 'line', 'lines', 'possible', 'rule', 'how']);
+const DocThingSaid = new Set(['evidence', 'anchor', 'key', 'project']);
 const ThingSaid = new Set(['signature', 'language', 'exported', 'modifiers', 'package', 'assembly', 'symbol_kind', 'accessibility', 'parameters', 'code_hash', 'returns', 'namespace', 'project', 'anonymous', 'folder', 'target_frameworks', 'sdk', 'load', 'top_level_statements', 'private', 'type']);
 const callName = (m: string) => m.replace(/\s*\(.*$/s, '');
 interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null; how?: string;
@@ -272,6 +288,93 @@ export class Retriever {
     const why = this.unconfirmed(ev.doc);
     return { doc: ev.doc, key: typeof d?.attrs.key === 'string' ? d.attrs.key : null, title: d?.name ?? null, url: typeof ev.url === 'string' ? ev.url : null,
       version: ev.version, anchor: typeof ev.anchor === 'string' ? ev.anchor : null, ...(why ? { unconfirmed: why } : {}) };
+  }
+
+  /** Only facts of these parts of the memory are given (memory=intent,history); null gives all. */
+  only: Memory[] | null = null;
+
+  private newest = new Map<string, number | null>();
+  private memoryOf(i: Item): Memory[] {
+    const s = i.source;
+    if (!s) return [HistorySections.has(i.section) ? 'history' : 'knowledge'];
+    const out = new Set<Memory>();
+    const heading = `${i.src ?? ''}\n${i.dst ?? ''}\n${s.title ?? ''}`;
+    if (i.section === 'versions of documents' || i.section === 'changes the source recorded' || /^change-/.test(s.anchor ?? '')) out.add('history');
+    else {
+      if (s.doc.startsWith('jira:') || IntentHeading.test(heading)) out.add('intent');
+      if (s.doc.startsWith('confluence:')) out.add('knowledge');
+      if (i.rule === 'git.issue-key') out.add('history');
+      if (i.rule === 'code.issue-key') out.add('knowledge');
+      // A version that is not the newest held is how the document was, not how it is.
+      if (!this.newest.has(s.doc)) this.newest.set(s.doc, this.store.docVersions(s.doc).find(v => v.held)?.number ?? null);
+      const top = this.newest.get(s.doc);
+      if (top !== null && top !== undefined && s.version < top) out.add('history');
+    }
+    return Memories.filter(m => out.has(m));
+  }
+
+  /**
+   * One request for what the project's memory holds about a thing: an issue by its key, a page by its title, id or
+   * address, a name in the code, a file, a change (diff), or a requirement in its own words. Intent, knowledge and
+   * history come back together, each fact with its source and basis: what is asked is found as `context` finds it,
+   * and to that are added the versions each document found has had and the changes its source recorded.
+   */
+  memory(a: { about?: string; symbols?: string[]; files?: string[]; diff?: string; task?: string; depth?: number }): Reply {
+    const symbols = [...(a.symbols ?? [])], files = [...(a.files ?? [])];
+    let task = a.task;
+    const about = a.about?.trim() ?? '';
+    if (about.length > 0) {
+      // An address of an issue or a page is the issue or the page.
+      const key = /\/browse\/([A-Z][A-Z0-9_]*-\d+)/.exec(about)?.[1];
+      const page = /^https?:\/\/\S+\/wiki\/\S*?(?:[?&]pageId=|\/pages\/(?:viewpage\.action\/)?)(\d+)/.exec(about)?.[1] ?? /^(?:confluence:)?(\d{3,})$/.exec(about)?.[1];
+      const named = key ?? (page ? `confluence:${page}` : about);
+      const file = /^(.+?)(?::\d+(?:-\d+)?)?$/.exec(about)![1];
+      if (!key && !page && this.store.inFile(file).length > 0) files.push(about);
+      else { const f = this.find(named); if (f.match.length > 0 || f.candidates.length > 0) symbols.push(named); else if (key || page) symbols.push(named); else task = [task, about].filter(Boolean).join(' '); }
+    }
+    const was = this.only;
+    this.only = null;
+    let r: Reply;
+    try { r = this.context({ task, symbols, files, diff: a.diff, depth: a.depth, history: true }); } finally { this.only = was; }
+    // The documents the reply holds, nearest first, and for each what it was before.
+    const docs = new Map<string, DocSource>();
+    for (const i of r.items) if (i.source && !docs.has(i.source.doc)) docs.set(i.source.doc, i.source);
+    const extra: Item[] = [];
+    let n = 0;
+    for (const [doc, s] of docs) {
+      if (n++ >= 6) { r.notes.push(`The versions and recorded changes are given for the first 6 of ${docs.size} documents found; ask about another by its key or title.`); break; }
+      const e = this.ent(doc);
+      const label = s.key ?? s.title ?? doc;
+      const versions = this.store.docVersions(doc);
+      versions.slice(0, 12).forEach((v, k) => extra.push({
+        section: 'versions of documents', id: `v:${doc}@${v.number}`, src: null, src_ref: null, rel: 'version', dst_kind: 'version', dst_ref: e ? this.store.ref(e.id) : null,
+        dst: `${label} version ${v.number} of ${v.source_time}, ${v.how === 'observed' ? 'read when it was current' : 'read later from the source\'s own history'}${v.held ? '' : '; its text was never read'}${v.number === s.version ? '; the version given here' : ''}`,
+        file: null, line: null, basis: 'stated', state: 'unknown', score: 0.5 - n / 100 - k / 1000, source: { ...s, version: v.number, anchor: null },
+      }));
+      if (versions.length > 12) r.notes.push(`${label} has ${versions.length} versions; the newest 12 are listed.`);
+      if (!e) continue;
+      const secs = this.store.from(doc, ['has_section']).map(x => this.ent(x.dst)).filter((x): x is Ent => x !== null);
+      const changes = secs.filter(x => /^change-/.test(String(x.attrs.anchor ?? '')));
+      changes.slice(-8).reverse().forEach((c, k) => extra.push(this.thing(c, 'changes the source recorded', 0.4 - n / 100 - k / 1000)));
+      // The documents this one is tied to, either way: by a key or an address in the text, or a link the source lists.
+      // One that is not confirmed for the time asked is not named, unless that was asked for.
+      const ok = (id: string) => { const o = this.sourceOf(this.ent(id)?.attrs ?? {}); return o !== undefined && (this.includeUnconfirmed || !o.unconfirmed); };
+      const tied = [...[doc, ...secs.map(x => x.id)].flatMap(id => this.store.from(id, ['links_to'])).filter(t => ok(t.dst)), ...this.store.to(doc, ['links_to']).filter(t => ok(t.src))];
+      tied.slice(0, 12).forEach((t, k) => extra.push(this.fact(t, 'linked documents', 0.8 - n / 100 - k / 1000)));
+      // What the document is made of: each section by its heading, to be read with `evidence`. Its text is not given here.
+      const parts = secs.filter(x => !/^change-/.test(String(x.attrs.anchor ?? '')));
+      parts.slice(0, 12).forEach((c, k) => extra.push(this.thing(c, 'sections of documents', 0.9 - n / 100 - k / 1000)));
+      if (parts.length > 12) r.notes.push(`${label} has ${parts.length} sections; the first 12 are listed.`);
+    }
+    if ([...docs.keys()].some(d => d.startsWith('jira:'))) r.notes.push('A version of a Jira issue is a state of it that was read here, numbered in the order read: Jira keeps no earlier text of an issue. What Jira itself recorded of earlier values is under "changes the source recorded".');
+    for (const i of extra) i.memory = this.memoryOf(i);
+    // A change the source recorded that was also found by its words is given once, with the changes.
+    const again = new Set(extra.map(i => i.id));
+    r.items = r.items.filter(i => !((i.section === 'seeds' || i.section === 'found by words') && again.has(i.id)));
+    const items = [...r.items, ...extra].filter(i => this.only === null || (i.memory ?? []).some(m => this.only!.includes(m)));
+    const totals: Record<string, number> = {};
+    for (const i of items) totals[i.section] = (totals[i.section] ?? 0) + 1;
+    return { ...r, query: 'memory', items, totals };
   }
 
   private whyNot = new Map<string, string | null>();
@@ -388,7 +491,9 @@ export class Retriever {
   }
 
   private thing(e: Ent, section: string, score: number, extra: Partial<Item> = {}): Item {
-    const more = also(Object.fromEntries(Object.entries(e.attrs).filter(([k]) => !ThingSaid.has(k))));
+    // What a document's entity carries to say where it was read (its address, anchor, key) is its source, said once there.
+    const doc = this.sourceOf(e.attrs) !== undefined;
+    const more = also(Object.fromEntries(Object.entries(e.attrs).filter(([k]) => !ThingSaid.has(k) && !(doc && DocThingSaid.has(k)))));
     const sig = [typeof e.attrs.signature === 'string' ? e.attrs.signature : null, ...more].filter(Boolean).join('; ') || undefined;
     return {
       section, id: this.store.ref(e.id), src: null, src_ref: null, rel: e.kind, dst: e.name, dst_ref: this.store.ref(e.id), dst_kind: e.kind,
@@ -453,6 +558,8 @@ export class Retriever {
     const list = [...seen.values()].sort((a, b) => b.score - a.score || (a.depth ?? 0) - (b.depth ?? 0) || cmp(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0) || cmp(a.id, b.id));
     const totals: Record<string, number> = {};
     const text = new Map<string, string[] | null>();
+    for (const i of list) i.memory = this.memoryOf(i);
+    if (this.only !== null) { const keep = list.filter(i => i.memory!.some(m => this.only!.includes(m))); list.length = 0; list.push(...keep); }
     for (const i of list) {
       totals[i.section] = (totals[i.section] ?? 0) + 1;
       // A connection can be stale because the other side's doors moved: that says nothing about this repository's file.
@@ -493,6 +600,12 @@ export class Retriever {
     if (/^e:[0-9a-f]{12}$/.test(term)) { const id = this.store.fromRef(term); const e = id ? this.ent(id) : null; return e ? { match: [e], candidates: [] } : none; }
     const direct = this.ent(term);
     if (direct) return { match: [direct], candidates: [] };
+    // An issue by its key, or a document by its whole title: the document itself, not a search for its words.
+    if (this.documents && (kind === null || /^(jira|confluence):/.test(kind))) {
+      const docs = this.store.docsNamed(term).map(id => this.ent(id)).filter((e): e is Ent => e !== null);
+      if (docs.length === 1) return { match: docs, candidates: [] };
+      if (docs.length > 1) return { match: [], candidates: docs, note: `${docs.length} documents are named "${term}".` };
+    }
     const at = /^(.+?):(\d+)$/.exec(term);
     if (at && existsSync(join(this.store.root, at[1]))) {
       const line = Number(at[2]);
@@ -1262,6 +1375,8 @@ export class Retriever {
       const e = this.ent(id);
       if (!e) continue;
       items.push(this.thing(e, 'seeds', 4 * w));
+      // A document is not code: it has no callers, effects or tests. The code it is tied to is a seed of its own.
+      if (this.sourceOf(e.attrs)) continue;
       if (this.isTrigger(e)) {
         const handlers = this.store.to(id, Triggers);
         for (const h of handlers) items.push(this.fact(h, 'entry points', 3 * w));
@@ -1288,7 +1403,7 @@ export class Retriever {
     // History is part of the reply when it was asked for, or when the task's own words are about change over time; never otherwise.
     const byWords = a.history === undefined && typeof a.task === 'string' && AsksAboutTime.test(a.task);
     if (a.history === true || byWords) {
-      const named = [...seeds].filter(([, w]) => w >= 0.5).map(([id]) => this.ent(id)).filter((e): e is Ent => e !== null);
+      const named = [...seeds].filter(([, w]) => w >= 0.5).map(([id]) => this.ent(id)).filter((e): e is Ent => e !== null && e.file !== null && !this.sourceOf(e.attrs));
       this.lately(named.length > 0 ? named : [...seeds.keys()].slice(0, 3).map(id => this.ent(id)).filter((e): e is Ent => e !== null), items, notes);
       if (byWords) notes.push('The last changes are given because the task\'s words are about change over time: history=false leaves them out.');
     }

@@ -74,7 +74,7 @@ test('a tool gives the same reply over MCP and from the command line, and the se
     { id: 4, method: 'tools/call', params: { name: 'status', arguments: {} } });
   assert.match(got[0].result.instructions, /Marks on a fact: observed/);
   const names = got[1].result.tools.map(t => t.name);
-  assert.deepEqual(names, ['context', 'resolve', 'neighbours', 'slice', 'impact', 'evidence', 'compare', 'status', 'revisions']);
+  assert.deepEqual(names, ['context', 'memory', 'resolve', 'neighbours', 'slice', 'impact', 'evidence', 'compare', 'status', 'revisions']);
   assert.equal(got[2].result.isError, true);
   assert.match(got[2].result.content[0].text, /run `contexus index`/);
   assert.equal(got[3].result.isError, false);

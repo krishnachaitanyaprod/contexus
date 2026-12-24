@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as gitSafe from '../git.js';
 import { longPath } from '../files.js';
-import { Retriever } from './retrieve.js';
+import { Memories, Memory, Retriever } from './retrieve.js';
 import * as render from './render.js';
 import { Kept, Store, StoreError } from './store.js';
 import * as status from '../status.js';
@@ -33,6 +33,7 @@ const common = {
   include_stale: { type: 'boolean', description: 'Also give facts read from files that changed since the read, marked STALE. By default they are left out and counted, with their files.' },
   format: { type: 'string', enum: ['text', 'json'] },
   at: { type: 'string', description: 'A time (2026-11-30 or 2026-11-30T14:00Z): documents from Jira and Confluence as they were then, by the version in force at that time. With rev and no at, documents are taken at the commit\'s date. Default: their latest version.' },
+  memory: { type: 'string', description: 'Only facts of these parts of the project\'s memory, comma separated: intent (issues; sections headed as requirements, criteria or goals), knowledge (the code; pages), history (commits, earlier versions of documents, changes the source recorded). Default: all.' },
   include_unconfirmed: { type: 'boolean', description: 'Also give what documents say when it is not confirmed for the time asked (the last sync of their scope is older than the freshness set, partial or was never made, or the time asked falls inside the minute the source timed a change to), marked NOT CONFIRMED. By default it is left out and counted.' },
   documents: { type: 'boolean', description: 'false leaves out every fact read from documents (Jira, Confluence). Default true when the repository configures documents.' },
 };
@@ -52,6 +53,20 @@ export const Tools: Tool[] = [
     },
     required: [],
     run: (r, a) => out(a, r.context({ task: str(a, 'task'), symbols: list(a, 'symbols'), files: list(a, 'files'), diff: a.diff === undefined ? undefined : str(a, 'diff'), depth: num(a, 'depth'), history: a.history === undefined ? undefined : flag(a, 'history') })),
+  },
+  {
+    name: 'memory', example: 'memory about=SHOP-12',
+    description: 'What the project\'s memory holds about one thing, in three parts: intent (what is wanted: issues, and sections headed as requirements, acceptance criteria or goals), knowledge (how it is: the code, pages) and history (how it came to be: commits, earlier versions of documents, changes Jira recorded). Ask about an issue by its key, a page by its title, id or address, a name or route in the code, a file, a change (diff), or a requirement in its own words. Code, Jira and Confluence are where the facts come from, not the parts: each fact says its source, its version and whether it was stated, resolved or inferred. A part with nothing found says so. Within the budget.',
+    properties: {
+      about: { type: 'string', description: 'What to ask about: an issue key (SHOP-12), a page title, id or address, a name, a route, a file (path or path:line), or words of a requirement.' },
+      symbols: { type: 'array', items: { type: 'string' }, description: 'Names, routes, issue keys or handles, when there are several.' },
+      files: { type: 'array', items: { type: 'string' }, description: 'Files: path, path:line or path:from-to.' },
+      diff: { type: 'string', description: 'A proposed change: "working" for the uncommitted changes, or a commit or branch to compare the working tree with.' },
+      task: { type: 'string', description: 'Words of a requirement or a task. Matched by name only.' },
+      depth: { type: 'number', description: 'How many calls to follow in the code (default 5).' }, ...common,
+    },
+    required: [],
+    run: (r, a) => out(a, r.memory({ about: str(a, 'about'), task: str(a, 'task'), symbols: list(a, 'symbols'), files: list(a, 'files'), diff: a.diff === undefined ? undefined : str(a, 'diff'), depth: num(a, 'depth') })),
   },
   {
     name: 'resolve', example: 'resolve entity=OrderService.place', description: 'What a name stands for in this repository: one match, or every candidate when it fits several. Never guesses.',
@@ -138,6 +153,7 @@ const Subject: Record<string, string> = { resolve: 'entity', neighbours: 'entity
 const SubjectAliases = ['entity', 'name', 'entry', 'symbol', 'symbols', 'id', 'target', 'file', 'files'];
 const Aliases: Record<string, Record<string, string>> = {
   '*': { revision: 'rev', commit: 'rev', ref: 'rev', path: 'repo', root: 'repo' },
+  memory: { entity: 'about', q: 'about', query: 'about', symbol: 'symbols', file: 'files', issue: 'about', page: 'about', key: 'about' },
   context: { symbol: 'symbols', entity: 'symbols', entities: 'symbols', name: 'symbols', names: 'symbols', file: 'files', query: 'task', q: 'task' },
   compare: { a: 'from', base: 'from', before: 'from', old: 'from', b: 'to', head: 'to', after: 'to', new: 'to', group: 'groups', rel: 'rels', relations: 'rels' },
   neighbours: { relation: 'relations', rels: 'relations', rel: 'relations' },
@@ -238,6 +254,10 @@ function answer(name: string, given: Args, defaultRoot: string): { text: string;
   catch (e) { return { text: nowhere(e instanceof StoreError || e instanceof history.HistoryError || e instanceof versions.VersionsError ? e.message : `The store could not be opened: ${(e as Error).message}`), failed: true, why: 'not_read' }; }
   const retriever = new Retriever(store);
   if (args.documents === false || args.documents === 'false') retriever.documents = false;
+  const only = (Array.isArray(args.memory) ? args.memory.map(String) : str(args, 'memory').split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
+  const wrong = only.filter(m => !(Memories as readonly string[]).includes(m));
+  if (wrong.length > 0) return { text: `memory=${wrong.join(',')} is not a part of the memory: give intent, knowledge or history.`, failed: true, why: 'wrong_use' };
+  if (only.length > 0) retriever.only = only as Memory[];
   if (args.include_unconfirmed === true || args.include_unconfirmed === 'true') retriever.includeUnconfirmed = true;
   if (synced) retriever.before.push(synced);
   try { return { text: from + tool.run(retriever, args), failed: false }; }

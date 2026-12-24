@@ -119,6 +119,18 @@ export class Store {
   docScope(doc: string): string | null {
     try { return (this.db.prepare('SELECT scope FROM k.documents WHERE id = ?').get(doc) as { scope: string } | undefined)?.scope ?? null; } catch { return null; }
   }
+  /** The documents answered now whose key, or whose title, is exactly this (letters of either case): their ids. */
+  docsNamed(term: string): string[] {
+    if (!this.knowledge?.documents) return [];
+    try {
+      return (this.db.prepare('SELECT d.id FROM k.documents d JOIN temp.kpick p ON p.doc = d.id WHERE d.key = ? OR lower(d.title) = lower(?) ORDER BY d.id LIMIT 12').all(term.toUpperCase(), term) as { id: string }[]).map(r => r.id);
+    } catch { return []; }
+  }
+  /** Every version of a document the store knows, newest first: its number, when the source timed it, how it came to be held, and whether its text is held. */
+  docVersions(doc: string): { number: number; source_time: string; how: string; held: boolean }[] {
+    try { return (this.db.prepare('SELECT number, source_time, how, held FROM k.versions WHERE doc = ? ORDER BY number DESC').all(doc) as { number: number; source_time: string; how: string; held: number }[]).map(v => ({ ...v, held: v.held === 1 })); }
+    catch { return []; }
+  }
   /** When a version of a document was made at its source, or null. */
   versionTime(doc: string, version: number): string | null {
     try { return (this.db.prepare('SELECT source_time FROM k.versions WHERE doc = ? AND number = ?').get(doc, version) as { source_time: string } | undefined)?.source_time ?? null; } catch { return null; }

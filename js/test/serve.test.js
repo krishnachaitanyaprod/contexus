@@ -157,7 +157,7 @@ test('a tool takes the names callers reach for, and says what it takes when give
   const two = run(api, 'retrieve', 'impact', 'symbols=a,b');
   assert.match(two.stderr, /about one thing and was given 2/);
   const listing = run(api, 'retrieve');
-  for (const t of ['context', 'resolve', 'neighbours', 'slice', 'impact', 'evidence', 'compare', 'revisions']) assert.match(listing.stdout, new RegExp(`${t} .*\\n    example: contexus retrieve ${t}`), t);
+  for (const t of ['context', 'memory', 'resolve', 'neighbours', 'slice', 'impact', 'evidence', 'compare', 'revisions']) assert.match(listing.stdout, new RegExp(`${t} .*\\n    example: contexus retrieve ${t}`), t);
   assert.match(run(api, 'retrieve', 'compare', '--help').stdout, /from \(required\)/);
 });
 
@@ -271,7 +271,7 @@ test('the MCP server lists the tools and answers a call with text', () => {
   assert.equal(out.length, 4, r.stdout + r.stderr);
   assert.equal(out[0].result.protocolVersion, '2025-06-18');
   assert.match(out[0].result.instructions, /STALE/);
-  assert.deepEqual(out[1].result.tools.map(t => t.name), ['context', 'resolve', 'neighbours', 'slice', 'impact', 'evidence', 'compare', 'status', 'revisions']);
+  assert.deepEqual(out[1].result.tools.map(t => t.name), ['context', 'memory', 'resolve', 'neighbours', 'slice', 'impact', 'evidence', 'compare', 'status', 'revisions']);
   assert.match(out[2].result.content[0].text, /^revision: read at /);
   assert.match(out[2].result.content[0].text, /writes_table projects/);
   assert.equal(out[2].result.structuredContent, undefined);

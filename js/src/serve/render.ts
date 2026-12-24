@@ -1,9 +1,9 @@
 // Presentation only: the same reply as compact text or as JSON, cut to a size. Nothing is decided here.
-import { Documents, Item, Reply, Retriever, short } from './retrieve.js';
+import { Documents, Item, Memories, Memory, Reply, Retriever, short } from './retrieve.js';
 import type { Knowledge } from '../knowledge/overlay.js';
 import { Revision } from './store.js';
 
-const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'what that changed in routes, messages and members', 'changed lately', 'handlers', 'runs before the handler, found by the name the route gives', 'written on the handler or its type', 'rules written for a type the handler uses', 'pages and forms that send it', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', "in code that does not run, by the reader's analysis", 'with a deleted row, by the database', 'run by the database or the model on a change of a table written here (not followed: slice it)', 'relations a project apart from the writing code declares for a table of this name: maybe another database, not followed', 'tests', Documents, 'unresolved'];
+const Order = ['match', 'candidates', 'found by words', 'seeds', 'changed', 'start', 'what that changed in routes, messages and members', 'changed lately', 'handlers', 'runs before the handler, found by the name the route gives', 'written on the handler or its type', 'rules written for a type the handler uses', 'pages and forms that send it', 'steps', 'entry points', 'other repositories', 'started from other repositories', 'direct users', 'effects', "in code that does not run, by the reader's analysis", 'with a deleted row, by the database', 'run by the database or the model on a change of a table written here (not followed: slice it)', 'relations a project apart from the writing code declares for a table of this name: maybe another database, not followed', 'tests', Documents, 'sections of documents', 'linked documents', 'versions of documents', 'changes the source recorded', 'unresolved'];
 export const DefaultBudget = 2000, MaxBudget = 12000;
 const tokens = (s: string) => Math.ceil(s.length / 4);
 
@@ -216,12 +216,8 @@ function staleNote(hidden: Item[]): string {
     'they describe the code as it was. Run `contexus index` for the code as it is, or ask with include_stale=true to see them marked STALE.';
 }
 
-export function text(r: Reply, budget = DefaultBudget, withStale = false): string {
-  budget = Math.min(Math.max(budget, 200), MaxBudget);
-  const out = [...revision(r.revision), ...knowledge(r.knowledge), ''];
-  for (const n of r.not_found ?? []) out.push(`not found: ${n}`);
-  for (const c of r.candidates ?? []) { out.push(`"${c.asked}" fits several things; nothing was guessed:`); for (const i of c.of.slice(0, 12)) out.push('  ' + line(i)); }
-  const { shown, left, branches, hidden } = pick(r, budget, withStale);
+/** The sections of a reply, in their order, each with its count and what the budget left out of it. */
+function sectionsOf(shown: Item[], left: Record<string, number>, out: string[]): void {
   const sections = [...new Set(shown.map(i => i.section))].sort((a, b) => (Order.indexOf(a) + 1 || 99) - (Order.indexOf(b) + 1 || 99) || (a < b ? -1 : 1));
   for (const s of sections) {
     const mine = shown.filter(i => i.section === s);
@@ -230,6 +226,65 @@ export function text(r: Reply, budget = DefaultBudget, withStale = false): strin
     else if (Grouped.has(s)) grouped(mine, out);
     else for (const i of mine) out.push('  ' + line(i));
   }
+}
+
+const MemoryHead: Record<Memory, string> = {
+  intent: 'INTENT: what is wanted (issues; sections headed as requirements, criteria, goals)',
+  knowledge: 'KNOWLEDGE: how it is (the code as read; pages)',
+  history: 'HISTORY: how it came to be (commits, earlier versions, changes the source recorded)',
+};
+
+/**
+ * A reply as the project's memory: the same facts under intent, knowledge and history. A fact that belongs to two
+ * is given once, under the first, and says the other. A part with nothing in it says so: nothing is made up for it.
+ */
+/** The part of the memory a fact is given under: the first it belongs to. */
+const part = (i: Item): Memory => (i.memory ?? ['knowledge'])[0];
+
+/**
+ * What of a reply fits the budget. For the memory, each of its three parts gets a third, and what one part does not
+ * use goes to the others, so a long list of code does not leave the intent or the history out.
+ */
+function chosen(r: Reply, budget: number, withStale: boolean): ReturnType<typeof pick> {
+  if (r.query !== 'memory') return pick(r, budget, withStale);
+  const parts = Memories.map(m => ({ ...r, items: r.items.filter(i => part(i) === m) }));
+  const need = parts.map(p => p.items.reduce((a, i) => a + cost(i) + 8, 0));
+  const share = need.map(() => Math.floor(budget / 3));
+  for (let round = 0; round < 2; round++) {
+    const spare = share.reduce((a, s, k) => a + Math.max(0, s - need[k]), 0);
+    const short = share.map((s, k) => (need[k] > s ? k : -1)).filter(k => k >= 0);
+    if (spare === 0 || short.length === 0) break;
+    share.forEach((s, k) => { if (need[k] <= s) share[k] = need[k]; });
+    for (const k of short) share[k] += Math.floor(spare / short.length);
+  }
+  const picks = parts.map((p, k) => pick(p, Math.max(share[k], 1), withStale));
+  const shown = new Set(picks.flatMap(p => p.shown));
+  const left: Record<string, number> = {};
+  for (const p of picks) for (const [s, n] of Object.entries(p.left)) left[s] = (left[s] ?? 0) + n;
+  const branches = new Map<string, { name: string; ref: string; n: number }>();
+  for (const p of picks) for (const [ref, b] of p.branches) branches.set(ref, { ...b, n: (branches.get(ref)?.n ?? 0) + b.n });
+  return { shown: r.items.filter(i => shown.has(i)), left, branches, hidden: picks.flatMap(p => p.hidden) };
+}
+
+export function text(r: Reply, budget = DefaultBudget, withStale = false): string {
+  budget = Math.min(Math.max(budget, 200), MaxBudget);
+  const out = [...revision(r.revision), ...knowledge(r.knowledge), ''];
+  for (const n of r.not_found ?? []) out.push(`not found: ${n}`);
+  for (const c of r.candidates ?? []) { out.push(`"${c.asked}" fits several things; nothing was guessed:`); for (const i of c.of.slice(0, 12)) out.push('  ' + line(i)); }
+  const { shown, left, branches, hidden } = chosen(r, budget, withStale);
+  if (r.query === 'memory') {
+    for (const m of Memories) {
+      const all = r.items.filter(i => part(i) === m).length;
+      const mine = shown.filter(i => part(i) === m).map(i => (i.memory && i.memory.length > 1 ? { ...i, detail: [i.detail, `also ${i.memory.slice(1).join(' and ')}`].filter(Boolean).join('; ') } : i));
+      const none = all === 0 ? `: nothing found${m === 'intent' ? ' (no issue or section of requirements names what was asked; none is assumed)' : ''}` : mine.length === 0 ? `: ${all} found, none shown within the budget` : mine.length < all ? ` (${mine.length} of ${all} shown)` : '';
+      out.push(`${MemoryHead[m]}${none}`);
+      const body: string[] = [];
+      // What the budget left out is said once, below, for the whole reply.
+      sectionsOf(mine, {}, body);
+      for (const l of body) out.push('  ' + l);
+      out.push('');
+    }
+  } else sectionsOf(shown, left, out);
   if (Object.keys(left).length > 0) {
     out.push('', `Not shown, to stay within ${budget} tokens: ${Object.entries(left).map(([s, n]) => `${s} ${n}`).join(', ')}.`);
     const by = [...branches.values()].sort((a, b) => b.n - a.n);
@@ -254,9 +309,9 @@ export function outcome(r: Reply): Outcome {
 }
 
 export function json(r: Reply, budget = DefaultBudget, withStale = false): string {
-  const { shown, left, branches, hidden } = pick(r, Math.min(Math.max(budget, 200), MaxBudget), withStale);
+  const { shown, left, branches, hidden } = chosen(r, Math.min(Math.max(budget, 200), MaxBudget), withStale);
   return JSON.stringify({ query: r.query, outcome: outcome(r), revision: r.revision, ...(r.knowledge ? { knowledge: r.knowledge } : {}), not_found: r.not_found, candidates: r.candidates, items: shown, totals: r.totals, not_shown: left,
-    not_shown_below: branches.size > 0 ? [...branches.values()] : undefined, stale_left_out: hidden.length > 0 ? { facts: hidden.length, files: [...new Set(hidden.map(i => i.file))] } : undefined, unconfirmed_left_out: r.unconfirmed_left_out, notes: r.notes });
+    memory: Object.fromEntries(Memories.map(m => [m, r.items.filter(i => i.memory?.includes(m)).length])), not_shown_below: branches.size > 0 ? [...branches.values()] : undefined, stale_left_out: hidden.length > 0 ? { facts: hidden.length, files: [...new Set(hidden.map(i => i.file))] } : undefined, unconfirmed_left_out: r.unconfirmed_left_out, notes: r.notes });
 }
 
 export function evidenceText(e: ReturnType<Retriever['evidence']>): string {
