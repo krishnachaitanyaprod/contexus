@@ -1,0 +1,181 @@
+[J-0001/0090 k=bd0dab] Brightleaf Tea Co. sells loose-leaf tea online and to cafes; the cart service holds every line item until checkout.
+
+[J-0002/0090 k=eec031] A line item is a stock keeping unit and a quantity; the cart never stores a price, it asks the pricing rules each time.
+
+[J-0003/0090 k=1406c8] Wholesale buyers order in tins of twelve, so the cart must accept quantities above one without creating duplicate lines.
+
+[J-0004/0090 k=30000d] The bulk discount applies once the cart total passes the threshold set by the finance team in the pricing rules page.
+
+[J-0005/0090 k=0e4f20] Removing an item from the cart must take the line away entirely; a quantity of zero left in place confuses the invoice.
+
+[J-0006/0090 k=7d1567] Seasonal blends are listed for a limited time, and a cart holding a retired blend must warn the buyer before checkout.
+
+[J-0007/0090 k=ec3526] Cafe accounts are invoiced monthly; their carts are saved between sessions and must survive a deploy of the service.
+
+[J-0008/0090 k=8b683c] The warehouse reads the confirmed cart, not the open cart, so any change after confirmation needs a new confirmation.
+
+[J-0009/0090 k=df3699] Support staff can view a cart to help a buyer, but they can never change one; every change comes from the buyer.
+
+[J-0010/0090 k=b36f7e] Prices shown in the cart are in the buyer's currency, rounded to two places, and the rounding happens only at the end.
+
+[J-0011/0090 k=f1ae76] Brightleaf Tea Co. sells loose-leaf tea online and to cafes; the cart service holds every line item until checkout.
+
+[J-0012/0090 k=c11798] A line item is a stock keeping unit and a quantity; the cart never stores a price, it asks the pricing rules each time.
+
+[J-0013/0090 k=0745b0] Wholesale buyers order in tins of twelve, so the cart must accept quantities above one without creating duplicate lines.
+
+[J-0014/0090 k=808c2a] The bulk discount applies once the cart total passes the threshold set by the finance team in the pricing rules page.
+
+[J-0015/0090 k=1cc61a] Removing an item from the cart must take the line away entirely; a quantity of zero left in place confuses the invoice.
+
+[J-0016/0090 k=615609] Seasonal blends are listed for a limited time, and a cart holding a retired blend must warn the buyer before checkout.
+
+[J-0017/0090 k=80f258] Cafe accounts are invoiced monthly; their carts are saved between sessions and must survive a deploy of the service.
+
+[J-0018/0090 k=3f7172] The warehouse reads the confirmed cart, not the open cart, so any change after confirmation needs a new confirmation.
+
+[J-0019/0090 k=5b8173] Support staff can view a cart to help a buyer, but they can never change one; every change comes from the buyer.
+
+[J-0020/0090 k=6f6434] Prices shown in the cart are in the buyer's currency, rounded to two places, and the rounding happens only at the end.
+
+[J-0021/0090 k=e6e0c2] Brightleaf Tea Co. sells loose-leaf tea online and to cafes; the cart service holds every line item until checkout.
+
+[J-0022/0090 k=6e9722] A line item is a stock keeping unit and a quantity; the cart never stores a price, it asks the pricing rules each time.
+
+[J-0023/0090 k=3e104a] Wholesale buyers order in tins of twelve, so the cart must accept quantities above one without creating duplicate lines.
+
+[J-0024/0090 k=cfc6f0] The bulk discount applies once the cart total passes the threshold set by the finance team in the pricing rules page.
+
+[J-0025/0090 k=b02bac] Removing an item from the cart must take the line away entirely; a quantity of zero left in place confuses the invoice.
+
+[J-0026/0090 k=bff6ec] Seasonal blends are listed for a limited time, and a cart holding a retired blend must warn the buyer before checkout.
+
+[J-0027/0090 k=0a9311] Cafe accounts are invoiced monthly; their carts are saved between sessions and must survive a deploy of the service.
+
+[J-0028/0090 k=a8863c] The warehouse reads the confirmed cart, not the open cart, so any change after confirmation needs a new confirmation.
+
+[J-0029/0090 k=452478] Support staff can view a cart to help a buyer, but they can never change one; every change comes from the buyer.
+
+[J-0030/0090 k=7c4790] Prices shown in the cart are in the buyer's currency, rounded to two places, and the rounding happens only at the end.
+
+[J-0031/0090 k=2d2d8d] Brightleaf Tea Co. sells loose-leaf tea online and to cafes; the cart service holds every line item until checkout.
+
+[J-0032/0090 k=f4c160] A line item is a stock keeping unit and a quantity; the cart never stores a price, it asks the pricing rules each time.
+
+[J-0033/0090 k=daeb18] Wholesale buyers order in tins of twelve, so the cart must accept quantities above one without creating duplicate lines.
+
+[J-0034/0090 k=cef608] The bulk discount applies once the cart total passes the threshold set by the finance team in the pricing rules page.
+
+[J-0035/0090 k=4159cc] Removing an item from the cart must take the line away entirely; a quantity of zero left in place confuses the invoice.
+
+[J-0036/0090 k=06e032] Seasonal blends are listed for a limited time, and a cart holding a retired blend must warn the buyer before checkout.
+
+[J-0037/0090 k=a07b2e] Cafe accounts are invoiced monthly; their carts are saved between sessions and must survive a deploy of the service.
+
+[J-0038/0090 k=9eb178] The warehouse reads the confirmed cart, not the open cart, so any change after confirmation needs a new confirmation.
+
+[J-0039/0090 k=78067c] Support staff can view a cart to help a buyer, but they can never change one; every change comes from the buyer.
+
+[J-0040/0090 k=885e31] Prices shown in the cart are in the buyer's currency, rounded to two places, and the rounding happens only at the end.
+
+[J-0041/0090 k=e9a81b] Brightleaf Tea Co. sells loose-leaf tea online and to cafes; the cart service holds every line item until checkout.
+
+[J-0042/0090 k=299ed9] A line item is a stock keeping unit and a quantity; the cart never stores a price, it asks the pricing rules each time.
+
+[J-0043/0090 k=8ce1de] Wholesale buyers order in tins of twelve, so the cart must accept quantities above one without creating duplicate lines.
+
+[J-0044/0090 k=900095] The bulk discount applies once the cart total passes the threshold set by the finance team in the pricing rules page.
+
+[J-0045/0090 k=c08d43] Removing an item from the cart must take the line away entirely; a quantity of zero left in place confuses the invoice.
+
+[J-0046/0090 k=cd6390] Seasonal blends are listed for a limited time, and a cart holding a retired blend must warn the buyer before checkout.
+
+[J-0047/0090 k=db18d6] Cafe accounts are invoiced monthly; their carts are saved between sessions and must survive a deploy of the service.
+
+[J-0048/0090 k=25fbe0] The warehouse reads the confirmed cart, not the open cart, so any change after confirmation needs a new confirmation.
+
+[J-0049/0090 k=3368c7] Support staff can view a cart to help a buyer, but they can never change one; every change comes from the buyer.
+
+[J-0050/0090 k=2a6ec8] Prices shown in the cart are in the buyer's currency, rounded to two places, and the rounding happens only at the end.
+
+[J-0051/0090 k=21940b] Brightleaf Tea Co. sells loose-leaf tea online and to cafes; the cart service holds every line item until checkout.
+
+[J-0052/0090 k=fb1016] A line item is a stock keeping unit and a quantity; the cart never stores a price, it asks the pricing rules each time.
+
+[J-0053/0090 k=d74fa3] Wholesale buyers order in tins of twelve, so the cart must accept quantities above one without creating duplicate lines.
+
+[J-0054/0090 k=2c3b33] The bulk discount applies once the cart total passes the threshold set by the finance team in the pricing rules page.
+
+[J-0055/0090 k=0c13f3] Removing an item from the cart must take the line away entirely; a quantity of zero left in place confuses the invoice.
+
+[J-0056/0090 k=3078e5] Seasonal blends are listed for a limited time, and a cart holding a retired blend must warn the buyer before checkout.
+
+[J-0057/0090 k=e52233] Cafe accounts are invoiced monthly; their carts are saved between sessions and must survive a deploy of the service.
+
+[J-0058/0090 k=34df28] The warehouse reads the confirmed cart, not the open cart, so any change after confirmation needs a new confirmation.
+
+[J-0059/0090 k=912011] Support staff can view a cart to help a buyer, but they can never change one; every change comes from the buyer.
+
+[J-0060/0090 k=6303d1] Prices shown in the cart are in the buyer's currency, rounded to two places, and the rounding happens only at the end.
+
+[J-0061/0090 k=223841] Brightleaf Tea Co. sells loose-leaf tea online and to cafes; the cart service holds every line item until checkout.
+
+[J-0062/0090 k=948860] A line item is a stock keeping unit and a quantity; the cart never stores a price, it asks the pricing rules each time.
+
+[J-0063/0090 k=3fffa5] Wholesale buyers order in tins of twelve, so the cart must accept quantities above one without creating duplicate lines.
+
+[J-0064/0090 k=f56de6] The bulk discount applies once the cart total passes the threshold set by the finance team in the pricing rules page.
+
+[J-0065/0090 k=f1a4ca] Removing an item from the cart must take the line away entirely; a quantity of zero left in place confuses the invoice.
+
+[J-0066/0090 k=f2c85d] Seasonal blends are listed for a limited time, and a cart holding a retired blend must warn the buyer before checkout.
+
+[J-0067/0090 k=f05e3b] Cafe accounts are invoiced monthly; their carts are saved between sessions and must survive a deploy of the service.
+
+[J-0068/0090 k=22d390] The warehouse reads the confirmed cart, not the open cart, so any change after confirmation needs a new confirmation.
+
+[J-0069/0090 k=7229b1] Support staff can view a cart to help a buyer, but they can never change one; every change comes from the buyer.
+
+[J-0070/0090 k=efe3e7] Prices shown in the cart are in the buyer's currency, rounded to two places, and the rounding happens only at the end.
+
+[J-0071/0090 k=c2f315] Brightleaf Tea Co. sells loose-leaf tea online and to cafes; the cart service holds every line item until checkout.
+
+[J-0072/0090 k=4dc074] A line item is a stock keeping unit and a quantity; the cart never stores a price, it asks the pricing rules each time.
+
+[J-0073/0090 k=a6d725] Wholesale buyers order in tins of twelve, so the cart must accept quantities above one without creating duplicate lines.
+
+[J-0074/0090 k=223d6b] The bulk discount applies once the cart total passes the threshold set by the finance team in the pricing rules page.
+
+[J-0075/0090 k=40ceb6] Removing an item from the cart must take the line away entirely; a quantity of zero left in place confuses the invoice.
+
+[J-0076/0090 k=7caecf] Seasonal blends are listed for a limited time, and a cart holding a retired blend must warn the buyer before checkout.
+
+[J-0077/0090 k=9d3604] Cafe accounts are invoiced monthly; their carts are saved between sessions and must survive a deploy of the service.
+
+[J-0078/0090 k=55610a] The warehouse reads the confirmed cart, not the open cart, so any change after confirmation needs a new confirmation.
+
+[J-0079/0090 k=8b4015] Support staff can view a cart to help a buyer, but they can never change one; every change comes from the buyer.
+
+[J-0080/0090 k=c7c617] Prices shown in the cart are in the buyer's currency, rounded to two places, and the rounding happens only at the end.
+
+[J-0081/0090 k=4a2720] Brightleaf Tea Co. sells loose-leaf tea online and to cafes; the cart service holds every line item until checkout.
+
+[J-0082/0090 k=df67f7] A line item is a stock keeping unit and a quantity; the cart never stores a price, it asks the pricing rules each time.
+
+[J-0083/0090 k=f4f79c] Wholesale buyers order in tins of twelve, so the cart must accept quantities above one without creating duplicate lines.
+
+[J-0084/0090 k=a3c8d9] The bulk discount applies once the cart total passes the threshold set by the finance team in the pricing rules page.
+
+[J-0085/0090 k=4a9ada] Removing an item from the cart must take the line away entirely; a quantity of zero left in place confuses the invoice.
+
+[J-0086/0090 k=64f240] Seasonal blends are listed for a limited time, and a cart holding a retired blend must warn the buyer before checkout.
+
+[J-0087/0090 k=37f8ae] Cafe accounts are invoiced monthly; their carts are saved between sessions and must survive a deploy of the service.
+
+[J-0088/0090 k=cee576] The warehouse reads the confirmed cart, not the open cart, so any change after confirmation needs a new confirmation.
+
+[J-0089/0090 k=6b86b9] Support staff can view a cart to help a buyer, but they can never change one; every change comes from the buyer.
+
+[J-0090/0090 k=937722] Prices shown in the cart are in the buyer's currency, rounded to two places, and the rounding happens only at the end.
+
+LONG-ISSUE-END-OSPREY
