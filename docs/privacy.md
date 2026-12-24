@@ -2,7 +2,8 @@
 
 Short version: reading code sends nothing anywhere. Reading Jira and Confluence is optional, starts only when you
 sign in, only reads, and keeps what it read on your machine, outside every repository, until you sign out or lose
-the access.
+the access. The text of issues, comments and pages is kept as written, so it can hold personal information that
+people wrote into it.
 
 ## Code
 
@@ -44,13 +45,21 @@ your questions or your documents is sent to anyone. There is no hosted service, 
   issues.
 - Not kept: who reported, was assigned, wrote, commented or edited. An email address in a text becomes `[email]`; a
   mention or an account id becomes `[person]`. A change of a field that holds people says only that it changed.
-- **Limit:** a person's name written as plain words in a text is not recognised and stays in the text.
+- **The text itself can hold personal information.** Contexus removes what it can recognise by its form: the fields
+  that name people, email addresses, mentions and account ids. It does not understand what a text says. Whatever a
+  person wrote into an issue, a comment or a page is kept as written: a name in plain words ("ask Dana"), a phone
+  number, a postal address, a customer's details, anything about someone's health, pay or conduct. Treat the store
+  as holding whatever the documents you chose hold, and choose in `sources.json` with that in mind.
+- A person named that way cannot be found or removed by account: Contexus keeps no account id to find them by. Their
+  text goes when the document is edited at Atlassian and synced again, when it goes out of scope or can no longer be
+  read, or when you sign out.
 - The account that signed in is kept as a hash of its id (the folder name), not as the id, a name or an address.
 - The tokens are in a file only your user can read (0600). **Limit:** on Windows that mode is not enforced by the
   file system; the file is protected by your profile folder's own permissions.
 - The store is not encrypted by Contexus. Sign-in warns when the disk is not encrypted (FileVault, BitLocker, LUKS)
-  or when it cannot tell, and `sources status` shows it. Atlassian requires full-disk encryption for its data kept
-  outside its products.
+  or when it cannot tell, and `sources status` shows it. Atlassian requires full-disk encryption of
+  Marketplace cloud apps that keep its data outside its products; whether that rule reaches a tool on your own
+  machine is not settled, so an encrypted disk is the safe choice.
 
 ### When it is deleted
 
@@ -104,5 +113,7 @@ another account's place is refused. With no one signed in, no document is answer
 
 ## What stays open
 
-Listed in [preview-4-compliance.md](preview-4-compliance.md), and checked against Atlassian's published terms in
-[preview-4-compliance-review.md](preview-4-compliance-review.md).
+Listed in [preview-4-compliance.md](preview-4-compliance.md), and read against Atlassian's published terms in
+[preview-4-compliance-review.md](preview-4-compliance-review.md). Atlassian has not reviewed or approved Contexus, and
+nothing here says it complies with Atlassian's terms: some of what those terms ask of a tool like this is not
+settled by their text, and is listed there.

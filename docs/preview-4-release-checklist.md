@@ -56,9 +56,21 @@ None of these is a known defect in the code. Each needs a person, an approval or
 | B1 | **Windows.** Nothing of preview.4 has run on Windows: 74 new tests, the token file, the store's deletion while a file is open, BitLocker detection | you approve the push; CI runs | the three CI jobs are green on Windows, or section 5 is run by hand on a Windows machine |
 | B2 | **Linux on x64, in CI.** Linux was run locally in an arm64 container only, on Node.js 24 and not 22, and without the upgrade from preview.1 | the same push | the three CI jobs are green on Linux |
 | B3 | **The Rovo credit meter.** It read 0 of 50 before the second sign-in. About ten syncs and three direct read calls followed | you, as site admin | it still reads 0; read once more a day later, since Atlassian may post usage late. Since 2026-12-03 Atlassian bills credits past the allowance by default |
-| B4 | **Atlassian's terms: your acceptance.** Reviewed on 2026-12-24 against Atlassian's published terms and MCP documentation ([preview-4-compliance-review.md](preview-4-compliance-review.md)). No text read requires Atlassian's written approval, a listing or a certification, and no release-blocking deficiency was found. Three interpretations are left unresolved by the texts: whether the Developer Terms bind a project that never registered; whether the security requirements (full-disk encryption, tokens stored encrypted) reach a tool that is not a Marketplace cloud app; whether a sync that keeps a copy is an accepted use of the MCP server | you | you accept the three for a preview, or ask Atlassian first; your decision is written into the review's section 4 |
+| B4 | ~~**Atlassian's terms**~~ **Accepted for the preview (2026-12-24), as documented uncertainties and not as confirmed compliance.** Atlassian's published terms and MCP pages were read against what is built ([preview-4-compliance-review.md](preview-4-compliance-review.md)): no text asks for written approval, a listing or a certification, and no release-blocking deficiency was found. Atlassian has not reviewed or approved Contexus, and no document may say it is approved, certified or compliant | you | accepted for a preview. **Still open before public distribution:** the six points of the review's section 4, listed below |
 | B6 | ~~**The registry name**~~ **Done (2026-12-24):** `io.github.krishnachaitanyaprod/contexus`, the name inside both packages, is approved, and `server.json` is valid against the registry's schema ([mcp-registry.md](mcp-registry.md)). Nothing is submitted; the listing follows B5 | you | approved; the packages were not built again |
 | B5 | **The release itself:** the tag, the publish to npm (`--tag next`) and NuGet, the package pages | you | you decide to; nothing here does it. `docs/privacy.md` must be on the `main` branch when the packages are published: both READMEs link to it there, and it is the privacy notice |
+
+**Contractual uncertainties to review before public distribution** (a release beyond a preview, or any listing).
+None is settled by Atlassian's published texts; each is in the review's section 4:
+
+1. whether the Developer Terms bind a project that never registered as a developer;
+2. whether the security requirements (full-disk encryption, tokens stored encrypted) reach a tool that is not a
+   Marketplace cloud app;
+3. whether a sync that keeps a copy is an accepted use of Atlassian's MCP server;
+4. whether personal information inside document text makes Contexus an app "storing personal data", with duties
+   to report and erase that it has no means to carry out by account;
+5. whether the licence and the privacy page are the end-user terms and the "conspicuous" notice the Terms ask for;
+6. how the 48-hour incident duty works with no developer account.
 
 A standing duty once released, not a blocker: a vulnerability found in Contexus that touches Atlassian data is told
 to Atlassian within 48 hours, through the link in its

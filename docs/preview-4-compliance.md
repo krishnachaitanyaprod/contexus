@@ -2,7 +2,7 @@
 
 Development goes ahead without Atlassian's written answer (decision of 2026-12-23). Each question below must be settled, or knowingly accepted, before preview.4 is published to npm or NuGet. "Built" says what the code does today, so a reviewer can tell what would change.
 
-**Reviewed on 2026-12-24** against Atlassian's published terms and MCP documentation: [preview-4-compliance-review.md](preview-4-compliance-review.md). No text read requires Atlassian's written approval, a listing or a certification, and no release-blocking deficiency was found. The outcome is marked under each question as **Review:**. Three interpretations stay unresolved by the texts (review, section 4) and wait on the owner's acceptance.
+**Reviewed on 2026-12-24** against Atlassian's published terms and MCP documentation: [preview-4-compliance-review.md](preview-4-compliance-review.md). No text read requires Atlassian's written approval, a listing or a certification, and no release-blocking deficiency was found. The outcome is marked under each question as **Review:**. Six points stay unresolved by the texts (review, section 4). On 2026-12-24 the owner accepted the first three as documented uncertainties for the preview, not as confirmed compliance; all six are to be reviewed before public distribution. Atlassian has not reviewed or approved Contexus.
 
 The question sent to Atlassian is in [spike/atlassian-mcp/RETENTION-QUESTION.md](../spike/atlassian-mcp/RETENTION-QUESTION.md). The sources are listed in [preview-4-plan.md §4a](preview-4-plan.md).
 
@@ -43,13 +43,13 @@ Questions 3, 5, 7 and 8 were decided on 2026-12-23; what is left of them is mark
    - **Decided (2026-12-23): mentions become `[person]`.** Every stored text has Jira wiki mentions, Confluence user links and Atlassian account ids replaced, and the readers will replace the mention nodes they parse.
    - **Left:** a name written as plain words ("ask Dana") is not recognised; recognising it would need a name model. Whether the reply's mention format is caught is spike check 6.
    - **Open:** whether Contexus must use the personal data reporting API. Atlassian describes it for 3LO apps with an owning account, which a dynamically registered client doesn't have.
-   - **Review:** the API is for apps that store personal data, and exists for Connect and console-made 3LO apps only. Atlassian recommends storing none, which is what is built. Nothing to report by account id; not a blocker.
+   - **Review:** the API is for apps that store personal data, and exists for Connect and console-made 3LO apps only. Atlassian recommends storing none. Identifiers are not kept, so nothing can be reported by account id; but the text of documents is kept as written and can hold personal information. Whether that makes Contexus an app "storing personal data" is unresolved (review, section 4, point 4). No blocker found.
 9. **How soon must a removal of access take effect?** Seen on the test site on 2026-12-24: after the app is removed, the access token already issued keeps reading (it had eight hours left), and only the renewal is refused.
    - **Built:** every sync renews first, so the next sync signs out and deletes everything kept. Between syncs nothing asks Atlassian; replies mark documents NOT CONFIRMED once the last sync is older than `freshness_minutes`.
    - **Decided (2026-12-24): sync by freshness is kept.** No renewal before every answer. The time until a removal takes effect is written down as it is in [privacy.md](privacy.md), "How soon a removal of access is noticed": given as confirmed for at most `freshness_minutes` after the last finished sync; kept on the machine until the next sync, which with sync by hand may never come.
    - **Review:** no text read gives a time. Nothing more is asked than what is built and documented.
 6. **Deleted accounts.** Atlassian expects stored personal data to be checked at least every 7 days. If question 5 leaves no names or account ids in the store, this may not apply. That needs confirming.
-   - **Review:** as question 5: no account id or name field is kept, so there is nothing to check by account.
+   - **Review:** as question 5: no account id or name field is kept, so there is nothing to check by account. A deleted person's name written as plain words in a text stays until the document changes, goes out of scope, or the user signs out.
 7. **Content kept after sign-in is lost.**
    - **Decided (2026-12-23): deleted at once.** A renewal refused, or renewed for another account or for more than reading, signs the identity out and deletes its tokens and store with all history; signing in again starts from nothing. Signing in as another account signs the earlier one out the same way, so no store is left whose access is never checked again.
    - **Cost:** a refresh token that expires from disuse also means syncing again from the start.

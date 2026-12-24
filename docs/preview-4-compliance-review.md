@@ -7,8 +7,9 @@ not say Contexus "complies": it says what each text asks, of whom, and what the 
 **Result in short.** No text read requires Atlassian's written approval, a Marketplace listing, a registration in
 the developer console or a certification before a tool like this is distributed. No release-blocking deficiency was
 found in the code. Two things a privacy notice must say under the Developer Terms were missing from
-[privacy.md](privacy.md) and are added with this review. Three interpretations stay unresolved by the texts; they are
-listed in section 4 for the owner to accept or to ask about.
+[privacy.md](privacy.md) and are added with this review. Six points stay unresolved by the texts (section 4). The
+owner accepted the first three as documented uncertainties for the preview on 2026-12-24; none is confirmed, and
+all six are to be reviewed before public distribution.
 
 ## 1. What was read
 
@@ -71,7 +72,7 @@ of 2c. "Recommended" means should, recommend or best practice, or a must written
 | **2. Do the Developer Terms and security requirements apply** | See 2c. If they do: consent and no sale (9.2), terms for the end user (9.4), a privacy notice (9.5), "industry-standard security measures" and the Security Requirements "for Marketplace Apps" (9.6), notice of a security incident within 48 hours (9.7) | Mandatory if the Terms bind. Whether they bind: **unresolved** | Row by row in section 3a | **No blocker.** Two sentences were missing from the privacy notice; added with this review |
 | **3. Encryption at rest** | SEC 2: End User Data "stored by an application outside of the Atlassian product or users' browser must ensure full disk encryption at-rest." FAQ: "These requirements currently apply to Connect apps, Forge apps, Forge apps that egress data, and Trello apps", and "we require you to enable full disk encryption (FDE) (disk level) on your server" | A must, written for Marketplace cloud apps and the vendor's server. A file on the user's own disk is not spoken of. Reach here: **unresolved** (through TERMS 9.6) | Not encrypted by Contexus. Sign-in and `sources status` say whether the disk is encrypted, or that it cannot be told | **Not a blocker.** Where the user's disk is encrypted the rule's own wording is met; where not, the user is told. Encrypting the store stays a possible later change, not something a text read requires of this tool |
 | **4. Where tokens are kept** | SEC 5: "An application must securely store and manage secrets, which include OAuth tokens… They cannot be stored in places that are easily accessible", naming source code, URLs, referer headers and logs. SEC, 3LO table: OAuth secrets "must be stored encrypted". MCP-AUTH: "Use official OAuth flows—avoid custom or hardcoded tokens." | SEC 5: a must for Marketplace cloud apps. "Stored encrypted": a must for 3LO apps made in the developer console, which Contexus is not | A file only the user can read (0600), outside every repository, never in a log, a reply or a package. Windows: the profile folder's permissions | **SEC 5 met in substance. "Stored encrypted" not met to the letter,** if it reached this tool; on its face it does not. Not a blocker; the OS keychain stays the better place, later |
-| **5 and 6. Personal data reporting, deleted accounts** | PRIV: "All apps storing personal data must report user personal data, using the Personal data reporting API", every 7 days; and "we recommend that your apps do not store any user personal data… If you choose this approach, you don't need to read the rest of this guide." The API exists for Connect apps and for "OAuth 2.0 authorization code grants (3LO) apps only", called with "the account that owns the app" | Mandatory for apps that store personal data by account id. Nothing is said for a client registered with the MCP server, which has no owning account | No name, address, avatar or account id is kept; mentions become `[person]`; the identity is a hash | **On the recommended path:** nothing to report by account id. Limit already written: a name typed as plain words stays in the text. Not a blocker |
+| **5 and 6. Personal data reporting, deleted accounts** | PRIV: "All apps storing personal data must report user personal data, using the Personal data reporting API", every 7 days; and "we recommend that your apps do not store any user personal data… If you choose this approach, you don't need to read the rest of this guide." The API exists for Connect apps and for "OAuth 2.0 authorization code grants (3LO) apps only", called with "the account that owns the app" | Mandatory for apps that store personal data by account id. Nothing is said for a client registered with the MCP server, which has no owning account | No name, address, avatar or account id is kept; mentions become `[person]`; the identity is a hash | **Nothing can be reported by account id, and no blocker was found.** But it is not true that no personal data is kept: the text of documents is kept as written and can hold personal information (a name in plain words, a phone number, a customer's details). Whether such text makes Contexus an app "storing personal data" under PRIV, with its duties to report and to erase on request, is **unresolved** (section 4, point 4) |
 | **9. How soon a removal of access must take effect** | No text gives a time. PRIV: "should erase" when consent is revoked. MCP-GH: users "can revoke their own app authorizations from their profile settings"; no page says how fast that takes effect, and on the test site a token already given kept working | Recommended only | Every sync renews first; a refusal deletes everything. Replies stop giving content as confirmed after `freshness_minutes` | **Met as far as anything is asked;** the window is documented as it is |
 | **9 (second). Automatic sync and TERMS 6(d)** | The clause now reads: no "calls to the Atlassian Platform that are not driven by a request from an end user **or the Marketplace App itself**" | Mandatory if the Terms bind | Automatic sync runs only when turned on, and only when a question is asked | **Settled.** The wording quoted in the earlier page was incomplete: calls made by the app itself are allowed |
 | **10. Using the MCP server to sync** | The MCP pages allow "any app with MCP support" and say nothing on syncing or keeping. "Real-time access" describes the product and limits nothing. AUP bars "automated systems to send more request messages to our servers than a human could reasonably send in the same period of time by using a normal browser" and "going far beyond the use parameters for any given service as described in its corresponding documentation"; TERMS 4 lets Atlassian set limits | No prohibition and no express permission. AUP binds the user of the services | Read tools only, one request at a time, waiting on 429 and Retry-After; only what `sources.json` chooses; a sync only when asked for or when a question finds the store old | **No requirement found that is not met.** That a sync is an accepted use is **unresolved**: the texts are silent. A very large project read in one sync is the case nearest the AUP's wording |
@@ -106,17 +107,38 @@ forms seen only in part), 15 (a wide JQL filter) and 16 (issue keys read from th
 3. **Whether a sync that keeps a copy is a use of the MCP server Atlassian accepts** (questions 1 and 10). No text
    forbids it and none allows it in words.
 
+4. **Whether personal information inside document text makes Contexus an app "storing personal data"** under the
+   privacy guide (questions 5 and 6). Identifiers are removed; free text is not understood and is kept as written.
+   The reporting API works by account id and is not offered to a client like this one, so the duty could not be
+   carried out even if it applied. A person's request to erase can be met only at the source: by editing the
+   document at Atlassian and syncing, or by signing out.
+5. **Whether the licence in the packages is the "legally adequate agreement" with the end user** that TERMS 9.4
+   asks for, and whether [privacy.md](privacy.md), a page in the repository linked from the package pages, is
+   "conspicuous" enough for 9.5.
+6. **How TERMS 9.7 works without a developer account:** it asks for a contact "in your developer account", and the
+   project has none.
+
 **Is a written answer from Atlassian necessary?** No text read makes one a condition of distributing the tool. An
-answer would be needed only to turn these three from "not forbidden by anything read" into "confirmed", and it could
-only be had from Atlassian because the published texts stop short of the case. Without it they are risks the owner
-accepts knowingly: the worst outcome the texts name is that Atlassian limits or ends the access (TERMS 4 and its
-termination clauses), or that a customer's admin closes it (MCP-DOM). The question already drafted
-([RETENTION-QUESTION.md](../spike/atlassian-mcp/RETENTION-QUESTION.md)) covers the three.
+answer would be needed only to turn these from "not forbidden by anything read" into "confirmed", and it could only
+be had from Atlassian because the published texts stop short of the case. The worst outcome the texts name is that
+Atlassian limits or ends the access (TERMS 4 and its termination clauses), or that a customer's admin closes it
+(MCP-DOM). The question already drafted ([RETENTION-QUESTION.md](../spike/atlassian-mcp/RETENTION-QUESTION.md))
+covers the first three.
+
+### Decision of the owner (2026-12-24)
+
+Points 1 to 3 are **accepted as documented uncertainties for the preview, not as confirmed compliance.** Atlassian
+has not been asked to approve Contexus and has not approved it. Nothing in the packages, the documents or the
+release notes may say or imply that Contexus is approved by Atlassian, certified, or compliant with its terms.
+
+**To review before public distribution** (a release beyond a preview, or any listing): all six points above, with
+whatever Atlassian's terms and MCP pages say by then, since they changed twice in the month before this review; and
+whether to put the drafted question to Atlassian.
 
 ## 5. What this review changed
 
 - [privacy.md](privacy.md): a short section saying who answers for the copy, that it is shared with no one, and
-  where it is stored.
+  where it is stored; and that the text of documents is kept as written and can hold personal information.
 - [preview-4-compliance.md](preview-4-compliance.md): each question marked with the outcome above.
 - [preview-4-release-checklist.md](preview-4-release-checklist.md): blocker B4 no longer waits on Atlassian's answer;
-  it waits on the owner's acceptance of section 4. No code changed and no package was built again.
+  the owner accepted section 4's first three points for the preview, as uncertainties. No code changed and no package was built again.
