@@ -332,3 +332,27 @@ test('a line of code that names an issue ties the issue to the file, with the fi
   assert.deepEqual(links.map(i => i.dst), ['Shipping rules'], JSON.stringify(out.map(i => [i.rel, i.dst, i.rule])));
   assert.match(links[0].how, /the text gives the page's address/);
 });
+
+test('code kept in a folder below the top of its git repository: commits and lines that name an issue are tied by the paths the code store uses', () => {
+  const top = mkdtempSync(join(tmpdir(), 'ctx-correlate-sub-'));
+  const svc = join(top, 'services', 'shop');
+  const g = (...a) => { const r = spawnSync('git', ['-C', top, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const put = (p, t) => { mkdirSync(dirname(join(top, p)), { recursive: true }); writeFileSync(join(top, p), t); };
+  try {
+    g('init', '-q');
+    put('README.md', 'Top of the repository. KAN-1 is mentioned here, outside the service.\n');
+    put('services/shop/package.json', JSON.stringify({ name: 'shop-svc' }));
+    put('services/shop/src/ship.ts', 'export function shipFree(total: number): boolean {\n  return total > 50;\n}\n');
+    put('services/other/src/x.ts', 'export const x = 1; // KAN-1\n');
+    g('add', '-A'); g('commit', '-qm', 'KAN-1: ship free over 50');
+    put('services/shop/src/ship.ts', 'export function shipFree(total: number): boolean {\n  // KAN-2: stock is checked elsewhere\n  return total > 50;\n}\n');
+    g('add', '-A'); g('commit', '-qm', 'A note');
+    const at = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: env() });
+    assert.equal(at(svc, 'index', '.').status, 0);
+    writeFileSync(join(svc, '.ctx', 'sources.json'), JSON.stringify({ atlassian: { site: Site, jira: { projects: ['KAN'] }, confluence: { spaces: ['ENG'] } } }));
+    const r = JSON.parse(at(svc, 'retrieve', 'impact', 'entity=shipFree', 'format=json').stdout);
+    const tied = r.items.filter(i => i.rule === 'git.issue-key' || i.rule === 'code.issue-key').map(i => [i.rule, i.source.key, i.how.replace(/commit [0-9a-f]{12} of \d{4}-\d\d-\d\d/, 'commit')]);
+    assert.deepEqual(tied.sort(), [['code.issue-key', 'KAN-2', 'src/ship.ts names KAN-2 on line 2'], ['git.issue-key', 'KAN-1', 'commit names KAN-1 and changed src/ship.ts: "KAN-1: ship free over 50"']], JSON.stringify(r.items.map(i => [i.section, i.dst, i.rule])) + r.notes.join('|'));
+    assert.ok(!JSON.stringify(r.items).includes('services/other') && !JSON.stringify(r.items).includes('README.md'), 'files outside the folder read are not tied');
+  } finally { rmSync(top, { recursive: true, force: true }); }
+});

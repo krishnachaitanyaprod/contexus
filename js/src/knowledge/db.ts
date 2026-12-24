@@ -78,7 +78,9 @@ export function open(path: string, tenant: string, identity: string): Database {
   const fresh = !existsSync(path);
   if (fresh) mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
-  db.exec('PRAGMA secure_delete = ON; PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = OFF;');
+  // A sync and a question may use the store at once (a question while a sync writes, two syncs): each waits for the
+  // other for up to ten seconds and then goes on, where without this it would fail at once with "database is locked".
+  db.exec('PRAGMA busy_timeout = 10000; PRAGMA secure_delete = ON; PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = OFF;');
   if (fresh) {
     db.exec(Schema);
     const put = db.prepare('INSERT INTO info(key, value) VALUES (?, ?)');
@@ -140,6 +142,7 @@ function derive(db: Database, doc: Pick<Doc, 'id' | 'key' | 'title' | 'url'>, ve
 export function openForReading(path: string): Database | null {
   if (!existsSync(path)) return null;
   const db = openReadOnly(path);
+  db.exec('PRAGMA busy_timeout = 10000');
   if (infoOf(db).format !== Format) { db.close(); throw new KnowledgeError(`${path} is not a knowledge store this version reads`); }
   return db;
 }

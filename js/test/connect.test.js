@@ -89,7 +89,9 @@ async function handle(req, res) {
 
 let diskEncryption = 'on';
 const env = () => ({ ...process.env, CONTEXUS_DISK_ENCRYPTION: diskEncryption, CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: `${base}/v2/mcp`, CONTEXUS_NO_BROWSER: '1', CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_RENEW_PAUSE_MS: '20' });
-const run = (...args) => spawnSync(process.execPath, [bin, ...args], { cwd: repo, encoding: 'utf8', env: env() });
+/** Everything any command of this file printed, to be searched for tokens at the end. */
+const printed = [];
+const run = (...args) => { const r = spawnSync(process.execPath, [bin, ...args], { cwd: repo, encoding: 'utf8', env: env() }); printed.push(r.stdout, r.stderr); return r; };
 
 /** Runs `sources sign-in` and plays the person: opens the address it prints, which the stand-in sends back to localhost. */
 function runAsync(...args) {
@@ -97,7 +99,7 @@ function runAsync(...args) {
     const p = spawn(process.execPath, [bin, ...args], { cwd: repo, env: env() });
     let stdout = '', stderr = '';
     p.stdout.on('data', d => { stdout += d; }); p.stderr.on('data', d => { stderr += d; });
-    p.on('close', status => done({ status, stdout, stderr }));
+    p.on('close', status => { printed.push(stdout, stderr); done({ status, stdout, stderr }); });
   });
 }
 function signIn(port) {
@@ -110,7 +112,7 @@ function signIn(port) {
       const m = err.match(/(http:\/\/127\.0\.0\.1:\d+\/authorize\?\S+)/);
       if (m && !opened) { opened = true; fetch(m[1]).catch(() => {}); }
     });
-    p.on('close', status => done({ status, out, err }));
+    p.on('close', status => { printed.push(out, err); done({ status, out, err }); });
   });
 }
 
@@ -289,6 +291,19 @@ test('several syncs at once renew one after another: each rotated refresh token 
   store.close();
   const all = await Promise.all([1, 2, 3, 4, 5].map(() => runAsync('sources', 'sync')));
   for (const r of all) assert.doesNotMatch(r.stderr, /no longer allows|refused|signed out/, r.stderr);
+  // One sync of a store at a time: the others say that one is running and leave, or run after it.
+  const left = all.filter(r => /another sync of these documents is running \(process \d+\); this one was not started/.test(r.stderr));
+  assert.ok(left.length < all.length, 'one of them ran');
+  assert.ok(left.every(r => r.status === 1));
+  const lock = join(home.tenantDir(Tenant), identity, 'sync.lock');
+  assert.ok(!existsSync(lock), 'the lock is taken away at the end');
+  // A lock left by a sync that was killed is taken over; one held by a process that runs is respected, quietly for an automatic sync.
+  writeFileSync(lock, '2147483646');
+  assert.doesNotMatch((await runAsync('sources', 'sync')).stderr, /another sync/);
+  writeFileSync(lock, String(process.pid));
+  const held = await runAsync('sources', 'sync', '--auto');
+  assert.deepEqual([held.status, held.stderr], [0, '']);
+  rmSync(lock);
   assert.equal(auth.currentIdentity(Tenant), identity);
   assert.ok(existsSync(home.storePath(Tenant, identity)));
   assert.equal((await auth.access(Tenant, true)).identity, identity, 'the refresh token kept at the end still renews');
@@ -461,4 +476,19 @@ test('sync: a scope taken out of sources.json takes its documents with it', asyn
   assert.equal(engine.dropUnconfigured(db, ['jira:project:SHOP']), 1);
   assert.deepEqual(db.prepare('SELECT id FROM documents').all().map(r => r.id), ['jira:b:1']);
   db.close();
+});
+
+test('no command printed a token, and no token is anywhere but the identity\'s own token file', () => {
+  const tokens = [...fake.access.keys(), ...fake.refresh.keys(), 'SECRET-THAT-MUST-NOT-BE-KEPT'];
+  assert.ok(tokens.length > 20 && printed.length > 40, `${tokens.length} tokens were issued and ${printed.length} outputs kept`);
+  const all = printed.join('\n');
+  for (const t of tokens) assert.ok(!all.includes(t), 'a token was printed');
+  // The middle of an access token names the account: not printed either.
+  assert.ok(!all.includes(Account) && !all.includes(Buffer.from(JSON.stringify({ sub: Account, iat: 1 })).toString('base64url')));
+  const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+  for (const f of [...walk(homeDir), ...walk(repo)]) {
+    if (/tokens\.json$/.test(f)) { if (process.platform !== 'win32') assert.equal(statSync(f).mode & 0o777, 0o600, f); continue; }
+    const bytes = readFileSync(f).toString('latin1');
+    for (const t of tokens) assert.ok(!bytes.includes(t), `${f} holds a token`);
+  }
 });

@@ -143,6 +143,8 @@ export function attach(db: Database, root: string, at: string | null, by: Knowle
   const path = home.storePath(c.tenant, identity);
   try { home.checkOutsideRepositories(path, root); } catch (e) { k.problem = (e as Error).message; return k; }
   if (!existsSync(path)) { k.problem = `nothing has been synced for ${c.tenant} by this identity yet`; return k; }
+  // A sync may be writing the store now: wait for it instead of failing.
+  db.exec('PRAGMA busy_timeout = 10000');
   db.exec(`ATTACH DATABASE '${path.replace(/'/g, "''")}' AS k`);
   const info = infoOf(db, 'k.');
   if (info.format !== Format || info.tenant !== c.tenant || info.identity !== identity) {

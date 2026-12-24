@@ -120,3 +120,23 @@ test('a sync killed at a random point, twenty times: the store is whole after ea
     for (let i = 0; i < Math.floor(Rounds / 4); i++) assert.ok(!bytes.includes(`CHECK${i}V`), `${f} still holds text of deleted issue ${i}`);
   }
 });
+
+test('questions asked of the store while a sync writes to it are answered, each from a whole state', { timeout: 60_000 }, async () => {
+  const path = join(dir, 'busy', 'knowledge.db');
+  const first = await child(path, 1);
+  assert.equal(first.status, 0, first.err);
+  const writing = child(path, Rounds);
+  let asked = 0, done = false;
+  writing.then(() => { done = true; });
+  while (!done) {
+    const db = k.openForReading(path);
+    assert.ok(db, 'the store opens for reading while it is written');
+    try {
+      whole(db, `question ${asked} during the sync`);
+      asked++;
+    } finally { db.close(); }
+    await pause(3);
+  }
+  assert.equal((await writing).status, 0);
+  assert.ok(asked >= 5, `${asked} questions were asked while the sync ran`);
+});

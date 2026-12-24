@@ -1,8 +1,8 @@
 // contexus sources status|sign-in|sign-out|sync [--in <folder>] [--json]
 // The only commands that reach the network. sign-in asks the person to approve read-only access in their browser;
 // sync reads the configured scopes; sign-out takes the access back and deletes everything kept for the identity.
-import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import * as home from './home.js';
 import * as overlay from './overlay.js';
 import * as auth from './auth.js';
@@ -51,6 +51,20 @@ export async function run(args: string[], say: (s: string) => void, tell: (s: st
   const identity = home.identityOf(c.tenant);
   if (!identity) { tell(`contexus sources sync: ${auth.signedOutReason(c.tenant) ? `signed out: ${auth.signedOutReason(c.tenant)}` : 'no identity is signed in'}; run contexus sources sign-in`); return 3; }
   const quiet = args.includes('--auto');
+  // One sync of a store at a time: a second one started meanwhile (two questions with automatic sync on, a person and
+  // an agent) would read the same documents again and number the same Jira states twice. It leaves, and says why.
+  const lock = join(dirname(home.storePath(c.tenant, identity)), 'sync.lock');
+  mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });
+  const mine = () => { try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); return true; } catch { return false; } };
+  if (!mine()) {
+    let pid = NaN;
+    try { pid = Number(readFileSync(lock, 'utf8').trim()); } catch { /* gone meanwhile */ }
+    let alive = false;
+    try { if (Number.isInteger(pid) && pid > 0) { process.kill(pid, 0); alive = true; } } catch (e) { alive = (e as NodeJS.ErrnoException).code === 'EPERM'; }
+    // Left by a sync that was killed: taken over.
+    if (!alive) { rmSync(lock, { force: true }); if (!mine()) alive = true; }
+    if (alive) { if (!quiet) tell(`contexus sources sync: another sync of these documents is running${Number.isInteger(pid) ? ` (process ${pid})` : ''}; this one was not started`); return quiet ? 0 : 1; }
+  }
   const db = open(home.storePath(c.tenant, identity), c.tenant, identity);
   let lost = false;
   try {
@@ -93,6 +107,7 @@ export async function run(args: string[], say: (s: string) => void, tell: (s: st
     return failed ? 1 : 0;
   } finally {
     db.close();
+    rmSync(lock, { force: true });
     // Signed out during the sync: what is kept for the identity was deleted then, except a file still open (Windows).
     if (lost || home.identityOf(c.tenant) !== identity) auth.removeIdentity(c.tenant, identity);
   }
