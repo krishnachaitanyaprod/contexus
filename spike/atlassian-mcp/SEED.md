@@ -8,6 +8,16 @@ The work is done in rounds. Do round 0 and round 1, then tell me. I sign in and 
 
 ---
 
+## Free plan first (decision of 2026-12-23)
+
+Sign-in, full harvesting and incremental sync are checked on the **Free** plan first. The Standard trial waits until permission revocation is tested. On Free the minimum is:
+
+- **Identity:** you sign in as yourself. Robin Tester, and the check that a non-admin can approve the access, wait for Standard.
+- **Jira:** only KAN. Create SHOP-1 to SHOP-4. Skip SHOP-5 and VEND-1, which are only there to be moved to VEND. On SHOP-2, write all three comments yourself and @mention yourself in the second one.
+- **Confluence:** BSHOP with *Pricing rules*, *Cart service design*, *Cart API: remove item* and *Holiday promo 2026*. Skip *Supplier terms*, which is only there to be restricted.
+- **Round 2:** as written, except step 7, the move to VEND.
+- **Round 3 on Free:** delete SHOP-4, trash and then purge the promo page, and finally remove the "Contexus" connected app from your own account. Restricting a page and removing a person from a project wait for Standard.
+
 ## Round 0: site and people
 
 1. **Site.** Create an Atlassian Cloud site with Jira and Confluence on the **Standard trial**, not Free. Free has no page restrictions, so it can't test loss of access. You are the site's admin.
@@ -26,12 +36,14 @@ The work is done in rounds. Do round 0 and round 1, then tell me. I sign in and 
 
 ### Jira
 
-Create two **team-managed** projects:
+Use the existing project `KAN` as the shop project, and create one more **team-managed** project:
 
 | Project | Key | Access | Members |
 |---|---|---|---|
-| Brightleaf Shop | `SHOP` | Open | everyone |
+| (existing) | `KAN` | Open | everyone |
 | Brightleaf Vendors | `VEND` | **Private** | you and Robin Tester |
+
+Below, "SHOP-1" to "SHOP-6" mean the KAN issues you create in that order; write down the key each one gets (for example KAN-4 if KAN-1 to KAN-3 already exist). The check words keep the SHOP names.
 
 **SHOP-1** (Story) · *Raise the bulk discount threshold to 150*
 
@@ -163,7 +175,7 @@ Do this only when I ask. Make the changes as admin; the spike stays signed in as
 After I sync, I'll ask for these two:
 
 5. **Purge** *Holiday promo 2026* from the space's trash.
-6. As Robin Tester: profile → Account settings → Connected apps. **Remove access** for "Contexus feasibility spike". I then check that renewal fails cleanly.
+6. As Robin Tester: profile → Account settings → Connected apps. **Remove access** for "Contexus". I then check that renewal fails cleanly.
 
 ## Afterwards
 
