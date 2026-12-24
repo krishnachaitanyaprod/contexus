@@ -223,7 +223,7 @@ modified date, or CQL `lastmodified >= ...` for page trees; Data Center uses CQL
 
 **Deletions and permissions.** Neither API reports deletions to a search. Each sync also lists every id in scope
 (ids only, cheap) and compares with the store. An id that disappeared is fetched once:
-- Confluence `trashed` → state `trashed`; purged or 404 → `gone`;
+- Confluence `trashed` → removed, as if deleted (decision of 2026-12-23); purged or 404 → `gone`;
 - Jira 404 means "deleted, or you may not see it", and the API does not say which → state `not visible`, with the
   date. The reply says exactly that and does not claim deletion;
 - 403 or a page restriction → `not visible`.

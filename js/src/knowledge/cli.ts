@@ -11,6 +11,7 @@ import { open, openForReading, noteSync } from './db.js';
 import { Mcp } from './mcp.js';
 import { syncScopes, dropUnconfigured } from './engine.js';
 import { connectorFor } from './connectors.js';
+import * as disk from './disk.js';
 
 export const Usage = `contexus sources status [--in <folder>] [--json]   what is configured, who is signed in, what was synced
 contexus sources sign-in [--in <folder>] [--port <n>]   approve read-only access in the browser
@@ -33,7 +34,9 @@ export async function run(args: string[], say: (s: string) => void, tell: (s: st
     try {
       const r = await auth.signIn(c.tenant, s => tell(s), port);
       say(`Signed in to ${c.tenant} as ${r.identity} (an opaque id; no name or email is kept), to read only: ${r.scope ?? 'scopes not stated by Atlassian'}.`);
-      if (r.replaced) say(`The identity signed in before (${r.replaced}) is no longer answered for; its documents stay apart. Sign it in and out to delete them.`);
+      if (r.replaced) say(`The identity signed in before (${r.replaced}) was signed out: its access was ${r.revokedReplaced ? 'taken back at Atlassian' : 'not confirmed as taken back at Atlassian'}, and every document kept for it was deleted.`);
+      const w = disk.warning(home.storePath(c.tenant, r.identity));
+      if (w) tell(w);
       return 0;
     } catch (e) { tell(`contexus sources sign-in: ${(e as Error).message}`); return 3; }
   }
@@ -49,6 +52,7 @@ export async function run(args: string[], say: (s: string) => void, tell: (s: st
   if (!identity) { tell(`contexus sources sync: ${auth.signedOutReason(c.tenant) ? `signed out: ${auth.signedOutReason(c.tenant)}` : 'no identity is signed in'}; run contexus sources sign-in`); return 3; }
   const quiet = args.includes('--auto');
   const db = open(home.storePath(c.tenant, identity), c.tenant, identity);
+  let lost = false;
   try {
     const dropped = dropUnconfigured(db, c.scopes);
     if (dropped > 0 && !quiet) say(`Removed ${dropped} documents whose scope is no longer configured.`);
@@ -68,14 +72,19 @@ export async function run(args: string[], say: (s: string) => void, tell: (s: st
         }
       } catch (e) {
         failed = true;
-        for (const s of scopes) noteSync(db, source, s, started, 'failed', (e as Error).message.slice(0, 500));
         tell(`contexus sources sync: ${(e as Error).message}`);
-        if (e instanceof auth.SignedOut) return 3;
+        // Signed out: the store was deleted, so nothing more is written to it.
+        if (e instanceof auth.SignedOut) { lost = true; return 3; }
+        for (const s of scopes) noteSync(db, source, s, started, 'failed', (e as Error).message.slice(0, 500));
       }
     }
     if (unbuilt > 0 && !failed) return 2;
     return failed ? 1 : 0;
-  } finally { db.close(); }
+  } finally {
+    db.close();
+    // Signed out during the sync: what is kept for the identity was deleted then, except a file still open (Windows).
+    if (lost || home.identityOf(c.tenant) !== identity) auth.removeIdentity(c.tenant, identity);
+  }
 }
 
 function status(root: string, c: overlay.Config | null, json: boolean, say: (s: string) => void): number {
@@ -93,12 +102,13 @@ function status(root: string, c: overlay.Config | null, json: boolean, say: (s: 
   const syncs = lastSyncs(root) ?? c.scopes.map(scope => ({ scope, at: null, outcome: null }));
   const reason = identity ? null : auth.signedOutReason(c.tenant);
   const report = { configured: true, tenant: c.tenant, site: c.site, identity_signed_in: identity !== null, identity, signed_out: reason, store: path, store_problem: outside,
+    disk_encryption: path ? disk.encryption(path) : null,
     sync: c.sync, due: identity ? due(root) : [], scopes: syncs.map(s => ({ ...s, documents: counts.get(s.scope) ?? 0 })),
     readers: { jira: 'not built in this version', confluence: 'not built in this version' } };
   if (json) { say(JSON.stringify(report, null, 2)); return 0; }
   say(`Documents for ${root}: ${c.site}`);
   say(identity ? `Signed in: ${identity}, to read only.` : `Signed in: no one${reason ? ` (signed out: ${reason})` : ''}; documents are not answered. Run contexus sources sign-in.`);
-  if (path) say(`Kept in: ${path} (outside every repository${outside ? `: NOT, ${outside}` : ''}).`);
+  if (path) say(`Kept in: ${path} (outside every repository${outside ? `: NOT, ${outside}` : ''}; disk encryption ${report.disk_encryption === 'on' ? 'on' : report.disk_encryption === 'off' ? 'OFF' : 'not known'}).`);
   for (const s of report.scopes) say(`  ${s.scope}: ${s.documents} documents; ${s.at ? `last synced ${s.at}${s.outcome && s.outcome !== 'complete' ? ` (${s.outcome})` : ''}` : 'never synced'}`);
   say(`Sync: ${c.sync.auto ? `automatic before a question, when a scope is older than ${c.sync.freshness_minutes} minutes (stopped after ${c.sync.timeout_seconds} s)` : 'by hand only (contexus sources sync)'}.`);
   say('Readers: the Jira and Confluence readers are not built in this version.');

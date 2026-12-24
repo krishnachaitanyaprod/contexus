@@ -16,7 +16,9 @@ The question sent to Atlassian is in [spike/atlassian-mcp/RETENTION-QUESTION.md]
 | Revocation | Atlassian refusing a renewal signs the identity out at once, and nothing more is answered for it. A document Atlassian says can't be read (not found or not allowed) is removed with all its history, and the file is rewritten. A scope that can't be read has all its documents removed. A failed request removes nothing. | `connect.test.js` sync tests |
 | No AI summaries as facts | Only plain read tools are allowed; none of them is marked Enriched. The spike checks the text word for word (RESULTS.md, checks 6 and 7). | spike |
 
-## Open: decide before public release
+## Questions, decided and open
+
+Questions 3, 5, 7 and 8 were decided on 2026-12-23; what is left of them is marked open. The rest are open.
 
 1. **Is keeping a local copy permitted, and for how long?** Atlassian's documentation says nothing either way for a client run by the customer. The Marketplace pages ask for a retention schedule and erasure when consent is withdrawn.
    - **Built:** documents are kept until they go out of scope, can no longer be read, or the user signs out.
@@ -25,25 +27,22 @@ The question sent to Atlassian is in [spike/atlassian-mcp/RETENTION-QUESTION.md]
    - If they apply, preview.4 needs an end-user privacy notice that says where data is stored (section 9.5).
    - It also needs a way to report security incidents within 48 hours (section 9.7).
 3. **Encryption at rest.** The security requirements ask for full-disk encryption wherever data is stored outside Atlassian.
-   - **Built:** the store is a plain SQLite file in the user's data folder. Contexus neither checks for nor provides encryption.
-   - **Options:**
-     - (a) document that full-disk encryption is the user's responsibility;
-     - (b) warn at sign-in when FileVault or BitLocker is off;
-     - (c) encrypt the store, which needs a key in the OS keychain and probably a native module.
+   - **Decided (2026-12-23): warn, don't encrypt.** The store stays a plain SQLite file. Sign-in warns when the disk is not encrypted and says when it can't tell; `status` shows it. Checked with `fdesetup isactive` (macOS), the volume's BitLocker property, readable without admin rights (Windows), and dm-crypt under the folder's device (Linux).
+   - **Open:** whether a warning is enough for Atlassian, or the store itself must be encrypted (a key in the OS keychain, probably a native module).
 4. **Where tokens are kept.**
    - **Built:** a file readable only by the user (mode 0600) under the data folder. On Windows the mode isn't enforced; the folder's profile permissions apply.
    - **Option:** the OS keychain, via `security`, `cmdkey` or `secret-tool`, or a native module.
 5. **Personal data inside text.**
    - **Built:** name, email and avatar fields are refused, and email addresses in text become `[email]`. The identity is a hash.
-   - **Not done:** display names in issue or comment text, and @mentions, which may come back as names (spike check 6). Jira comments are in scope, so names in them will be stored unless the reader replaces mentions.
-   - **Open:** replace mentions with a placeholder (recommended), and decide whether Contexus must use the personal data reporting API. Atlassian describes it for 3LO apps with an owning account, which a dynamically registered client doesn't have.
+   - **Decided (2026-12-23): mentions become `[person]`.** Every stored text has Jira wiki mentions, Confluence user links and Atlassian account ids replaced, and the readers will replace the mention nodes they parse.
+   - **Left:** a name written as plain words ("ask Dana") is not recognised; recognising it would need a name model. Whether the reply's mention format is caught is spike check 6.
+   - **Open:** whether Contexus must use the personal data reporting API. Atlassian describes it for 3LO apps with an owning account, which a dynamically registered client doesn't have.
 6. **Deleted accounts.** Atlassian expects stored personal data to be checked at least every 7 days. If question 5 leaves no names or account ids in the store, this may not apply. That needs confirming.
 7. **Content kept after sign-in is lost.**
-   - **Built:** when renewal is refused, documents stop being answered at once, but the store stays on disk until the same account signs in again (it comes back) or signs out (it is deleted). A store for an account that is never used again stays until it is deleted by hand.
-   - **Options:** delete it at once, or delete it after a set time (for example 30 days).
+   - **Decided (2026-12-23): deleted at once.** A renewal refused, or renewed for another account or for more than reading, signs the identity out and deletes its tokens and store with all history; signing in again starts from nothing. Signing in as another account signs the earlier one out the same way, so no store is left whose access is never checked again.
+   - **Cost:** a refresh token that expires from disuse also means syncing again from the start.
 8. **Trashed pages.**
-   - **Built:** a page Atlassian still shows as trashed is no longer answered but keeps its history. A purged page is removed.
-   - **Option:** remove trashed pages at once.
+   - **Decided (2026-12-23): removed at once, history included,** as if deleted. A page restored from the trash is read again with the versions Atlassian still has.
 9. **Automatic sync and Developer Terms section 6(d)**, which bars calls "not driven by a request from an end user". Automatic sync only runs when the user turns it on and asks a question. That is user-driven, but not stated as acceptable.
 10. **Use of the Rovo MCP server for syncing.** Its scopes are named "agent-interface". Whether Atlassian accepts it for a sync, rather than an agent acting live, is question 6 to Atlassian. If not, the fallback is a Forge app (plan §4a, option F).
 11. **Admin setup.** Whether a site admin must add a localhost redirect on the Rovo MCP server's Domains tab is still unknown; the first live sign-in shows it. The release notes must say what an admin has to allow.

@@ -7,7 +7,7 @@
 //    Only a full list can show what went: a document missing from it is not taken for changed.
 // 2. Reads the documents that are new or changed, and the versions of them the source still keeps that are not held.
 // 3. Asks the source again about each document held but no longer listed. One it says cannot be read (not found or
-//    not allowed, which Atlassian does not always tell apart) is removed with all its history. One it still shows but
+//    not allowed, which Atlassian does not always tell apart), or one in the trash, is removed with all its history. One it still shows but
 //    outside every configured scope is removed too. One it gives no clear answer about is kept, and the sync is partial.
 // A request that fails (no reply, a refusal to renew, too many requests) never removes anything.
 import { createHash } from 'node:crypto';
@@ -20,7 +20,7 @@ export interface Listed { id: string; version: number; updated: string }
 export interface Gone { gone: 'not-found' | 'forbidden' | 'not-readable'; detail?: string }
 export interface Read {
   doc: Omit<k.Doc, 'scope'>; version: k.Version; sections: k.Section[]; entities: k.KEntity[]; edges: k.KEdge[];
-  /** Put aside by the source but still readable (a page in the trash): kept with its history, not answered from then on. */
+  /** Put aside by the source but still readable (a page in the trash): removed with its history, as if deleted. */
   trashed?: string;
 }
 export interface Connector {
@@ -46,9 +46,20 @@ CREATE TABLE IF NOT EXISTS sync_seen (run TEXT NOT NULL, scope TEXT NOT NULL, id
 /** A run older than this starts again from the list, rather than carrying on from a list that may be stale. */
 const StaleRunMs = 24 * 3600_000;
 
-/** Text that would reach a person outside the source: an email address is replaced, wherever it is written. */
+/**
+ * Personal data is kept out of everything stored: an email address becomes [email], and a mention of a person, or an
+ * Atlassian account id, becomes [person], wherever it is written. The readers turn mentions they parse into [person]
+ * too; this catches the forms that come through as text. A name written as plain words is not recognised.
+ */
 const Email = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-export const scrub = (s: string) => s.replace(Email, '[email]');
+const Person = [
+  /\[~(?:accountid:)?[^\]\s]+\]/g,                                    // Jira wiki markup: [~accountid:…], [~username]
+  /<ri:user\b[^>]*\/?>(?:\s*<\/ri:user>)?/g,                                 // Confluence storage format
+  /\b(?:qm:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f-]{36}\b/g, // qm:… account ids
+  /\b\d{6}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g,  // 557058:… account ids
+  /\b[0-9a-f]{24}\b/g,                                                  // older 24-hex account ids
+];
+export const scrub = (s: string) => Person.reduce((t, re) => t.replace(re, '[person]'), s.replace(Email, '[email]'));
 
 export interface Options { maxVersions?: number; now?: () => string }
 
@@ -104,6 +115,7 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
       }
       if (cp.phase !== 'gone') listedOk.add(scope);
     } catch (e) {
+      if (e instanceof SignedOut) throw e;
       res.outcome = 'partial'; res.problems.push(`listing ${scope} stopped: ${(e as Error).message}`);
     }
     if (listedOk.has(scope)) for (const r of db.prepare('SELECT id FROM sync_seen WHERE run = ?').all(cp.run) as { id: string }[]) listedNow.set(r.id, scope);
@@ -122,15 +134,15 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
         const had = db.prepare('SELECT scope FROM documents WHERE id = ?').get(it.id) as { scope: string } | undefined;
         if (held.n === null || it.version > held.n || had?.scope !== res.scope) {
           const cur = await connector.read(it.id);
-          if (isGone(cur)) {
-            // Listed a moment ago, refused now: the access changed during the sync. Not kept.
-            if (had) { k.forget(db, it.id, `it cannot be read (${cur.gone})`); res.removed++; }
+          if (isGone(cur) || cur.trashed) {
+            // Listed a moment ago, refused now: the access changed during the sync. Or put in the trash, which is taken
+            // for deleted: it may never come back, and the person who trashed it meant it gone. Not kept, history included.
+            if (had) { k.forget(db, it.id, isGone(cur) ? `it cannot be read (${cur.gone})` : 'it was put in the trash'); res.removed++; }
           } else {
             put(db, cur, res.scope, 'observed', now());
             // A document moved from another configured scope keeps its history; only where it is changes.
             db.prepare('UPDATE documents SET scope = ?, key = ?, title = ?, url = ? WHERE id = ?').run(res.scope, cur.doc.key, cur.doc.title === null ? null : scrub(cur.doc.title), cur.doc.url, it.id);
             res.read++;
-            if (cur.trashed) k.setState(db, it.id, 'trashed', cur.trashed);
             const hist = await connector.history(it.id);
             const have = new Set((db.prepare('SELECT number FROM versions WHERE doc = ?').all(it.id) as { number: number }[]).map(r => r.number));
             let n = 0;
@@ -142,13 +154,13 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
               if (v === null || isGone(v)) { k.knowVersion(db, doc, { number: h.number, source_time: h.time, how: 'recovered' }); res.not_held++; }
               else { put(db, v, res.scope, 'recovered', null); res.versions++; }
             }
-            if (!cur.trashed) k.setState(db, it.id, 'visible', now());
+            k.setState(db, it.id, 'visible', now());
           }
         }
         db.prepare('UPDATE sync_seen SET done = 1 WHERE run = ? AND scope = ? AND id = ?').run(run, res.scope, it.id);
       } catch (e) {
-        res.outcome = 'partial'; res.problems.push(`${it.id}: ${(e as Error).message}`);
         if (e instanceof SignedOut) throw e;
+        res.outcome = 'partial'; res.problems.push(`${it.id}: ${(e as Error).message}`);
       }
     }
   }
@@ -163,8 +175,10 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
       try {
         const now2 = await connector.read(d.id);
         if (isGone(now2)) { k.forget(db, d.id, `it cannot be read (${now2.gone})`); res.removed++; }
+        else if (now2.trashed) { k.forget(db, d.id, 'it was put in the trash'); res.removed++; }
         else if (!all.some(s => scopeHolds(s, now2, listedNow.get(d.id)))) { k.forget(db, d.id, 'it is no longer in a configured scope'); res.removed++; }
       } catch (e) {
+        if (e instanceof SignedOut) throw e;
         res.outcome = 'partial'; res.problems.push(`${d.id} is no longer listed and the source gave no clear answer about it: ${(e as Error).message}; kept for now`);
       }
     }

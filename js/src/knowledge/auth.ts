@@ -118,7 +118,7 @@ export function identityOfToken(access: string): string {
 function keep(tenant: string, j: Record<string, unknown>, before: Tokens | null): Tokens {
   if (typeof j.access_token !== 'string') throw new AuthError('the token reply holds no access token');
   const identity = identityOfToken(j.access_token);
-  if (before && before.identity !== identity) throw new AuthError('the renewed token is for another account; signed out');
+  if (before && before.identity !== identity) throw new AuthError('the renewed token is for another account');
   const granted = typeof j.scope === 'string' ? j.scope.split(/\s+/) : null;
   const extra = granted?.filter(s => !Scopes.includes(s)) ?? [];
   if (extra.length > 0) throw new AuthError(`Atlassian granted more than reading: ${extra.join(', ')}; nothing was kept`);
@@ -132,12 +132,12 @@ function keep(tenant: string, j: Record<string, unknown>, before: Tokens | null)
   return t;
 }
 
-export interface SignIn { identity: string; scope: string | null; replaced: string | null }
+export interface SignIn { identity: string; scope: string | null; replaced: string | null; revokedReplaced: boolean }
 
 /**
  * Signs in: prints the address to approve the access at (and opens it, unless CONTEXUS_NO_BROWSER is set), waits on
- * localhost for Atlassian to send the person back, and keeps the tokens. Another identity signed in before is no longer
- * answered for; its store stays apart, as it was.
+ * localhost for Atlassian to send the person back, and keeps the tokens. Another identity signed in before is signed
+ * out, and everything kept for it is deleted.
  */
 export async function signIn(tenant: string, say: (s: string) => void, port = DefaultPort, waitMs = 600_000): Promise<SignIn> {
   home.checkOutsideRepositories(home.tenantDir(tenant), null);
@@ -183,10 +183,15 @@ export async function signIn(tenant: string, say: (s: string) => void, port = De
     body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: c.redirect_uri, client_id: c.client_id, code_verifier: verifier, resource: server.resource }),
   }), 'exchanging the sign-in for a token');
   const t = keep(tenant, j, null);
-  const replaced = currentIdentity(tenant);
+  const before = currentIdentity(tenant);
+  const replaced = before && before !== t.identity ? before : null;
   writeFileSync(pointer(tenant), `${t.identity}\n`);
   rmSync(signedOutNote(tenant), { force: true });
-  return { identity: t.identity, scope: t.scope, replaced: replaced && replaced !== t.identity ? replaced : null };
+  // Only one identity is answered for a site. One no longer answered would never be synced again, so a loss of its
+  // access would never be seen: it is signed out, its access taken back and everything kept for it deleted.
+  let revoked = false;
+  if (replaced) { revoked = await revoke(tenant, replaced); removeIdentity(tenant, replaced); }
+  return { identity: t.identity, scope: t.scope, replaced, revokedReplaced: revoked };
 }
 
 export const currentIdentity = (tenant: string) => home.identityOf(tenant);
@@ -196,10 +201,36 @@ export function signedOutReason(tenant: string): string | null {
   try { return readFileSync(signedOutNote(tenant), 'utf8').trim() || null; } catch { return null; }
 }
 
-/** Stops answering for the identity now: the pointer goes, so no reply reads its store. */
+/**
+ * Atlassian no longer allows the identity (renewal refused, or no way left to renew): nothing more is answered for it,
+ * and its tokens and every document kept for it are deleted at once, history included. Signing in again starts from
+ * nothing. A file still open (a sync running on Windows) is deleted by `removeIdentity` once it is closed.
+ */
 function lose(tenant: string, why: string): void {
+  const identity = currentIdentity(tenant);
   rmSync(pointer(tenant), { force: true });
-  writeFileSync(signedOutNote(tenant), `${new Date().toISOString()} ${why}\n`);
+  writeFileSync(signedOutNote(tenant), `${new Date().toISOString()} ${why}; everything kept for the account was deleted\n`);
+  if (identity) removeIdentity(tenant, identity);
+}
+
+/** Deletes the folder of an identity: its tokens and its store. Leaves it when a file in it is still open, to be called again. */
+export function removeIdentity(tenant: string, identity: string): boolean {
+  try { rmSync(join(home.tenantDir(tenant), home.folderName(identity)), { recursive: true, force: true }); return true; }
+  catch { return false; }
+}
+
+/** Takes a refresh token back at Atlassian; false when it could not be confirmed. */
+async function revoke(tenant: string, identity: string): Promise<boolean> {
+  const t = readJson<Tokens>(tokensPath(tenant, identity));
+  const c = readJson<Client>(clientPath(tenant));
+  if (!t?.refresh_token || !c) return false;
+  try {
+    const server = await discover();
+    if (!server.revocation_endpoint) return false;
+    const r = await net(server.revocation_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: t.refresh_token, token_type_hint: 'refresh_token', client_id: c.client_id }) });
+    return r.ok;
+  } catch { return false; }
 }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -252,7 +283,10 @@ export async function access(tenant: string, force = false): Promise<{ token: st
       }
       throw e;
     }
-    const k = keep(tenant, j, t);
+    // A renewal for another account, or for more than reading, is not kept, and the identity is signed out.
+    let k: Tokens;
+    try { k = keep(tenant, j, t); }
+    catch (e) { lose(tenant, (e as Error).message); throw new SignedOut((e as Error).message); }
     return { token: k.access_token, identity };
   });
 }
@@ -265,19 +299,8 @@ export async function signOut(tenant: string): Promise<{ identity: string | null
   const identity = currentIdentity(tenant) ?? null;
   let revoked = false;
   if (identity) {
-    const t = readJson<Tokens>(tokensPath(tenant, identity));
-    const c = readJson<Client>(clientPath(tenant));
-    if (t?.refresh_token && c) {
-      try {
-        const server = await discover();
-        if (server.revocation_endpoint) {
-          const r = await net(server.revocation_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ token: t.refresh_token, token_type_hint: 'refresh_token', client_id: c.client_id }) });
-          revoked = r.ok;
-        }
-      } catch { /* deleted here all the same */ }
-    }
-    rmSync(join(home.tenantDir(tenant), home.folderName(identity)), { recursive: true, force: true });
+    revoked = await revoke(tenant, identity);
+    removeIdentity(tenant, identity);
   }
   rmSync(pointer(tenant), { force: true });
   rmSync(signedOutNote(tenant), { force: true });

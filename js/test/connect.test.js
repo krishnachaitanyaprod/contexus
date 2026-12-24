@@ -77,7 +77,8 @@ async function handle(req, res) {
   send(res, 404, { error: 'not here' });
 }
 
-const env = () => ({ ...process.env, CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: `${base}/v2/mcp`, CONTEXUS_NO_BROWSER: '1', CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none' });
+let diskEncryption = 'on';
+const env = () => ({ ...process.env, CONTEXUS_DISK_ENCRYPTION: diskEncryption, CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: `${base}/v2/mcp`, CONTEXUS_NO_BROWSER: '1', CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none' });
 const run = (...args) => spawnSync(process.execPath, [bin, ...args], { cwd: repo, encoding: 'utf8', env: env() });
 
 /** Runs `sources sign-in` and plays the person: opens the address it prints, which the stand-in sends back to localhost. */
@@ -189,24 +190,58 @@ test('more than reading granted: refused, and nothing kept', async () => {
   assert.equal(auth.currentIdentity(Tenant), was);
 });
 
-test('renewal refused by Atlassian signs the identity out at once: nothing is answered for it until it signs in again', async () => {
+test('renewal refused by Atlassian signs the identity out at once and deletes everything kept for it', async () => {
   const identity = auth.currentIdentity(Tenant);
   const p = auth.tokensPath(Tenant, identity);
+  const store = k.open(home.storePath(Tenant, identity), Tenant, identity);
+  store.close();
+  assert.ok(existsSync(home.storePath(Tenant, identity)));
   const t = JSON.parse(readFileSync(p, 'utf8'));
   fake.refresh.set(t.refresh_token, false); // the person removed the app's access
   writeFileSync(p, JSON.stringify({ ...t, expires_at: new Date(0).toISOString() }));
   await assert.rejects(auth.access(Tenant), e => e instanceof auth.SignedOut);
   assert.equal(auth.currentIdentity(Tenant), null);
+  assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)), 'the tokens and the store are deleted at once');
   const s = JSON.parse(run('sources', 'status', '--json').stdout);
   assert.equal(s.identity_signed_in, false);
-  assert.match(s.signed_out, /refused to renew/);
+  assert.match(s.signed_out, /refused to renew.*deleted/);
   assert.equal(run('sources', 'sync').status, 3);
   const r = await signIn(port());
   assert.equal(r.status, 0, r.err);
-  assert.equal(auth.currentIdentity(Tenant), identity, 'the same account comes back to its own store');
+  assert.equal(auth.currentIdentity(Tenant), identity, 'the same account signs in again');
+  assert.ok(!existsSync(home.storePath(Tenant, identity)), 'and starts from nothing');
 });
 
-test('another account signing in is kept apart; signing out takes the access back and deletes everything kept for it', async () => {
+test('a renewal for another account is not kept, and the identity is signed out', async () => {
+  const identity = auth.currentIdentity(Tenant);
+  const p = auth.tokensPath(Tenant, identity);
+  writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, 'utf8')), expires_at: new Date(0).toISOString() }));
+  fake.sub = '712020:not-the-same';
+  await assert.rejects(auth.access(Tenant), e => e instanceof auth.SignedOut && /another account/.test(e.message));
+  fake.sub = Account;
+  assert.equal(auth.currentIdentity(Tenant), null);
+  assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)));
+  const r = await signIn(port());
+  assert.equal(r.status, 0, r.err);
+});
+
+test('sign-in warns when the disk is not encrypted, and says when it cannot tell', async () => {
+  diskEncryption = 'off';
+  const off = await signIn(port());
+  diskEncryption = 'unknown';
+  const unknown = await signIn(port());
+  diskEncryption = 'on';
+  const on = await signIn(port());
+  assert.equal(off.status, 0, off.err);
+  assert.match(off.err, /Warning: this disk is not encrypted/);
+  assert.match(unknown.err, /could not tell whether this disk is encrypted/);
+  assert.doesNotMatch(on.err, /encrypt/);
+  diskEncryption = 'off';
+  assert.match(run('sources', 'status').stdout, /disk encryption OFF/);
+  diskEncryption = 'on';
+});
+
+test('another account signing in signs the earlier one out; signing out takes the access back and deletes everything kept for it', async () => {
   const first = auth.currentIdentity(Tenant);
   fake.sub = '712020:someone-else';
   const r = await signIn(port());
@@ -214,12 +249,13 @@ test('another account signing in is kept apart; signing out takes the access bac
   assert.equal(r.status, 0, r.err);
   const second = auth.currentIdentity(Tenant);
   assert.notEqual(second, first);
-  assert.match(r.out, /no longer answered for/);
+  assert.match(r.out, /signed out: its access was taken back at Atlassian, and every document kept for it was deleted/);
+  assert.ok(!existsSync(join(home.tenantDir(Tenant), first)), 'the account no longer answered for is not left on disk');
+  assert.ok(fake.revoked.length > 0);
   const out = await runAsync('sources', 'sign-out');
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /taken back at Atlassian/);
   assert.ok(!existsSync(join(home.tenantDir(Tenant), second)));
-  assert.ok(existsSync(join(home.tenantDir(Tenant), first)), 'the other account\'s folder was not touched');
   assert.equal(auth.currentIdentity(Tenant), null);
 });
 
@@ -245,7 +281,7 @@ function source() {
   return c;
 }
 function view(id, d, v) {
-  return { doc: { id, source: 'jira', key: d.key, title: d.title, url: `${Site}/browse/${d.key}` }, version: { number: v.number, source_time: v.time, how: 'observed' },
+  return { doc: { id, source: 'jira', key: d.key, title: d.title, url: `${Site}/browse/${d.key}` }, version: { number: v.number, source_time: v.time, how: 'observed' }, trashed: d.trashed,
     sections: [{ anchor: 'description', title: 'Description', text: v.text }], entities: [{ id, kind: 'jira:issue', name: d.title }], edges: [] };
 }
 
@@ -263,6 +299,8 @@ test('sync: lists everything, reads what is new, keeps the history the source ha
   assert.deepEqual(v, [[1, 'recovered', 1], [2, 'recovered', 0], [3, 'observed', 1]]);
   const text = db.prepare("SELECT text FROM sections WHERE doc = 'jira:b:1' AND version = 3").get().text;
   assert.ok(text.includes('[email]') && !text.includes('robin@'), 'an email address is not kept');
+  assert.equal(engine.scrub('Ask [~accountid:712020:0f3c] or <ri:user ri:account-id="557058:1b2c3d4e-0000-4000-8000-123456789abc" /> or 557058:1b2c3d4e-0000-4000-8000-123456789abc or 5b10ac8d82e05b22cc7d4ef5; commit 0123456789abcdef0123456789abcdef01234567 stays'),
+    'Ask [person] or [person] or [person] or [person]; commit 0123456789abcdef0123456789abcdef01234567 stays');
   // Nothing changed: listed again, nothing read.
   c.calls.read.length = 0;
   const [o2] = await engine.syncScopes(db, c, ['jira:project:SHOP'], ['jira:project:SHOP']);
@@ -310,24 +348,26 @@ test('sync: deleted, refused, moved out of scope, moved between scopes, and a wh
   await engine.syncScopes(db, c, scopes, scopes);
   c.docs.get('jira:b:1').gone = 'not-found';     // deleted
   c.docs.get('jira:b:2').gone = 'forbidden';     // restricted
+  c.docs.get('jira:b:4').trashed = '2026-12-07T09:00:00Z'; // in the trash, still listed with a new version
+  c.docs.get('jira:b:4').versions.push({ number: 2, time: '2026-12-07T09:00:00Z', text: 'Text 4 trashed MARK-4' });
   c.docs.get('jira:b:3').scope = 'jira:project:OTHER'; // moved to a project not configured
   const moved = c.docs.get('jira:b:5');            // moved to VEND: new key, same id
   moved.scope = 'jira:project:VEND'; moved.key = 'VEND-2'; moved.versions.push({ number: 2, time: '2026-12-07T10:00:00Z', text: 'Text 5 moved' });
   const out = await engine.syncScopes(db, c, scopes, scopes);
   assert.deepEqual(out.map(o => o.outcome), ['complete', 'complete']);
   const ids = db.prepare('SELECT id, scope, key FROM documents ORDER BY id').all().map(r => [r.id, r.scope, r.key]);
-  assert.deepEqual(ids, [['jira:b:4', 'jira:project:SHOP', 'SHOP-4'], ['jira:b:5', 'jira:project:VEND', 'VEND-2'], ['jira:b:9', 'jira:project:VEND', 'VEND-1']]);
+  assert.deepEqual(ids, [['jira:b:5', 'jira:project:VEND', 'VEND-2'], ['jira:b:9', 'jira:project:VEND', 'VEND-1']]);
   assert.deepEqual(db.prepare("SELECT number FROM versions WHERE doc = 'jira:b:5' ORDER BY number").all().map(r => r.number), [1, 2], 'a moved document keeps its history');
-  assert.equal(db.prepare("SELECT count(*) AS n FROM versions WHERE doc IN ('jira:b:1', 'jira:b:2', 'jira:b:3')").get().n, 0, 'no history kept of what went');
-  assert.equal(db.prepare('SELECT count(*) AS n FROM removed').get().n, 3);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM versions WHERE doc IN ('jira:b:1', 'jira:b:2', 'jira:b:3', 'jira:b:4')").get().n, 0, 'no history kept of what went');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM removed').get().n, 4);
   // The identity is taken out of VEND: nothing of it is kept.
   c.goneScopes.add('jira:project:VEND');
   const out2 = await engine.syncScopes(db, c, scopes, scopes);
   assert.equal(out2[1].removed, 2);
-  assert.deepEqual(db.prepare('SELECT id FROM documents').all().map(r => r.id), ['jira:b:4']);
+  assert.deepEqual(db.prepare('SELECT id FROM documents').all().map(r => r.id), []);
   db.close();
   const bytes = readFileSync(join(homeDir, 'engine', 'three.db'));
-  for (const w of ['MARK-1', 'MARK-2', 'MARK-3', 'VEND1-SPRUCE', 'Text 5 moved']) assert.ok(!bytes.includes(w), `${w} is not left in the file`);
+  for (const w of ['MARK-1', 'MARK-2', 'MARK-3', 'MARK-4', 'VEND1-SPRUCE', 'Text 5 moved']) assert.ok(!bytes.includes(w), `${w} is not left in the file`);
 });
 
 test('sync: a scope taken out of sources.json takes its documents with it', async () => {
