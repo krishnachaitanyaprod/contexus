@@ -2,8 +2,8 @@
 # install-check.sh [work folder]: the two packages as people get them. Packs both from this checkout, installs each
 # alone and both together into a folder of their own (nothing global is touched), and asks each for a read of a small
 # repository with C# and TypeScript. With OLD_NUPKG=<folder holding an earlier Contexus.*.nupkg> it also checks an
-# upgrade: a store written by the earlier version is read again by this one, and says so; with OLD_NPM=<version> the
-# same for the npm package, fetched from the registry and upgraded in place. It also installs both for the whole
+# upgrade: a store written by the earlier version is read again by this one, and says so; with OLD_NPM=<version, or the
+# path of an earlier contexus-<version>.tgz> the same for the npm package, upgraded in place. It also installs both for the whole
 # account (-g) under a home folder of its own, and checks that contexus finds the .NET reader there by itself.
 # Needs Node.js, npm and the .NET SDK. Nothing is published and nothing but the package feeds is contacted.
 set -euo pipefail
@@ -114,22 +114,36 @@ out="$(cd "$d" && printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","
 [ ! -e "$CONTEXUS_HOME" ] || [ -z "$(find "$CONTEXUS_HOME" -type f 2>/dev/null)" ] || fail "asking with no one signed in wrote a file under the knowledge home"
 unset CONTEXUS_HOME
 
+# The tests that sign in, renew, sync, lose access and ask with documents, run through each installed program in place
+# of this checkout's: a stand-in on this machine answers for Atlassian, so nothing of it reaches the network.
+if [ -z "$exe" ]; then
+  say "documents through the installed programs: sign-in, renewal, sync, lost access and questions, against a stand-in"
+  for tool in "$js" "$net"; do
+    CONTEXUS_TEST_COMMAND="$tool" node --test "$here/js/test/connect.test.js" "$here/js/test/memory.test.js" > "$work/documents-test.log" 2>&1 || { tail -40 "$work/documents-test.log" >&2; fail "the document tests do not pass through $(basename "$tool")"; }
+  done
+fi
+
 if [ -n "${OLD_NUPKG:-}" ]; then
   old="$(ls "$OLD_NUPKG"/Contexus.*.nupkg | sort | tail -1)"; oldv="$(basename "$old" .nupkg)"; oldv="${oldv#Contexus.}"
   say "upgrade from $oldv"
   dotnet tool install --tool-path "$work/old" --add-source "$OLD_NUPKG" Contexus --version "$oldv" >/dev/null
   d="$(repo upgrade)"
-  "$work/old/contexus$exe" index "$d" >/dev/null || fail "the earlier version could not read the repository"
+  # The .NET tool's command was contexus up to preview.1 and is contexus-dotnet since.
+  oldtool="$work/old/contexus-dotnet$exe"; [ -e "$oldtool" ] || oldtool="$work/old/contexus$exe"
+  "$oldtool" index "$d" >/dev/null || fail "the earlier version could not read the repository"
   out="$("$net" index "$d")"; has "$out" '\.NET: +1 project read' "after the upgrade the code was not read again"; has "$out" 'Reading again: the context here was written by' "the read after the upgrade does not say why"
   out="$("$net" sql "select value from meta where key = 'pipeline_version'" --in "$d")"; has "$out" "dotnet@$version" "after the upgrade the store is not this version's"
   out="$("$net" retrieve impact entity=Reports.One repo="$d")"; has "$out" 'GET /api/reports' "after the upgrade: no answer"
 fi
 
 if [ -n "${OLD_NPM:-}" ]; then
-  say "npm upgrade from $OLD_NPM, in place"
-  mkdir -p "$work/npm-upgrade" && (cd "$work/npm-upgrade" && npm init -y >/dev/null && npm install --silent "contexus@$OLD_NPM")
+  # A version to fetch from the registry, or the path of an earlier contexus-<version>.tgz (a version never published).
+  oldnpm="contexus@$OLD_NPM"; oldnpmv="$OLD_NPM"
+  if [ -f "$OLD_NPM" ]; then oldnpm="$OLD_NPM"; oldnpmv="$(basename "$OLD_NPM" .tgz)"; oldnpmv="${oldnpmv#contexus-}"; fi
+  say "npm upgrade from $oldnpmv, in place"
+  mkdir -p "$work/npm-upgrade" && (cd "$work/npm-upgrade" && npm init -y >/dev/null && npm install --silent "$oldnpm")
   up="$work/npm-upgrade/node_modules/.bin/contexus"; d="$(repo 'npm upgrade')"
-  out="$(CONTEXUS_DOTNET=none "$up" --version)"; has "$out" "$OLD_NPM" "the earlier npm package is not the one installed"
+  out="$(CONTEXUS_DOTNET=none "$up" --version)"; has "$out" "$oldnpmv" "the earlier npm package is not the one installed"
   CONTEXUS_DOTNET=none "$up" index "$d" >/dev/null || fail "the earlier npm version could not read the repository"
   (cd "$work/npm-upgrade" && npm install --silent "$tgz")
   out="$(CONTEXUS_DOTNET=none "$up" --version)"; has "$out" "contexus $version" "after npm install the command is not this version"

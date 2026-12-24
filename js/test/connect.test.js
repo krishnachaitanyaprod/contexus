@@ -12,6 +12,9 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'contexus.js');
+// CONTEXUS_TEST_COMMAND=<an installed contexus or contexus-dotnet> runs every command of this file through that
+// program instead of this checkout's: the install check uses it for the NuGet tool.
+const command = (args) => process.env.CONTEXUS_TEST_COMMAND ? [process.env.CONTEXUS_TEST_COMMAND, args] : [process.execPath, [bin, ...args]];
 const Site = 'https://brightleaf.atlassian.net', Tenant = 'brightleaf.atlassian.net';
 const Account = '712020:robin-tester-account';
 let homeDir, repo, base, srv, auth, mcpMod, engine, k, home;
@@ -91,12 +94,12 @@ let diskEncryption = 'on';
 const env = () => ({ ...process.env, CONTEXUS_DISK_ENCRYPTION: diskEncryption, CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: `${base}/v2/mcp`, CONTEXUS_NO_BROWSER: '1', CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_RENEW_PAUSE_MS: '20' });
 /** Everything any command of this file printed, to be searched for tokens at the end. */
 const printed = [];
-const run = (...args) => { const r = spawnSync(process.execPath, [bin, ...args], { cwd: repo, encoding: 'utf8', env: env() }); printed.push(r.stdout, r.stderr); return r; };
+const run = (...args) => { const r = spawnSync(...command(args), { cwd: repo, encoding: 'utf8', env: env() }); printed.push(r.stdout, r.stderr); return r; };
 
 /** Runs `sources sign-in` and plays the person: opens the address it prints, which the stand-in sends back to localhost. */
 function runAsync(...args) {
   return new Promise((done) => {
-    const p = spawn(process.execPath, [bin, ...args], { cwd: repo, env: env() });
+    const p = spawn(...command(args), { cwd: repo, env: env() });
     let stdout = '', stderr = '';
     p.stdout.on('data', d => { stdout += d; }); p.stderr.on('data', d => { stderr += d; });
     p.on('close', status => { printed.push(stdout, stderr); done({ status, stdout, stderr }); });
@@ -104,7 +107,7 @@ function runAsync(...args) {
 }
 function signIn(port) {
   return new Promise((done) => {
-    const p = spawn(process.execPath, [bin, 'sources', 'sign-in', '--port', String(port)], { cwd: repo, env: env() });
+    const p = spawn(...command(['sources', 'sign-in', '--port', String(port)]), { cwd: repo, env: env() });
     let out = '', err = '', opened = false;
     p.stdout.on('data', d => { out += d; });
     p.stderr.on('data', d => {

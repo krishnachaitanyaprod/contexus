@@ -362,9 +362,10 @@ async function index(args: string[]): Promise<number> {
         return 0;
       }
       if (kept.schema_version === harvest.MergedSchema && !more) only = [...new Set([...(stale?.engines ?? []), ...otherBuild])];
-      // After an upgrade: said, so that a read nobody asked for is not a surprise.
+      // After an upgrade: said, so that a read nobody asked for is not a surprise. The check above names the earlier
+      // version itself when the JS/TS part was written by another build, so that is an upgrade too.
       const now = harvest.pipelineNow((kept.engine ?? '').split('+').filter(e => e.length > 0));
-      if (stale === null && kept.pipeline_version && kept.pipeline_version !== now) again = `Reading again: the context here was written by ${kept.pipeline_version}, and this is ${now}.`;
+      if ((stale === null || stale.version !== null) && kept.pipeline_version && kept.pipeline_version !== now) again = `Reading again: the context here was written by ${kept.pipeline_version}, and this is ${now}.`;
     } catch { /* read again */ }
   }
   const log = json ? tell : say;

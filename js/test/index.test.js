@@ -607,6 +607,16 @@ test('a long read is not done again: the answer says what changed and which of i
   assert.match(run(dir, 'find', 'request').stderr, /The last read was made by Contexus 0\.0\.1\./);
 });
 
+test('the first index after an upgrade that keeps the store layout reads again and says which version wrote the context', () => {
+  const dir = project('upgraded');
+  assert.match(run(dir, 'index', '.').stdout, /^Nothing changed since the last read/);
+  setMeta(dir, 'pipeline_version', 'js@1.0.0-preview.3+0000000000000000');
+  const r = run(dir, 'index', '.');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^Reading again: the context here was written by js@1\.0\.0-preview\.3\+0000000000000000, and this is js@/m);
+  assert.match(run(dir, 'index', '.').stdout, /^Nothing changed since the last read/);
+});
+
 test('a long read goes on in the background, and the next question has what changed', async () => {
   const dir = project('fresh-background');
   setMeta(dir, 'read_seconds', '60.0');

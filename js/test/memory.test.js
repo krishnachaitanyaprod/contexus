@@ -12,10 +12,12 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'contexus.js');
+// CONTEXUS_TEST_COMMAND=<an installed contexus or contexus-dotnet> asks through that program instead of this checkout's.
+const command = (args) => process.env.CONTEXUS_TEST_COMMAND ? [process.env.CONTEXUS_TEST_COMMAND, args] : [process.execPath, [bin, ...args]];
 let dir, other, homeDir, k, text, kh, home, first;
 const Site = 'https://acme.atlassian.net', Tenant = 'acme.atlassian.net';
 const env = () => ({ ...process.env, CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: 'http://127.0.0.1:9/v2/mcp' });
-const run = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: env() });
+const run = (cwd, ...args) => spawnSync(...command(args), { cwd, encoding: 'utf8', env: env() });
 const ask = (...args) => { const r = run(dir, 'retrieve', 'memory', 'format=json', ...args); assert.equal(r.status, 0, r.stderr + r.stdout); return JSON.parse(r.stdout); };
 const said = (...args) => { const r = run(dir, 'retrieve', 'memory', ...args); assert.equal(r.status, 0, r.stderr); return r.stdout; };
 let when = Date.parse('2026-03-01T10:00:00Z');
@@ -216,11 +218,11 @@ test('within the budget each part keeps its share, and what is left out is count
 
 test('what is not confirmed is left out of every part, and the MCP server gives the same memory as the command line', () => {
   const call = (args) => {
-    const r = spawnSync(process.execPath, [bin, 'mcp'], { cwd: dir, encoding: 'utf8', env: env(), input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'memory', arguments: args } }) + '\n' });
+    const r = spawnSync(...command(['mcp']), { cwd: dir, encoding: 'utf8', env: env(), input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'memory', arguments: args } }) + '\n' });
     return JSON.parse(r.stdout.trim().split('\n').pop()).result.content[0].text;
   };
   assert.equal(call({ about: 'KAN-1' }).trim(), said('about=KAN-1').trim());
-  const list = spawnSync(process.execPath, [bin, 'mcp'], { cwd: dir, encoding: 'utf8', env: env(), input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n' });
+  const list = spawnSync(...command(['mcp']), { cwd: dir, encoding: 'utf8', env: env(), input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n' });
   const tool = JSON.parse(list.stdout.trim().split('\n').pop()).result.tools.find(t => t.name === 'memory');
   assert.ok(tool && /intent/.test(tool.description) && tool.inputSchema.properties.about && tool.inputSchema.properties.include_unconfirmed && tool.inputSchema.properties.memory);
 

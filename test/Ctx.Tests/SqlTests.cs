@@ -34,6 +34,17 @@ public class SqlTests : IDisposable
         Assert.DoesNotContain(f.Entities.Values, e => e.Kind == "db_table" && string.IsNullOrWhiteSpace(e.Name));
     }
 
+    // GHSA-r5w3-c3gf-w53h: a list that holds itself, used as a key, ended the process (a stack overflow nothing can
+    // catch) with YamlDotNet before 18.1.2. A repository is read as found, so its files are not trusted to be kind.
+    [Fact]
+    public void A_YAML_file_whose_key_is_a_list_holding_itself_does_not_end_the_read()
+    {
+        var f = Read(
+            ("bad/docker-compose.yml", "services:\n  web:\n    image: nginx\n? &a [*a]\n: x\n"),
+            ("good/docker-compose.yml", "services:\n  api:\n    image: nginx\n"));
+        Assert.Contains(f.Entities.Keys, id => id == "infra:compose:good/docker-compose.yml#api");
+    }
+
     [Fact]
     public void Tables_relations_and_procedures_come_from_SQL_Server_scripts()
     {
