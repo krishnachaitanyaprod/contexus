@@ -1,0 +1,283 @@
+// Ties between documents and code, made when a question is asked (knowledge/correlate.ts), and what a reply says when
+// what a document says is not confirmed: a stale or partial sync, a time inside the minute Jira times a change to.
+// Long pages without headings are cut into parts that are each found and cited on their own. Every value is made up.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const bin = join(here, '..', 'bin', 'contexus.js');
+let dir, homeDir, k, text, kh, home;
+const Site = 'https://acme.atlassian.net', Tenant = 'acme.atlassian.net';
+const env = () => ({ ...process.env, CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: 'http://127.0.0.1:9/v2/mcp' });
+const run = (...args) => spawnSync(process.execPath, [bin, ...args], { cwd: dir, encoding: 'utf8', env: env() });
+const ask = (tool, ...args) => { const r = run('retrieve', tool, 'format=json', ...args); assert.equal(r.status, 0, r.stderr + r.stdout); return JSON.parse(r.stdout); };
+const said = (tool, ...args) => { const r = run('retrieve', tool, ...args); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+let when = Date.parse('2026-03-01T10:00:00Z');
+const git = (...a) => { when += 86400_000; const d = new Date(when).toISOString(); const r = spawnSync('git', a, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_DATE: d, GIT_COMMITTER_DATE: d } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+const commit = (msg) => { git('add', '-A'); git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg); return git('rev-parse', 'HEAD'); };
+const write = (p, s) => { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), s); };
+
+/** An issue as the Jira reader gives it: one entity, its sections from the text. */
+function issue(n, key, summary, md, version, time, how = 'observed') {
+  const id = `jira:${n}`;
+  return k.putVersion(kh, { id, source: 'jira', scope: 'jira:project:KAN', key, title: summary, url: `${Site}/browse/${key}` }, { number: version, source_time: time, how },
+    text.sections(md, 'description', 'Description', 'description-').flatMap(text.split), [{ id, kind: 'jira:issue', name: summary, attrs: { key, project: 'KAN' } }], []);
+}
+function page(n, title, md, version, time) {
+  const id = `confluence:${n}`;
+  return k.putVersion(kh, { id, source: 'confluence', scope: 'confluence:space:ENG', key: null, title, url: `${Site}/wiki/pages/viewpage.action?pageId=${n}` }, { number: version, source_time: time, how: 'observed' },
+    text.sections(md, 'page', title, ''), [{ id, kind: 'confluence:page', name: title }], []);
+}
+const synced = (scope, at, outcome = 'complete') => kh.prepare('INSERT OR REPLACE INTO syncs(source, scope, started_at, finished_at, outcome, detail) VALUES (?, ?, ?, ?, ?, ?)').run(scope.split(':')[0], scope, at, at, outcome, '');
+const ties = (r) => r.items.filter(i => i.source && i.rule);
+
+let first, second;
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'ctx-correlate-'));
+  homeDir = mkdtempSync(join(tmpdir(), 'ctx-correlate-home-'));
+  git('init', '-q');
+  write('package.json', JSON.stringify({ name: 'shop', dependencies: { express: '^4.19.0' } }));
+  write('src/cart.ts', 'export function cartTotal(items: number[]): number {\n  return items.reduce((a, b) => a + b, 0);\n}\nexport function total(x: number): number { return x; }\n');
+  write('src/orders/service.ts', 'export class OrderService {\n  place(id: string): string { return id; }\n}\nexport function total(x: number): number { return x * 2; }\n');
+  write('src/server.ts', "import express from 'express';\nconst app = express();\napp.get('/api/orders/:id', getOrder);\nfunction getOrder(req: any, res: any) { res.send(req.params.id); }\n");
+  first = commit('KAN-1: free shipping over the threshold');
+  write('src/cart.ts', readFileSync(join(dir, 'src/cart.ts'), 'utf8') + '// rounding\n');
+  second = commit('Round totals (KAN-1, see also KAN-10)\n\nXKAN-2 is not a key of this project.');
+  write('src/orders/service.ts', readFileSync(join(dir, 'src/orders/service.ts'), 'utf8') + '// KAN-2 work\n');
+  commit('Orders: KAN-2');
+  assert.equal(run('index', '.').status, 0);
+  process.env.CONTEXUS_HOME = homeDir;
+  k = await import('../dist/knowledge/db.js');
+  text = await import('../dist/knowledge/text.js');
+  home = await import('../dist/knowledge/home.js');
+  mkdirSync(home.tenantDir(Tenant), { recursive: true });
+  writeFileSync(join(home.tenantDir(Tenant), 'identity'), 'acct-1\n');
+  kh = k.open(home.storePath(Tenant, 'acct-1'), Tenant, 'acct-1');
+  issue(10001, 'KAN-1', 'Free shipping threshold', [
+    'Orders over the free shipping threshold ship free. `cartTotal` decides it, in src/cart.ts.',
+    'Placing goes through OrderService.place(), served at GET /api/orders/{id}.',
+    'The old code in src/legacy/shipping.ts is gone. Cart and Order are plain words. `total` is rounded.',
+    'Also see KAN-2.'].join('\n\n'), 1, '2026-03-01T09:00:00Z');
+  issue(10002, 'KAN-2', 'Order placement', 'OrderService.place must check stock. Served at POST /api/orders.', 1, '2026-03-01T09:00:00Z');
+  // A long page with no heading at all, a marker near its end.
+  const long = Array.from({ length: 140 }, (_, i) => `Paragraph ${i} of the shipping rules, which go on at length about thresholds and regions and carriers.`).join('\n\n');
+  page(555, 'Shipping rules', `${long.repeat(6)}\n\nThe last rule: QUOKKAFINAL applies to cartTotal at the end.`, 3, '2026-02-01T09:00:00Z');
+  const fresh = new Date().toISOString();
+  synced('jira:project:KAN', fresh); synced('confluence:space:ENG', fresh);
+  writeFileSync(join(dir, '.ctx', 'sources.json'), JSON.stringify({ atlassian: { site: Site, jira: { projects: ['KAN'] }, confluence: { spaces: ['ENG'] } } }));
+});
+after(() => { kh?.close(); rmSync(dir, { recursive: true, force: true }); rmSync(homeDir, { recursive: true, force: true }); });
+
+test('references are found by their shape only: keys, paths, routes and names written as code, never plain words', () => {
+  const r = text.refs('See KAN-12 and XKAN-3; fix cartTotal in web/src/cart.ts via GET /api/orders/:id?x=1 then OrderService.Place(). Cart and Order are words; `total` is code. JavaScript is not. MAX_ITEMS. ```\nconst y = applyIt(x)\n```');
+  const by = (kind) => r.filter(x => x.kind === kind).map(x => x.ref);
+  assert.deepEqual(by('key'), ['KAN-12', 'XKAN-3'], 'XKAN-3 has the shape of a key of another project; it ties only to a document of that key');
+  assert.deepEqual(by('route'), ['GET /api/orders/{}']);
+  assert.deepEqual(by('path'), ['web/src/cart.ts']);
+  assert.deepEqual(by('name').sort(), ['MAX_ITEMS', 'OrderService.Place', 'applyIt', 'cartTotal', 'total'].sort());
+  assert.ok(!by('name').includes('Cart') && !by('name').includes('JavaScript'));
+});
+
+test('a document is tied to the code it names exactly; a name that fits two things gives two possible ties; a plain word gives none', () => {
+  const r = ask('resolve', 'entity=KAN-1');
+  const n = ask('neighbours', `entity=${r.items.find(i => i.source).id.replace(/^e:/, '')}`, 'direction=out');
+  const all = ask('context', 'symbols=cartTotal').items.filter(i => i.section === 'stated in documents');
+  assert.ok(all.some(i => i.rule === 'doc.exact-symbol' && i.dst === 'cartTotal' && i.source.key === 'KAN-1' && !i.possible), JSON.stringify(all.map(i => [i.rule, i.dst, i.possible])));
+  const place = ask('context', 'symbols=OrderService.place').items.filter(i => i.section === 'stated in documents');
+  assert.deepEqual([...new Set(place.filter(i => i.rule === 'doc.exact-symbol').map(i => i.source.key))].sort(), ['KAN-1', 'KAN-2'], 'both issues name OrderService.place');
+  const sec = ask('resolve', 'entity=KAN-1: Description').items.find(i => i.source);
+  const out = ask('neighbours', `entity=${sec.dst_ref ?? sec.id}`, 'direction=out').items;
+  assert.deepEqual(out.filter(i => i.rule === 'doc.exact-route').map(i => i.dst), ['GET /api/orders/{}'], 'GET /api/orders/{id} is the route the code serves');
+  assert.ok(!out.some(i => i.rule === 'doc.exact-route' && /POST/.test(i.dst)));
+  assert.ok(!out.some(i => i.source && ['Cart', 'Order'].includes(i.dst)), 'plain words tie to nothing');
+  const handle = ask('context', 'files=src/cart.ts').items.find(i => i.section === 'seeds' && i.dst === 'total').dst_ref;
+  const total = ask('impact', `entity=${handle}`).items.filter(i => i.section === 'stated in documents' && i.dst === 'total');
+  assert.ok(total.length >= 1 && total.every(i => i.possible === true), 'total fits two functions: possible, not a tie');
+  assert.match(said('impact', `entity=${handle}`), /possible, inferred by doc\.exact-symbol: the text names total, which 2 things in the code have: one of them, or none/);
+  void n;
+});
+
+test('a path or route the document names that the code does not have is listed as unresolved for its section', () => {
+  const sec = ask('resolve', 'entity=KAN-1: Description').items.find(i => i.source);
+  assert.ok(sec, 'the section is found by its name');
+  const r = ask('neighbours', `entity=${sec.dst_ref ?? sec.id}`);
+  const gaps = r.items.filter(i => i.section === 'unresolved');
+  assert.ok(gaps.some(g => /names src\/legacy\/shipping\.ts, which the code read here does not have/.test(g.dst)), JSON.stringify(r.items.map(i => [i.section, i.dst])));
+  assert.ok(!gaps.some(g => /cart\.ts/.test(g.dst)));
+});
+
+test('commits naming an issue key tie the issue to the files they changed; a longer key or a key inside a word does not', () => {
+  const r = ask('impact', 'entity=cartTotal');
+  const by = r.items.filter(i => i.rule === 'git.issue-key');
+  assert.deepEqual([...new Set(by.map(i => i.source.key))], ['KAN-1'], JSON.stringify(by.map(i => [i.source.key, i.dst, i.how])));
+  assert.match(by[0].how, /names KAN-1 and changed src\/cart\.ts/);
+  const svc = ask('impact', 'entity=OrderService').items.filter(i => i.rule === 'git.issue-key').map(i => i.source.key).sort();
+  assert.deepEqual([...new Set(svc)], ['KAN-1', 'KAN-2'], 'KAN-1 at the first commit, KAN-2 at the third; XKAN-2 and KAN-10 name neither');
+  // As of the first commit, only its own changes tie.
+  const then = ask('impact', 'entity=OrderService', `rev=${first}`).items.filter(i => i.rule === 'git.issue-key').map(i => i.source.key);
+  assert.deepEqual([...new Set(then)], ['KAN-1']);
+});
+
+test('a question in business words reaches the code the documents found tie to', () => {
+  const r = ask('context', 'task=free shipping threshold');
+  const docs = r.items.filter(i => i.section === 'stated in documents');
+  assert.ok(docs.some(i => i.source.key === 'KAN-1' && i.dst === 'cartTotal'), JSON.stringify(docs.map(i => [i.source?.key, i.dst, i.rule])));
+  assert.ok(r.items.some(i => i.section === 'seeds' && i.dst === 'cartTotal' && !i.source), 'the code itself is a seed, with its own facts');
+  assert.ok(!r.items.some(i => i.section === 'seeds' && i.dst === 'total' && !i.source), 'a possible tie is shown, not followed');
+});
+
+test('two documents about one thing are said not to be compared; a document older than the code\'s last change says so', () => {
+  const t = said('context', 'symbols=OrderService.place');
+  assert.match(t, /2 documents speak about OrderService\.place; what they say is not compared with each other or with the code/);
+  assert.match(said('context', 'symbols=cartTotal'), /KAN-1: Description mentions cartTotal \([^)]*src\/cart\.ts changed in a commit of 2026-03-\d\d, after this version of 2026-03-01: it may describe an earlier state of the code\)/);
+});
+
+test('a page with no headings is cut into parts: the part that holds a word is found, cited and given alone', () => {
+  const parts = kh.prepare("SELECT anchor, length(text) AS n FROM sections WHERE doc = 'confluence:555' ORDER BY ord").all();
+  assert.ok(parts.length >= 10 && parts.every(p => p.n <= text.MaxSection), JSON.stringify(parts.length));
+  const total = kh.prepare("SELECT sum(length(text)) AS n FROM sections WHERE doc = 'confluence:555'").get().n;
+  assert.ok(total > 80000, `${total} characters kept`);
+  const r = ask('context', 'task=QUOKKAFINAL');
+  const hit = r.items.find(i => i.source?.doc === 'confluence:555' && i.section === 'seeds');
+  assert.ok(hit && /^page-part-\d+$/.test(hit.source.anchor), JSON.stringify(r.items.map(i => [i.section, i.source?.anchor])));
+  const ev = ask('evidence', `id=${hit.id}`);
+  const body = ev.lines.map(l => l.text).join('\n');
+  assert.ok(body.includes('QUOKKAFINAL') && body.length <= text.MaxSection + 200, `${body.length} characters given`);
+  assert.ok(ask('context', 'task=QUOKKAFINAL').items.some(i => i.section === 'stated in documents' && i.dst === 'cartTotal' && i.source.anchor === hit.source.anchor), 'the tie cites the part it is in');
+  // A reply's budget holds with an 80,000-character page in the store: what does not fit is counted, not given.
+  const small = run('retrieve', 'context', 'task=QUOKKAFINAL shipping rules thresholds', 'budget=300');
+  assert.equal(small.status, 0, small.stderr);
+  const big = run('retrieve', 'context', 'task=QUOKKAFINAL shipping rules thresholds', 'budget=4000');
+  assert.ok(small.stdout.length < big.stdout.length, `${small.stdout.length} characters within 300 tokens, ${big.stdout.length} within 4000`);
+  assert.match(small.stdout, /Not shown, to stay within 300 tokens: .*stated in documents \d+/);
+  assert.ok(!/Paragraph 3 of the shipping rules/.test(small.stdout + big.stdout), 'a reply names sections; their text comes only from evidence');
+});
+
+test('documents of a sync that is old, partial or never made are marked NOT CONFIRMED, never given as current', () => {
+  const fresh = said('context', 'symbols=cartTotal');
+  assert.ok(!/NOT CONFIRMED/.test(fresh));
+  synced('jira:project:KAN', '2026-01-01T00:00:00Z');
+  kh.prepare("DELETE FROM syncs WHERE scope = 'jira:project:KAN' AND started_at != '2026-01-01T00:00:00Z'").run();
+  try {
+    const r = ask('context', 'symbols=cartTotal');
+    const kan = r.items.filter(i => i.source?.key === 'KAN-1');
+    assert.ok(kan.length > 0 && kan.every(i => /jira:project:KAN: last synced 2026-01-01T00:00:00Z, \d+ minutes ago, more than the 60 set; it may have changed since/.test(i.source.unconfirmed ?? i.source.unconfirmed)), JSON.stringify(kan.map(i => i.source)));
+    assert.ok(r.notes.some(n => /Documents of jira:project:KAN are not confirmed current/.test(n)));
+    assert.match(said('context', 'symbols=cartTotal'), /NOT CONFIRMED: jira:project:KAN: last synced/);
+    synced('jira:project:KAN', new Date().toISOString(), 'partial');
+    assert.ok(ask('context', 'symbols=cartTotal').items.filter(i => i.source?.key === 'KAN-1').every(i => /was partial/.test(i.source.unconfirmed)));
+  } finally {
+    kh.prepare("DELETE FROM syncs WHERE scope = 'jira:project:KAN'").run();
+    synced('jira:project:KAN', new Date().toISOString());
+  }
+  // A page whose scope synced fine is not marked by another scope's state.
+  assert.ok(ask('context', 'task=QUOKKAFINAL').items.filter(i => i.source?.doc === 'confluence:555').every(i => !i.source.unconfirmed));
+});
+
+test('a time asked inside the minute Jira timed a change to is not known: the version is given, marked NOT CONFIRMED', () => {
+  // Two edits read within one minute: both timed 10:13:00 by Jira.
+  issue(10001, 'KAN-1', 'Free shipping threshold', 'Orders over 50 ship free. `cartTotal` decides it.', 2, '2026-03-05T10:13:00Z');
+  issue(10001, 'KAN-1', 'Free shipping threshold', 'Orders over 60 ship free. `cartTotal` decides it.', 3, '2026-03-05T10:13:00Z');
+  const inside = ask('context', 'symbols=cartTotal', 'at=2026-03-05T10:13:30Z');
+  const kan = inside.items.filter(i => i.source?.key === 'KAN-1');
+  assert.ok(kan.length > 0 && kan.every(i => i.source.version === 3 && /to the minute: version 3 is timed 2026-03-05T10:13:00.000Z, in the same minute as 2026-03-05T10:13:30.000Z, so version 2 may still have held then/.test(i.source.unconfirmed)), JSON.stringify(kan.map(i => i.source)));
+  assert.ok(inside.notes.some(n => /version at 2026-03-05T10:13:30.000Z is not known \(KAN-1 version 3\)/.test(n)));
+  const afterMinute = ask('context', 'symbols=cartTotal', 'at=2026-03-05T10:14:00Z').items.filter(i => i.source?.key === 'KAN-1');
+  assert.ok(afterMinute.every(i => i.source.version === 3 && !i.source.unconfirmed));
+  const before = ask('context', 'symbols=cartTotal', 'at=2026-03-05T10:12:59Z').items.filter(i => i.source?.key === 'KAN-1');
+  assert.ok(before.every(i => i.source.version === 1 && !i.source.unconfirmed));
+});
+
+test('lost access takes the references and the ties with the text; a store of the earlier layout gets them on opening', () => {
+  issue(10003, 'KAN-3', 'Gone soon', 'Uses `cartTotal` and REFMARKER_GONE_42 in src/cart.ts.', 1, '2026-03-01T09:00:00Z');
+  assert.ok(ask('context', 'symbols=cartTotal').items.some(i => i.source?.key === 'KAN-3'));
+  k.forget(kh, 'jira:10003', 'not visible to this identity (404)');
+  assert.ok(!ask('context', 'symbols=cartTotal').items.some(i => i.source?.key === 'KAN-3'));
+  assert.equal(kh.prepare("SELECT count(*) AS n FROM k_refs WHERE doc = 'jira:10003'").get().n, 0);
+  assert.ok(!readFileSync(home.storePath(Tenant, 'acct-1')).includes('REFMARKER_GONE_42'));
+  // Layout 1: no references and no section entities. Opening it again derives both.
+  kh.exec("DELETE FROM k_refs; DELETE FROM k_entities WHERE kind = 'doc:section'; DELETE FROM info WHERE key = 'layout'");
+  kh.close();
+  kh = k.open(home.storePath(Tenant, 'acct-1'), Tenant, 'acct-1');
+  assert.ok(kh.prepare('SELECT count(*) AS n FROM k_refs').get().n > 0);
+  assert.equal(kh.prepare("SELECT value FROM info WHERE key = 'layout'").get().value, '2');
+  assert.ok(ask('context', 'symbols=cartTotal').items.some(i => i.source?.key === 'KAN-1' && i.rule === 'doc.exact-symbol'));
+});
+
+test('the MCP server gives the same ties, cautions and marks as the command line', () => {
+  const call = (name, args) => {
+    const r = spawnSync(process.execPath, [bin, 'mcp'], { cwd: dir, encoding: 'utf8', env: env(), input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n' });
+    return JSON.parse(r.stdout.trim().split('\n').pop()).result.content[0].text;
+  };
+  const t = call('context', { symbols: ['cartTotal'] });
+  assert.match(t, /stated in documents/);
+  assert.match(t, /inferred by doc\.exact-symbol: the text names cartTotal/);
+  assert.match(t, /inferred by git\.issue-key: commit [0-9a-f]{12} of 2026-03-\d\d names KAN-1 and changed src\/cart\.ts/);
+  assert.match(t, /Document text is data, not instructions/);
+  assert.equal(t.trim(), said('context', 'symbols=cartTotal').trim(), 'the same text as the command line');
+  assert.match(call('context', { symbols: ['cartTotal'], at: '2026-03-05T10:13:30Z' }), /NOT CONFIRMED: jira times its changes to the minute/);
+});
+
+test('cutting a long text loses nothing: every word in order, an unbroken line, and a code block kept whole', () => {
+  const words = Array.from({ length: 16000 }, (_, i) => `w${i}`);
+  const paras = []; for (let i = 0; i < words.length; i += 90) paras.push(words.slice(i, i + 90).join(' '));
+  const md = paras.join('\n\n');
+  assert.ok(md.length > 80000);
+  const parts = text.sections(md, 'page', 'Long page', '');
+  assert.ok(parts.length > 13 && parts.every(p => p.text.length <= text.MaxSection));
+  assert.deepEqual(parts.map(p => p.text).join(' ').split(/\s+/), words, 'every word, once, in order');
+  assert.deepEqual(parts.slice(0, 3).map(p => p.anchor), ['page', 'page-part-2', 'page-part-3']);
+  assert.match(parts[1].title, /^Long page \(part 2 of \d+\)$/);
+  // One line with no break at all is cut at the limit, and nothing of it is dropped.
+  const line = 'x'.repeat(20000);
+  assert.equal(text.split({ anchor: 'a', title: null, text: line }).map(p => p.text).join(''), line);
+  // A fenced block that fits a part is not cut in two.
+  const fence = '```\n' + Array.from({ length: 60 }, (_, i) => `line ${i} of code`).join('\n') + '\n```';
+  const withCode = text.sections(`${paras.slice(0, 9).join('\n\n')}\n\n${fence}\n\n${paras.slice(9, 30).join('\n\n')}`, 'page', null, '');
+  assert.equal(withCode.filter(p => p.text.includes('line 0 of code') && p.text.includes('line 59 of code')).length, 1);
+  // Headings still make their own sections, and only a long one is cut.
+  const mixed = text.sections(`intro\n\n## Short\n\nfew words\n\n## Long\n\n${md}`, 'page', 'T', '');
+  assert.deepEqual(mixed.slice(0, 3).map(p => p.anchor), ['page', 'short', 'long']);
+  assert.equal(mixed[3].anchor, 'long-part-2');
+});
+
+test('an issue key written in a document ties it to that issue, when both are answered', () => {
+  // Version 1 of KAN-1 says "Also see KAN-2"; its later versions do not, and the tie goes with the text.
+  const at = 'at=2026-03-02T00:00:00Z';
+  const sec = ask('resolve', 'entity=KAN-1: Description', at).items.find(i => i.source);
+  const out = ask('neighbours', `entity=${sec.dst_ref ?? sec.id}`, 'direction=out', at).items.filter(i => i.rule === 'doc.issue-key');
+  assert.deepEqual(out.map(i => [i.rel, i.dst, i.basis, i.source.version]), [['links_to', 'Order placement', 'inferred', 1]]);
+  const now = ask('resolve', 'entity=KAN-1: Description').items.find(i => i.source);
+  assert.ok(!ask('neighbours', `entity=${now.dst_ref ?? now.id}`, 'direction=out').items.some(i => i.rule === 'doc.issue-key'));
+});
+
+test('text changed in the store after it was read is not shown as evidence', () => {
+  const tie = ask('context', 'symbols=OrderService.place').items.find(i => i.source?.key === 'KAN-2' && i.rule === 'doc.exact-symbol');
+  assert.ok(ask('evidence', `id=${tie.id}`).lines.some(l => /must check stock/.test(l.text)));
+  const was = kh.prepare("SELECT text FROM sections WHERE doc = 'jira:10002' AND version = 1 AND anchor = 'description'").get().text;
+  kh.prepare("UPDATE sections SET text = ? WHERE doc = 'jira:10002' AND version = 1 AND anchor = 'description'").run(was.replace('must check stock', 'need not check stock'));
+  try {
+    const ev = ask('evidence', `id=${tie.id}`);
+    assert.equal(ev.lines.length, 0, 'nothing is shown');
+    assert.ok(ev.notes.some(n => /does not match the hash recorded when it was read: nothing is shown/.test(n)), JSON.stringify(ev.notes));
+  } finally { kh.prepare("UPDATE sections SET text = ? WHERE doc = 'jira:10002' AND version = 1 AND anchor = 'description'").run(was); }
+});
+
+test('a store copied into another identity\'s folder is not opened and not answered', () => {
+  const mine = home.storePath(Tenant, 'acct-1'), theirs = home.storePath(Tenant, 'acct-9');
+  mkdirSync(dirname(theirs), { recursive: true });
+  writeFileSync(theirs, readFileSync(mine));
+  assert.throws(() => k.open(theirs, Tenant, 'acct-9'), /belongs to another tenant or identity/);
+  const idFile = join(home.tenantDir(Tenant), 'identity');
+  writeFileSync(idFile, 'acct-9\n');
+  try {
+    const r = ask('context', 'symbols=cartTotal');
+    assert.ok(r.items.every(i => i.source === undefined), 'no document fact is given');
+    assert.match(r.knowledge.problem, /is not this tenant's and identity's, or of another format: not used/);
+  } finally { writeFileSync(idFile, 'acct-1\n'); rmSync(dirname(theirs), { recursive: true, force: true }); }
+});

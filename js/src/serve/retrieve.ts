@@ -68,7 +68,11 @@ export function basisOf(provenance: string, joined = false): Basis {
 }
 
 /** Where a fact read from a document was read: the document, its version and section, and its address. */
-export interface DocSource { doc: string; key: string | null; title: string | null; url: string | null; version: number; anchor: string | null }
+export interface DocSource {
+  doc: string; key: string | null; title: string | null; url: string | null; version: number; anchor: string | null;
+  /** Why what this document says is not confirmed as it is now: its scope is not synced fresh, or its version at the time asked is not known. */
+  unconfirmed?: string;
+}
 
 /** Documents laid beside the code they are about: never walked as code. */
 export const Documents = 'stated in documents';
@@ -170,6 +174,8 @@ const VersionKeys = new Set(['version', 'declared', 'declared_as', 'declared_in'
 /** What makes code run or says how it may be called, written on it: said with a use of it from above. */
 const Marks = ['decorators', 'server_action', 'wrapped_by'] as const;
 /** What an entity's own line already says, or what is for the tools. */
+/** A document tie's attributes said elsewhere in its item (source, rule, how, possible). */
+const DocTieSaid = new Set(['evidence', 'commit', 'commit_time', 'commits', 'file', 'possible', 'rule', 'how']);
 const ThingSaid = new Set(['signature', 'language', 'exported', 'modifiers', 'package', 'assembly', 'symbol_kind', 'accessibility', 'parameters', 'code_hash', 'returns', 'namespace', 'project', 'anonymous', 'folder', 'target_frameworks', 'sdk', 'load', 'top_level_statements', 'private', 'type']);
 const callName = (m: string) => m.replace(/\s*\(.*$/s, '');
 interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null; how?: string;
@@ -212,10 +218,12 @@ export class Retriever {
 
   private fact(e: Edge, section: string, score: number, extra: Partial<Item> = {}): Item {
     const src = this.ent(e.src), dst = this.ent(e.dst);
+    // A document's tie says its rule and how; where it was read is its source, and the commit behind a git.issue-key tie is in how.
     const a = e.attrs;
+    const shown = a.evidence && (a.evidence as Record<string, unknown>).kind === 'address' ? Object.fromEntries(Object.entries(a).filter(([k]) => !DocTieSaid.has(k))) : a;
     const typed = Array.isArray(a.type_arguments) && dst?.kind !== 'external' ? `of ${(a.type_arguments as unknown[]).join(', ')}` : null;
     const detail = [a.op, a.text !== dst?.name ? a.text : null, typed, a.when ? `when ${String(a.when)}` : null, a.error, a.message ? `"${String(a.message)}"` : null,
-      ...(e.rel === 'references_package' ? [this.versions(a, dst?.name ?? '')] : []), ...also(e.rel === 'references_package' ? Object.fromEntries(Object.entries(a).filter(([k]) => !VersionKeys.has(k))) : a)]
+      ...(e.rel === 'references_package' ? [this.versions(a, dst?.name ?? '')] : []), ...also(e.rel === 'references_package' ? Object.fromEntries(Object.entries(a).filter(([k]) => !VersionKeys.has(k))) : shown)]
       .filter(x => typeof x === 'string' && x.length > 0).join('; ');
     const file = e.file ?? src?.file ?? null;
     const above = (Walk as readonly string[]).includes(e.rel) && (/^in: /.test(section) || section === 'direct users' || section === 'entry points' || section === 'tests');
@@ -253,8 +261,32 @@ export class Retriever {
     const ev = a.evidence as Record<string, unknown> | undefined;
     if (!ev || ev.kind !== 'address' || typeof ev.doc !== 'string' || typeof ev.version !== 'number') return undefined;
     const d = this.ent(ev.doc);
+    const why = this.unconfirmed(ev.doc);
     return { doc: ev.doc, key: typeof d?.attrs.key === 'string' ? d.attrs.key : null, title: d?.name ?? null, url: typeof ev.url === 'string' ? ev.url : null,
-      version: ev.version, anchor: typeof ev.anchor === 'string' ? ev.anchor : null };
+      version: ev.version, anchor: typeof ev.anchor === 'string' ? ev.anchor : null, ...(why ? { unconfirmed: why } : {}) };
+  }
+
+  private whyNot = new Map<string, string | null>();
+  /** Why a document's statement is not confirmed for the time asked, or null. */
+  private unconfirmed(doc: string): string | null {
+    if (this.whyNot.has(doc)) return this.whyNot.get(doc)!;
+    const k = this.store.knowledge;
+    const amb = k?.ambiguous.find(a => a.doc === doc);
+    const scope = k && k.stale.length > 0 ? this.store.docScope(doc) : null;
+    const stale = scope ? k!.stale.find(x => x.scope === scope) : undefined;
+    const why = amb ? amb.why : stale ? `${stale.scope}: ${stale.why}; it may have changed since` : null;
+    this.whyNot.set(doc, why);
+    return why;
+  }
+
+  private codeTime = new Map<string, number | null>();
+  /** When the file last changed in a commit (seconds), read from git; null when not known. */
+  private changedAt(file: string): number | null {
+    if (!this.codeTime.has(file)) {
+      const t = this.store.git('log', '-1', '--format=%ct', this.store.kept?.commit ?? 'HEAD', '--', file)?.trim();
+      this.codeTime.set(file, t ? Number(t) : null);
+    }
+    return this.codeTime.get(file)!;
   }
 
   /**
@@ -266,13 +298,62 @@ export class Retriever {
     if (!this.documents || rels.length === 0) return [];
     const ids = new Set<string>();
     for (const i of items) for (const r of [i.src_ref, i.dst_ref]) { const id = r ? this.store.fromRef(r) : null; if (id && !this.sourceOf(this.ent(id)?.attrs ?? {})) ids.add(id); }
+    // A document about a file is about what is in it: the file's module is asked too.
+    for (const id of [...ids]) {
+      const f = this.ent(id)?.file;
+      const m = f ? this.store.inFile(f).find(e => e.kind === 'module') : undefined;
+      if (m) ids.add(m.id);
+    }
     const out: Item[] = [], seen = new Set<string>();
     for (const id of ids) for (const e of this.store.to(id, rels)) {
       if (seen.has(e.id)) continue;
       seen.add(e.id);
       out.push(this.fact(e, Documents, 0.3));
     }
+    return this.cautions(out);
+  }
+
+  /**
+   * What a reader of document ties must know before relying on them: several documents about one thing are not compared
+   * with each other, and a document version older than the code's last change may describe an earlier state.
+   */
+  private cautions(out: Item[]): Item[] {
+    const docsAbout = new Map<string, Set<string>>();
+    for (const i of out) if (i.source && i.dst_ref) { const s = docsAbout.get(i.dst_ref) ?? new Set<string>(); s.add(i.source.doc); docsAbout.set(i.dst_ref, s); }
+    for (const i of out) {
+      if (!i.source || !i.dst_ref) continue;
+      const said: string[] = [];
+      const n = docsAbout.get(i.dst_ref)!.size;
+      if (n > 1) said.push(`${n} documents speak about ${i.dst}; what they say is not compared with each other or with the code`);
+      const code = this.ent(this.store.fromRef(i.dst_ref) ?? '');
+      const t = code?.file ? this.changedAt(code.file) : null;
+      const written = this.store.versionTime(i.source.doc, i.source.version);
+      if (t !== null && written !== null && t * 1000 > Date.parse(written) && i.rule !== 'git.issue-key')
+        said.push(`${code!.file} changed in a commit of ${new Date(t * 1000).toISOString().slice(0, 10)}, after this version of ${written.slice(0, 10)}: it may describe an earlier state of the code`);
+      if (said.length > 0) i.detail = [i.detail, ...said].filter(Boolean).join('; ');
+    }
     return out;
+  }
+
+  /**
+   * The code a document seed names: from the document and each of its sections, the ties beside it, each given as a
+   * fact under documents and its code as a seed, so a question in business words reaches the code the documents tie to.
+   */
+  private codeOfDocuments(seeds: Map<string, number>, items: Item[]): void {
+    const rels = this.store.besideRelations();
+    if (!this.documents || rels.length === 0) return;
+    for (const [id, w] of [...seeds]) {
+      const e = this.ent(id);
+      if (!e || !this.sourceOf(e.attrs)) continue;
+      const parts = [id, ...this.store.from(id, ['has_section']).map(x => x.dst)];
+      for (const p of parts) for (const t of this.store.from(p, rels)) {
+        const code = this.ent(t.dst);
+        if (!code || this.sourceOf(code.attrs)) continue;
+        items.push(this.fact(t, Documents, 2 * w));
+        // A possible tie is shown, not followed: it may be the wrong thing of that name.
+        if ((t.attrs as Record<string, unknown>).possible !== true && (seeds.get(code.id) ?? 0) < 0.8 * w) seeds.set(code.id, 0.8 * w);
+      }
+    }
   }
 
   private deployments: deployed.Deployment[] | null = null;
@@ -329,6 +410,9 @@ export class Retriever {
     const k = this.store.knowledge;
     if (k && this.documents) {
       if (k.problem) notes.push(`Documents (${k.tenant}): ${k.problem}.`);
+      for (const x of k.stale) notes.push(`Documents of ${x.scope} are not confirmed current: ${x.why}. What they say is given as of that sync, marked NOT CONFIRMED; run \`contexus sources sync\`.`);
+      if (k.ambiguous.length > 0) notes.push(`Documents whose version at ${k.as_of} is not known (${k.ambiguous.slice(0, 5).map(a => `${a.key ?? a.doc} version ${a.version}`).join(', ')}${k.ambiguous.length > 5 ? ', …' : ''}): the source times changes to the minute, so the latest version of that minute is given, marked NOT CONFIRMED.`);
+      notes.push(...k.notes);
       if (k.not_held.length > 0) notes.push(`Documents left out: ${k.not_held.length} had, at ${k.as_of ?? 'the time asked'}, a version whose text was never read (${k.not_held.slice(0, 5).map(n => `${n.key} version ${n.version}`).join(', ')}${k.not_held.length > 5 ? ', …' : ''}). No other version is given in its place.`);
     }
     // Code that is there and was not read (a reader missing on this machine): an answer without it is said to be without it.
@@ -1149,6 +1233,7 @@ export class Retriever {
       if (hits.length > 0) notes.push('Seeds taken from the task\'s words are matches of names, not of meaning: check them.');
     }
 
+    this.codeOfDocuments(seeds, items);
     const depth = a.depth ?? 5;
     for (const [id, w] of [...seeds].sort((x, y) => y[1] - x[1] || cmp(x[0], y[0]))) {
       const e = this.ent(id);

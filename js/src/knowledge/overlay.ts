@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Database } from '../sqlite.js';
 import * as home from './home.js';
 import { Format, infoOf, bodyHash } from './db.js';
+import { correlate } from './correlate.js';
 
 /** What .ctx/sources.json says: which tenant, and what of it this repository is about. Settings only, no content, no secret. */
 export interface Config {
@@ -30,7 +31,17 @@ export interface Knowledge {
   sync: Config['sync'];
   /** Set when documents are configured and none can be answered: why. */
   problem?: string;
+  /** Scopes whose documents are not confirmed current: never synced, last sync not complete, or older than the freshness set. */
+  stale: { scope: string; why: string }[];
+  /** Documents whose version at the time asked cannot be told, because the source gives times only to the minute. */
+  ambiguous: { doc: string; key: string | null; version: number; why: string }[];
+  /** Ties made to this repository's code for this question, and what limited them. */
+  ties: number;
+  notes: string[];
 }
+
+/** How precisely a source times its versions, where that is coarser than a second. */
+export const PrecisionMs: Record<string, number> = { jira: 60_000 };
 
 export class ConfigError extends Error {}
 
@@ -85,10 +96,10 @@ function lay(db: Database, name: string, from: string, given: Record<string, str
  * Attaches the store of the identity signed in for the configured tenant and lays it over `db`. Returns what was laid,
  * or null when the repository configures no documents. `at` is an ISO time; null means each document's latest version.
  */
-export function attach(db: Database, root: string, at: string | null, by: Knowledge['by']): Knowledge | null {
+export function attach(db: Database, root: string, at: string | null, by: Knowledge['by'], head: string | null = null): Knowledge | null {
   const c = config(root);
   if (!c) return null;
-  const k: Knowledge = { tenant: c.tenant, identity: null, scopes: c.scopes, as_of: at, by, documents: 0, not_held: [], synced: [], sync: c.sync };
+  const k: Knowledge = { tenant: c.tenant, identity: null, scopes: c.scopes, as_of: at, by, documents: 0, not_held: [], synced: [], sync: c.sync, stale: [], ambiguous: [], ties: 0, notes: [] };
   const identity = home.identityOf(c.tenant);
   if (identity === null) { k.problem = `no identity is signed in for ${c.tenant} on this machine: documents are not answered`; return k; }
   k.identity = identity;
@@ -122,12 +133,47 @@ export function attach(db: Database, root: string, at: string | null, by: Knowle
     const r = db.prepare("SELECT finished_at, outcome FROM k.syncs WHERE scope = ? ORDER BY started_at DESC LIMIT 1").get(scope) as { finished_at: string | null; outcome: string | null } | undefined;
     return { scope, at: r?.finished_at ?? null, outcome: r?.outcome ?? null };
   });
+  // Not confirmed current: what was never synced, a sync that did not finish, or one older than the freshness set.
+  const nowMs = Date.now();
+  for (const s of k.synced) {
+    if (!s.at) k.stale.push({ scope: s.scope, why: 'never synced' });
+    else if (s.outcome !== 'complete') k.stale.push({ scope: s.scope, why: `the last sync, ${s.at}, was ${s.outcome ?? 'not finished'}` });
+    else if (at === null && nowMs - Date.parse(s.at) > c.sync.freshness_minutes * 60_000) k.stale.push({ scope: s.scope, why: `last synced ${s.at}, ${Math.round((nowMs - Date.parse(s.at)) / 60_000)} minutes ago, more than the ${c.sync.freshness_minutes} set` });
+  }
+  // A time asked inside the minute a version is timed at: which version held then is not known.
+  if (at !== null) {
+    const t = Date.parse(at);
+    for (const r of db.prepare('SELECT p.doc, p.version, d.key, d.source, v.source_time FROM temp.kpick p JOIN k.documents d ON d.id = p.doc JOIN k.versions v ON v.doc = p.doc AND v.number = p.version').all() as { doc: string; version: number; key: string | null; source: string; source_time: string }[]) {
+      const step = PrecisionMs[r.source];
+      if (!step) continue;
+      const v = Date.parse(r.source_time);
+      if (t >= v && t < v + step) {
+        const prev = (db.prepare('SELECT max(number) AS n FROM k.versions WHERE doc = ? AND number < ?').get(r.doc, r.version) as { n: number | null }).n;
+        k.ambiguous.push({ doc: r.doc, key: r.key, version: r.version, why: `${r.source} times its changes to the minute: version ${r.version} is timed ${r.source_time}, in the same minute as ${at}, so ${prev !== null ? `version ${prev} may still have held then` : 'the document may not have existed yet'}` });
+      }
+    }
+  }
   const picked = 'JOIN temp.kpick p ON p.doc = x.doc AND p.version = x.version JOIN k.documents d ON d.id = x.doc';
+  // Ties to this repository's code, made now (correlate.ts), laid beside the document's own facts.
+  const projects = c.scopes.filter(s => s.startsWith('jira:project:')).map(s => s.slice('jira:project:'.length));
+  const tied = correlate(db, root, head, projects);
+  k.ties = tied.ties.length;
+  k.notes.push(...tied.notes);
+  db.exec(`CREATE TEMP TABLE kties (id TEXT PRIMARY KEY, src TEXT, rel TEXT, dst TEXT, attrs TEXT, source TEXT);
+           CREATE TEMP TABLE kmiss (id TEXT PRIMARY KEY, entity TEXT, reason TEXT, attrs TEXT, source TEXT)`);
+  db.exec('SAVEPOINT kties');
+  const ti = db.prepare('INSERT OR IGNORE INTO temp.kties(id, src, rel, dst, attrs, source) VALUES (?, ?, ?, ?, ?, ?)');
+  for (const t of tied.ties) ti.run(`t:${t.src}>${t.rel}>${t.dst}`, t.src, t.rel, t.dst, JSON.stringify({ ...t.attrs, evidence: { kind: 'address', doc: t.doc, version: t.version, anchor: t.anchor, url: t.url } }), t.doc.split(':')[0]);
+  const mi = db.prepare('INSERT OR IGNORE INTO temp.kmiss(id, entity, reason, attrs, source) VALUES (?, ?, ?, ?, ?)');
+  for (const m of tied.missing) mi.run(`m:${m.entity}:${m.reason}`, m.entity, m.reason, JSON.stringify({ evidence: { kind: 'address', doc: m.doc, version: m.version, anchor: m.anchor } }), m.doc.split(':')[0]);
+  db.exec('RELEASE kties; CREATE INDEX temp.kties_src ON kties(src, rel); CREATE INDEX temp.kties_dst ON kties(dst, rel); CREATE INDEX temp.kmiss_entity ON kmiss(entity)');
   lay(db, 'entities', `FROM k.k_entities x ${picked}`,
     { id: 'x.id', kind: 'x.kind', name: 'x.name', provenance: 'x.provenance', attrs: 'x.attrs', commit_sha: "''", stale: '0', engine: 'd.source' });
   // A tie to another document's entity holds only while that document is answered too.
   lay(db, 'edges', `FROM k.k_edges x ${picked} WHERE x.dst NOT IN (SELECT id FROM k.k_entities) OR x.dst IN (SELECT y.id FROM k.k_entities y JOIN temp.kpick q ON q.doc = y.doc AND q.version = y.version)`,
     { id: 'x.id', src: 'x.src', rel: 'x.rel', dst: 'x.dst', attrs: 'x.attrs', provenance: 'x.provenance', origin: "'document'", review: '0', commit_sha: "''", stale: '0', engine: 'd.source' });
+  lay(db, 'edges', 'FROM temp.kties x', { id: 'x.id', src: 'x.src', rel: 'x.rel', dst: 'x.dst', attrs: 'x.attrs', provenance: "'inferred'", origin: "'document'", review: '0', commit_sha: "''", stale: '0', engine: 'x.source' });
+  lay(db, 'gaps', 'FROM temp.kmiss x', { id: 'x.id', entity: 'x.entity', reason: 'x.reason', attrs: 'x.attrs', commit_sha: "''", stale: '0', engine: 'x.source' });
   lay(db, 'search', `FROM k.k_search x ${picked}`, { id: 'x.id', words: 'x.words', context: 'x.context', role: '2', line: 'x.line' });
   return k;
 }

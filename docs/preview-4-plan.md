@@ -386,3 +386,18 @@ Found and fixed during Phase 1: the check that refuses a knowledge folder inside
 already existed (it ran git on the file, not its folder) and missed `/var` against `/private/var` on macOS.
 
 Not done in Phase 1, by design: any Atlassian call, authentication, connectors, correlation rules, document `compare`.
+
+## 16. State on 2026-12-24
+
+Built since Phase 1, on `preview-4`, not pushed: sign-in and renewal (phase 2), the Jira and Confluence readers over
+Atlassian's MCP server (phases 3 and 4), correlation (phase 5) and retrieval over code and documents together (phase 6).
+Where this plan and what was built differ, docs/knowledge-store.md is right:
+
+- Ties to code are made when a question is asked and are not stored (section 9 had them written to a part).
+- `code.issue-key`, `code.page-url` and `atlassian.link` of section 9 are not built.
+- Jira's earlier descriptions are not rebuilt from the change log (section 8): only what was read is a version.
+- Every sync renews the access first, after what the removal of the app's access showed on the test site.
+
+What is checked, what is not, and what is not supported: docs/preview-4-validation.md. Questions for review before a
+public release: docs/preview-4-compliance.md.
+

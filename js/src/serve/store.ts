@@ -84,7 +84,7 @@ export class Store {
       throw new StoreError(`the store has schema ${this.meta.schema_version ?? 'unknown'} and this version reads schema ${SupportedSchema.join(' and ')}: run \`contexus index\` again`);
     let by: overlay.Knowledge['by'] = at !== null ? 'date' : 'latest';
     if (at === null && kept) { const t = this.git('log', '-1', '--format=%cI', kept.commit)?.trim(); if (t) { at = overlay.isoTime(t); by = 'commit date'; } }
-    try { this.knowledge = overlay.attach(this.db, this.root, at, by); }
+    try { this.knowledge = overlay.attach(this.db, this.root, at, by, kept ? kept.commit : null); }
     catch (e) { this.db.close(); throw new StoreError((e as Error).message); }
     for (const r of this.db.prepare('SELECT path, hash FROM files').all() as { path: string; hash: string }[]) this.files.set(r.path, r.hash);
     let edited: string[] = [];
@@ -115,6 +115,14 @@ export class Store {
   /** The relations documents state about code: listed beside it, never walked. */
   besideRelations(): string[] { return this.besideRels ??= this.knowledge?.documents ? overlay.beside(this.db) : []; }
   /** A document's section as one version holds it. */
+  /** The scope a document was synced under, or null. */
+  docScope(doc: string): string | null {
+    try { return (this.db.prepare('SELECT scope FROM k.documents WHERE id = ?').get(doc) as { scope: string } | undefined)?.scope ?? null; } catch { return null; }
+  }
+  /** When a version of a document was made at its source, or null. */
+  versionTime(doc: string, version: number): string | null {
+    try { return (this.db.prepare('SELECT source_time FROM k.versions WHERE doc = ? AND number = ?').get(doc, version) as { source_time: string } | undefined)?.source_time ?? null; } catch { return null; }
+  }
   section(doc: string, version: number, anchor: string | null): overlay.Held | null { return this.knowledge?.documents ? overlay.section(this.db, doc, version, anchor) : null; }
 
   // ---- rows

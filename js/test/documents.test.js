@@ -6,6 +6,8 @@ import { mkdtempSync, mkdirSync, cpSync, rmSync, readFileSync, writeFileSync, re
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -13,7 +15,8 @@ const bin = join(here, '..', 'bin', 'contexus.js');
 let dir, homeDir, k, kh;
 // Atlassian is never reached from here: the MCP address is a closed port on this machine, so a sync fails as a network
 // failure does, which removes nothing.
-const env = () => ({ ...process.env, CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: 'http://127.0.0.1:9/v2/mcp' });
+const env = () => ({ ...process.env, CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: mcpUrl });
+let mcpUrl = 'http://127.0.0.1:9/v2/mcp';
 const run = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: env() });
 const ask = (tool, ...args) => { const r = run(dir, 'retrieve', tool, 'format=json', ...args); assert.equal(r.status, 0, r.stderr + r.stdout); return JSON.parse(r.stdout); };
 const text = (tool, ...args) => { const r = run(dir, 'retrieve', tool, ...args); assert.equal(r.status, 0, r.stderr + r.stdout); return r.stdout; };
@@ -81,7 +84,7 @@ test('documents are listed beside the code they are about, each tie with its rul
   assert.equal(r.knowledge.documents, 2);
   const docs = r.items.filter(i => i.section === 'stated in documents');
   assert.deepEqual(docs.map(i => [i.rel, i.basis, i.rule, i.source.key ?? i.source.title, i.source.version]).sort(),
-    [['mentions', 'inferred', 'doc.exact-symbol', 'ORD-1', 2], ['specifies', 'inferred', 'doc.exact-symbol', 'Pricing rules', 3]]);
+    [['mentions', 'inferred', 'doc.exact-path', 'ORD-1', 2], ['mentions', 'inferred', 'doc.exact-symbol', 'ORD-1', 2], ['specifies', 'inferred', 'doc.exact-symbol', 'Pricing rules', 3]]);
   // The code's own facts are what they were: nothing from a document is in them.
   assert.ok(r.items.filter(i => i.section !== 'stated in documents').every(i => i.source === undefined));
   const s = ask('slice', 'entity=addToCart');
@@ -156,7 +159,7 @@ test('a scope taken out of sources.json is no longer answered, though its docume
   writeFileSync(cfg, JSON.stringify({ atlassian: { site: Site, jira: { projects: ['ORD'] } } }));
   try {
     const r = ask('impact', 'entity=addToCart');
-    assert.deepEqual(r.items.filter(i => i.source).map(i => i.source.doc), [Issue]);
+    assert.deepEqual([...new Set(r.items.filter(i => i.source).map(i => i.source.doc))], [Issue]);
     assert.equal(r.knowledge.documents, 1);
   } finally { writeFileSync(cfg, was); }
 });
@@ -200,7 +203,7 @@ test('the store refuses what a document must not carry', () => {
   assert.equal(ask('impact', 'entity=addToCart').items.find(i => i.rel === 'mentions').source.version, 2, 'nothing of the refused writes was kept');
 });
 
-test('automatic sync runs only when turned on and due, and never blocks the answer', () => {
+test('automatic sync runs only when turned on and due, and never blocks the answer', async () => {
   const cfg = join(dir, '.ctx', 'sources.json');
   const was = readFileSync(cfg, 'utf8');
   try {
@@ -208,7 +211,12 @@ test('automatic sync runs only when turned on and due, and never blocks the answ
     writeFileSync(cfg, JSON.stringify({ atlassian: { ...JSON.parse(was).atlassian, sync: { auto: true, freshness_minutes: 60 } } }));
     assert.ok(!ask('impact', 'entity=addToCart').notes.some(n => /automatic sync/.test(n)), 'synced a moment ago: not due');
     writeFileSync(cfg, JSON.stringify({ atlassian: { ...JSON.parse(was).atlassian, jira: { projects: ['ORD', 'PAY'] }, sync: { auto: true, freshness_minutes: 60, timeout_seconds: 2 } } }));
-    const r = ask('impact', 'entity=addToCart');
+    // Atlassian takes the connection and never answers: the sync is stopped at its time limit.
+    const hang = createServer(() => {}).listen(0, '127.0.0.1');
+    await once(hang, 'listening');
+    mcpUrl = `http://127.0.0.1:${hang.address().port}/v2/mcp`;
+    let r;
+    try { r = ask('impact', 'entity=addToCart'); } finally { mcpUrl = 'http://127.0.0.1:9/v2/mcp'; hang.close(); }
     assert.ok(r.notes.some(n => /the automatic sync did not finish within 2 s and was stopped; answering from what was synced before/.test(n)), JSON.stringify(r.notes));
     assert.ok(r.items.some(i => i.source), 'answered from what was synced');
   } finally { writeFileSync(cfg, was); }
@@ -220,10 +228,11 @@ test('sources status says what is configured, who is signed in, where it is kept
   const s = JSON.parse(r.stdout);
   assert.deepEqual([s.tenant, s.identity_signed_in, s.store.startsWith(homeDir), s.scopes.map(x => [x.scope, x.documents])],
     [Tenant, true, true, [['jira:project:ORD', 1], ['confluence:space:ENG', 1]]]);
-  // Atlassian cannot be reached: the sync fails, and nothing held is removed.
+  // Atlassian cannot be reached: the renewal every sync starts with fails, nothing is read, and nothing held is removed.
   const sy = run(dir, 'sources', 'sync');
   assert.equal(sy.status, 1, sy.stderr);
-  assert.match(sy.stdout, /jira:project:ORD: partial; .* 0 removed\n  listing jira:project:ORD stopped: initialize: no reply from Atlassian/);
+  assert.match(sy.stderr, /renewing the access: no reply from Atlassian .*; nothing was read or removed/);
+  assert.equal(readFileSync(join(homeDir, 'knowledge', Tenant, 'identity'), 'utf8').trim(), 'acct-1', 'a sync that cannot reach Atlassian does not sign out');
   assert.deepEqual(JSON.parse(run(dir, 'sources', 'status', '--json').stdout).scopes.map(x => x.documents), [1, 1]);
 });
 
@@ -238,5 +247,5 @@ test('on confirmed loss of access a document is gone from every reply and from i
   const file = join(homeDir, 'knowledge', Tenant, 'acct-1', 'knowledge.db');
   assert.ok(!readFileSync(file).includes('PAGE-MARKER-4410'), 'the text is not left in the file');
   assert.ok(!existsSync(file + '-journal') && !existsSync(file + '-wal'));
-  assert.equal(ask('impact', 'entity=addToCart').items.filter(i => i.source).length, 1);
+  assert.deepEqual([...new Set(ask('impact', 'entity=addToCart').items.filter(i => i.source).map(i => i.source.doc))], [Issue]);
 });

@@ -92,6 +92,28 @@ out="$(CONTEXUS_DOTNET="$net" "$js" index "$d")"; has "$out" '^Nothing changed s
 # The other way round: the store one wrote is the other's too.
 out="$("$net" index "$d")"; has "$out" 'Nothing changed since the last read|Reading again' "contexus-dotnet on a store contexus wrote"
 
+say "documents: both packages carry the readers, hold no site, account or token, and say who is signed in without the network"
+for need in dist/knowledge/jira.js dist/knowledge/confluence.js dist/knowledge/correlate.js dist/knowledge/mcp.js dist/knowledge/auth.js; do
+  grep -qx "$need" "$work/npm-files.txt" || fail "the npm package lacks $need"
+  grep -qx "tools/net8.0/any/core/$need" "$work/nupkg-files.txt" || fail "the NuGet package lacks core/$need"
+done
+# No Atlassian site but the one address of Atlassian's own server, nothing shaped like a token, and no file of a home folder.
+sites="$(grep -rIhoE '[A-Za-z0-9-]+\.atlassian\.(net|com)' "$work/unpacked" | sort -u | grep -vx 'mcp.atlassian.com' || true)"
+[ -z "$sites" ] || { printf '%s\n' "$sites" >&2; fail "a packaged file names an Atlassian site"; }
+if grep -rIlE 'eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}|ATATT[A-Za-z0-9_=-]{20,}' "$work/unpacked" >/dev/null 2>&1; then fail "a packaged file holds something shaped like a token"; fi
+if grep -Eq '(^|/)(tokens\.json|client\.json|knowledge\.db|sources\.json)$' "$work/npm-files.txt" "$work/nupkg-files.txt"; then fail "a package holds a file of a knowledge store or a sources.json"; fi
+d="$(repo documents)"; export CONTEXUS_HOME="$work/home-documents"
+CONTEXUS_DOTNET=none "$js" index "$d" >/dev/null
+printf '{ "atlassian": { "site": "https://example.atlassian.net", "jira": { "projects": ["ORD"] } } }\n' > "$d/.ctx/sources.json"
+for tool in "$js" "$net"; do
+  out="$(CONTEXUS_DOTNET=none "$tool" sources status --in "$d")"; has "$out" 'Signed in: no one' "sources status through $(basename "$tool")"; has "$out" 'Readers: Jira issues' "sources status does not name the readers"
+  out="$(CONTEXUS_DOTNET=none "$tool" sources sync --in "$d" 2>&1 || true)"; has "$out" 'no identity is signed in' "sources sync with no one signed in did not stop"
+  out="$(CONTEXUS_DOTNET=none "$tool" retrieve impact entity=load repo="$d")"; has "$out" 'documents: example\.atlassian\.net: no identity is signed in' "a reply does not say documents are not answered"; has "$out" 'app\.get' "with documents configured and no one signed in the code is not answered"
+done
+out="$(cd "$d" && printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"impact","arguments":{"entity":"load"}}}' | CONTEXUS_DOTNET=none "$js" mcp)"; has "$out" 'no identity is signed in' "the MCP server does not say documents are not answered"
+[ ! -e "$CONTEXUS_HOME" ] || [ -z "$(find "$CONTEXUS_HOME" -type f 2>/dev/null)" ] || fail "asking with no one signed in wrote a file under the knowledge home"
+unset CONTEXUS_HOME
+
 if [ -n "${OLD_NUPKG:-}" ]; then
   old="$(ls "$OLD_NUPKG"/Contexus.*.nupkg | sort | tail -1)"; oldv="$(basename "$old" .nupkg)"; oldv="${oldv#Contexus.}"
   say "upgrade from $oldv"

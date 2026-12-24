@@ -76,7 +76,89 @@ export function sections(md: string, first: string, firstTitle: string | null, p
     cur = { anchor: a, title: h[2], lines: [] };
   }
   flush();
-  return out;
+  return out.flatMap(split);
+}
+
+/** The most characters a section holds; a longer one (a page with no headings, a long comment) is cut into parts. */
+export const MaxSection = 6000;
+
+/**
+ * A section longer than MaxSection, cut into parts at paragraph breaks, else at line breaks, else at a space; never
+ * inside a fenced block unless the block alone is too long. The first part keeps the anchor; part n is `<anchor>-part-n`.
+ */
+export function split(s: Section): Section[] {
+  if (s.text.length <= MaxSection) return [s];
+  const parts: string[] = [];
+  let rest = s.text;
+  while (rest.length > MaxSection) {
+    const window = rest.slice(0, MaxSection);
+    let cut = -1;
+    for (const re of [/\n\s*\n/g, /\n/g, / /g]) {
+      let m: RegExpExecArray | null, last = -1;
+      while ((m = re.exec(window)) !== null) if (m.index > MaxSection / 3 && !insideFence(window.slice(0, m.index))) last = m.index;
+      if (last > 0) { cut = last; break; }
+    }
+    if (cut <= 0) cut = MaxSection;
+    parts.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).replace(/^\s+/, '');
+  }
+  if (rest.trim()) parts.push(rest.trim());
+  return parts.map((text, i) => ({
+    anchor: i === 0 ? s.anchor : `${s.anchor}-part-${i + 1}`,
+    title: `${s.title ?? s.anchor} (part ${i + 1} of ${parts.length})`, text,
+  }));
+}
+const insideFence = (before: string) => ((before.match(/^\s*```/gm) ?? []).length % 2) === 1;
+
+/** A reference in a document's text that may name code or another document, found by fixed patterns only. */
+export interface Ref { kind: 'key' | 'path' | 'route' | 'name'; ref: string }
+
+const Methods = 'GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS';
+/** Words that look like code only by their shape and name nothing in practice. */
+const NotCode = new Set(['JavaScript', 'TypeScript', 'GitHub', 'GitLab', 'PostgreSQL', 'MySQL', 'iOS', 'macOS', 'iPhone', 'iPad', 'YouTube', 'LinkedIn', 'PowerPoint', 'OAuth', 'GraphQL', 'NuGet', 'DevOps', 'README']);
+
+/**
+ * The references in a text: issue keys (KAN-12), file paths (web/src/cart.ts, cart.ts), routes (GET /api/orders/{id})
+ * and names that are written as code: in backticks or a fenced block, or shaped like code outside them (camelCase,
+ * PascalCase of two words or more, snake_case, SCREAMING_CASE, a dotted name, or a name followed by "("). A plain word
+ * ("cart", "Order") is never a reference. At most `limit` distinct ones, in the order found.
+ */
+export function refs(text: string, limit = 300): Ref[] {
+  const out = new Map<string, Ref>();
+  const add = (kind: Ref['kind'], ref: string) => { if (out.size < limit && ref.length <= 200) out.set(`${kind}\u0000${ref}`, { kind, ref }); };
+  for (const m of text.matchAll(/(?<![A-Za-z0-9_-])([A-Z][A-Z0-9_]{1,9}-[1-9]\d{0,6})(?![A-Za-z0-9_-])/g)) add('key', m[1]);
+  for (const m of text.matchAll(new RegExp(`(?<![A-Za-z])(${Methods})\\s+(/[\\w\\-./{}:<>]*)`, 'g'))) add('route', `${m[1]} ${route(m[2].replace(/[.,;:]+$/, ''))}`);
+  for (const m of text.matchAll(/(?<![\w@/.:-])((?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:ts|tsx|js|jsx|mjs|cjs|cs|vb|fs|cshtml|razor|json|ya?ml|sql|prisma|graphql|proto|config|props|csproj|xml|env|md|py|java|kt|go|rb|php|vue|svelte))(?![\w/-])/gi)) {
+    if (!/^https?:/i.test(m[1]) && !/^\.{1,2}$/.test(m[1])) add('path', m[1].replace(/^\.\//, ''));
+  }
+  // Names written as code.
+  const named = (t: string, anyShape: boolean) => {
+    for (const m of t.matchAll(/(?<![\w$.#/-])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(\s*\()?/g)) {
+      const n = m[1].replace(/\.$/, '');
+      if (NotCode.has(n) || /\.(ts|tsx|js|jsx|cs|json|md)$/i.test(n)) continue;
+      if (anyShape ? n.length >= 2 : codeShaped(n) || (m[2] !== undefined && n.length >= 3 && /[a-z]/.test(n) && !/^[A-Z][a-z]+$/.test(n))) add('name', n);
+    }
+  };
+  let fenced = false;
+  for (const line of text.split('\n')) {
+    if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
+    if (fenced) { named(line, true); continue; }
+    line.split(/(`[^`]+`)/).forEach((part, i) => named(i % 2 === 1 ? part.slice(1, -1) : part, i % 2 === 1));
+  }
+  return [...out.values()];
+}
+
+function codeShaped(n: string): boolean {
+  if (n.includes('.')) return n.split('.').every(p => p.length > 0) && n.split('.').some(codeShaped) && !/^[A-Z][a-z]+\.[A-Z][a-z]+$/.test(n);
+  return /^[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*$/.test(n)          // camelCase
+    || /^[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+$/.test(n)            // PascalCase of two words or more
+    || /^[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+$/.test(n);          // snake_case, SCREAMING_CASE
+}
+
+/** A route as the code store writes it: each parameter ({id}, :id, <id>) as {}, no query, no trailing slash. */
+export function route(path: string): string {
+  const p = path.split('?')[0].replace(/\{[^}]*\}|<[^>]*>|(?<=\/):[A-Za-z_]\w*/g, '{}').replace(/\/+$/, '');
+  return p === '' ? '/' : p;
 }
 
 /** The body of a reply as markdown, whichever form Atlassian gave it in. */

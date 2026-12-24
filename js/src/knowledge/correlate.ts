@@ -1,0 +1,161 @@
+// Ties between documents and the code of the repository asking, made when a question is asked and never stored: the
+// knowledge store holds documents for a tenant and identity, not for one repository, and the code changes on its own.
+// Every tie is exact or it is not made:
+//   doc.exact-symbol  a name written as code (text.refs) that one thing in the code has; two to five fits are given as
+//                     possible ties, each marked so; more fit nothing
+//   doc.exact-path    a file path, or a file name, that one file of the code has
+//   doc.exact-route   a route written with its method, the same as a route the code serves
+//   doc.issue-key     an issue key that is one of the documents answered: a tie between the two documents
+//   git.issue-key     a commit whose message names an issue key of a configured project: the issue is tied to the
+//                     files the commit changed, with the commit as the evidence (read from git, as history.ts does)
+// No similarity, no words of meaning, no model. A path or a route a document names that the code does not have is
+// listed as unresolved for that section: the document may be about code that is gone.
+import { spawnSync } from 'node:child_process';
+import type { Database } from '../sqlite.js';
+import * as gitSafe from '../git.js';
+import { subjectOf } from '../history.js';
+
+interface Picked { doc: string; version: number; key: string | null; url: string | null }
+interface Code { id: string; kind: string; name: string; file: string | null }
+export interface Tie { src: string; rel: 'mentions' | 'links_to' | 'changed_in'; dst: string; doc: string; version: number; anchor: string | null; url: string | null; attrs: Record<string, unknown> }
+export interface Missing { entity: string; doc: string; version: number; anchor: string; reason: string }
+
+/** Kinds that are not code of this repository: a tie to one would say nothing about it. */
+const NotHere = new Set(['external', 'package', 'project', 'workspace', 'solution']);
+const Candidates = 5;
+
+/** The ties of the documents picked in temp.kpick to the code in `db` (main store, or the kept revision laid as views). */
+export function correlate(db: Database, root: string, head: string | null, projects: string[]): { ties: Tie[]; missing: Missing[]; notes: string[] } {
+  const ties: Tie[] = [], missing: Missing[] = [], notes: string[] = [];
+  const picked = db.prepare('SELECT p.doc, p.version, d.key, d.url FROM temp.kpick p JOIN k.documents d ON d.id = p.doc').all() as unknown as Picked[];
+  if (picked.length === 0) return { ties, missing, notes };
+  const byDoc = new Map(picked.map(p => [p.doc, p]));
+  let hasRefs = true;
+  try { db.prepare('SELECT 1 FROM k.k_refs LIMIT 1').get(); } catch { hasRefs = false; }
+  // The entity a tie starts from: the section's own, else the document's.
+  const sectionOf = new Map<string, string>();
+  for (const r of db.prepare(`SELECT e.doc, e.id, json_extract(e.attrs, '$.anchor') AS anchor FROM k.k_entities e JOIN temp.kpick p ON p.doc = e.doc AND p.version = e.version
+                              WHERE json_extract(e.attrs, '$.anchor') IS NOT NULL`).all() as { doc: string; id: string; anchor: string }[]) sectionOf.set(`${r.doc}#${r.anchor}`, r.id);
+  const from = (doc: string, anchor: string) => sectionOf.get(`${doc}#${anchor}`) ?? doc;
+
+  if (hasRefs) {
+    const refs = db.prepare('SELECT r.doc, r.version, r.anchor, r.kind, r.ref FROM k.k_refs r JOIN temp.kpick p ON p.doc = r.doc AND p.version = r.version').all() as { doc: string; version: number; anchor: string; kind: string; ref: string }[];
+    const fits = new Map<string, Code[]>();
+    const look = (kind: string, ref: string): Code[] => {
+      const k = `${kind}\u0000${ref}`;
+      let f = fits.get(k);
+      if (f === undefined) { f = find(db, kind, ref); fits.set(k, f); }
+      return f;
+    };
+    // Documents answered, by their key, for a key one of them names.
+    const keyed = new Map(picked.filter(p => p.key).map(p => [p.key!, p.doc]));
+    for (const r of refs) {
+      const p = byDoc.get(r.doc)!;
+      const src = from(r.doc, r.anchor);
+      const base = { doc: r.doc, version: r.version, anchor: r.anchor, url: p.url };
+      if (r.kind === 'key') {
+        const other = keyed.get(r.ref);
+        if (other && other !== r.doc) ties.push({ ...base, src, rel: 'links_to', dst: other, attrs: { rule: 'doc.issue-key', how: `the text names ${r.ref}` } });
+        continue;
+      }
+      const f = look(r.kind, r.ref);
+      const rule = r.kind === 'path' ? 'doc.exact-path' : r.kind === 'route' ? 'doc.exact-route' : 'doc.exact-symbol';
+      if (f.length === 1) ties.push({ ...base, src, rel: 'mentions', dst: f[0].id, attrs: { rule, how: `the text names ${r.ref}` } });
+      else if (f.length > 1 && f.length <= Candidates) for (const c of f) ties.push({ ...base, src, rel: 'mentions', dst: c.id, attrs: { rule, possible: true, how: `the text names ${r.ref}, which ${f.length} things in the code have: one of them, or none` } });
+      else if (f.length === 0 && (r.kind === 'path' && r.ref.includes('/') || r.kind === 'route')) {
+        missing.push({ entity: src, doc: r.doc, version: r.version, anchor: r.anchor, reason: `the document names ${r.ref}, which the code read here does not have` });
+      }
+    }
+  }
+
+  // Commits that name an issue of a configured project.
+  const issues = new Map(picked.filter(p => p.key && p.doc.startsWith('jira:')).map(p => [p.key!, p]));
+  if (projects.length > 0 && issues.size > 0) {
+    const log = commits(root, head, projects);
+    if (log === null) notes.push('Commits were not read for issue keys: git could not be read here.');
+    else {
+      if (log.capped) notes.push(`Commits were read for issue keys up to the newest ${MaxCommits} that name one; older ones are not tied.`);
+      const moduleOf = new Map<string, string | null>();
+      const target = (file: string) => {
+        if (!moduleOf.has(file)) moduleOf.set(file, (db.prepare("SELECT id FROM entities WHERE file = ? ORDER BY (kind = 'module') DESC, line_start, id LIMIT 1").get(file) as { id: string } | undefined)?.id ?? null);
+        return moduleOf.get(file)!;
+      };
+      const per = new Map<string, Tie>();
+      for (const c of log.list) for (const key of c.keys) {
+        const p = issues.get(key);
+        if (!p) continue;
+        for (const f of c.files) {
+          const dst = target(f);
+          if (!dst) continue;
+          const k = `${p.doc}\u0000${dst}`;
+          const had = per.get(k);
+          if (had) { had.attrs.commits = (had.attrs.commits as number) + 1; continue; }
+          per.set(k, { src: p.doc, rel: 'changed_in', dst, doc: p.doc, version: p.version, anchor: null, url: p.url,
+            attrs: { rule: 'git.issue-key', how: `commit ${c.sha.slice(0, 12)} of ${new Date(c.time * 1000).toISOString().slice(0, 10)} names ${key} and changed ${f}: "${c.subject}"`, commit: c.sha, commit_time: new Date(c.time * 1000).toISOString(), commits: 1, file: f } });
+        }
+      }
+      ties.push(...per.values());
+    }
+  }
+  // A tie the document itself already holds is not made twice.
+  const held = new Set((db.prepare('SELECT x.src, x.rel, x.dst FROM k.k_edges x JOIN temp.kpick p ON p.doc = x.doc AND p.version = x.version').all() as { src: string; rel: string; dst: string }[]).map(e => `${e.src}\u0000${e.dst}`));
+  return { ties: ties.filter(t => !held.has(`${t.src}\u0000${t.dst}`)), missing, notes };
+}
+
+function find(db: Database, kind: string, ref: string): Code[] {
+  const keep = (rows: Code[]) => rows.filter(r => !NotHere.has(r.kind) && !r.id.startsWith('jira:') && !r.id.startsWith('confluence:'));
+  if (kind === 'route') return keep(db.prepare("SELECT id, kind, name, file FROM entities WHERE kind = 'http_route' AND name = ?").all(ref) as unknown as Code[]);
+  if (kind === 'path') {
+    const files = (db.prepare("SELECT path FROM files WHERE path = ? OR path LIKE ? ESCAPE '\\'").all(ref, `%/${ref.replace(/[\\%_]/g, m => `\\${m}`)}`) as { path: string }[]).map(r => r.path);
+    const exact = files.filter(f => f === ref);
+    const which = exact.length > 0 ? exact : files;
+    return which.flatMap(f => {
+      const e = db.prepare("SELECT id, kind, name, file FROM entities WHERE file = ? ORDER BY (kind = 'module') DESC, line_start, id LIMIT 1").get(f) as Code | undefined;
+      return e ? [e] : [];
+    });
+  }
+  // A name: the last part, then, for a dotted name, the things whose id holds the rest before it.
+  const parts = ref.split('.');
+  const last = parts[parts.length - 1];
+  let rows = keep(db.prepare('SELECT id, kind, name, file FROM entities WHERE name = ?').all(last) as unknown as Code[]);
+  if (parts.length > 1) {
+    const q = parts.slice(0, -1).map(esc).join('[.#:/]');
+    const re = new RegExp(`(^|[.#:/])${q}[.#:/]${esc(last)}($|[.#(<:])`);
+    rows = rows.filter(r => re.test(r.id));
+    if (rows.length === 0) rows = keep(db.prepare('SELECT id, kind, name, file FROM entities WHERE name = ?').all(ref) as unknown as Code[]);
+  }
+  return rows;
+}
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export const MaxCommits = 2000;
+interface Commit { sha: string; time: number; subject: string; keys: string[]; files: string[] }
+const cache = new Map<string, { list: Commit[]; capped: boolean } | null>();
+
+/** The commits reachable from head (or HEAD) whose message names a key of the projects, newest first, with the files each changed. */
+export function commits(root: string, head: string | null, projects: string[]): { list: Commit[]; capped: boolean } | null {
+  const tip = head ?? (run(root, ['rev-parse', 'HEAD'])?.trim() ?? null);
+  if (!tip) return null;
+  const k = `${root}\u0000${tip}\u0000${projects.join(',')}`;
+  if (cache.has(k)) return cache.get(k)!;
+  const greps = projects.flatMap(p => ['--grep', `(^|[^A-Za-z0-9_-])${p}-[1-9]`]);
+  const out = run(root, ['log', '--no-merges', '-E', ...greps, '-n', String(MaxCommits + 1), '--relative', '--name-only', '--format=%x01%H %ct%x02%B%x03', tip, '--']);
+  if (out === null) { cache.set(k, null); return null; }
+  const re = new RegExp(`(?<![A-Za-z0-9_-])(${projects.map(esc).join('|')})-([1-9]\\d{0,6})(?!\\d)`, 'g');
+  const list: Commit[] = [];
+  for (const chunk of out.split('\x01').slice(1)) {
+    const m = /^([0-9a-f]{40}) (\d+)\x02([\s\S]*?)\x03([\s\S]*)$/.exec(chunk);
+    if (!m) continue;
+    const keys = [...new Set([...m[3].matchAll(re)].map(x => `${x[1]}-${x[2]}`))];
+    if (keys.length === 0) continue;
+    list.push({ sha: m[1], time: Number(m[2]), subject: subjectOf(m[3].split('\n')[0]), keys, files: m[4].split('\n').map(s => s.trim()).filter(Boolean) });
+  }
+  const r = { list: list.slice(0, MaxCommits), capped: list.length > MaxCommits };
+  cache.set(k, r);
+  return r;
+}
+
+function run(root: string, args: string[]): string | null {
+  const r = spawnSync('git', gitSafe.args(root, ['-c', 'core.quotepath=off', ...args]), { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
+  return r.status === 0 ? r.stdout.toString('utf8') : null;
+}

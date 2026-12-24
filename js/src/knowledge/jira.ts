@@ -16,7 +16,7 @@ import type { Connector, Gone, Listed, Read } from './engine.js';
 import type { Mcp, Reply } from './mcp.js';
 import type { Config } from './overlay.js';
 import type { KEntity, Section } from './db.js';
-import { asMarkdown, sections } from './text.js';
+import { asMarkdown, sections, split } from './text.js';
 
 export class ReadError extends Error {}
 
@@ -115,7 +115,7 @@ export class JiraReader implements Connector {
     return {
       doc: { id, source: 'jira', key: issue.key, title: summary || null, url: `${this.c.site}/browse/${issue.key}` },
       version: { number: 0, source_time: iso(f.updated), how: 'observed' },
-      sections: secs, entities, edges: [],
+      sections: secs.flatMap(split), entities, edges: [],
     };
   }
 

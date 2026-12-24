@@ -41,6 +41,7 @@ function marks(i: Item, withDepth: boolean): string[] {
   if (i.basis === 'stated') f.push(`stated by ${docLabel(i)}`);
   else if (i.basis !== 'inferred' && i.basis !== 'resolved' && i.basis !== 'unresolved') f.push(`basis: ${i.basis}`);
   if (i.basis === 'inferred' && i.source) f.push(`from ${docLabel(i)}`);
+  if (i.source?.unconfirmed) f.push(`NOT CONFIRMED: ${i.source.unconfirmed}`);
   if (i.basis === 'inferred') f.push(`${i.possible ? 'possible, ' : ''}inferred${i.rule ? ` by ${i.rule}` : ''}${i.how ? `: ${i.how.slice(0, 140)}` : ''}`);
   else if (i.how) f.push(`via ${i.how.slice(0, 80)}`);
   if (i.state === 'stale') f.push('STALE');

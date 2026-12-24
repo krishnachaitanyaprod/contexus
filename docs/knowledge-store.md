@@ -31,8 +31,9 @@ and the core. The code in `js/src/knowledge/`; the checks in `js/test/documents.
 |---|---|
 | `documents` | one issue or page: id (`jira:<site>:<issue id>`, `confluence:<site>:<page id>`), scope, key, title, URL, state (`visible`, or `trashed` from a time) |
 | `versions` | one version: its number and time at the source, how it was had (`observed`: read as the current version; `recovered`: read from the source's own history), `held` (1 when its text was read), the hash of its text |
-| `sections` | the text of a held version, split at headings or fields, each with an anchor |
-| `k_entities`, `k_edges`, `k_search` | the facts each version states, and its words for search |
+| `sections` | the text of a held version, split at headings or fields, each with an anchor. A section over 6,000 characters (a page with no headings, a long comment) is cut into parts at paragraph breaks: `<anchor>`, `<anchor>-part-2`, … |
+| `k_entities`, `k_edges`, `k_search` | the facts each version states, and its words for search. Every section has an entity of its own (`doc:section`), so a question finds and cites the part of a long page that holds its words, not the page |
+| `k_refs` | what each section's text names by its shape alone: issue keys, file paths, routes with their method, and names written as code. Nothing is matched here: the store is not about one repository |
 | `relations` | the relations a document may have: `mentions`, `specifies`, `changed_in`, `links_to_code` (beside code), `has_section`, `child_of`, `links_to`, `comments_on` (between documents) |
 | `syncs` | each sync of a scope: when, and `complete`, `partial` or `failed` |
 | `removed` | a hash of each document forgotten, with when and why |
@@ -53,6 +54,26 @@ with other text.
 - Facts show as `stated` ("stated by ORD-1 version 2"); ties as `inferred by <rule>`, "from ORD-1 version 2".
   `impact` and `context` list them in a section of their own, "stated in documents". `documents=false` leaves them out
   of any reply. Every reply with documents names the site, the time taken and when each scope last synced.
+- **Ties to code are made when the question is asked** (correlate.ts), against the code of the repository asking, and
+  are never stored. Each is exact or is not made:
+
+  | Rule | Ties |
+  |---|---|
+  | `doc.exact-symbol` | a name written as code (in backticks or a code block, or camelCase, PascalCase of two words, snake_case, dotted, or followed by `(`) that one thing in the code has. Two to five fits are each given as "possible"; more give nothing. A plain word ("cart", "Order") is never a reference |
+  | `doc.exact-path` | a file path, or a file name, that one file has |
+  | `doc.exact-route` | a route with its method, the same as one the code serves (`{id}`, `:id` alike) |
+  | `doc.issue-key` | an issue key that is one of the documents answered: a tie between the two documents |
+  | `git.issue-key` | a commit whose message names an issue key of a configured project: the issue is tied to the files that commit changed, the commit being the evidence. Read from git each time (the newest 2,000 such commits); with `rev=` only commits up to it |
+
+  No similarity, no meaning of words, no model. A path or route a document names that the code does not have is listed
+  under "unresolved" for that section. `context task=<words>` that finds a document also gives the code it is tied to.
+- **What a tie warns of:** several documents about one thing ("2 documents speak about X; what they say is not
+  compared with each other or with the code"), and a document version older than the last commit to the code it names
+  ("may describe an earlier state"). Contexus never says which is right.
+- **Not confirmed is said, never hidden.** A document's facts are marked `NOT CONFIRMED`, with the reason, when its
+  scope was never synced, when its last sync was partial or failed, or older than `freshness_minutes`; and when the
+  time asked falls inside the minute Jira timed its version to. The reply's notes say the same per scope. With no
+  identity signed in, documents are not answered at all and the reply says so.
 - `evidence` of a document fact gives the section's text as that version holds it (checked against its hash), the
   URL, the version's time, whether it was observed or recovered, and whether a newer version is known.
 
@@ -68,7 +89,10 @@ with other text.
   BitLocker, LUKS) or when it cannot tell; `status` shows it too.
 - `contexus sources sign-out`: takes the access back at Atlassian, and deletes the tokens and every document kept for
   the identity.
-- `contexus sources sync`: by hand (engine.ts). Each run lists every configured scope in full, saving its place after
+- `contexus sources sync`: by hand (engine.ts). **Each run renews the access first** and reads only with the token
+  that gives: Atlassian keeps taking an access token after the app's access is removed (seen for a token with eight
+  hours left), and answers the renewal with `invalid_request`, so the renewal is what finds a removal. A renewal that
+  gets no answer stops the sync and removes nothing. Each run then lists every configured scope in full, saving its place after
   each page. It then reads only what is new or changed, and the earlier versions the source keeps (up to 25 a
   document; any others are recorded as known but not held). Last, it asks again about each document no longer listed:
   - one Atlassian says can't be read, or one in the trash, is removed (`forget`);
@@ -108,7 +132,7 @@ with other text.
 
 ## Taking a document out
 
-`forget(doc, why)`, on confirmed loss of access: deletes every version, section, fact and search row of the document,
+`forget(doc, why)`, on confirmed loss of access: deletes every version, section, fact, reference and search row of the document,
 and every other document's tie to it, in one transaction; records only a hash of its id; then rewrites the file
 (`secure_delete`, `VACUUM`) so the text is not left in free pages. What a file system or a backup kept is beyond the
 file: Atlassian requires full-disk encryption for data kept outside its products.

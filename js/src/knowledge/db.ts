@@ -17,8 +17,11 @@ import { dirname } from 'node:path';
 import { DatabaseSync, Database, openReadOnly } from '../sqlite.js';
 import * as search from '../search.js';
 import { checkOutsideRepositories } from './home.js';
+import { refs } from './text.js';
 
 export const Format = '1';
+/** What is derived from each version's text: '2' adds a section entity per section and the references in k_refs. */
+const Layout = '2';
 
 /** The relations a document's facts may have. beside: listed next to the code it is about, never walked. within: between documents. */
 export const Relations: Record<string, 'beside' | 'within'> = {
@@ -49,6 +52,9 @@ CREATE TABLE relations (rel TEXT PRIMARY KEY, role TEXT NOT NULL);
 CREATE TABLE syncs (source TEXT NOT NULL, scope TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, outcome TEXT, detail TEXT,
   PRIMARY KEY (source, scope, started_at));
 CREATE TABLE removed (doc_hash TEXT PRIMARY KEY, at TEXT NOT NULL, why TEXT NOT NULL);
+CREATE TABLE k_refs (doc TEXT NOT NULL, version INT NOT NULL, anchor TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL,
+  PRIMARY KEY (doc, version, anchor, kind, ref));
+CREATE INDEX k_refs_ref ON k_refs(kind, ref);
 CREATE INDEX k_edges_src ON k_edges(src, rel);
 CREATE INDEX k_edges_dst ON k_edges(dst, rel);
 CREATE INDEX k_entities_id ON k_entities(id);
@@ -83,7 +89,52 @@ export function open(path: string, tenant: string, identity: string): Database {
   const info = infoOf(db);
   if (info.format !== Format) { db.close(); throw new KnowledgeError(`${path} has format ${info.format ?? 'unknown'}; this version reads format ${Format}`); }
   if (info.tenant !== tenant || info.identity !== identity) { db.close(); throw new KnowledgeError(`${path} belongs to another tenant or identity`); }
+  if (fresh) db.prepare("INSERT INTO info(key, value) VALUES ('layout', ?)").run(Layout);
+  else if (info.layout !== Layout) upgrade(db);
   return db;
+}
+
+/** A store written before layout 2: the section entities and references of every held version are derived from its text. */
+function upgrade(db: Database): void {
+  db.exec('BEGIN');
+  try {
+    db.exec(`CREATE TABLE IF NOT EXISTS k_refs (doc TEXT NOT NULL, version INT NOT NULL, anchor TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL,
+      PRIMARY KEY (doc, version, anchor, kind, ref)); CREATE INDEX IF NOT EXISTS k_refs_ref ON k_refs(kind, ref);`);
+    const versions = db.prepare('SELECT v.doc, v.number, d.key, d.title FROM versions v JOIN documents d ON d.id = v.doc WHERE v.held = 1').all() as { doc: string; number: number; key: string | null; title: string | null }[];
+    for (const v of versions) {
+      const secs = db.prepare('SELECT anchor, title, text FROM sections WHERE doc = ? AND version = ? ORDER BY ord').all(v.doc, v.number) as unknown as Section[];
+      const ents = (db.prepare('SELECT id, kind, name, attrs FROM k_entities WHERE doc = ? AND version = ?').all(v.doc, v.number) as { id: string; kind: string; name: string; attrs: string | null }[])
+        .map(e => ({ id: e.id, kind: e.kind, name: e.name, attrs: e.attrs ? JSON.parse(e.attrs) as Record<string, unknown> : {} }));
+      derive(db, { id: v.doc, key: v.key, title: v.title, url: null }, v.number, secs, ents);
+    }
+    db.prepare("INSERT OR REPLACE INTO info(key, value) VALUES ('layout', ?)").run(Layout);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+/**
+ * What every version gets from its own text, whatever the reader gave: an entity per section that has none (so a
+ * question finds the section, not only the document, and search reaches every part of a long page), tied to the
+ * document by has_section; and the references in each section (text.refs), which retrieval matches against the code
+ * of the repository asking (correlate.ts). Nothing here is matched yet: the knowledge store is not about one repository.
+ */
+function derive(db: Database, doc: Pick<Doc, 'id' | 'key' | 'title' | 'url'>, version: number, sections: Section[], entities: KEntity[]): void {
+  const have = new Set(entities.map(e => typeof e.attrs?.anchor === 'string' ? e.attrs.anchor : null));
+  const top = entities.find(e => e.id === doc.id);
+  const en = db.prepare('INSERT OR IGNORE INTO k_entities(doc, version, id, kind, name, provenance, attrs) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const ed = db.prepare('INSERT OR IGNORE INTO k_edges(doc, version, id, src, rel, dst, provenance, attrs) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const sr = db.prepare('INSERT OR IGNORE INTO k_search(doc, version, id, words, context, line) VALUES (?, ?, ?, ?, ?, ?)');
+  const rf = db.prepare('INSERT OR IGNORE INTO k_refs(doc, version, anchor, kind, ref) VALUES (?, ?, ?, ?, ?)');
+  const label = doc.key ?? doc.title ?? doc.id;
+  for (const s of sections) {
+    for (const r of refs(`${s.title ?? ''}\n${s.text}`)) rf.run(doc.id, version, s.anchor, r.kind, r.ref);
+    if (have.has(s.anchor)) continue;
+    const id = `${doc.id}#${s.anchor}`, name = `${label}: ${s.title ?? s.anchor}`;
+    const evidence = { kind: 'address', doc: doc.id, version, anchor: s.anchor, url: doc.url };
+    en.run(doc.id, version, id, 'doc:section', name, 'stated', JSON.stringify({ anchor: s.anchor, ...(doc.key ? { key: doc.key } : {}), evidence }));
+    sr.run(doc.id, version, id, [...new Set(search.split(`${label} ${s.title ?? ''}`))].join(' '), [...new Set(search.split(s.text))].slice(0, 2000).join(' '), name.slice(0, 220));
+    if (top) ed.run(doc.id, version, sha1(`${top.id}\u0000has_section\u0000${id}\u0000stated`).slice(0, 16), top.id, 'has_section', id, 'stated', JSON.stringify({ evidence }));
+  }
 }
 
 export function openForReading(path: string): Database | null {
@@ -161,6 +212,7 @@ export function putVersion(db: Database, doc: Doc, v: Version, sections: Section
       const attrs = { ...(e.attrs ?? {}), evidence: { kind: 'address', doc: doc.id, version: v.number, anchor, url: doc.url } };
       ed.run(doc.id, v.number, sha1(`${e.src}\u0000${e.rel}\u0000${e.dst}\u0000${e.provenance}`).slice(0, 16), e.src, e.rel, e.dst, e.provenance, JSON.stringify(attrs));
     }
+    derive(db, doc, v.number, sections, entities);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   return 'added';
@@ -190,7 +242,7 @@ export function forget(db: Database, doc: string, why: string): number {
   try {
     // A tie written by another document to this one goes too: it would name what can no longer be read.
     n += Number(db.prepare('DELETE FROM k_edges WHERE dst = ? OR dst IN (SELECT id FROM k_entities WHERE doc = ?)').run(doc, doc).changes);
-    for (const t of ['k_edges', 'k_entities', 'k_search', 'sections', 'versions']) n += Number(db.prepare(`DELETE FROM ${t} WHERE doc = ?`).run(doc).changes);
+    for (const t of ['k_edges', 'k_entities', 'k_search', 'k_refs', 'sections', 'versions']) n += Number(db.prepare(`DELETE FROM ${t} WHERE doc = ?`).run(doc).changes);
     n += Number(db.prepare('DELETE FROM documents WHERE id = ?').run(doc).changes);
     db.prepare('INSERT OR REPLACE INTO removed(doc_hash, at, why) VALUES (?, ?, ?)').run(sha1(doc), now(), why);
     db.exec('COMMIT');
