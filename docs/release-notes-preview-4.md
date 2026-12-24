@@ -26,6 +26,14 @@ Not released. This page is what a person upgrading from preview.3 needs to know.
 - The MCP server lists one more tool, `memory`, and two more arguments on every tool: `memory` and
   `include_unconfirmed`.
 - `README.md` no longer says that nothing ever uses the network: `sources` does, when you set it up.
+- The first `index` after an upgrade says which version wrote the context it is reading again. From preview.3 it
+  read again without saying why.
+
+## Fixed
+
+- **Security:** a YAML file written to do so (a list that holds itself, used as a key) ended the .NET reader's
+  process while a repository was read. It came from YamlDotNet before 18.1.2 (GHSA-r5w3-c3gf-w53h) and is in
+  preview.3 and earlier too. Nothing was disclosed or changed by it; the read stopped. Now 18.1.2.
 
 ## To know before relying on it
 
@@ -42,7 +50,7 @@ Not released. This page is what a person upgrading from preview.3 needs to know.
 
 ## Not yet checked (see [preview-4-validation.md](preview-4-validation.md))
 
-- Windows and Linux (no CI run was made for this version).
+- Windows and Linux (no CI run was made for this version), and Codex (Claude Code was checked).
 - A site on a paid plan: page restrictions, a user who is not an admin.
 - `children` and `web_links` against a real site: the replies of those two Atlassian tools were never seen.
 - Ties, the memory view and the "left out" notes against a real site: they were built after access to the test

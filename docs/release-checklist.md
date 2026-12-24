@@ -27,8 +27,8 @@ decides to, after all of them.
 
 `install-check.sh` fails when a package holds tests, evaluations, the sandbox, reader sources, debug symbols of
 the tool, or a file that names the folder it was built in; and when a licence, notice or entry file is missing.
-Sizes at 1.0.0-preview.3: npm 370 KB (57 files), NuGet 54.6 MB (491 files: two .NET builds, each with the
-compiler, and the core with the TypeScript compiler).
+Sizes at 1.0.0-preview.4: npm 436 kB (71 files), NuGet 56.0 MB (519 files: two .NET builds, each with the
+compiler, and the core with the TypeScript compiler). At 1.0.0-preview.3: npm 370 KB (57 files), NuGet 54.6 MB (491 files).
 
 ## macOS
 
@@ -44,6 +44,21 @@ Node.js 24.14, .NET SDK 10.0.401 running both .NET 8 and 10), on 2026-12-23:
 | `OLD_NUPKG=… OLD_NPM=1.0.0-preview.1 scripts/install-check.sh …` | passed: contents, each alone, both, upgrade of each from 1.0.0-preview.1 (the last published), `-g` for both |
 | `scripts/clean-machine-check.sh …` (docker through Colima) | passed: Node.js without .NET, .NET without Node.js, no network after the install |
 | `npm publish --dry-run --tag next` | 57 files, 379.6 kB packed; nothing sent |
+
+For 1.0.0-preview.4 (branch `preview-4`, not pushed, so no CI run at all) on the same Mac, on 2026-12-24:
+
+| Check | Result |
+|---|---|
+| `cd js && npm test`, with the reader built | 247 of 247 |
+| `dotnet build src/Ctx -c Release && dotnet test test/Ctx.Tests` | 249 of 249 on .NET 8, 249 of 249 on .NET 10 |
+| `OLD_NUPKG=<folder> OLD_NPM=<contexus-1.0.0-preview.3.tgz> scripts/install-check.sh …` | passed: contents, each alone, both, the document tests through each installed program, upgrade of each from 1.0.0-preview.3 (built from `milestone-1`; never published), `-g` for both |
+| `npm audit --omit=dev`, `dotnet list src/Ctx package --vulnerable --include-transitive` | no known advisory |
+| `scripts/clean-machine-check.sh …` | not run: the container runtime was not running |
+| `npm publish --dry-run --tag next` | 71 files, 436.1 kB packed; nothing sent |
+| `dotnet pack src/Ctx -c Release -o <folder>` | Contexus.1.0.0-preview.4.nupkg, 56.0 MB; not pushed |
+
+An earlier version that was never published is checked from package files: build it from its branch in a worktree
+(`npm pack`, `dotnet pack`) and give the folder as `OLD_NUPKG` and the `.tgz` as `OLD_NPM`.
 
 Colima shares only the home folder with its containers by default, so the clean-machine check is given a work
 folder under the home folder.
@@ -72,6 +87,9 @@ claude -p "Call the contexus status tool, then impact for entity=load" --mcp-con
 codex exec -s read-only -c 'mcp_servers.contexus.command="contexus"' -c 'mcp_servers.contexus.args=["mcp"]' \
   "Call the contexus status tool, then impact for entity=load"
 ```
+
+Done for 1.0.0-preview.4 on macOS with Claude Code 2.1.353 only (`status`, `impact` and the new `memory` tool; Codex
+was not installed on the machine).
 
 Done for 1.0.0-preview.3 on macOS (Claude Code 2.1.353, Codex 0.179.0): both started the server from the entry,
 listed its tools, called both and quoted the route. Claude Code shows the project's `.mcp.json` entry as waiting for
