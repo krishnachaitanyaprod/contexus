@@ -1,4 +1,4 @@
-// Reads a Jira project through Atlassian's MCP server, from the replies recorded on a test site
+// Reads Jira issues through Atlassian's MCP server: a project, issues named by key, or what a JQL filter finds, from the replies recorded on a test site
 // (spike/atlassian-mcp/RESULTS.md, "Reply formats seen").
 //
 // What is kept of an issue: its key, summary, type, status, priority, labels, components and fix versions; its
@@ -62,12 +62,27 @@ export class JiraReader implements Connector {
   private ask(tool: string, args: Record<string, unknown>) { return this.mcp.call(tool, { cloudId: this.c.tenant, ...args }); }
 
   async list(scope: string, cursor: string | null): Promise<{ items: Listed[]; next: string | null } | Gone> {
+    const one = /^jira:issue:([A-Z][A-Z0-9_]*-\d+)$/.exec(scope)?.[1];
+    if (one) {
+      // One issue named by its key: asked for by that key, never searched for, so nothing else can come back.
+      const r = await this.ask('getJiraIssue', { issueIdOrKey: one, view: 'full', responseContentFormat: 'markdown' });
+      if (r.isError) return goneOrThrow(r, `listing ${scope}`);
+      const i = data<Issue>(r, `listing ${scope}`);
+      if (!i.id || !i.fields?.updated) throw new ReadError(`listing ${scope}: the issue came without its id or updated time`);
+      // A key Jira answers with another issue's key was moved to another project: it is no longer the issue chosen.
+      if (i.key !== one) return { gone: 'not-readable', detail: `${one} is now ${i.key}` };
+      return { items: [{ id: `jira:${i.id}`, version: 0, updated: iso(i.fields.updated) }], next: null };
+    }
     const key = /^jira:project:([A-Z][A-Z0-9_]*)$/.exec(scope)?.[1];
-    if (!key) throw new ReadError(`${scope} is not a Jira project scope`);
-    const r = await this.ask('searchJiraIssuesUsingJql', { jql: `project = "${key}" ORDER BY id ASC`, maxResults: 100, fields: ['updated'], ...(cursor ? { nextPageToken: cursor } : {}) });
+    const filter = /^jira:jql:(.+)$/s.exec(scope)?.[1];
+    if (!key && !filter) throw new ReadError(`${scope} is not a Jira scope`);
+    // A filter is asked for as it is written, in brackets, with only the order added: it finds what it says and no more.
+    const jql = key ? `project = "${key}" ORDER BY id ASC` : `(${filter}) ORDER BY id ASC`;
+    const r = await this.ask('searchJiraIssuesUsingJql', { jql, maxResults: 100, fields: ['updated'], ...(cursor ? { nextPageToken: cursor } : {}) });
     if (r.isError) {
       // JQL naming a project the identity cannot see says the project does not exist, whether it was deleted or the
-      // access was taken away: either way nothing of it may be kept.
+      // access was taken away: either way nothing of it may be kept. Any other fault in a filter (a word it does not
+      // know, a missing bracket) is a failed listing: nothing is removed, and the sync says what Jira said.
       const msg = String((r.json as { message?: unknown } | undefined)?.message ?? '');
       if (r.status === 400 && /does not exist for the field 'project'/i.test(msg)) return { gone: 'not-readable', detail: msg.slice(0, 200) };
       return goneOrThrow(r, `listing ${scope}`);
@@ -91,6 +106,7 @@ export class JiraReader implements Connector {
     let comments = f.comment?.comments ?? [];
     if ((f.comment?.total ?? 0) > comments.length) comments = await this.comments(num);
     const changes = await this.changes(num);
+    const links = this.c.webLinks ? await this.webLinks(num) : [];
 
     const summary = f.summary ?? '';
     const facts = [
@@ -111,6 +127,8 @@ export class JiraReader implements Connector {
         : `${it.field ?? 'a field'} changed from ${quote(it.fromString)} to ${quote(it.toString)}.`));
       secs.push({ anchor: `change-${ch.id}`, title: `Change of ${iso(ch.created)}`, text: lines.join('\n') });
     }
+    // What the issue links to under "Web links", as Jira lists it: the address and the title given to the link.
+    if (links.length) secs.push({ anchor: 'web-links', title: 'Web links', text: links.map(l => `- ${l.title ? `${l.title}: ` : ''}${l.url}`).join('\n') });
     const entities: KEntity[] = [{ id, kind: 'jira:issue', name: summary || issue.key, attrs: { key: issue.key, project: f.project?.key ?? null } }];
     return {
       doc: { id, source: 'jira', key: issue.key, title: summary || null, url: `${this.c.site}/browse/${issue.key}` },
@@ -134,6 +152,27 @@ export class JiraReader implements Connector {
       start += page.length;
       if (page.length === 0 || d.isLast === true || (d.total !== undefined && start >= d.total)) return out;
     }
+  }
+
+  /**
+   * The links under an issue's "Web links": Confluence pages and other addresses. The form of this reply was not seen
+   * on the test site (the tool was added after access to it ended), so it is read for what Jira's own interface gives,
+   * `object.url` and `object.title` of each link, wherever the list sits in the reply; a reply with no such link gives
+   * none. A refusal for the issue is the issue's own; any other failure fails the read, to be tried at the next sync.
+   */
+  private async webLinks(num: string): Promise<{ url: string; title: string | null }[]> {
+    const r = await this.ask('listJiraIssueRemoteIssueLinks', { issueIdOrKey: num });
+    if (r.isError) { goneOrThrow(r, `reading the web links of jira:${num}`); return []; }
+    const out = new Map<string, string | null>();
+    const walk = (x: unknown, depth: number): void => {
+      if (depth > 6 || x === null || typeof x !== 'object') return;
+      if (Array.isArray(x)) { for (const y of x) walk(y, depth + 1); return; }
+      const o = (x as { object?: { url?: unknown; title?: unknown } }).object;
+      if (o && typeof o.url === 'string' && /^https?:\/\//.test(o.url)) out.set(o.url, typeof o.title === 'string' ? o.title : null);
+      else for (const y of Object.values(x)) walk(y, depth + 1);
+    };
+    walk(r.json, 0);
+    return [...out].sort(([a], [b]) => (a < b ? -1 : 1)).map(([url, title]) => ({ url, title }));
   }
 
   private async changes(num: string): Promise<Change[]> {

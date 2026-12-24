@@ -71,11 +71,15 @@ export const scrub = (s: string) => Person.reduce((t, re) => t.replace(re, '[per
 
 export interface Options { maxVersions?: number; now?: () => string; /** Set by the engine itself for the second pass over a scope carried on. */ again?: boolean }
 
-/** Removes what no configured scope asks for any more: a scope taken out of .ctx/sources.json takes its documents with it. */
+/**
+ * Removes what no configured scope asks for any more: a scope taken out of .ctx/sources.json takes its documents with
+ * it. Called after the sync, so that a document a scope still configured also holds was moved to that scope first and
+ * keeps its history.
+ */
 export function dropUnconfigured(db: Database, scopes: string[]): number {
   db.exec(Tables);
   const docs = db.prepare(`SELECT id FROM documents WHERE scope NOT IN (${scopes.map(() => '?').join(',') || "''"})`).all(...scopes) as { id: string }[];
-  for (const d of docs) k.forget(db, d.id, 'its scope is no longer configured');
+  for (const d of docs) { k.forget(db, d.id, 'its scope is no longer configured'); db.prepare('DELETE FROM sync_pending WHERE id = ?').run(d.id); }
   db.prepare(`DELETE FROM checkpoints WHERE scope NOT IN (${scopes.map(() => '?').join(',') || "''"})`).run(...scopes);
   return docs.length;
 }
@@ -129,7 +133,9 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
       if (e instanceof SignedOut) throw e;
       res.outcome = 'partial'; res.problems.push(`listing ${scope} stopped: ${(e as Error).message}`);
     }
-    if (listedOk.has(scope)) for (const r of db.prepare('SELECT id FROM sync_seen WHERE run = ?').all(cp.run) as { id: string }[]) listedNow.set(r.id, scope);
+    // A document two configured scopes both hold (an issue named by key in a project also chosen, a page in a space
+    // also chosen) is kept once, under the first of them in .ctx/sources.json.
+    if (listedOk.has(scope)) for (const r of db.prepare('SELECT id FROM sync_seen WHERE run = ?').all(cp.run) as { id: string }[]) if (!listedNow.has(r.id)) listedNow.set(r.id, scope);
   }
 
   // 2. Reads.
@@ -141,6 +147,7 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
     res.listed = (db.prepare('SELECT count(*) AS n FROM sync_seen WHERE run = ?').get(run) as { n: number }).n;
     for (const it of todo) {
       try {
+        if (listedNow.get(it.id) !== res.scope) { db.prepare('UPDATE sync_seen SET done = 1 WHERE run = ? AND scope = ? AND id = ?').run(run, res.scope, it.id); continue; }
         const held = db.prepare('SELECT max(number) AS n FROM versions WHERE doc = ? AND held = 1').get(it.id) as { n: number | null };
         const had = db.prepare('SELECT scope, checked_at FROM documents WHERE id = ?').get(it.id) as { scope: string; checked_at: string } | undefined;
         // A document whose earlier versions were being read when a sync stopped is read again, to finish them.

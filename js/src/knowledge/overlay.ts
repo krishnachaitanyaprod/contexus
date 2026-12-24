@@ -13,6 +13,8 @@ export interface Config {
   tenant: string;
   site: string;
   scopes: string[];
+  /** Whether what an issue links to under "Web links" is read with it (atlassian.jira.web_links). */
+  webLinks?: boolean;
   sync: { auto: boolean; freshness_minutes: number; timeout_seconds: number };
 }
 
@@ -60,12 +62,47 @@ export function config(root: string): Config | null {
   catch (e) { throw new ConfigError(`.ctx/${ConfigName}: atlassian.site "${a.site}" is not an https://<name>.atlassian.net address (${(e as Error).message})`); }
   const strings = (x: unknown) => (Array.isArray(x) ? x.filter(s => typeof s === 'string') as string[] : []);
   const jira = (a.jira ?? {}) as Record<string, unknown>, conf = (a.confluence ?? {}) as Record<string, unknown>;
-  const pages = Array.isArray(conf.pages) ? conf.pages.map(p => (typeof p === 'string' ? p : typeof (p as Record<string, unknown>)?.id === 'string' ? (p as Record<string, unknown>).id as string : null)).filter((x): x is string => x !== null) : [];
-  const scopes = [...strings(jira.projects).map(k => `jira:project:${k.toUpperCase()}`), ...strings(conf.spaces).map(k => `confluence:space:${k}`), ...pages.map(id => `confluence:page:${id}`)];
+  const bad = (what: string): never => { throw new ConfigError(`.ctx/${ConfigName}: ${what}`); };
+  // What is chosen is taken as written, and an entry that cannot be read as a choice is an error: nothing is guessed
+  // at, and nothing wider than what is written is ever read.
+  const list = (x: unknown, name: string): unknown[] => (x === undefined ? [] : Array.isArray(x) ? x : bad(`${name} is not a list`));
+  const issues = list(jira.issues, 'atlassian.jira.issues').map(k => (typeof k === 'string' && /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(k.trim()) ? `jira:issue:${k.trim().toUpperCase()}`
+    : bad(`atlassian.jira.issues: ${JSON.stringify(k)} is not an issue key such as SHOP-12`)));
+  const filters = list(jira.jql, 'atlassian.jira.jql').map(q => {
+    if (typeof q !== 'string' || q.trim() === '') return bad(`atlassian.jira.jql: ${JSON.stringify(q)} is not a JQL filter`);
+    if (/\border\s+by\b/i.test(q)) return bad(`atlassian.jira.jql: "${q}" has an ORDER BY; leave it out (the order does not change what is read)`);
+    return `jira:jql:${q.trim().replace(/\s+/g, ' ')}`;
+  });
+  const pageId = (x: unknown): string => {
+    if (typeof x === 'string' && /^\d+$/.test(x)) return x;
+    if (typeof x === 'number' && Number.isSafeInteger(x) && x > 0) return String(x);
+    if (typeof x === 'string' && /^https?:\/\//i.test(x)) {
+      let u: URL;
+      try { u = new URL(x); } catch { return bad(`atlassian.confluence.pages: "${x}" is not an address`); }
+      if (u.hostname.toLowerCase() !== host) return bad(`atlassian.confluence.pages: "${x}" is not a page of ${host}`);
+      const id = u.searchParams.get('pageId') ?? /\/pages\/(?:viewpage\.action\/)?(\d+)(?:\/|$)/.exec(u.pathname)?.[1];
+      if (id && /^\d+$/.test(id)) return id;
+      return bad(`atlassian.confluence.pages: "${x}" does not hold a page id (use the page's full address, with /pages/<number>/, not a short link)`);
+    }
+    return bad(`atlassian.confluence.pages: ${JSON.stringify(x)} is not a page id or a page's address`);
+  };
+  const pages = list(conf.pages, 'atlassian.confluence.pages').map(p => {
+    if (p !== null && typeof p === 'object' && !Array.isArray(p)) {
+      const o = p as Record<string, unknown>;
+      if (o.children !== undefined && typeof o.children !== 'boolean') return bad('atlassian.confluence.pages: "children" is true or false');
+      return `confluence:${o.children === true ? 'tree' : 'page'}:${pageId(o.id ?? o.url)}`;
+    }
+    return `confluence:page:${pageId(p)}`;
+  });
+  // The same choice written twice is one scope; a page also chosen with the pages under it is the wider choice only.
+  const trees = new Set(pages.filter(s => s.startsWith('confluence:tree:')).map(s => s.slice('confluence:tree:'.length)));
+  const scopes = [...new Set([...strings(jira.projects).map(k => `jira:project:${k.toUpperCase()}`), ...filters, ...issues,
+    ...strings(conf.spaces).map(k => `confluence:space:${k}`), ...pages.filter(s => !(s.startsWith('confluence:page:') && trees.has(s.slice('confluence:page:'.length))))])];
+  if (jira.web_links !== undefined && typeof jira.web_links !== 'boolean') bad('atlassian.jira.web_links is true or false');
   const s = (a.sync ?? {}) as Record<string, unknown>;
   const minutes = typeof s.freshness_minutes === 'number' && s.freshness_minutes > 0 ? s.freshness_minutes : 60;
   const timeout = typeof s.timeout_seconds === 'number' && s.timeout_seconds > 0 ? s.timeout_seconds : 120;
-  return { tenant: host, site: `https://${host}`, scopes, sync: { auto: s.auto === true, freshness_minutes: minutes, timeout_seconds: timeout } };
+  return { tenant: host, site: `https://${host}`, scopes, webLinks: jira.web_links === true, sync: { auto: s.auto === true, freshness_minutes: minutes, timeout_seconds: timeout } };
 }
 
 /** An ISO time, or null when the text is not one. */

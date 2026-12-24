@@ -6,6 +6,10 @@
 //   doc.exact-path    a file path, or a file name, that one file of the code has
 //   doc.exact-route   a route written with its method, the same as a route the code serves
 //   doc.issue-key     an issue key that is one of the documents answered: a tie between the two documents
+//   doc.page-link     the address of a Confluence page that is one of the documents answered, written in the text or
+//                     listed by Jira under the issue's web links: a tie between the two documents
+//   code.issue-key    a line of a file git tracks that names the key of an issue answered (a comment, a test name, a
+//                     note): the issue is tied to the file, with the file and line as the evidence
 //   git.issue-key     a commit whose message names an issue key of a configured project: the issue is tied to the
 //                     files the commit changed, with the commit as the evidence (read from git, as history.ts does)
 // No similarity, no words of meaning, no model. A path or a route a document names that the code does not have is
@@ -17,7 +21,7 @@ import { subjectOf } from '../history.js';
 
 interface Picked { doc: string; version: number; key: string | null; url: string | null }
 interface Code { id: string; kind: string; name: string; file: string | null }
-export interface Tie { src: string; rel: 'mentions' | 'links_to' | 'changed_in'; dst: string; doc: string; version: number; anchor: string | null; url: string | null; attrs: Record<string, unknown> }
+export interface Tie { src: string; rel: 'mentions' | 'links_to' | 'changed_in' | 'links_to_code'; dst: string; doc: string; version: number; anchor: string | null; url: string | null; attrs: Record<string, unknown> }
 export interface Missing { entity: string; doc: string; version: number; anchor: string; reason: string }
 
 /** Kinds that are not code of this repository: a tie to one would say nothing about it. */
@@ -49,6 +53,8 @@ export function correlate(db: Database, root: string, head: string | null, proje
     };
     // Documents answered, by their key, for a key one of them names.
     const keyed = new Map(picked.filter(p => p.key).map(p => [p.key!, p.doc]));
+    const site = (u: string | null) => { try { return u ? new URL(u).hostname.toLowerCase() : null; } catch { return null; } };
+    const paged = new Map(picked.filter(p => p.doc.startsWith('confluence:') && site(p.url)).map(p => [`${site(p.url)}/${p.doc.slice('confluence:'.length)}`, p.doc]));
     for (const r of refs) {
       const p = byDoc.get(r.doc)!;
       const src = from(r.doc, r.anchor);
@@ -56,6 +62,11 @@ export function correlate(db: Database, root: string, head: string | null, proje
       if (r.kind === 'key') {
         const other = keyed.get(r.ref);
         if (other && other !== r.doc) ties.push({ ...base, src, rel: 'links_to', dst: other, attrs: { rule: 'doc.issue-key', how: `the text names ${r.ref}` } });
+        continue;
+      }
+      if (r.kind === 'page') {
+        const other = paged.get(r.ref);
+        if (other && other !== r.doc) ties.push({ ...base, src, rel: 'links_to', dst: other, attrs: { rule: 'doc.page-link', how: r.anchor === 'web-links' ? 'Jira lists the page under the issue\'s web links' : 'the text gives the page\'s address' } });
         continue;
       }
       const f = look(r.kind, r.ref);
@@ -68,8 +79,10 @@ export function correlate(db: Database, root: string, head: string | null, proje
     }
   }
 
-  // Commits that name an issue of a configured project.
+  // Commits and lines of code that name an issue answered. The projects are those configured and those of the issues
+  // answered (an issue chosen by key or by a filter is of a project that is not itself configured).
   const issues = new Map(picked.filter(p => p.key && p.doc.startsWith('jira:')).map(p => [p.key!, p]));
+  projects = [...new Set([...projects, ...[...issues.keys()].map(k => k.slice(0, k.lastIndexOf('-')))])].filter(p => /^[A-Z][A-Z0-9_]*$/.test(p)).sort().slice(0, 50);
   if (projects.length > 0 && issues.size > 0) {
     const log = commits(root, head, projects);
     if (log === null) notes.push('Commits were not read for issue keys: git could not be read here.');
@@ -95,6 +108,24 @@ export function correlate(db: Database, root: string, head: string | null, proje
         }
       }
       ties.push(...per.values());
+      // Lines of tracked files that name an issue: one tie per issue and file, the first line as the evidence.
+      const named = mentions(root, head, projects);
+      if (named === null) notes.push('Files were not read for issue keys: git could not be read here.');
+      else {
+        if (named.capped) notes.push(`Files were read for issue keys up to ${MaxLines} lines that name one; the rest are not tied.`);
+        const inCode = new Map<string, Tie>();
+        for (const m of named.list) {
+          const p = issues.get(m.key);
+          const dst = p ? target(m.file) : null;
+          if (!p || !dst) continue;
+          const k = `${p.doc}\u0000${dst}`;
+          const had = inCode.get(k);
+          if (had) { had.attrs.lines = (had.attrs.lines as number) + 1; had.attrs.how = `${m.file} names ${m.key} on line ${had.attrs.line as number} and ${(had.attrs.lines as number) - 1} more`; continue; }
+          inCode.set(k, { src: p.doc, rel: 'links_to_code', dst, doc: p.doc, version: p.version, anchor: null, url: p.url,
+            attrs: { rule: 'code.issue-key', how: `${m.file} names ${m.key} on line ${m.line}`, file: m.file, line: m.line, lines: 1 } });
+        }
+        ties.push(...inCode.values());
+      }
     }
   }
   // A tie the document itself already holds is not made twice.
@@ -153,6 +184,34 @@ export function commits(root: string, head: string | null, projects: string[]): 
   const r = { list: list.slice(0, MaxCommits), capped: list.length > MaxCommits };
   cache.set(k, r);
   return r;
+}
+
+export const MaxLines = 5000;
+const lineCache = new Map<string, { list: { key: string; file: string; line: number }[]; capped: boolean } | null>();
+
+/**
+ * The lines of files git tracks that name a key of the projects: at `head` when the code asked about is a kept
+ * commit, else in the working tree as it is. Binary files are passed over. Read with git grep; nothing is run.
+ */
+export function mentions(root: string, head: string | null, projects: string[]): { list: { key: string; file: string; line: number }[]; capped: boolean } | null {
+  const k = `${root}\u0000${head ?? ''}\u0000${projects.join(',')}`;
+  if (head !== null && lineCache.has(k)) return lineCache.get(k)!;
+  const r = spawnSync('git', gitSafe.args(root, ['-c', 'core.quotepath=off', 'grep', '-n', '-I', '-E', '--no-color', '-e', `(^|[^A-Za-z0-9_-])(${projects.map(esc).join('|')})-[1-9]`, ...(head ? [head] : []), '--', '.']),
+    { cwd: root, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 });
+  // git grep ends with 1 when no line matches: that is an answer, not a failure.
+  if (r.status !== 0 && r.status !== 1) { lineCache.set(k, null); return null; }
+  const re = new RegExp(`(?<![A-Za-z0-9_-])(${projects.map(esc).join('|')})-([1-9]\\d{0,6})(?![A-Za-z0-9_-])`, 'g');
+  const list: { key: string; file: string; line: number }[] = [];
+  const lines = r.status === 1 ? [] : r.stdout.toString('utf8').split('\n');
+  for (const raw of lines.slice(0, MaxLines)) {
+    const l = head && raw.startsWith(`${head}:`) ? raw.slice(head.length + 1) : raw;
+    const m = /^([^:]+):(\d+):(.*)$/.exec(l);
+    if (!m) continue;
+    for (const key of new Set([...m[3].matchAll(re)].map(x => `${x[1]}-${x[2]}`))) list.push({ key, file: m[1], line: Number(m[2]) });
+  }
+  const out = { list, capped: lines.length > MaxLines };
+  lineCache.set(k, out);
+  return out;
 }
 
 function run(root: string, args: string[]): string | null {

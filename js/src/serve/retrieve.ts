@@ -175,7 +175,7 @@ const VersionKeys = new Set(['version', 'declared', 'declared_as', 'declared_in'
 const Marks = ['decorators', 'server_action', 'wrapped_by'] as const;
 /** What an entity's own line already says, or what is for the tools. */
 /** A document tie's attributes said elsewhere in its item (source, rule, how, possible). */
-const DocTieSaid = new Set(['evidence', 'commit', 'commit_time', 'commits', 'file', 'possible', 'rule', 'how']);
+const DocTieSaid = new Set(['evidence', 'commit', 'commit_time', 'commits', 'file', 'line', 'lines', 'possible', 'rule', 'how']);
 const ThingSaid = new Set(['signature', 'language', 'exported', 'modifiers', 'package', 'assembly', 'symbol_kind', 'accessibility', 'parameters', 'code_hash', 'returns', 'namespace', 'project', 'anonymous', 'folder', 'target_frameworks', 'sdk', 'load', 'top_level_statements', 'private', 'type']);
 const callName = (m: string) => m.replace(/\s*\(.*$/s, '');
 interface Step { depth: number; parent: string | null; conditional: boolean; background: boolean; by: Edge | null; how?: string;
@@ -328,7 +328,7 @@ export class Retriever {
       const code = this.ent(this.store.fromRef(i.dst_ref) ?? '');
       const t = code?.file ? this.changedAt(code.file) : null;
       const written = this.store.versionTime(i.source.doc, i.source.version);
-      if (t !== null && written !== null && t * 1000 > Date.parse(written) && i.rule !== 'git.issue-key')
+      if (t !== null && written !== null && t * 1000 > Date.parse(written) && i.rule !== 'git.issue-key' && i.rule !== 'code.issue-key')
         said.push(`${code!.file} changed in a commit of ${new Date(t * 1000).toISOString().slice(0, 10)}, after this version of ${written.slice(0, 10)}: it may describe an earlier state of the code`);
       if (said.length > 0) i.detail = [i.detail, ...said].filter(Boolean).join('; ');
     }

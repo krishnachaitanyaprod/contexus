@@ -54,8 +54,7 @@ export async function run(args: string[], say: (s: string) => void, tell: (s: st
   const db = open(home.storePath(c.tenant, identity), c.tenant, identity);
   let lost = false;
   try {
-    const dropped = dropUnconfigured(db, c.scopes);
-    if (dropped > 0 && !quiet) say(`Removed ${dropped} documents whose scope is no longer configured.`);
+    const drop = () => { const n = dropUnconfigured(db, c.scopes); if (n > 0 && !quiet) say(`Removed ${n} documents whose scope is no longer configured.`); };
     // Renewed at the start of every sync: an access token outlives the removal of the app's access (Atlassian kept
     // answering one for its 8 hours), so the renewal is what finds out, at the next sync and not hours later.
     try { await auth.access(c.tenant, true); }
@@ -63,6 +62,7 @@ export async function run(args: string[], say: (s: string) => void, tell: (s: st
       tell(`contexus sources sync: ${e instanceof auth.SignedOut ? `${(e as Error).message}; everything kept for the account was deleted` : `renewing the access: ${(e as Error).message}; nothing was read or removed`}`);
       if (e instanceof auth.SignedOut) { lost = true; return 3; }
       for (const s of c.scopes) noteSync(db, s.split(':')[0], s, new Date().toISOString(), 'failed', `renewing the access: ${(e as Error).message}`.slice(0, 500));
+      drop();
       return 1;
     }
     const mcp = new Mcp(c.tenant);
@@ -87,6 +87,8 @@ export async function run(args: string[], say: (s: string) => void, tell: (s: st
         for (const s of scopes) noteSync(db, source, s, started, 'failed', (e as Error).message.slice(0, 500));
       }
     }
+    // After the reads: what a scope still configured also holds was moved to it above, with its history; the rest goes.
+    drop();
     if (unbuilt > 0 && !failed) return 2;
     return failed ? 1 : 0;
   } finally {

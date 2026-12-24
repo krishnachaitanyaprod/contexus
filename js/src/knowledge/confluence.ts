@@ -1,7 +1,7 @@
 // Reads Confluence pages through Atlassian's MCP server, from the replies recorded on a test site
 // (spike/atlassian-mcp/RESULTS.md, "Reply formats seen").
 //
-// A scope is a space (every current page in it) or one page. What is kept of a page: its title and its full text, as
+// A scope is a space (every current page in it), one page, or one page with every page under it. What is kept of a page: its title and its full text, as
 // markdown, split at its headings; and each earlier version Confluence keeps, read from Confluence itself. Comments and
 // attachments are not read: the page's full text does not include them, and no tool that reads them is called. The
 // text is always asked for in full (detail "full"), never as Atlassian's summary or AI summary. Who wrote or edited a
@@ -45,6 +45,8 @@ export class ConfluenceReader implements Connector {
       const v = await this.current(page);
       return 'gone' in v ? v : { items: [{ id: `confluence:${page}`, version: v.number, updated: v.time }], next: null };
     }
+    const tree = /^confluence:tree:(\d+)$/.exec(scope)?.[1];
+    if (tree) return this.under(tree, scope, cursor);
     const key = /^confluence:space:(.+)$/.exec(scope)?.[1];
     if (!key) throw new ReadError(`${scope} is not a Confluence scope`);
     const space = await this.spaceId(key);
@@ -57,6 +59,35 @@ export class ConfluenceReader implements Connector {
       if (!p.id || !n) throw new ReadError(`listing ${scope}: a page came without its id or version`);
       return { id: `confluence:${p.id}`, version: Number(n), updated: '' };
     });
+    const next = d._links?.next ? new URL(d._links.next, 'https://x.invalid').searchParams.get('cursor') : null;
+    return { items, next };
+  }
+
+  /**
+   * A page and the pages under it, to any depth Confluence gives (10 levels). The form of the descendants reply was
+   * not seen on the test site (the tool was added after access to it ended): it is read as Confluence's other lists
+   * are, `results[{id, type, status}]` with the cursor in `_links.next`, and a reply in another form fails the
+   * listing, which removes nothing. Only pages are taken; folders, whiteboards and databases under the page are not.
+   * The first page of the list is the page itself.
+   */
+  private async under(root: string, scope: string, cursor: string | null): Promise<{ items: Listed[]; next: string | null } | Gone> {
+    const items: Listed[] = [];
+    if (cursor === null) {
+      const v = await this.current(root);
+      if ('gone' in v) return v;
+      items.push({ id: `confluence:${root}`, version: v.number, updated: v.time });
+    }
+    const r = await this.ask('getConfluenceContentDescendants', { contentId: root, depth: 10, limit: 100, ...(cursor ? { cursor } : {}) });
+    if (r.isError) return goneOrThrow(r, `listing ${scope}`);
+    const d = data<{ results?: { id?: string | number; type?: string; status?: string }[]; _links?: { next?: string } }>(r, `listing ${scope}`);
+    if (!Array.isArray(d.results)) throw new ReadError(`listing ${scope}: the reply was not a list of the pages under the page`);
+    for (const p of d.results) {
+      if (p.id === undefined || !/^\d+$/.test(String(p.id))) throw new ReadError(`listing ${scope}: an entry came without its id`);
+      if ((p.type !== undefined && p.type !== 'page') || (p.status !== undefined && p.status !== 'current')) continue;
+      const v = await this.current(String(p.id));
+      // Listed under the page but refused when asked for: not readable by this identity, so not listed here.
+      if (!('gone' in v)) items.push({ id: `confluence:${p.id}`, version: v.number, updated: v.time });
+    }
     const next = d._links?.next ? new URL(d._links.next, 'https://x.invalid').searchParams.get('cursor') : null;
     return { items, next };
   }

@@ -111,7 +111,7 @@ export function split(s: Section): Section[] {
 const insideFence = (before: string) => ((before.match(/^\s*```/gm) ?? []).length % 2) === 1;
 
 /** A reference in a document's text that may name code or another document, found by fixed patterns only. */
-export interface Ref { kind: 'key' | 'path' | 'route' | 'name'; ref: string }
+export interface Ref { kind: 'key' | 'path' | 'route' | 'name' | 'page'; ref: string }
 
 const Methods = 'GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS';
 /** Words that look like code only by their shape and name nothing in practice. */
@@ -121,12 +121,17 @@ const NotCode = new Set(['JavaScript', 'TypeScript', 'GitHub', 'GitLab', 'Postgr
  * The references in a text: issue keys (KAN-12), file paths (web/src/cart.ts, cart.ts), routes (GET /api/orders/{id})
  * and names that are written as code: in backticks or a fenced block, or shaped like code outside them (camelCase,
  * PascalCase of two words or more, snake_case, SCREAMING_CASE, a dotted name, or a name followed by "("). A plain word
- * ("cart", "Order") is never a reference. At most `limit` distinct ones, in the order found.
+ * ("cart", "Order") is never a reference. The address of a Confluence page (…atlassian.net/wiki/…/pages/<id>/…, or
+ * …?pageId=<id>) is a reference to that page, kept as "<site>/<id>". At most `limit` distinct ones, in the order found.
  */
 export function refs(text: string, limit = 300): Ref[] {
   const out = new Map<string, Ref>();
   const add = (kind: Ref['kind'], ref: string) => { if (out.size < limit && ref.length <= 200) out.set(`${kind}\u0000${ref}`, { kind, ref }); };
   for (const m of text.matchAll(/(?<![A-Za-z0-9_-])([A-Z][A-Z0-9_]{1,9}-[1-9]\d{0,6})(?![A-Za-z0-9_-])/g)) add('key', m[1]);
+  for (const m of text.matchAll(/https:\/\/([a-z0-9-]+\.atlassian\.net)\/wiki\/[^\s)<>\]"']*/gi)) {
+    const id = /[?&]pageId=(\d+)/.exec(m[0])?.[1] ?? /\/pages\/(?:viewpage\.action\/)?(\d+)(?:[/?#]|$)/.exec(m[0])?.[1];
+    if (id) add('page', `${m[1].toLowerCase()}/${id}`);
+  }
   for (const m of text.matchAll(new RegExp(`(?<![A-Za-z])(${Methods})\\s+(/[\\w\\-./{}:<>]*)`, 'g'))) add('route', `${m[1]} ${route(m[2].replace(/[.,;:]+$/, ''))}`);
   for (const m of text.matchAll(/(?<![\w@/.:-])((?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:ts|tsx|js|jsx|mjs|cjs|cs|vb|fs|cshtml|razor|json|ya?ml|sql|prisma|graphql|proto|config|props|csproj|xml|env|md|py|java|kt|go|rb|php|vue|svelte))(?![\w/-])/gi)) {
     if (!/^https?:/i.test(m[1]) && !/^\.{1,2}$/.test(m[1])) add('path', m[1].replace(/^\.\//, ''));

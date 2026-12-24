@@ -64,6 +64,7 @@ before(async () => {
     'The old code in src/legacy/shipping.ts is gone. Cart and Order are plain words. `total` is rounded.',
     'Also see KAN-2.'].join('\n\n'), 1, '2026-03-01T09:00:00Z');
   issue(10002, 'KAN-2', 'Order placement', 'OrderService.place must check stock. Served at POST /api/orders.', 1, '2026-03-01T09:00:00Z');
+  issue(10030, 'KAN-30', 'Carrier table', `The carriers are listed at ${Site}/wiki/spaces/ENG/pages/555/Shipping+rules and nowhere else. Not ${Site}/wiki/spaces/ENG/pages/556/Other or https://other.atlassian.net/wiki/spaces/ENG/pages/555/X.`, 1, '2026-03-01T09:00:00Z');
   // A long page with no heading at all, a marker near its end.
   const long = Array.from({ length: 140 }, (_, i) => `Paragraph ${i} of the shipping rules, which go on at length about thresholds and regions and carriers.`).join('\n\n');
   page(555, 'Shipping rules', `${long.repeat(6)}\n\nThe last rule: QUOKKAFINAL applies to cartTotal at the end.`, 3, '2026-02-01T09:00:00Z');
@@ -280,4 +281,28 @@ test('a store copied into another identity\'s folder is not opened and not answe
     assert.ok(r.items.every(i => i.source === undefined), 'no document fact is given');
     assert.match(r.knowledge.problem, /is not this tenant's and identity's, or of another format: not used/);
   } finally { writeFileSync(idFile, 'acct-1\n'); rmSync(dirname(theirs), { recursive: true, force: true }); }
+});
+
+test('a line of code that names an issue ties the issue to the file, with the file and line; a page address in a text ties the two documents', () => {
+  const r = ask('impact', 'entity=OrderService');
+  const inCode = r.items.filter(i => i.rule === 'code.issue-key');
+  assert.deepEqual(inCode.map(i => [i.source.key, i.how]), [['KAN-2', 'src/orders/service.ts names KAN-2 on line 5']], JSON.stringify(r.items.filter(i => i.source).map(i => [i.rule, i.source.key])));
+  assert.equal(inCode[0].basis, 'inferred');
+  assert.match(said('impact', 'entity=OrderService'), /inferred by code\.issue-key: src\/orders\/service\.ts names KAN-2 on line 5/);
+  // At the first commit the line was not there yet.
+  assert.ok(!ask('impact', 'entity=OrderService', `rev=${first}`).items.some(i => i.rule === 'code.issue-key'));
+  // A line added and not yet committed is read from the working tree; a key inside a longer word is not a key.
+  write('src/cart.ts', readFileSync(join(dir, 'src/cart.ts'), 'utf8') + '// see KAN-1 for the threshold; XKAN-2 and KAN-10 are not ours\n');
+  try {
+    assert.equal(run('index', '.').status, 0);
+    const now = ask('impact', 'entity=cartTotal').items.filter(i => i.rule === 'code.issue-key');
+    assert.deepEqual(now.map(i => i.source.key), ['KAN-1']);
+  } finally { git('checkout', '--', 'src/cart.ts'); assert.equal(run('index', '.').status, 0); }
+
+  const three = ask('resolve', 'entity=KAN-30').items.find(i => i.source);
+  const sec = ask('resolve', 'entity=KAN-30: Description').items.find(i => i.source);
+  const out = [...ask('neighbours', `entity=${three.dst_ref ?? three.id}`, 'direction=out').items, ...ask('neighbours', `entity=${sec.dst_ref ?? sec.id}`, 'direction=out').items];
+  const links = out.filter(i => i.rule === 'doc.page-link');
+  assert.deepEqual(links.map(i => i.dst), ['Shipping rules'], JSON.stringify(out.map(i => [i.rel, i.dst, i.rule])));
+  assert.match(links[0].how, /the text gives the page's address/);
 });

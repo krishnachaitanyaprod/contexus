@@ -12,6 +12,9 @@ export const ReadTools = new Set([
   'searchJiraIssuesUsingJql', 'getJiraIssue', 'listJiraIssueComments', 'listJiraIssueChangelogs',
   'listConfluenceSpaces', 'listConfluenceContent', 'getConfluenceContent',
   'listConfluenceContentVersions', 'getConfluenceContentVersion',
+  // Called only when .ctx/sources.json asks for them: the pages under a page ("children": true), and the pages and
+  // addresses an issue links to under "Web links" ("web_links": true).
+  'getConfluenceContentDescendants', 'listJiraIssueRemoteIssueLinks',
 ]);
 
 /**
