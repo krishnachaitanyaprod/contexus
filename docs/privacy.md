@@ -88,6 +88,15 @@ So the time between the removal and its effect is set by when the next sync runs
   history, at the next sync of its scope.
 - To have it gone at once, run `contexus sources sign-out` (or `sources sync`) after removing the app.
 
+### Who answers for the copy, who gets it, and where it is
+
+- Contexus is not an Atlassian product. What it reads from Jira and Confluence and keeps on your machine is in the
+  care of Contexus and of that machine, not of Atlassian: Atlassian is not responsible for its privacy, security or
+  integrity once it is read.
+- It is shared with no one. The project that makes Contexus never receives it, and has no service that could.
+- It is stored only on the machine where you run Contexus, so in the country where that machine is, and nowhere
+  else. A backup or a synced folder you set up yourself is yours to judge.
+
 ### Isolation
 
 One store per site and account. A store is opened only for the site and account it was written for; a copy put in
@@ -95,4 +104,5 @@ another account's place is refused. With no one signed in, no document is answer
 
 ## What stays open
 
-Listed for review before a public release in [preview-4-compliance.md](preview-4-compliance.md).
+Listed in [preview-4-compliance.md](preview-4-compliance.md), and checked against Atlassian's published terms in
+[preview-4-compliance-review.md](preview-4-compliance-review.md).
