@@ -346,3 +346,31 @@ Of the 70 sandbox projects, 53 use a database.
 | `link` matches calls to the services that answer them | link runs | ok | 1 |
 | A linked repository changed since it was fetched | link twice across a change | not checked | 7 |
 | Pages committed by a teammate | decision for later: they would have to be refreshed at commit time | open | later |
+
+## Documents from Jira and Confluence (preview.4)
+
+Phase 1 is the core's side only: a knowledge store written by hand as a connector will write it. Nothing reads from
+Atlassian yet. Checked in `js/test/documents.test.js`; a sandbox check follows once a connector exists and a test
+site is available.
+
+| Scenario | How it is checked | Status |
+|---|---|---|
+| A repository with no documents configured answers exactly as preview.3 | every retrieval reply compared byte for byte | ok (test) |
+| A document's sentence passes for code fact | basis `stated` on every path; text marks "stated by <key> version <n>" | ok (test) |
+| A walk (`slice`, `impact`) follows a document as if it were a call | slice holds no document; document relations are a fixed list outside the walk lists | ok (test) |
+| What a document says about code is lost in `impact`/`context` | their own section, each tie with its rule | ok (test) |
+| A question about the past gets today's text | `at=` and `rev=` pick the version in force by the source's time; commit date said as "by date" | ok (test) |
+| A version that exists but was never read is answered from its neighbour | listed as not held, document left out, note says no other version is given | ok (test) |
+| Business text ends up in git (store, kept revisions, pages, links) | every file of the repository scanned for marker text after index, brief and every tool | ok (test) |
+| The knowledge folder is inside a repository (CONTEXUS_HOME set there, or the home folder is itself a git repository) | refused when read and when written | ok (test); a home folder that is a dotfiles repository needs CONTEXUS_HOME set, said by the error |
+| Another account signs in on the same machine | its own store; the other's never used; none signed in → nothing answered | ok (test) |
+| Access to a page is lost | every version, section and tie deleted; not in any reply at any time; text not left in the file | ok (test) |
+| A person's name or email reaches the store | fields that name a person refused at write | ok (test) |
+| Automatic sync hangs or fails | separate process, stopped after the timeout; the answer comes anyway with a note | ok (test, without a connector) |
+| A scope is removed from `sources.json` | its documents stay in the store and are no longer answered | ok (test) |
+| An issue moves project (its key changes); a page moves space | not checked (connector phase) |
+| Trashed then restored page; purged page; restricted page | not checked (connector phase) |
+| Token expired, revoked, or refresh token reused | not checked (auth phase) |
+| Rate limits, 5xx, a sync killed midway, clock skew at the source | not checked (connector phase) |
+| A deleted Atlassian account (personal data reporting) | not checked (connector phase) |
+| Two repositories configured for the same site share one store | not checked |

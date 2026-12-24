@@ -238,7 +238,8 @@ export function compare(root: string, db: Database, a: { row: versions.RevisionR
   const moved = { facts: 0, entities: 0 };
   const code_only = { count: 0, examples: [] as string[] };
   const code = (e: Ent) => String(parse(e.attrs).code_hash ?? '');
-  const basisOf = (p: string): 'resolved' | 'inferred' => (p === 'parsed' ? 'resolved' : 'inferred');
+  // Only code facts are compared here (documents are never in a kept revision); a value other than parsed or inferred is said as itself.
+  const basisOf = (p: string): 'resolved' | 'inferred' => (p === 'parsed' ? 'resolved' : p === 'inferred' ? 'inferred' : p as 'inferred');
   const entGroup = (e: Ent): Group => (e.kind === 'constructor' ? 'contracts' : Object.hasOwn(KindGroup, e.kind) ? KindGroup[e.kind] : 'other');
   const goneIds = new Set(goneE.map(e => e.id)), newIds = new Set(newE.map(e => e.id));
   const ownerGone = (e: Ent, side: 'a_' | 'b_', set: Set<string>): boolean =>

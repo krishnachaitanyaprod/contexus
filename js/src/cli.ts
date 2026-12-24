@@ -61,6 +61,7 @@ export async function main(argv: string[]): Promise<number> {
     return report.ok ? 0 : 1;
   }
   if (command === 'revisions') return revisions(rest);
+  if (command === 'sources') return (await import('./knowledge/cli.js')).run(rest, say, tell);
   if (command === 'status') {
     const unknown = rest.find((r, i) => r.startsWith('-') ? !['--in', '--json'].includes(r) : rest[i - 1] !== '--in');
     if (unknown) { tell(`contexus: status does not take ${unknown}. ${help.hint('status')}`); return 1; }

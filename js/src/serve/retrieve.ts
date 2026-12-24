@@ -58,7 +58,20 @@ const TriggerKinds = new Set(['http_route', 'graphql_operation', 'job', 'event',
 const Callable = new Set(['function', 'method', 'constructor', 'module', 'view', 'property']);
 const TestPath = /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright)\/|\.(test|spec|e2e)\.[a-z]+$|Tests?\.(cs|vb)$|(^|\/)[^/]*Tests?\//i;
 
-export type Basis = 'resolved' | 'inferred' | 'unresolved';
+/** resolved: the compiler bound it. inferred: a rule worked it out (named). stated: a document says it. Any other value a store holds is shown as itself. */
+export type Basis = 'resolved' | 'inferred' | 'unresolved' | 'stated' | (string & {});
+
+/** How a stored provenance is shown. `joined`: an address joined to a route by its end only, never resolved. */
+export function basisOf(provenance: string, joined = false): Basis {
+  if (provenance === 'parsed') return joined ? 'inferred' : 'resolved';
+  return provenance;
+}
+
+/** Where a fact read from a document was read: the document, its version and section, and its address. */
+export interface DocSource { doc: string; key: string | null; title: string | null; url: string | null; version: number; anchor: string | null }
+
+/** Documents laid beside the code they are about: never walked as code. */
+export const Documents = 'stated in documents';
 
 export interface Item {
   section: string;
@@ -127,6 +140,8 @@ export interface Item {
   fields?: string[];
   state: FileState;
   score: number;
+  /** For a fact read from a document (Jira, Confluence): which document, version and section. */
+  source?: DocSource;
 }
 
 export interface Reply {
@@ -139,6 +154,8 @@ export interface Reply {
   /** Per section: how many items there are in all (a reply may show fewer). */
   totals: Record<string, number>;
   notes: string[];
+  /** The documents laid over the code for this reply: what, as of when, synced when, and what could not be given. */
+  knowledge?: import('../knowledge/overlay.js').Knowledge;
 }
 
 /** Facts in code the reader's analysis says does not run: kept, apart from what the code does. */
@@ -212,18 +229,50 @@ export class Retriever {
     const it: Item = {
       section, id: 'f:' + e.id, src: src ? told(src) : e.src, src_ref: src ? this.store.ref(src.id) : null, rel: e.rel,
       dst: dst ? told(dst) : e.dst, dst_ref: dst ? this.store.ref(dst.id) : null, dst_kind: dst?.kind ?? null,
-      file, line: e.line ?? src?.line_start ?? null, basis: e.provenance === 'parsed' && joined === null ? 'resolved' : 'inferred',
+      file, line: e.line ?? src?.line_start ?? null, basis: basisOf(e.provenance, joined !== null),
       how: typeof a.how === 'string' ? a.how : typeof a.via === 'string' ? a.via : undefined, rule: typeof a.rule === 'string' ? a.rule : joined !== null ? `joining ${joined}` : undefined,
       possible: a.possible === true || undefined, detail: said.length > 0 ? said : undefined,
       conditional: a.cond === true || undefined, background: a.background !== undefined || undefined, background_how: typeof a.background === 'string' ? a.background : undefined,
       unreachable: typeof a.unreachable === 'string' ? a.unreachable : undefined,
-      test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, ...extra,
+      test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, source: this.sourceOf(a), ...extra,
     };
+    if (it.source === undefined) delete it.source;
     // What the fact says of itself is kept whatever the step it hangs under says: a call under a condition in code that always runs.
     if (a.cond === true) it.conditional = true;
     if (a.background !== undefined) it.background = true;
     if (a.possible === true) it.possible = true;
     return it;
+  }
+
+  /** False: facts read from documents are left out of every reply (documents=false). */
+  documents = true;
+  /** Notes said before every reply (an automatic sync of documents that was tried). */
+  readonly before: string[] = [];
+
+  private sourceOf(a: Record<string, unknown>): DocSource | undefined {
+    const ev = a.evidence as Record<string, unknown> | undefined;
+    if (!ev || ev.kind !== 'address' || typeof ev.doc !== 'string' || typeof ev.version !== 'number') return undefined;
+    const d = this.ent(ev.doc);
+    return { doc: ev.doc, key: typeof d?.attrs.key === 'string' ? d.attrs.key : null, title: d?.name ?? null, url: typeof ev.url === 'string' ? ev.url : null,
+      version: ev.version, anchor: typeof ev.anchor === 'string' ? ev.anchor : null };
+  }
+
+  /**
+   * What documents state about the code a reply names, each as its own fact with its own basis: listed beside the code,
+   * never followed. A tie made by a rule says the rule; a link the source itself made is stated.
+   */
+  private documentsAbout(items: Item[]): Item[] {
+    const rels = this.store.besideRelations();
+    if (!this.documents || rels.length === 0) return [];
+    const ids = new Set<string>();
+    for (const i of items) for (const r of [i.src_ref, i.dst_ref]) { const id = r ? this.store.fromRef(r) : null; if (id && !this.sourceOf(this.ent(id)?.attrs ?? {})) ids.add(id); }
+    const out: Item[] = [], seen = new Set<string>();
+    for (const id of ids) for (const e of this.store.to(id, rels)) {
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+      out.push(this.fact(e, Documents, 0.3));
+    }
+    return out;
   }
 
   private deployments: deployed.Deployment[] | null = null;
@@ -251,8 +300,8 @@ export class Retriever {
     const sig = [typeof e.attrs.signature === 'string' ? e.attrs.signature : null, ...more].filter(Boolean).join('; ') || undefined;
     return {
       section, id: this.store.ref(e.id), src: null, src_ref: null, rel: e.kind, dst: e.name, dst_ref: this.store.ref(e.id), dst_kind: e.kind,
-      file: e.file, line: e.line_start, basis: e.provenance === 'parsed' ? 'resolved' : 'inferred', detail: sig,
-      test: this.isTest(e) || undefined, state: e.file ? this.store.stateOf(e.file) : 'unknown', score, ...extra,
+      file: e.file, line: e.line_start, basis: basisOf(e.provenance), detail: sig,
+      test: this.isTest(e) || undefined, state: e.file ? this.store.stateOf(e.file) : 'unknown', score, ...(this.sourceOf(e.attrs) ? { source: this.sourceOf(e.attrs) } : {}), ...extra,
     };
   }
 
@@ -275,6 +324,13 @@ export class Retriever {
   }
 
   private reply(query: string, items: Item[], notes: string[] = [], more: Partial<Reply> = {}): Reply {
+    notes.unshift(...this.before);
+    if (!this.documents) items = items.filter(i => i.source === undefined);
+    const k = this.store.knowledge;
+    if (k && this.documents) {
+      if (k.problem) notes.push(`Documents (${k.tenant}): ${k.problem}.`);
+      if (k.not_held.length > 0) notes.push(`Documents left out: ${k.not_held.length} had, at ${k.as_of ?? 'the time asked'}, a version whose text was never read (${k.not_held.slice(0, 5).map(n => `${n.key} version ${n.version}`).join(', ')}${k.not_held.length > 5 ? ', …' : ''}). No other version is given in its place.`);
+    }
     // Code that is there and was not read (a reader missing on this machine): an answer without it is said to be without it.
     try {
       for (const n of JSON.parse(this.store.meta.not_read ?? '[]') as { engine: string; why: string }[])
@@ -317,7 +373,7 @@ export class Retriever {
           ? `No connections to other repositories were kept with this revision. The ones shown were worked out now, by the rules of \`contexus link\`, from this revision's own ways in and out and a revision of each neighbour (${l.then.join('; ') || 'none could be placed'}). A candidate by commit time is the neighbour's last commit before this revision's commit: nothing recorded says that it was the revision deployed or in use then, and another revision of it may have been. What is linked now was not used.${(l.thenMissing ?? []).length > 0 ? ` Not placed, so nothing is said about them: ${l.thenMissing!.join('; ')}.` : ''}`
           : 'No connections to other repositories were kept with this revision: none are shown, whatever is linked now.'];
     }
-    return { query, revision: this.store.revision(), items: list, totals, notes, ...more };
+    return { query, revision: this.store.revision(), items: list, totals, notes, ...(k && this.documents ? { knowledge: k } : {}), ...more };
   }
 
   // ---- resolve
@@ -861,6 +917,7 @@ export class Retriever {
     }
     if (history) this.lately(r.match.flatMap(e => this.isTrigger(e) ? this.store.to(e.id, Triggers).map(h => this.ent(h.src)).filter((x): x is Ent => x !== null) : [e]), items, notes);
     notes.push('Uses made through reflection, strings or code the store lists as unresolved are not here.');
+    items.push(...this.documentsAbout(items));
     return this.reply(`impact ${term}`, items, notes);
   }
 
@@ -1006,8 +1063,11 @@ export class Retriever {
 
   // ---- evidence
 
-  evidence(id: string, around = 3): { revision: Revision; id: string; statement: string; basis: Basis | null; how?: string; rule?: string; conditional?: boolean; possible?: boolean; unreachable?: string; test?: boolean; file: string | null; line: number | null; state: FileState; lines: { n: number; text: string }[]; notes: string[] } {
+  evidence(id: string, around = 3): { revision: Revision; id: string; statement: string; basis: Basis | null; how?: string; rule?: string; conditional?: boolean; possible?: boolean; unreachable?: string; test?: boolean; file: string | null; line: number | null; state: FileState; lines: { n: number; text: string }[]; notes: string[];
+    /** For a fact read from a document: which version of which document, when the source made that version, and how it was obtained. */
+    document?: DocSource & { source_time: string; how: string; observed_at: string | null; newer: number | null } } {
     const notes: string[] = [];
+    let doc: DocSource | undefined;
     let statement = '', file: string | null = null, from: number | null = null, to: number | null = null, basis: Basis | null = null, how: string | undefined;
     let said: { rule?: string; conditional?: boolean; possible?: boolean; unreachable?: string; test?: boolean } = {};
     // A step the walk worked out (f:<fact>~<step>) is shown by the stored fact it rests on.
@@ -1018,16 +1078,28 @@ export class Retriever {
       if (id.includes('~')) notes.push('The step asked about was worked out by the walk from this stored fact (walk.ts names the rule on the step): the fact is what was read.');
       file = it.file; from = to = it.line; basis = it.basis; how = it.how;
       said = { rule: it.rule, conditional: it.conditional, possible: it.possible, unreachable: it.unreachable, test: it.test };
+      doc = it.source;
     } else if (/^g:/.test(id)) {
       const g = this.store.db.prepare('SELECT * FROM gaps WHERE id = ?').get(id.slice(2)) as Record<string, unknown> | undefined;
       if (g) { statement = `unresolved: ${g.reason as string}`; file = g.file as string | null; from = to = g.line as number | null; basis = 'unresolved'; }
     } else {
       const r = this.find(id);
       const e = r.match[0];
-      if (e) { statement = `${e.kind} ${e.name}`; file = e.file; from = e.line_start; to = Math.min(e.line_end ?? e.line_start ?? 0, (e.line_start ?? 0) + 60); basis = e.provenance === 'parsed' ? 'resolved' : 'inferred'; }
+      if (e) { statement = `${e.kind} ${e.name}`; file = e.file; from = e.line_start; to = Math.min(e.line_end ?? e.line_start ?? 0, (e.line_start ?? 0) + 60); basis = basisOf(e.provenance); doc = this.sourceOf(e.attrs); }
       else if (r.candidates.length > 0) notes.push(`"${id}" fits ${r.candidates.length} things: ask \`resolve\` first.`);
     }
     if (statement.length === 0) { if (notes.length === 0) notes.push(`Nothing in the store has the id "${id}".`); return { revision: this.store.revision(), id, statement, basis, file, line: from, state: 'unknown', lines: [], notes }; }
+    if (doc) {
+      // Read from a document: its text as the version the fact is about holds it, never another version's.
+      const held = this.store.section(doc.doc, doc.version, doc.anchor);
+      const lines: { n: number; text: string }[] = [];
+      if (!held) notes.push(`The text of ${doc.key ?? doc.doc} version ${doc.version} is not held here: nothing is shown.`);
+      else if (!held.hash_ok) notes.push(`The text held for ${doc.key ?? doc.doc} version ${doc.version} does not match the hash recorded when it was read: nothing is shown.`);
+      else held.text.split(/\r?\n/).slice(0, 80).forEach((t, i) => lines.push({ n: i + 1, text: t.slice(0, 240) }));
+      if (held?.newer) notes.push(`A newer version (${held.newer}) of this document is known: this fact is about version ${doc.version}.`);
+      return { revision: this.store.revision(), id, statement, basis, how, ...said, file: null, line: null, state: 'unknown', lines, notes,
+        document: { ...doc, source_time: held?.source_time ?? '', how: held?.how ?? '', observed_at: held?.observed_at ?? null, newer: held?.newer ?? null } };
+    }
     const state = this.store.stateOf(file);
     const lines: { n: number; text: string }[] = [];
     const text = file ? this.store.lines(file) : null;
@@ -1113,6 +1185,7 @@ export class Retriever {
       if (byWords) notes.push('The last changes are given because the task\'s words are about change over time: history=false leaves them out.');
     }
     if (seeds.size === 0 && candidates.length === 0) notes.push('No seed was found: give symbols, files, a diff, or other words for the task.');
+    items.push(...this.documentsAbout(items));
     return this.reply('context', items, [...new Set(notes)], { candidates: candidates.length > 0 ? candidates : undefined, not_found: missing.length > 0 ? missing : undefined });
   }
 

@@ -1,5 +1,9 @@
 # Can the store hold knowledge that is not code?
 
+Update, preview.4 Phase 1: limits 2 (relations declared), 3 (a third basis, `stated`), 4 (evidence by address) and
+5 (time that is not a commit) are built for documents kept outside the repository, and limit 1 does not arise for
+them: they are never a part of the code store. See docs/knowledge-store.md.
+
 Checked in Milestone 4, not built. The question: could requirements, business rules, architecture decisions and
 documentation later be harvested into the same store as code, and be retrieved with it, without changing the
 store's tables? No reader of such knowledge exists, and none is planned in this milestone.

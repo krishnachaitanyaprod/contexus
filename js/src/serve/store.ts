@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { openReadOnly, Database } from '../sqlite.js';
 import * as gitSafe from '../git.js';
 import * as versions from '../versions/db.js';
+import * as overlay from '../knowledge/overlay.js';
 
 export interface Ent { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; provenance: string; attrs: Record<string, unknown> }
 export interface Edge { id: string; src: string; rel: string; dst: string; attrs: Record<string, unknown>; provenance: string; file: string | null; line: number | null }
@@ -58,10 +59,14 @@ export class Store {
 
   /** Set when this reads a kept revision: every file is then the file as that commit has it, never the working folder's. */
   readonly kept: Kept | null;
+  /** Documents laid over the code's facts for this question (knowledge/overlay.ts), or null when none are configured. */
+  readonly knowledge: overlay.Knowledge | null;
+  private besideRels: string[] | null = null;
   private prefix: string | null = null;
   private readonly text = new Map<string, Buffer | null>();
 
-  constructor(root: string, kept: Kept | null = null) {
+  /** `at`: an ISO time to take documents at; without it, a kept revision takes them at its commit's date, else their latest version. */
+  constructor(root: string, kept: Kept | null = null, at: string | null = null) {
     this.root = resolve(root);
     this.kept = kept;
     if (kept) {
@@ -77,6 +82,10 @@ export class Store {
     this.meta = Object.fromEntries((this.db.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
     if (!SupportedSchema.includes(this.meta.schema_version ?? ''))
       throw new StoreError(`the store has schema ${this.meta.schema_version ?? 'unknown'} and this version reads schema ${SupportedSchema.join(' and ')}: run \`contexus index\` again`);
+    let by: overlay.Knowledge['by'] = at !== null ? 'date' : 'latest';
+    if (at === null && kept) { const t = this.git('log', '-1', '--format=%cI', kept.commit)?.trim(); if (t) { at = overlay.isoTime(t); by = 'commit date'; } }
+    try { this.knowledge = overlay.attach(this.db, this.root, at, by); }
+    catch (e) { this.db.close(); throw new StoreError((e as Error).message); }
     for (const r of this.db.prepare('SELECT path, hash FROM files').all() as { path: string; hash: string }[]) this.files.set(r.path, r.hash);
     let edited: string[] = [];
     try { edited = JSON.parse(this.meta.uncommitted ?? '[]') as string[]; } catch { /* none recorded */ }
@@ -102,6 +111,11 @@ export class Store {
   }
 
   close(): void { this.db.close(); }
+
+  /** The relations documents state about code: listed beside it, never walked. */
+  besideRelations(): string[] { return this.besideRels ??= this.knowledge?.documents ? overlay.beside(this.db) : []; }
+  /** A document's section as one version holds it. */
+  section(doc: string, version: number, anchor: string | null): overlay.Held | null { return this.knowledge?.documents ? overlay.section(this.db, doc, version, anchor) : null; }
 
   // ---- rows
 

@@ -1,0 +1,73 @@
+# The knowledge store: documents beside the code
+
+Since preview.4 (Phase 1). This page is the contract between a source's connector (Jira, Confluence: not built yet)
+and the core. The code in `js/src/knowledge/`; the checks in `js/test/documents.test.js`.
+
+## Where it is, and where it never is
+
+- One SQLite file per tenant (an Atlassian Cloud site) and identity (the account that consented):
+  `<home>/knowledge/<site>/<account id>/knowledge.db`. `<home>` is `CONTEXUS_HOME`, else
+  `~/Library/Application Support/contexus` (macOS), `%LOCALAPPDATA%\contexus` (Windows),
+  `$XDG_DATA_HOME/contexus` or `~/.local/share/contexus` (Linux).
+- `<home>/knowledge/<site>/identity` names the account signed in for that site. With none, no document is answered.
+  Another account has its own store, and one account's store is never read for another.
+- It is refused, when read and when written, if it is inside the repository being answered or inside any git working
+  tree. A home folder that is itself a git repository therefore needs `CONTEXUS_HOME`.
+- Nothing from it is copied anywhere. `.ctx/store.db`, `.ctx/versions.db`, the kept revisions, the pages, `links.json`
+  and `boundary.json` hold only code. Retrieval lays the documents over the code for one question (below), so a
+  document taken out of this file is out of every reply.
+- The repository holds only `.ctx/sources.json`: the site, the Jira projects, the Confluence spaces and pages, and
+  how to sync. No content and no secret. Whether to commit it is the team's choice.
+
+```json
+{ "atlassian": { "site": "https://acme.atlassian.net",
+    "jira": { "projects": ["ORD"] }, "confluence": { "spaces": ["ENG"], "pages": [{ "id": "123456", "children": true }] },
+    "sync": { "auto": false, "freshness_minutes": 60, "timeout_seconds": 120 } } }
+```
+
+## What it holds
+
+| Table | Row |
+|---|---|
+| `documents` | one issue or page: id (`jira:<site>:<issue id>`, `confluence:<site>:<page id>`), scope, key, title, URL, state (`visible`, or `trashed` from a time) |
+| `versions` | one version: its number and time at the source, how it was had (`observed`: read as the current version; `recovered`: read from the source's own history), `held` (1 when its text was read), the hash of its text |
+| `sections` | the text of a held version, split at headings or fields, each with an anchor |
+| `k_entities`, `k_edges`, `k_search` | the facts each version states, and its words for search |
+| `relations` | the relations a document may have: `mentions`, `specifies`, `changed_in`, `links_to_code` (beside code), `has_section`, `child_of`, `links_to`, `comments_on` (between documents) |
+| `syncs` | each sync of a scope: when, and `complete`, `partial` or `failed` |
+| `removed` | a hash of each document forgotten, with when and why |
+
+Rules the writer enforces (`putVersion`): ids start with their source; an entity is `stated`; a tie is `stated` (the
+source links it) or `inferred` with a rule; relations come from the list above, none of which the walk follows; a
+field that would name a person (email, display name, avatar, …) is refused; a version held once cannot be held again
+with other text.
+
+## How it is answered
+
+- `Store` attaches the file read-only and makes temporary views `entities`, `edges` and `search` that add, to the code's
+  rows, the rows of each configured document's version in force at the time asked. Queries are unchanged.
+- The time: `at=<time>`; else for `rev=<commit>` the commit's date (said as "by date, not by commit"); else each
+  document's latest version. A document made after that time is not there; one trashed before it is left out.
+- When the version in force then is known but not held, the document is left out and the reply says so. Another
+  version is never given in its place.
+- Facts show as `stated` ("stated by ORD-1 version 2"); ties as `inferred by <rule>`, "from ORD-1 version 2".
+  `impact` and `context` list them in a section of their own, "stated in documents". `documents=false` leaves them out
+  of any reply. Every reply with documents names the site, the time taken and when each scope last synced.
+- `evidence` of a document fact gives the section's text as that version holds it (checked against its hash), the
+  URL, the version's time, whether it was observed or recovered, and whether a newer version is known.
+
+## Sync
+
+- `contexus sources sync`: by hand. (No connector in this build: it says so and exits 2.)
+- Automatic, only with `"auto": true`: before a question through the CLI or MCP, scopes last synced longer ago than
+  `freshness_minutes` are synced by `contexus sources sync --auto` in a separate process, stopped after
+  `timeout_seconds`. A failed or stopped sync is said in the reply, which is answered from what was synced before.
+- `contexus sources status [--json]`: what is configured, whether an identity is signed in, where the store is, each
+  scope's documents and last sync.
+
+## Taking a document out
+
+`forget(doc, why)`, on confirmed loss of access: deletes every version, section, fact and search row of the document,
+and every other document's tie to it, in one transaction; records only a hash of its id; then rewrites the file
+(`secure_delete`, `VACUUM`) so the text is not left in free pages. What a file system or a backup kept is beyond the
+file: Atlassian requires full-disk encryption for data kept outside its products.
