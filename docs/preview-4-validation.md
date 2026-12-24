@@ -14,7 +14,7 @@ Results are in four lists per area: **passed**, **failed**, **untested** (could 
 
 | | Passed | Failed | Untested | Unsupported |
 |---|---|---|---|---|
-| 1 Authentication, permissions, isolation | 15 | 0 | 4 | 2 |
+| 1 Authentication, permissions, isolation | 16 | 0 | 4 | 2 |
 | 2 Scope, incremental sync, recovery | 20 | 0 | 3 | 3 |
 | 3 Freshness, history, ambiguous times | 12 | 0 | 0 | 2 |
 | 4 Large documents | 7 | 0 | 2 | 1 |
@@ -23,9 +23,9 @@ Results are in four lists per area: **passed**, **failed**, **untested** (could 
 | 7 Security, encryption, personal data, credentials | 12 | 0 | 2 | 3 |
 | 8 Zero-credit tool restrictions | 6 | 0 | 1 | 0 |
 | 9 npm, NuGet, CLI, MCP | 16 | 0 | 2 | 1 |
-| **All** | **115** | **0** | **16** | **17** |
+| **All** | **116** | **0** | **16** | **17** |
 
-Before the last two rounds of work the totals were 80, 0, 20 and 16, then 105, 0, 18 and 17, then 114, 0, 16 and 17. Rows moved to passed only where a test or a run now
+Before the last two rounds of work the totals were 80, 0, 20 and 16, then 105, 0, 18 and 17, then 114, 0, 16 and 17, then 115, 0, 16 and 17. Rows moved to passed only where a test or a run now
 checks them; rows that were built since are new rows. Nothing untested or unsupported was counted as passed.
 
 Failed is empty now. Checks that failed when first run and were fixed are marked "after a fix" below: the removal of
@@ -40,6 +40,7 @@ YAML file, and the first read after an upgrade, and sentences inside a code bloc
 - Renewal with a rotated refresh token; two processes renew once. Test `connect` "renewal…"; Site check 5.
 - A renewal refused by Atlassian signs out and deletes the store. Test `connect` "renewal refused…".
 - **After a fix:** the app's access removed while its token still works. The next sync renews first, is refused (`invalid_request`), signs out and deletes everything. Test `connect` "access removed while its token still works"; Site "Authorization removed".
+- **After a fix:** the app's access removed with automatic sync on. Within `freshness_minutes` the document is answered and Atlassian is not asked; past it with sync by hand it is left out, given marked NOT CONFIRMED when asked for, and still kept; with automatic sync the first question syncs, is refused, reads nothing, signs out and deletes everything, and the reply holds no document, by the command line and by MCP. Before the fix the note ended "answering from what was synced before" though everything had been deleted; it now says only what happened. Test `connect` "access removed, automatic sync on…".
 - A renewal for another account is not kept. Test `connect`.
 - Another account signing in signs the earlier one out. Test `connect`.
 - Sign-out takes the access back and deletes everything. Test `connect`.
@@ -239,8 +240,8 @@ YAML file, and the first read after an upgrade, and sentences inside a code bloc
 - Claude Code 2.1.353 with the installed preview.4 server from `.mcp.json`: listed the tools, called `status`, `impact` and `memory`, quoted the route, and reported that no document was answered. By hand.
 - Clean machines, in containers with one runtime each and the network off after the install: Node.js 24 and 22 without .NET; the .NET SDK 10 and 8 without Node.js. `scripts/clean-machine-check.sh`; SDK 8 by hand as the image's own user, because that SDK's first run fails for a user with no account in the image, before the package is touched.
 - The MCP server's `memory` reply on the real site is the command line's, byte for byte. Site 2.
-- Linux, in an arm64 container (Ubuntu 24.04, Node.js 24, .NET SDKs 8 and 10) from the committed tree: JavaScript suite 247 of 247 with 1 skipped by design (it is for disks that do not tell `Load.ts` from `load.ts`), .NET suite 249 of 249 on .NET 8 and on .NET 10 (the first run on a real .NET 8 runtime), and the install check with the document tests through both installed programs. Not CI, not x64, not Node.js 22.
-- Dry runs: `npm publish --dry-run --tag next` (71 files, 436.1 kB) and `dotnet pack` (56.0 MB, 519 files). Nothing sent.
+- Linux, in an arm64 container (Ubuntu 24.04, Node.js 24, .NET SDKs 8 and 10) from the committed tree: JavaScript suite 248 of 248 with 1 more skipped by design (it is for disks that do not tell `Load.ts` from `load.ts`), .NET suite 249 of 249 on .NET 8 and on .NET 10 (the first run on a real .NET 8 runtime), and the install check with the document tests through both installed programs. Not CI, not x64, not Node.js 22.
+- Dry runs: `npm publish --dry-run --tag next` (71 files, 436 kB) and `dotnet pack` (56.0 MB, 519 files). Nothing sent.
 
 **Untested**
 - Windows: nothing was run there (no CI run; it needs your approval). Linux on x64 in CI likewise; see the Linux row above.

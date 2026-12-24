@@ -52,9 +52,9 @@ For 1.0.0-preview.4 (branch `preview-4`, not pushed, so no CI run at all) on the
 
 | Check | Result |
 |---|---|
-| `cd js && npm test`, with the reader built | 248 of 248 |
+| `cd js && npm test`, with the reader built | 249 of 249 |
 | `dotnet build src/Ctx -c Release && dotnet test test/Ctx.Tests` | 249 of 249 for the .NET 8 build, 249 of 249 for the .NET 10 build; the Mac has the .NET 10 runtime only, so both ran on it |
-| The same three checks in a Linux arm64 container holding Node.js 24 and the .NET SDKs 8 and 10, from the committed tree | JavaScript 247 of 247 and 1 skipped by design; .NET 249 of 249 on each runtime; install check passed without the upgrade step |
+| The same three checks in a Linux arm64 container holding Node.js 24 and the .NET SDKs 8 and 10, from the committed tree | JavaScript 248 of 248 and 1 more skipped by design; .NET 249 of 249 on each runtime; install check passed without the upgrade step |
 | `OLD_NUPKG=<folder> OLD_NPM=<contexus-1.0.0-preview.3.tgz> scripts/install-check.sh …` | passed: contents, each alone, both, the document tests through each installed program, upgrade of each from 1.0.0-preview.3 (built from `milestone-1`; never published), `-g` for both |
 | `npm audit --omit=dev`, `dotnet list src/Ctx package --vulnerable --include-transitive` | no known advisory |
 | `scripts/clean-machine-check.sh …` | passed on `node:24` and `node:22`, `sdk:10.0`; `sdk:8.0` by hand as the image's own user (that SDK's first run fails for a user with no account in the image). A run started straight after another can find the shared folder empty in the container: run it again |

@@ -5,7 +5,7 @@ added from here: only a fix for a failure found by the checks below.
 
 This page has three lists that are kept apart: what was checked and works, what must be done before a release, and
 what the release ships with as a known limit. The rows behind it are in
-[preview-4-validation.md](preview-4-validation.md) (115 passed, 0 failed, 16 untested, 17 unsupported); the commands
+[preview-4-validation.md](preview-4-validation.md) (116 passed, 0 failed, 16 untested, 17 unsupported); the commands
 are in [release-checklist.md](release-checklist.md).
 
 ## 1. Verified
@@ -21,6 +21,7 @@ issues, 5 pages), read with the packaged command.
 | Incremental sync: a second sync reads nothing; what is no longer chosen is removed | tests; real site |
 | A deleted, trashed or no longer readable document is removed with its whole history | tests; real site |
 | Removal of the app's access: the next sync is refused, signs out and deletes everything kept | tests; real site |
+| The same found by an automatic sync: the first question past the freshness limit deletes everything and answers no document | tests, by the command line and by MCP |
 | One store per site and account; a copy put in another account's place is refused | tests |
 | Earlier page versions as Confluence still has them, marked as recovered; nothing made up for what is missing | tests; real site |
 | Ties between documents and code: names, paths, routes, issue keys, page addresses, commits, keys in code | tests; real site (every rule, no false tie in 12 documents) |
@@ -36,8 +37,8 @@ issues, 5 pages), read with the packaged command.
 
 | Platform | JavaScript suite | .NET suite | Install check | Clean-machine check |
 |---|---|---|---|---|
-| macOS 27.2, Apple silicon (Node.js 24, .NET SDK 10) | 248 of 248 | 249 of 249 for each build; both ran on the .NET 10 runtime, the only one on the Mac | passed, with upgrades from preview.3 | passed |
-| Linux, arm64 container (Ubuntu 24.04, Node.js 24, .NET SDKs 8 and 10), from the committed tree | 247 of 247; 1 skipped by design (a test for disks that do not tell `Load.ts` from `load.ts`) | 249 of 249 on .NET 8, 249 of 249 on .NET 10 | passed, without the upgrade step | the containers above |
+| macOS 27.2, Apple silicon (Node.js 24, .NET SDK 10) | 249 of 249 | 249 of 249 for each build; both ran on the .NET 10 runtime, the only one on the Mac | passed, with upgrades from preview.3 | passed |
+| Linux, arm64 container (Ubuntu 24.04, Node.js 24, .NET SDKs 8 and 10), from the committed tree | 248 of 248; 1 more skipped by design (a test for disks that do not tell `Load.ts` from `load.ts`) | 249 of 249 on .NET 8, 249 of 249 on .NET 10 | passed, without the upgrade step | the containers above |
 | Windows | not run | not run | not run | not built for Windows |
 
 The Linux run was the first on a real .NET 8 runtime: on the Mac the .NET 8 build rolls forward to .NET 10. In a
@@ -98,8 +99,6 @@ accepted one for hours after the app was removed.
 **Not checked** (could be; needs something this work could not use)
 - A site on a paid plan: a page restricted to another user, a user who is not an admin, an issue moved between
   projects. They need the Standard trial.
-- A removal of access found by an automatic sync, end to end. The automatic sync and the refused renewal are each
-  tested and were each seen on the real site; the two together were not run.
 - A Jira web link on a real issue (off by default; the empty reply was seen), and reuse of an old refresh token.
 - A real project of real size: the real site held 12 fictional documents. Speed was measured on made-up stores
   (2,000 documents: 1 to 4 s a question; 10,000: 3 to 7 s).
@@ -107,13 +106,14 @@ accepted one for hours after the app was removed.
 
 ## 4. The two packages to validate
 
-Built from the frozen code and checked by `scripts/install-check.sh` and `scripts/clean-machine-check.sh`. They
+Built from commit 8ea6b24, the last to change what is packed (one line of a note; the packages built before it are
+superseded), and checked by `scripts/install-check.sh` and `scripts/clean-machine-check.sh`. They
 hold no documentation page, so later changes to `docs/` do not change them.
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `contexus-1.0.0-preview.4.tgz` (npm) | 436,211 bytes, 71 files | `d04f246791b7fd21655c5251d095b8a58bdeaf12c76753f66968f87a405419e7` |
-| `Contexus.1.0.0-preview.4.nupkg` (NuGet) | 56,043,870 bytes, 519 files | `eac4c6695fc4b7435886a37a586f75dc9e9ceb0b99dcc32c5942f8c1ca003b0f` |
+| `contexus-1.0.0-preview.4.tgz` (npm) | 436,270 bytes, 71 files | `74def138023935d927162086a803ee864bec291aaa701ee8351c0bb495583239` |
+| `Contexus.1.0.0-preview.4.nupkg` (NuGet) | 56,044,008 bytes, 519 files | `823a6d13c3810d9437c4307e1aa1fc8662cd7ebe6538fea04ab3603d273901e1` |
 
 Neither file is in the repository. Whoever validates on another machine is given the two files and checks the sums
 first. A package built again from the same commit can differ in its bytes (file times); what is published must be
