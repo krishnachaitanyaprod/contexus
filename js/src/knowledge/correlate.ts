@@ -133,6 +133,29 @@ export function correlate(db: Database, root: string, head: string | null, proje
   return { ties: ties.filter(t => !held.has(`${t.src}\u0000${t.dst}`)), missing, notes };
 }
 
+/**
+ * The things the .NET reader names in full: a class is Shop.Orders.OrderService, a method Shop.Orders.OrderService.Place(int).
+ * A document writes OrderService, or OrderService.Place: they are looked up by the last part of the name, without
+ * its parameters, and fit when the name ends with what was written at a dot. Read once for a question.
+ */
+const dotnet = new WeakMap<Database, Map<string, { base: string; e: Code }[]>>();
+function inDotnet(db: Database, ref: string): Code[] {
+  let by = dotnet.get(db);
+  if (!by) {
+    by = new Map();
+    for (const e of db.prepare("SELECT id, kind, name, file FROM entities WHERE id >= 'dotnet:' AND id < 'dotnet;'").all() as unknown as Code[]) {
+      // A constructor carries its class's name: the class is the thing named.
+      if (NotHere.has(e.kind) || e.kind === 'namespace' || e.kind === 'constructor') continue;
+      const base = e.name.replace(/\(.*$/s, '').replace(/<[^<>]*>$/, '').replace(/`\d+$/, '');
+      const last = base.slice(base.lastIndexOf('.') + 1);
+      (by.get(last) ?? by.set(last, []).get(last)!).push({ base, e });
+    }
+    dotnet.set(db, by);
+  }
+  const last = ref.slice(ref.lastIndexOf('.') + 1);
+  return (by.get(last) ?? []).filter(x => x.base === ref || x.base.endsWith(`.${ref}`)).map(x => x.e);
+}
+
 function find(db: Database, kind: string, ref: string): Code[] {
   const keep = (rows: Code[]) => rows.filter(r => !NotHere.has(r.kind) && !r.id.startsWith('jira:') && !r.id.startsWith('confluence:'));
   if (kind === 'route') return keep(db.prepare("SELECT id, kind, name, file FROM entities WHERE kind = 'http_route' AND name = ?").all(ref) as unknown as Code[]);
@@ -155,7 +178,10 @@ function find(db: Database, kind: string, ref: string): Code[] {
     rows = rows.filter(r => re.test(r.id));
     if (rows.length === 0) rows = keep(db.prepare('SELECT id, kind, name, file FROM entities WHERE name = ?').all(ref) as unknown as Code[]);
   }
-  return rows;
+  const more = inDotnet(db, ref);
+  if (more.length === 0) return rows;
+  const had = new Set(rows.map(r => r.id));
+  return [...rows, ...more.filter(m => !had.has(m.id))];
 }
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

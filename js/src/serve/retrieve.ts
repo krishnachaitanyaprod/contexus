@@ -412,7 +412,9 @@ export class Retriever {
     // A document about a file is about what is in it: the file's module is asked too.
     for (const id of [...ids]) {
       const f = this.ent(id)?.file;
-      const m = f ? this.store.inFile(f).find(e => e.kind === 'module') : undefined;
+      // Where the reader makes no entity for the file itself (C#), a tie to the file is held by the first thing in it.
+      const here = f ? this.store.inFile(f) : [];
+      const m = here.find(e => e.kind === 'module') ?? [...here].sort((a, b) => (a.line_start ?? 0) - (b.line_start ?? 0) || cmp(a.id, b.id))[0];
       if (m) ids.add(m.id);
     }
     const out: Item[] = [], seen = new Set<string>();
