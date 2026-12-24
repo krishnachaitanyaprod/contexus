@@ -37,6 +37,23 @@ The same commands are in the npm package, as `contexus` (`npm install -g contexu
 together: `contexus` then reads C# through this tool, and both must be the same version. Upgrade with
 `dotnet tool update -g Contexus --prerelease`; the first read after an upgrade reads the code again and says so.
 
+## Jira and Confluence beside the code (new in preview.4, optional)
+
+Contexus can keep what your Jira issues and Confluence pages say next to what the code does, and answer with both:
+
+```sh
+contexus-dotnet sources sign-in                    # approve read-only access in your browser (Atlassian Cloud)
+contexus-dotnet sources sync                       # read what .ctx/sources.json chooses
+contexus-dotnet retrieve memory about=SHOP-12      # intent, knowledge and history for an issue, a page, a name, a file or a change
+```
+
+`.ctx/sources.json` names the site and what to read: projects, single issues, JQL filters, spaces, pages. Documents
+are read only through Atlassian's own read tools, kept on this machine outside every repository, and deleted when you
+sign out or the access is taken away. What a document says is tied to code only by exact names, paths, routes and
+issue keys, and is left out when it has not been synced lately. No model is used.
+[How it works](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/knowledge-store.md) ·
+[privacy](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/privacy.md)
+
 ## What it understands
 
 - Routes, HTTP calls, messages, queues, gRPC and WCF, matched across services and repositories
@@ -47,7 +64,8 @@ together: `contexus` then reads C# through this tool, and both must be the same 
 
 ## Safe by design
 
-Your program is never run, and nothing goes over the network. No database is opened, no data file is read, and
+Your program is never run, and reading code sends nothing over the network (the one thing that does use the
+network is `sources`, when you set it up: it reads from Atlassian and sends nothing of yours). No database is opened, no data file is read, and
 secrets are masked. The .NET version reads project files as text by default; `contexus-dotnet index --build` loads them
 through MSBuild, as `dotnet build` and IDEs do, which runs the build steps they define and restores packages: use it
 only for a repository you trust. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.

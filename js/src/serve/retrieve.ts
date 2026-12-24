@@ -193,6 +193,8 @@ const Marks = ['decorators', 'server_action', 'wrapped_by'] as const;
 /** What an entity's own line already says, or what is for the tools. */
 /** A document tie's attributes said elsewhere in its item (source, rule, how, possible). */
 const DocTieSaid = new Set(['evidence', 'commit', 'commit_time', 'commits', 'file', 'line', 'lines', 'possible', 'rule', 'how']);
+/** The most statements from documents given about one thing in the code, or from one document's part. */
+const MaxTiesOfOne = 150;
 const DocThingSaid = new Set(['evidence', 'anchor', 'key', 'project']);
 const ThingSaid = new Set(['signature', 'language', 'exported', 'modifiers', 'package', 'assembly', 'symbol_kind', 'accessibility', 'parameters', 'code_hash', 'returns', 'namespace', 'project', 'anonymous', 'folder', 'target_frameworks', 'sdk', 'load', 'top_level_statements', 'private', 'type']);
 const callName = (m: string) => m.replace(/\s*\(.*$/s, '');
@@ -280,6 +282,8 @@ export class Retriever {
   includeUnconfirmed = false;
   /** Notes said before every reply (an automatic sync of documents that was tried). */
   readonly before: string[] = [];
+  /** Notes a helper leaves for the reply being made. */
+  private after: string[] = [];
 
   private sourceOf(a: Record<string, unknown>): DocSource | undefined {
     const ev = a.evidence as Record<string, unknown> | undefined;
@@ -418,10 +422,16 @@ export class Retriever {
       if (m) ids.add(m.id);
     }
     const out: Item[] = [], seen = new Set<string>();
-    for (const id of ids) for (const e of this.store.to(id, rels)) {
-      if (seen.has(e.id)) continue;
-      seen.add(e.id);
-      out.push(this.fact(e, Documents, 0.3));
+    for (const id of ids) {
+      const all = this.store.to(id, rels);
+      // A thing hundreds of documents name: the first of them are given and the rest counted, so one name does not
+      // fill the reply (or the memory of the process) with ties.
+      if (all.length > MaxTiesOfOne) this.after.push(`${all.length} statements from documents are about ${this.ent(id)?.name ?? id}; ${MaxTiesOfOne} are given. Ask about a document by its key or title for the rest.`);
+      for (const e of all.slice(0, MaxTiesOfOne)) {
+        if (seen.has(e.id)) continue;
+        seen.add(e.id);
+        out.push(this.fact(e, Documents, 0.3));
+      }
     }
     return this.cautions(out);
   }
@@ -462,7 +472,7 @@ export class Retriever {
       // What is not confirmed is not followed into the code either, unless it was asked for.
       if (of.unconfirmed && !this.includeUnconfirmed) continue;
       const parts = [id, ...this.store.from(id, ['has_section']).map(x => x.dst)];
-      for (const p of parts) for (const t of this.store.from(p, rels)) {
+      for (const p of parts) for (const t of this.store.from(p, rels).slice(0, MaxTiesOfOne)) {
         const code = this.ent(t.dst);
         if (!code || this.sourceOf(code.attrs)) continue;
         items.push(this.fact(t, Documents, 2 * w));
@@ -524,6 +534,7 @@ export class Retriever {
 
   private reply(query: string, items: Item[], notes: string[] = [], more: Partial<Reply> = {}): Reply {
     notes.unshift(...this.before);
+    if (this.after.length > 0) { notes.push(...new Set(this.after)); this.after = []; }
     if (!this.documents) items = items.filter(i => i.source === undefined);
     const k = this.store.knowledge;
     let leftOut: Reply['unconfirmed_left_out'];
@@ -1139,7 +1150,7 @@ export class Retriever {
     }
     if (history) this.lately(r.match.flatMap(e => this.isTrigger(e) ? this.store.to(e.id, Triggers).map(h => this.ent(h.src)).filter((x): x is Ent => x !== null) : [e]), items, notes);
     notes.push('Uses made through reflection, strings or code the store lists as unresolved are not here.');
-    items.push(...this.documentsAbout(items));
+    for (const d of this.documentsAbout(items)) items.push(d);
     return this.reply(`impact ${term}`, items, notes);
   }
 
@@ -1410,7 +1421,7 @@ export class Retriever {
       if (byWords) notes.push('The last changes are given because the task\'s words are about change over time: history=false leaves them out.');
     }
     if (seeds.size === 0 && candidates.length === 0) notes.push('No seed was found: give symbols, files, a diff, or other words for the task.');
-    items.push(...this.documentsAbout(items));
+    for (const d of this.documentsAbout(items)) items.push(d);
     return this.reply('context', items, [...new Set(notes)], { candidates: candidates.length > 0 ? candidates : undefined, not_found: missing.length > 0 ? missing : undefined });
   }
 

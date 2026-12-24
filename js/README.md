@@ -36,6 +36,23 @@ contexus show <name>      # everything known about one thing
 
 Every command takes `--json`, so AI tools can use it directly. `contexus --help` lists them all.
 
+## Jira and Confluence beside the code (new in preview.4, optional)
+
+Contexus can keep what your Jira issues and Confluence pages say next to what the code does, and answer with both:
+
+```sh
+contexus sources sign-in                    # approve read-only access in your browser (Atlassian Cloud)
+contexus sources sync                       # read what .ctx/sources.json chooses
+contexus retrieve memory about=SHOP-12      # intent, knowledge and history for an issue, a page, a name, a file or a change
+```
+
+`.ctx/sources.json` names the site and what to read: projects, single issues, JQL filters, spaces, pages. Documents
+are read only through Atlassian's own read tools, kept on this machine outside every repository, and deleted when you
+sign out or the access is taken away. What a document says is tied to code only by exact names, paths, routes and
+issue keys, and is left out when it has not been synced lately. No model is used.
+[How it works](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/knowledge-store.md) ·
+[privacy](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/privacy.md)
+
 ## What it understands
 
 - TypeScript and JavaScript, ES modules and CommonJS, JSX, and the script blocks of Vue and Svelte files
@@ -58,7 +75,7 @@ of one system.
 ## Safe by design
 
 The code is read in memory and never run. Nothing is installed, no database is opened, and no data file is
-read. Secrets and personal data are masked, and `.env` files give only the names of their settings, never the
+read. Reading code sends nothing over the network; only `sources`, when you set it up, reads from Atlassian. Secrets and personal data are masked, and `.env` files give only the names of their settings, never the
 values. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
 
 ## Licence

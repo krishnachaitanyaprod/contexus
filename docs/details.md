@@ -17,6 +17,9 @@ contexus flow <route>     # what happens when a route, method or message runs
 contexus callers <name>   # who calls a method; --up follows them to the routes and pages
 contexus code <name>      # the lines of one method, secrets masked; --lines from-to or --about <words>: part of it; --at <commit>: as it was then; --vs: what changed in it
 contexus diff <commit>    # what changed in the code since a commit (or between two)
+contexus retrieve <tool>  # the same facts for a program or an agent: context, memory, resolve, neighbours, slice, impact, evidence, compare
+contexus sources <what>   # Jira and Confluence beside the code: status, sign-in, sync, sign-out (docs/knowledge-store.md)
+contexus mcp              # the retrieve tools as an MCP server, for a coding agent
 ```
 
 Every question takes `--json`, for tools, and `--project <name, folder or project file>` when the same name is in several projects.
@@ -109,7 +112,12 @@ the build does, and writes:
 | `.ctx/services.txt` | The other services of the system, one git address or folder per line, and the places outside it | commit |
 | `.ctx/neighbours.md` | Written by `link`: what this repository calls, who calls it, what each service offers | ignored by default |
 
-Nothing the repository defines is run, and nothing goes over the network: project files and sources are read as
+With documents configured (`.ctx/sources.json`), what is read from Jira and Confluence is kept outside the
+repository, under the user's own data folder: every file and its place is listed in
+[knowledge-store.md](knowledge-store.md#every-file-and-where). The repository gets nothing but `sources.json`.
+
+Nothing the repository defines is run, and reading code sends nothing over the network (only `contexus sources
+sign-in`, `sync` and `sign-out` use it, to reach Atlassian: [privacy.md](privacy.md)): project files and sources are read as
 text and compiled in memory, against the running .NET and the package assemblies NuGet already put on disk
 (`obj/project.assets.json`). git is run with the repository's own commands turned off: an fsmonitor, clean and
 smudge filters, diff drivers and hooks named in its `.git/config` (a folder copied or unpacked keeps them).

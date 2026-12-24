@@ -356,3 +356,14 @@ test('code kept in a folder below the top of its git repository: commits and lin
     assert.ok(!JSON.stringify(r.items).includes('services/other') && !JSON.stringify(r.items).includes('README.md'), 'files outside the folder read are not tied');
   } finally { rmSync(top, { recursive: true, force: true }); }
 });
+
+test('a thing that hundreds of documents name: the first 150 statements are given and the rest counted', () => {
+  for (let n = 0; n < 170; n++) issue(20000 + n, `KAN-${2000 + n}`, `Bulk ${n}`, 'Uses `cartTotal` again.', 1, '2026-03-01T09:00:00Z');
+  try {
+    const r = ask('context', 'symbols=cartTotal', 'budget=12000');
+    assert.ok(r.notes.some(n => /^1[78]\d statements from documents are about cartTotal; 150 are given\. Ask about a document by its key or title for the rest\.$/.test(n)), r.notes.join(' | '));
+    assert.equal(r.totals['stated in documents'], 150 + r.items.filter(i => i.section === 'stated in documents' && i.dst !== 'cartTotal').length);
+    // One of those not given is still found by its key.
+    assert.ok(ask('resolve', 'entity=KAN-2169').items.some(i => i.source?.key === 'KAN-2169'));
+  } finally { for (let n = 0; n < 170; n++) k.forget(kh, `jira:${20000 + n}`, 'test over'); }
+});
