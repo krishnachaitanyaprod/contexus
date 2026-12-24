@@ -49,11 +49,11 @@ For 1.0.0-preview.4 (branch `preview-4`, not pushed, so no CI run at all) on the
 
 | Check | Result |
 |---|---|
-| `cd js && npm test`, with the reader built | 247 of 247 |
+| `cd js && npm test`, with the reader built | 248 of 248 |
 | `dotnet build src/Ctx -c Release && dotnet test test/Ctx.Tests` | 249 of 249 on .NET 8, 249 of 249 on .NET 10 |
 | `OLD_NUPKG=<folder> OLD_NPM=<contexus-1.0.0-preview.3.tgz> scripts/install-check.sh …` | passed: contents, each alone, both, the document tests through each installed program, upgrade of each from 1.0.0-preview.3 (built from `milestone-1`; never published), `-g` for both |
 | `npm audit --omit=dev`, `dotnet list src/Ctx package --vulnerable --include-transitive` | no known advisory |
-| `scripts/clean-machine-check.sh …` | not run: the container runtime was not running |
+| `scripts/clean-machine-check.sh …` | passed on `node:24` and `node:22`, `sdk:10.0`; `sdk:8.0` by hand as the image's own user (that SDK's first run fails for a user with no account in the image). A run started straight after another can find the shared folder empty in the container: run it again |
 | `npm publish --dry-run --tag next` | 71 files, 436.1 kB packed; nothing sent |
 | `dotnet pack src/Ctx -c Release -o <folder>` | Contexus.1.0.0-preview.4.nupkg, 56.0 MB; not pushed |
 

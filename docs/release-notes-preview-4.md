@@ -52,9 +52,8 @@ Not released. This page is what a person upgrading from preview.3 needs to know.
 
 - Windows and Linux (no CI run was made for this version), and Codex (Claude Code was checked).
 - A site on a paid plan: page restrictions, a user who is not an admin.
-- `children` and `web_links` against a real site: the replies of those two Atlassian tools were never seen.
-- Ties, the memory view and the "left out" notes against a real site: they were built after access to the test
-  site ended.
+- `web_links` for an issue that has a link, on a real site (the reply for an issue with none was seen).
+- A real project of real size: the real-site check was 12 fictional documents and a small repository.
 
 ## Upgrading
 

@@ -84,6 +84,15 @@ test('references are found by their shape only: keys, paths, routes and names wr
   assert.ok(!by('name').includes('Cart') && !by('name').includes('JavaScript'));
 });
 
+// Seen on a real site: the issues Jira itself puts in a new project hold prompts in plain English inside a code block.
+test('a sentence inside a code block is read as a sentence: its plain words are not names, what is shaped as a name in it still is', () => {
+  const r = text.refs('Paste this prompt:\n```\nSummarize the work on my Jira board, then start the server and call cartTotal for me.\n```\nand run\n```\nnpm run build\nconst y = applyIt(total);\n```');
+  const names = r.filter(x => x.kind === 'name').map(x => x.ref);
+  for (const word of ['the', 'start', 'server', 'work', 'board', 'then', 'Summarize']) assert.ok(!names.includes(word), `${word} is a plain word`);
+  assert.ok(names.includes('cartTotal'), 'a name shaped as one is still taken from the sentence');
+  for (const name of ['npm', 'build', 'applyIt', 'total']) assert.ok(names.includes(name), `${name} is written as code`);
+});
+
 test('a document is tied to the code it names exactly; a name that fits two things gives two possible ties; a plain word gives none', () => {
   const r = ask('resolve', 'entity=KAN-1');
   const n = ask('neighbours', `entity=${r.items.find(i => i.source).id.replace(/^e:/, '')}`, 'direction=out');

@@ -1,9 +1,10 @@
 # Preview.4 validation matrix
 
-State on 2026-12-24 after the final validation, branch `preview-4`, version 1.0.0-preview.4, not pushed. Every row
+State on 2026-12-24 after the release validation, branch `preview-4`, version 1.0.0-preview.4, not pushed. Every row
 names where it is checked. "Test" is a test in `js/test` (stand-ins for Atlassian, made-up values). "Site" is the
-fictional test site on the Free plan (spike/atlassian-mcp/RESULTS.md); access to it ended on 2026-12-24 when the
-removal of access was tested, so nothing built after that was run against it. "Packages" is
+fictional test site on the Free plan (spike/atlassian-mcp/RESULTS.md). "Site 2" is the second sign-in to it, on
+2026-12-24 after the removal of access had been tested, with the packaged preview.4 command: 7 issues and 5 pages,
+and a small repository holding the code those documents name. "Packages" is
 `scripts/install-check.sh`, which packs and installs both packages locally. Run on macOS only; no CI run was made.
 
 Results are in four lists per area: **passed**, **failed**, **untested** (could be checked, was not) and
@@ -13,23 +14,23 @@ Results are in four lists per area: **passed**, **failed**, **untested** (could 
 
 | | Passed | Failed | Untested | Unsupported |
 |---|---|---|---|---|
-| 1 Authentication, permissions, isolation | 14 | 0 | 4 | 2 |
-| 2 Scope, incremental sync, recovery | 19 | 0 | 3 | 3 |
-| 3 Freshness, history, ambiguous times | 11 | 0 | 1 | 2 |
+| 1 Authentication, permissions, isolation | 15 | 0 | 4 | 2 |
+| 2 Scope, incremental sync, recovery | 20 | 0 | 3 | 3 |
+| 3 Freshness, history, ambiguous times | 12 | 0 | 0 | 2 |
 | 4 Large documents | 7 | 0 | 2 | 1 |
-| 5 Sections, memory, budgets, evidence | 8 | 0 | 1 | 2 |
-| 6 Correlation and conflicts | 16 | 0 | 1 | 3 |
+| 5 Sections, memory, budgets, evidence | 9 | 0 | 1 | 2 |
+| 6 Correlation and conflicts | 18 | 0 | 1 | 3 |
 | 7 Security, encryption, personal data, credentials | 12 | 0 | 2 | 3 |
-| 8 Zero-credit tool restrictions | 5 | 0 | 1 | 0 |
-| 9 npm, NuGet, CLI, MCP | 13 | 0 | 3 | 1 |
-| **All** | **105** | **0** | **18** | **17** |
+| 8 Zero-credit tool restrictions | 6 | 0 | 1 | 0 |
+| 9 npm, NuGet, CLI, MCP | 15 | 0 | 2 | 1 |
+| **All** | **114** | **0** | **16** | **17** |
 
-Before the last round of work the totals were 80, 0, 20 and 16. Rows moved to passed only where a test or a run now
+Before the last two rounds of work the totals were 80, 0, 20 and 16, then 105, 0, 18 and 17. Rows moved to passed only where a test or a run now
 checks them; rows that were built since are new rows. Nothing untested or unsupported was counted as passed.
 
 Failed is empty now. Checks that failed when first run and were fixed are marked "after a fix" below: the removal of
 the app's access, a sync killed part-way, a question asked during a sync, a store of 10,000 documents, a crafted
-YAML file, and the first read after an upgrade.
+YAML file, and the first read after an upgrade, and sentences inside a code block taken as names.
 
 ## 1. Authentication, permissions and account isolation
 
@@ -46,6 +47,7 @@ YAML file, and the first read after an upgrade.
 - A store copied into another identity's folder is not opened and not answered. Test `correlate` "a store copied into another identity's folder…".
 - No identity signed in: documents are not answered, and the reply says so. Test `connect`, Packages "documents".
 - Atlassian unreachable at a sync: nothing read, nothing removed, not signed out. Test `documents` "sources status…".
+- Sign-in again after access had been removed and everything deleted: approved in the browser, read and search scopes only, a new store from nothing. Site 2.
 - A renewal that fails for a while is not lost access: no reply, 429, 5xx, a page that is no answer, or a refusal other than `invalid_grant` that is not repeated when asked again. Nothing is removed. Test `connect` "a renewal that fails for a while…".
 - Five syncs at once renew one after another; each rotated refresh token is used once and nobody is signed out. Test `connect` "several syncs at once…".
 
@@ -80,10 +82,11 @@ YAML file, and the first read after an upgrade.
 - A Confluence page by id or address, and a page with the pages under it, read those pages and nothing else of the space. Test `scopes` (stand-in only: see untested).
 - Overlapping choices hold a document once; a choice taken out keeps what another still holds, history included. Test `scopes`.
 - An entry in `sources.json` that is not a choice is an error. Test `scopes`.
+- On the real site: one issue by key, a JQL filter, a page by address and a page with the pages under it read exactly those (2 issues, 5 pages); the 5 issues no longer chosen were removed; chosen again, they were read again; a second sync read nothing. Site 2.
 - One sync of a store at a time: a second is not started and says which process holds it; a lock left by a killed sync is taken over. Test `connect`.
 
 **Untested**
-- `children` and `web_links` on a real site: the replies of the two Atlassian tools they use (`getConfluenceContentDescendants`, `listJiraIssueRemoteIssueLinks`) were never seen. Both are marked read-only and not Enriched in the tool list read from the site. A reply in an unexpected form removes nothing (tested).
+- `web_links` for an issue that has a link, on a real site. The tool answers `{ data: [] }` for an issue with none (Site 2) and no section is made; no test issue has a link, and adding one is a change to the site.
 - A very large scope (thousands of issues) on the real site: rate limits over a long first sync.
 - An issue moved to another project on the real site (new key, same id); the stand-in test passes.
 
@@ -105,10 +108,8 @@ YAML file, and the first read after an upgrade.
 - A scope that never finished a sync is not confirmed. Test `correlate`.
 - Freshness is counted from the last sync that finished: a later failed attempt is named but does not age what was read. Test `correlate`.
 - A scope synced fine is not left out because another is stale. Test `correlate`.
+- On the real site with `freshness_minutes: 1`: after two minutes every document was left out with a note naming each scope; `include_unconfirmed=true` gave them marked NOT CONFIRMED; with `auto: true` the question synced first and said so. A past moment (`at=`) gave version 2 of a page with four versions, said to be recovered from the source's history. Site 2.
 - Automatic sync only when turned on and due; a sync that does not finish in time is stopped and said. Test `documents` "automatic sync…".
-
-**Untested**
-- Leaving out and marking on the real site (built after access was removed).
 
 **Unsupported**
 - Telling two Jira edits inside one minute apart in time. Jira gives minutes only; both versions are kept, but a question inside the minute cannot be confirmed.
@@ -142,6 +143,7 @@ YAML file, and the first read after an upgrade.
 - A reply lists sections and ties; document text comes only from `evidence`. Test `correlate`.
 - Document text is marked as data, not instructions, in every reply. Test `documents`, `correlate` (MCP).
 - `memory`: intent, knowledge and history together for an issue key, a page (title, id or address), a requirement in words, a name, a file, a proposed change, a past date, and code another repository depends on. Each fact keeps its source and basis. Test `memory`.
+- On the real site: the memory of an issue, of a page by its title, of a requirement in words and of a file gave intent, knowledge and history with the address, version and basis of each line; `evidence` gave the section's text of the version asked for. Site 2.
 - Within the budget each of the three parts keeps its share and what is left out is counted; `memory=` gives only the parts asked for; a part with nothing says nothing was found and that none is assumed. Test `memory`.
 
 **Untested**
@@ -170,9 +172,11 @@ YAML file, and the first read after an upgrade.
 - A page address written in a document ties it to that page (`doc.page-link`). Test `correlate`.
 - Jira web links, when asked for (`web_links`), are kept as a section of the issue, so an address in one ties like any other. Test `scopes` (stand-in only).
 - A thing that hundreds of documents name: 150 statements are given and the rest counted. Test `correlate`.
+- On the real site every rule gave the tie it should and no other, checked by hand over all 12 documents: names (`cartTotal`, `discount`), a path, a route (`DELETE /cart/{}`), an issue key in a page, commits naming two issues, and a key in a line of code. Site 2.
+- **After a fix:** a sentence inside a code block is read as a sentence. Jira's own first issues in a new project hold prompts in plain English in a code block, and each word ("the", "start", "server") was taken as a name written as code: a function of that name would have been tied to the issue. Found on Site 2; test `correlate` "a sentence inside a code block…".
 
 **Untested**
-- Precision and recall on the real site by a hand-checked sample (plan criterion 9). Access was removed before correlation was built.
+- Precision and recall on a real project of real size. The 12 test documents were checked by hand (above); that is not a measure.
 
 **Unsupported**
 - Deciding which of two conflicting statements is right, or noticing that two statements disagree in meaning. No model is used; both are shown with their versions and dates.
@@ -213,13 +217,15 @@ YAML file, and the first read after an upgrade.
 - Site: every tool called across all syncs is on the read list and marked `readOnlyHint`; none is Enriched. RESULTS.md check 12.
 - **Site: 0 of 50 Rovo credits used** after sign-in, the probes, rounds 1 to 3 and the syncs around the removal, read by the site admin.
 
+- Site 2: a traced sync called `searchJiraIssuesUsingJql`, `listConfluenceSpaces`, `listConfluenceContent` and the document reads only; the two tools added since (`getConfluenceContentDescendants`, `listJiraIssueRemoteIssueLinks`) answered and are on the read list.
+
 **Untested**
-- The meter a day later (Atlassian may post usage late).
+- The credit meter after Site 2, and a day later (Atlassian may post usage late). Only the site admin can read it.
 
 ## 9. npm, NuGet, CLI and MCP compatibility
 
 **Passed**
-- JavaScript suite: 247 tests, all passing, with the .NET reader built so the two-reader tests run.
+- JavaScript suite: 248 tests, all passing, with the .NET reader built so the two-reader tests run.
 - .NET suite: 249 tests, all passing on net8.0 and on net10.0.
 - Both packages pack, install alone, together and for the whole account. Packages.
 - Both carry the readers and the correlation code. Packages "documents".
@@ -231,21 +237,22 @@ YAML file, and the first read after an upgrade.
 - Sign-in, renewal, sync, lost access, sign-out and questions with documents through the installed npm command and the installed NuGet tool, against a stand-in. Packages "documents through the installed programs" (the `connect` and `memory` tests, 24, run through each).
 - **After a fix:** upgrade from 1.0.0-preview.3 of each package, built from branch `milestone-1` (it was never published): the first read reads again and says which version wrote the context. Before, it read again without saying why. Packages; test `index` "the first index after an upgrade…".
 - Claude Code 2.1.353 with the installed preview.4 server from `.mcp.json`: listed the tools, called `status`, `impact` and `memory`, quoted the route, and reported that no document was answered. By hand.
+- Clean machines, in containers with one runtime each and the network off after the install: Node.js 24 and 22 without .NET; the .NET SDK 10 and 8 without Node.js. `scripts/clean-machine-check.sh`; SDK 8 by hand as the image's own user, because that SDK's first run fails for a user with no account in the image, before the package is touched.
+- The MCP server's `memory` reply on the real site is the command line's, byte for byte. Site 2.
 - Dry runs: `npm publish --dry-run --tag next` (71 files, 436.1 kB) and `dotnet pack` (56.0 MB, 519 files). Nothing sent.
 
 **Untested**
 - Windows and Linux: nothing was run there (no CI run; it needs your approval).
 - Codex: not installed on this machine, so not run for preview.4 (it was for preview.3).
-- `scripts/clean-machine-check.sh` (containers with one runtime each): not run for preview.4; the container runtime was not running.
 
 **Unsupported**
 - Any language reader beyond those of preview.3.
 
 ## Not done, and why
 
-- **Real-site check of everything built after 2026-12-24:** ties, the memory view, what is left out as unconfirmed,
-  `children`, `web_links`, issue keys and JQL. It needs sign-in again on the test site.
-- **Standard-plan checks:** restricted content, a non-admin user, a move between projects.
-- **CI on Windows and Linux,** and the clean-machine check. Paid minutes and a push need approval.
+- **Standard-plan checks:** restricted content, a non-admin user, a move between projects. They need the paid trial.
+- **CI on Windows and Linux.** Paid minutes and a push need approval. Linux is covered in part by the clean-machine
+  containers; Windows by nothing.
 - **Codex.** Not installed here.
-- **The credit meter a day later,** and reuse of an old refresh token: both need the site.
+- **The credit meter** after the second sign-in and a day later, read by the site admin.
+- **A Jira web link on a real issue,** and reuse of an old refresh token.

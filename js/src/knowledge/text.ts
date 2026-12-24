@@ -147,7 +147,9 @@ export function refs(text: string, limit = 300): Ref[] {
   let fenced = false;
   for (const line of text.split('\n')) {
     if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
-    if (fenced) { named(line, true); continue; }
+    // A fenced block is not always code: Jira's own first issues hold prompts in plain English in one. A line of six
+    // words or more with nothing of code in it is read as a sentence, so only what is shaped as a name is taken.
+    if (fenced) { named(line, !(line.trim().split(/\s+/).length >= 6 && !/[(){}\[\];=<>]/.test(line))); continue; }
     line.split(/(`[^`]+`)/).forEach((part, i) => named(i % 2 === 1 ? part.slice(1, -1) : part, i % 2 === 1));
   }
   return [...out.values()];
