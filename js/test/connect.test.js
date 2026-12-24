@@ -55,6 +55,7 @@ async function handle(req, res) {
     }
     if (p.grant_type === 'refresh_token') {
       fake.refreshes++;
+      if (fake.refreshError) return send(res, 400, { error: fake.refreshError, error_description: 'Incorrect request parameters' });
       if (!fake.refresh.get(p.refresh_token)) return send(res, 400, { error: 'invalid_grant', error_description: 'refresh token is not valid' });
       fake.refresh.set(p.refresh_token, false); // rotation: each refresh token is good once
       return send(res, 200, issue('read:jira:agent-interface offline_access'));
@@ -228,6 +229,26 @@ test('renewal refused by Atlassian signs the identity out at once and deletes ev
   assert.equal(r.status, 0, r.err);
   assert.equal(auth.currentIdentity(Tenant), identity, 'the same account signs in again');
   assert.ok(!existsSync(home.storePath(Tenant, identity)), 'and starts from nothing');
+});
+
+test('access removed while its token still works: the next sync renews first, is refused, signs out and deletes the store', async () => {
+  const identity = auth.currentIdentity(Tenant);
+  const store = k.open(home.storePath(Tenant, identity), Tenant, identity);
+  store.close();
+  const fresh = JSON.parse(readFileSync(auth.tokensPath(Tenant, identity), 'utf8'));
+  assert.ok(Date.parse(fresh.expires_at) - Date.now() > 600_000, 'the access token has hours left');
+  // As on the test site after the app was removed: the token is still taken, the renewal answers invalid_request.
+  fake.refreshError = 'invalid_request';
+  const before = fake.tools.length;
+  let r;
+  try { r = await runAsync('sources', 'sync'); } finally { fake.refreshError = null; }
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stderr, /no longer allows this access \(invalid_request\)/);
+  assert.equal(fake.tools.length, before, 'nothing was read with the old token');
+  assert.equal(auth.currentIdentity(Tenant), null);
+  assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)), 'the tokens and the store are deleted');
+  assert.match(JSON.parse(run('sources', 'status', '--json').stdout).signed_out, /invalid_request/);
+  assert.equal((await signIn(port())).status, 0, 'signs in again');
 });
 
 test('a renewal for another account is not kept, and the identity is signed out', async () => {

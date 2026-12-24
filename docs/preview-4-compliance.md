@@ -37,6 +37,9 @@ Questions 3, 5, 7 and 8 were decided on 2026-12-23; what is left of them is mark
    - **Decided (2026-12-23): mentions become `[person]`.** Every stored text has Jira wiki mentions, Confluence user links and Atlassian account ids replaced, and the readers will replace the mention nodes they parse.
    - **Left:** a name written as plain words ("ask Dana") is not recognised; recognising it would need a name model. Whether the reply's mention format is caught is spike check 6.
    - **Open:** whether Contexus must use the personal data reporting API. Atlassian describes it for 3LO apps with an owning account, which a dynamically registered client doesn't have.
+9. **How soon must a removal of access take effect?** Seen on the test site on 2026-12-24: after the app is removed, the access token already issued keeps reading (it had eight hours left), and only the renewal is refused.
+   - **Built:** every sync renews first, so the next sync signs out and deletes everything kept. Between syncs nothing asks Atlassian; replies mark documents NOT CONFIRMED once the last sync is older than `freshness_minutes`.
+   - **Open:** whether answering from the local copy until the next sync is acceptable, or a renewal is needed before every answer (a network call per question, against local-first), or a shorter maximum age.
 6. **Deleted accounts.** Atlassian expects stored personal data to be checked at least every 7 days. If question 5 leaves no names or account ids in the store, this may not apply. That needs confirming.
 7. **Content kept after sign-in is lost.**
    - **Decided (2026-12-23): deleted at once.** A renewal refused, or renewed for another account or for more than reading, signs the identity out and deletes its tokens and store with all history; signing in again starts from nothing. Signing in as another account signs the earlier one out the same way, so no store is left whose access is never checked again.

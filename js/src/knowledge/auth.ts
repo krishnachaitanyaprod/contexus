@@ -42,7 +42,10 @@ function checkUrl(u: string, what: string): URL {
 }
 
 /** Every request to Atlassian gives up after 30 seconds: a sign-in or renewal never hangs a command. */
-const net = (url: string, init: RequestInit = {}) => fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
+const net = async (url: string, init: RequestInit = {}) => {
+  try { return await fetch(url, { ...init, signal: AbortSignal.timeout(30_000) }); }
+  catch (e) { throw new AuthError(`no reply from Atlassian (${(e as Error).message})`); }
+};
 
 async function json(res: Response, what: string): Promise<Record<string, unknown>> {
   const text = await res.text();
@@ -51,7 +54,8 @@ async function json(res: Response, what: string): Promise<Record<string, unknown
   if (!res.ok) {
     const e = typeof j.error === 'string' ? `${j.error}${typeof j.error_description === 'string' ? `: ${j.error_description}` : ''}` : text.slice(0, 200);
     const err = new AuthError(`${what} was refused (${res.status}): ${e}`);
-    (err as AuthError & { code?: string }).code = typeof j.error === 'string' ? j.error : undefined;
+    (err as AuthError & { code?: string; status?: number }).code = typeof j.error === 'string' ? j.error : undefined;
+    (err as AuthError & { code?: string; status?: number }).status = res.status;
     throw err;
   }
   return j;
@@ -235,6 +239,9 @@ async function revoke(tenant: string, identity: string): Promise<boolean> {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+/** OAuth errors on a renewal that mean the access is gone (RFC 6749 §5.2), as Atlassian sends them. */
+const Refused = new Set(['invalid_grant', 'invalid_request', 'unauthorized_client', 'invalid_client']);
+
 /** One process renews at a time: a rotated refresh token used twice could sign the identity out. */
 async function locked<T>(path: string, f: () => Promise<T>): Promise<T> {
   const lock = `${path}.lock`;
@@ -276,8 +283,11 @@ export async function access(tenant: string, force = false): Promise<{ token: st
         body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: c.client_id }),
       }), 'renewing the token');
     } catch (e) {
-      const code = (e as AuthError & { code?: string }).code;
-      if (code === 'invalid_grant' || code === 'unauthorized_client' || code === 'invalid_client') {
+      const { code, status } = e as AuthError & { code?: string; status?: number };
+      // Atlassian answers a renewal after the app's access was removed with invalid_request (seen on the test site),
+      // not only invalid_grant. A request that renewed before is refused only when the grant is gone, so any of
+      // these, refused with 400 or 401, is lost access.
+      if ((status === 400 || status === 401) && code !== undefined && Refused.has(code)) {
         lose(tenant, `Atlassian refused to renew the access (${code})`);
         throw new SignedOut(`Atlassian no longer allows this access (${code}); documents are not answered until someone signs in again`);
       }
