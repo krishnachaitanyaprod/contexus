@@ -10,7 +10,7 @@ may still change.
 | Requirement | For Contexus |
 |---|---|
 | A `server.json` with `name`, `description` (100 characters at most) and `version` | [`server.json`](../server.json) at the top of the repository |
-| A name in a namespace the publisher can prove: `io.github.<user>/…` by signing in to GitHub | `io.github.krishnachaitanyaprod/contexus`, from the repository's address. **To confirm** before anything is published: it is permanent once used |
+| A name in a namespace the publisher can prove: `io.github.<user>/…` by signing in to GitHub | `io.github.krishnachaitanyaprod/contexus`, from the repository's address. **Approved** by the owner on 2026-12-24. It is permanent once used |
 | npm: `package.json` holds `"mcpName"` equal to that name | in `js/package.json` |
 | NuGet: the package's README holds `mcp-name: <that name>`; a comment is enough | a comment at the top of `README.md`, which is the NuGet package's README |
 | The packages are already on npmjs.org and nuget.org at the versions named | **not yet**: preview.4 is not published. The registry keeps only the description, never the packages |
@@ -28,10 +28,18 @@ Each listed version can never be changed afterwards: a correction is a new versi
   had to be there before the packages are published; this is why they were added now.
 - The descriptions and search words of both packages say what the server is.
 
+## Checked
+
+- `server.json` against the registry's schema (2025-12-11, fetched on 2026-12-24) with a general JSON Schema
+  validator (ajv 6.14.0): valid. Five copies broken on purpose were all refused: a description of 101 characters, no
+  version, a wrong transport, a name without a namespace, a wrong argument type.
+- The name is the same in `server.json`, in the npm package's `package.json` and in the NuGet package's README.
+
 ## Not checked
 
-- `server.json` against the registry's schema with its own tool (`mcp-publisher validate`): the tool is not installed
-  here. The file was written from the documentation's field list and examples.
+- `server.json` with the registry's own tool (`mcp-publisher validate`): the tool is not installed here. At
+  submission the registry also checks that the published packages carry the name, which can only run after
+  publishing.
 - Whether a client that starts the NuGet entry adds `-y` to `dnx`. Without it `dnx` asks before the first download.
   If clients do not, the entry needs `runtimeArguments` for it; the documentation read does not say.
 - nuget.org has its own way to mark a package as an MCP server (a package type and a `.mcp/server.json` inside the

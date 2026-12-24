@@ -57,7 +57,7 @@ None of these is a known defect in the code. Each needs a person, an approval or
 | B2 | **Linux on x64, in CI.** Linux was run locally in an arm64 container only, on Node.js 24 and not 22, and without the upgrade from preview.1 | the same push | the three CI jobs are green on Linux |
 | B3 | **The Rovo credit meter.** It read 0 of 50 before the second sign-in. About ten syncs and three direct read calls followed | you, as site admin | it still reads 0; read once more a day later, since Atlassian may post usage late |
 | B4 | **Atlassian's terms** (compliance questions 1, 2, 10 and what is left of 9): whether a local copy may be kept and for how long, whether the Developer Terms apply, whether the Rovo MCP server may be used to sync | Atlassian's answer, or your acceptance of the risk for a preview | each is answered or knowingly accepted, and written into [preview-4-compliance.md](preview-4-compliance.md) |
-| B6 | **The registry name** `io.github.krishnachaitanyaprod/contexus` is now inside both packages. It cannot be changed once listed | you | you confirm it, or name another before publishing (the packages are then built again) |
+| B6 | ~~**The registry name**~~ **Done (2026-12-24):** `io.github.krishnachaitanyaprod/contexus`, the name inside both packages, is approved, and `server.json` is valid against the registry's schema ([mcp-registry.md](mcp-registry.md)). Nothing is submitted; the listing follows B5 | you | approved; the packages were not built again |
 | B5 | **The release itself:** the tag, the publish to npm (`--tag next`) and NuGet, the package pages | you | you decide to; nothing here does it |
 
 Not blockers, by your decisions: encrypting the store (warn only, question 3), a renewal before every answer
