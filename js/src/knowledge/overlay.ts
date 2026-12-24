@@ -170,12 +170,16 @@ export function attach(db: Database, root: string, at: string | null, by: Knowle
     const r = db.prepare("SELECT finished_at, outcome FROM k.syncs WHERE scope = ? ORDER BY started_at DESC LIMIT 1").get(scope) as { finished_at: string | null; outcome: string | null } | undefined;
     return { scope, at: r?.finished_at ?? null, outcome: r?.outcome ?? null };
   });
-  // Not confirmed current: what was never synced, a sync that did not finish, or one older than the freshness set.
+  // Not confirmed current: a scope no sync ever finished for, or whose last finished sync is older than the freshness
+  // set. A later sync that failed or stopped part way (no network, a request refused) does not make what the last
+  // finished one read any older: the age is counted from the finished one, and the failed attempt is named with it.
   const nowMs = Date.now();
   for (const s of k.synced) {
+    const done = s.outcome === 'complete' ? s.at : (db.prepare("SELECT max(finished_at) AS t FROM k.syncs WHERE scope = ? AND outcome = 'complete'").get(s.scope) as { t: string | null }).t;
+    const attempt = s.at && s.outcome !== 'complete' ? `; the last sync, ${s.at}, was ${s.outcome ?? 'not finished'}` : '';
     if (!s.at) k.stale.push({ scope: s.scope, why: 'never synced' });
-    else if (s.outcome !== 'complete') k.stale.push({ scope: s.scope, why: `the last sync, ${s.at}, was ${s.outcome ?? 'not finished'}` });
-    else if (at === null && nowMs - Date.parse(s.at) > c.sync.freshness_minutes * 60_000) k.stale.push({ scope: s.scope, why: `last synced ${s.at}, ${Math.round((nowMs - Date.parse(s.at)) / 60_000)} minutes ago, more than the ${c.sync.freshness_minutes} set` });
+    else if (!done) k.stale.push({ scope: s.scope, why: `no sync of it ever finished${attempt}` });
+    else if (at === null && nowMs - Date.parse(done) > c.sync.freshness_minutes * 60_000) k.stale.push({ scope: s.scope, why: `last synced ${done}, ${Math.round((nowMs - Date.parse(done)) / 60_000)} minutes ago, more than the ${c.sync.freshness_minutes} set${attempt}` });
   }
   // A time asked inside the minute a version is timed at: which version held then is not known.
   if (at !== null) {

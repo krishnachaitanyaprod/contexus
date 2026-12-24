@@ -160,6 +160,8 @@ export interface Reply {
   notes: string[];
   /** The documents laid over the code for this reply: what, as of when, synced when, and what could not be given. */
   knowledge?: import('../knowledge/overlay.js').Knowledge;
+  /** What documents say that was left out because it is not confirmed for the time asked (include_unconfirmed gives it, marked). */
+  unconfirmed_left_out?: { statements: number; documents: string[] };
 }
 
 /** Facts in code the reader's analysis says does not run: kept, apart from what the code does. */
@@ -254,6 +256,12 @@ export class Retriever {
 
   /** False: facts read from documents are left out of every reply (documents=false). */
   documents = true;
+  /**
+   * True: what a document says is given even when it is not confirmed for the time asked (its scope's last sync is
+   * old, partial or was never made, or the time asked falls inside the minute the source timed a change to), marked
+   * NOT CONFIRMED. By default it is left out and counted: stale business content is never given as current.
+   */
+  includeUnconfirmed = false;
   /** Notes said before every reply (an automatic sync of documents that was tried). */
   readonly before: string[] = [];
 
@@ -344,7 +352,10 @@ export class Retriever {
     if (!this.documents || rels.length === 0) return;
     for (const [id, w] of [...seeds]) {
       const e = this.ent(id);
-      if (!e || !this.sourceOf(e.attrs)) continue;
+      const of = e ? this.sourceOf(e.attrs) : undefined;
+      if (!e || !of) continue;
+      // What is not confirmed is not followed into the code either, unless it was asked for.
+      if (of.unconfirmed && !this.includeUnconfirmed) continue;
       const parts = [id, ...this.store.from(id, ['has_section']).map(x => x.dst)];
       for (const p of parts) for (const t of this.store.from(p, rels)) {
         const code = this.ent(t.dst);
@@ -408,10 +419,22 @@ export class Retriever {
     notes.unshift(...this.before);
     if (!this.documents) items = items.filter(i => i.source === undefined);
     const k = this.store.knowledge;
+    let leftOut: Reply['unconfirmed_left_out'];
     if (k && this.documents) {
       if (k.problem) notes.push(`Documents (${k.tenant}): ${k.problem}.`);
-      for (const x of k.stale) notes.push(`Documents of ${x.scope} are not confirmed current: ${x.why}. What they say is given as of that sync, marked NOT CONFIRMED; run \`contexus sources sync\`.`);
-      if (k.ambiguous.length > 0) notes.push(`Documents whose version at ${k.as_of} is not known (${k.ambiguous.slice(0, 5).map(a => `${a.key ?? a.doc} version ${a.version}`).join(', ')}${k.ambiguous.length > 5 ? ', …' : ''}): the source times changes to the minute, so the latest version of that minute is given, marked NOT CONFIRMED.`);
+      // Not confirmed for the time asked: left out unless asked for, and then marked. Never given as current.
+      const not = (i: Item) => i.source?.unconfirmed !== undefined;
+      const shown = this.includeUnconfirmed;
+      if (!shown) {
+        const out = [...items, ...(more.candidates ?? []).flatMap(c => c.of)].filter(not);
+        if (out.length > 0) leftOut = { statements: new Set(out.map(i => i.id)).size, documents: [...new Set(out.map(i => i.source!.key ?? i.source!.title ?? i.source!.doc))].sort() };
+        items = items.filter(i => !not(i));
+        if (more.candidates) more = { ...more, candidates: more.candidates.map(c => ({ ...c, of: c.of.filter(i => !not(i)) })).filter(c => c.of.length > 0) };
+      }
+      const what = shown ? 'What they say is given as of that sync, marked NOT CONFIRMED' : 'What they say is left out (include_unconfirmed=true gives it as of that sync, marked NOT CONFIRMED)';
+      for (const x of k.stale) notes.push(`Documents of ${x.scope} are not confirmed current: ${x.why}. ${what}; run \`contexus sources sync\`.`);
+      if (k.ambiguous.length > 0) notes.push(`Documents whose version at ${k.as_of} is not known (${k.ambiguous.slice(0, 5).map(a => `${a.key ?? a.doc} version ${a.version}`).join(', ')}${k.ambiguous.length > 5 ? ', …' : ''}): the source times changes to the minute, so which version held then cannot be told. ${shown ? 'The latest version of that minute is given, marked NOT CONFIRMED' : 'They are left out (include_unconfirmed=true gives the latest version of that minute, marked NOT CONFIRMED); ask for a time outside that minute'}.`);
+      if (leftOut) notes.push(`${leftOut.statements} statements from documents were left out because they are not confirmed for the time asked (${leftOut.documents.slice(0, 8).join(', ')}${leftOut.documents.length > 8 ? ` and ${leftOut.documents.length - 8} more` : ''}).`);
       notes.push(...k.notes);
       if (k.not_held.length > 0) notes.push(`Documents left out: ${k.not_held.length} had, at ${k.as_of ?? 'the time asked'}, a version whose text was never read (${k.not_held.slice(0, 5).map(n => `${n.key} version ${n.version}`).join(', ')}${k.not_held.length > 5 ? ', …' : ''}). No other version is given in its place.`);
     }
@@ -457,7 +480,7 @@ export class Retriever {
           ? `No connections to other repositories were kept with this revision. The ones shown were worked out now, by the rules of \`contexus link\`, from this revision's own ways in and out and a revision of each neighbour (${l.then.join('; ') || 'none could be placed'}). A candidate by commit time is the neighbour's last commit before this revision's commit: nothing recorded says that it was the revision deployed or in use then, and another revision of it may have been. What is linked now was not used.${(l.thenMissing ?? []).length > 0 ? ` Not placed, so nothing is said about them: ${l.thenMissing!.join('; ')}.` : ''}`
           : 'No connections to other repositories were kept with this revision: none are shown, whatever is linked now.'];
     }
-    return { query, revision: this.store.revision(), items: list, totals, notes, ...(k && this.documents ? { knowledge: k } : {}), ...more };
+    return { query, revision: this.store.revision(), items: list, totals, notes, ...(k && this.documents ? { knowledge: k } : {}), ...(leftOut ? { unconfirmed_left_out: leftOut } : {}), ...more };
   }
 
   // ---- resolve

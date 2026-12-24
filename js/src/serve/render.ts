@@ -256,7 +256,7 @@ export function outcome(r: Reply): Outcome {
 export function json(r: Reply, budget = DefaultBudget, withStale = false): string {
   const { shown, left, branches, hidden } = pick(r, Math.min(Math.max(budget, 200), MaxBudget), withStale);
   return JSON.stringify({ query: r.query, outcome: outcome(r), revision: r.revision, ...(r.knowledge ? { knowledge: r.knowledge } : {}), not_found: r.not_found, candidates: r.candidates, items: shown, totals: r.totals, not_shown: left,
-    not_shown_below: branches.size > 0 ? [...branches.values()] : undefined, stale_left_out: hidden.length > 0 ? { facts: hidden.length, files: [...new Set(hidden.map(i => i.file))] } : undefined, notes: r.notes });
+    not_shown_below: branches.size > 0 ? [...branches.values()] : undefined, stale_left_out: hidden.length > 0 ? { facts: hidden.length, files: [...new Set(hidden.map(i => i.file))] } : undefined, unconfirmed_left_out: r.unconfirmed_left_out, notes: r.notes });
 }
 
 export function evidenceText(e: ReturnType<Retriever['evidence']>): string {
