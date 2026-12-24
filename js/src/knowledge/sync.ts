@@ -49,5 +49,7 @@ export function autoSync(root: string): string | null {
   if (r.status === 0) return `documents: synced now before answering (${scopes.length} due, freshness ${c.sync.freshness_minutes} minutes)`;
   const why = r.error && (r.error as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? `did not finish within ${c.sync.timeout_seconds} s and was stopped`
     : `failed: ${((r.stderr || r.stdout || '').trim().split('\n').pop() ?? '').slice(0, 200) || `exit ${r.status}`}`;
+  // Exit 3: the sync found the access gone and deleted what was kept, so there is nothing synced before to answer from.
+  if (r.status === 3) return `documents: the automatic sync ${why}`;
   return `documents: the automatic sync ${why}; answering from what was synced before`;
 }

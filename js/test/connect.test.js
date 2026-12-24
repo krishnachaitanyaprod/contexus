@@ -4,7 +4,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, statSync, existsSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, statSync, existsSync, readdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -254,6 +254,87 @@ test('access removed while its token still works: the next sync renews first, is
   assert.equal(auth.currentIdentity(Tenant), null);
   assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)), 'the tokens and the store are deleted');
   assert.match(JSON.parse(run('sources', 'status', '--json').stdout).signed_out, /invalid_request/);
+  assert.equal((await signIn(port())).status, 0, 'signs in again');
+});
+
+test('access removed, automatic sync on: the first question past the freshness limit signs out, deletes everything and answers no document, by the command line and by MCP', async () => {
+  // A repository with code, so that a question has something to answer; the stand-in answers while the command runs.
+  const code = mkdtempSync(join(tmpdir(), 'ctx-connect-code-'));
+  const at = (args, input) => new Promise((done) => {
+    const p = spawn(...command(args), { cwd: code, env: env() });
+    let stdout = '', stderr = '';
+    p.stdout.on('data', d => { stdout += d; }); p.stderr.on('data', d => { stderr += d; });
+    p.on('close', status => { printed.push(stdout, stderr); done({ status, stdout, stderr }); });
+    p.stdin.end(input ?? '');
+  });
+  const ask = async (...more) => { const r = await at(['retrieve', 'impact', 'format=json', 'entity=addToCart', ...more]); assert.equal(r.status, 0, r.stderr + r.stdout); return JSON.parse(r.stdout); };
+  const config = (sync) => writeFileSync(join(code, '.ctx', 'sources.json'), JSON.stringify({ atlassian: { site: Site, jira: { projects: ['ORD'] }, sync } }));
+  const docs = (r) => r.items.filter(i => i.source);
+  const Issue = 'jira:brightleaf:10001', sec = `${Issue}#description`;
+  /** One issue held that names addToCart, and its scope's last finished sync ten minutes old. */
+  const held = () => {
+    const identity = auth.currentIdentity(Tenant);
+    const db = k.open(home.storePath(Tenant, identity), Tenant, identity);
+    k.putVersion(db, { id: Issue, source: 'jira', scope: 'jira:project:ORD', key: 'ORD-1', title: 'Cart totals', url: `${Site}/browse/ORD-1` }, { number: 1, source_time: '2026-07-01T09:00:00Z', how: 'observed' },
+      [{ anchor: 'description', title: 'Description', text: 'A cart total is tripled now. See addToCart in web/src/cart.ts. KEPT-MARKER-7731' }],
+      [{ id: Issue, kind: 'jira:issue', name: 'Cart totals', attrs: { key: 'ORD-1' } }, { id: sec, kind: 'doc:section', name: 'ORD-1 Description', attrs: { anchor: 'description', key: 'ORD-1' } }],
+      [{ src: Issue, rel: 'has_section', dst: sec, provenance: 'stated' }, { src: sec, rel: 'mentions', dst: 'js:function:web/src/cart.ts#addToCart', provenance: 'inferred', attrs: { rule: 'doc.exact-symbol' } }]);
+    k.noteSync(db, 'jira', 'jira:project:ORD', new Date().toISOString(), 'complete');
+    const old = new Date(Date.now() - 600_000).toISOString();
+    db.prepare('UPDATE syncs SET started_at = ?, finished_at = ?').run(old, old);
+    db.close();
+    return identity;
+  };
+  try {
+    cpSync(join(here, 'fixtures', 'tests'), code, { recursive: true });
+    for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one']]) spawnSync('git', a, { cwd: code });
+    assert.equal((await at(['index', '.'])).status, 0);
+    let identity = held();
+
+    // Within the limit: answered as confirmed, and Atlassian is not asked.
+    config({ auto: true, freshness_minutes: 60 });
+    const renewals = fake.refreshes;
+    assert.ok(docs(await ask()).length > 0, 'answered while the sync is fresh');
+    assert.equal(fake.refreshes, renewals, 'nothing asks Atlassian within the limit');
+    // Past the limit with sync by hand: left out and said so, given marked when asked for, still kept, Atlassian not asked.
+    config({ auto: false, freshness_minutes: 1 });
+    let r = await ask();
+    assert.equal(docs(r).length, 0);
+    assert.ok(r.unconfirmed_left_out !== undefined || /unconfirmed_left_out/.test(JSON.stringify(r)), 'said to be left out');
+    r = await ask('include_unconfirmed=true');
+    assert.ok(docs(r).length > 0 && /NOT CONFIRMED/.test(JSON.stringify(r)), JSON.stringify(r.notes));
+    assert.equal(fake.refreshes, renewals);
+    assert.ok(existsSync(home.storePath(Tenant, identity)), 'kept until a sync');
+
+    // The app's access is removed: the token is still taken, the renewal is refused. Automatic sync is on.
+    config({ auto: true, freshness_minutes: 1 });
+    const tools = fake.tools.length;
+    fake.refreshError = 'invalid_request';
+    try { r = await ask(); } finally { fake.refreshError = null; }
+    assert.ok(fake.refreshes > renewals, 'the automatic sync asked for a renewal');
+    assert.equal(fake.tools.length, tools, 'nothing was read with the old token');
+    assert.equal(docs(r).length, 0, 'no document in the reply');
+    assert.ok(!/KEPT-MARKER-7731|Cart totals/.test(JSON.stringify(r)), 'nothing of the document is in the reply');
+    const said = r.notes.find(n => /automatic sync/.test(n));
+    assert.match(said, /no longer allows this access \(invalid_request\).*everything kept for the account was deleted$/);
+    assert.ok(!r.notes.some(n => /answering from what was synced before/.test(n)), 'nothing is said to be answered from what was deleted');
+    assert.ok(r.notes.some(n => /no identity is signed in|signed out/.test(n)), JSON.stringify(r.notes));
+    assert.equal(auth.currentIdentity(Tenant), null);
+    assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)), 'the tokens and the store are deleted');
+    assert.equal(docs(await ask('include_unconfirmed=true')).length, 0, 'asked for, there is nothing left to give');
+
+    // The same through the server a coding agent starts.
+    assert.equal((await signIn(port())).status, 0, 'signs in again');
+    identity = held();
+    fake.refreshError = 'invalid_request';
+    let m;
+    try { m = await at(['mcp'], `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'impact', arguments: { entity: 'addToCart', include_unconfirmed: true } } })}\n`); } finally { fake.refreshError = null; }
+    assert.match(m.stdout, /addToCart/, 'the code is still answered');
+    assert.ok(!/KEPT-MARKER-7731|Cart totals|answering from what was synced before/.test(m.stdout), 'no document text, and no word of answering from it');
+    assert.match(m.stdout, /everything kept for the account was deleted/);
+    assert.equal(auth.currentIdentity(Tenant), null);
+    assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)));
+  } finally { fake.refreshError = null; rmSync(code, { recursive: true, force: true }); }
   assert.equal((await signIn(port())).status, 0, 'signs in again');
 });
 
