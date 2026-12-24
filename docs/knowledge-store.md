@@ -89,12 +89,17 @@ with other text.
     read and timed by `updated`; an issue is read again when `updated` differs or the last read was in that minute, and
     the same text read again is not a new version. Jira keeps no earlier text of a comment, so no earlier version of an
     issue is put together.
+  - **Limit, Jira within one minute:** versions read within one minute all carry that minute's time, so a question
+    about a moment inside it is answered from the latest of them, which may be later than the state at that moment.
+    Edits made between two syncs are one version (the later one) for Jira; Confluence keeps its own versions, which are
+    read back.
   - Confluence, per space or page: current pages, each as markdown split at its headings, and each earlier version
     Confluence keeps, read from Confluence. Comments and attachments are not read. Blog posts, whiteboards, databases
     and live docs are not read in this version.
   - Jira falls back to HTML when a body holds a mention or a panel; it is turned into markdown, mentions into `[person]`.
   - "Cannot be read" is taken only from Atlassian's own answer: 404 or 403, or JQL saying the project does not exist;
-    any other error removes nothing.
+    any other error removes nothing. Through the MCP server a deleted issue and a trashed page both answer 404, so
+    deletion, trash and lost access are treated alike: removed with all their history.
 - Automatic, only with `"auto": true`: before a question through the CLI or MCP, scopes last synced longer ago than
   `freshness_minutes` are synced by `contexus sources sync --auto` in a separate process, stopped after
   `timeout_seconds`. A failed or stopped sync is said in the reply, which is answered from what was synced before.

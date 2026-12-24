@@ -14,7 +14,7 @@ Status: **in progress.** Rounds are in [SEED.md](SEED.md); the tool is [spike.mj
 | 8 | Versions and history | Pricing rules v1–v3; change log; comment edits | **Pass** for pages: three versions with their notes; v1 read back with PRICING-V1-ALDER. KAN-4's change log has 4 entries with from/to text, oldest first. A comment edit shows only `updated` on the comment; Jira keeps no earlier comment text |
 | 9 | Pagination | Small pages reach every item once | **Pass**: JQL with maxResults 3 used `nextPageToken` over KAN-1..3, 4..6, 7 with `isLast`. Confluence pages with limit 2: the cursor sits in `_links.next`, 2+2+1 pages, then no next link |
 | 10 | Change detection | After round 2, a sync reads each change and nothing else, including a renamed page; edits within one minute; no duplicates | **Pass on Free** (2026-12-24), see "Round 2" below. The move to another project (new key, same id) waits for Standard |
-| 11 | Deleted vs lost access | Round 3: does a deleted, trashed, purged, restricted or revoked item look different? If not, all are treated as inaccessible and removed | pending |
+| 11 | Deleted vs lost access | Round 3: does a deleted, trashed, purged, restricted or revoked item look different? If not, all are treated as inaccessible and removed | **Deleted, trashed and purged: Pass on Free** (2026-12-24), see "Round 3" below. Through the MCP server they look alike: a deleted issue and a trashed page both answer 404, so each is removed as inaccessible. Restricted and revoked wait for Standard; removing the connected app is the next step |
 | 12 | Credits | Meter before round 1 and the day after round 3; every tool used is checked against the Enriched list | **0 of 50 used** after sign-in and the reply-format probes, before the first sync (Atlassian Administration usage page, read by the site admin on 2026-12-24). Every tool called is on the client's read list and marked `readOnlyHint` by the server; none is Enriched. To read again after the complete synchronization tests (rounds 2 and 3) |
 | 13 | Rate limits | Headers and 429s | **Headers seen**: `x-ratelimit-limit: 250`, `-remaining`, and `-reset` (an epoch about a minute ahead). No 429 in 30 calls |
 | 14 | Local retention permitted | Not stated in Atlassian's docs. Written answer requested ([RETENTION-QUESTION.md](RETENTION-QUESTION.md)) | **open**. Not a prerequisite for development (decision of 2026-12-23); to be settled before public release ([docs/preview-4-compliance.md](../../docs/preview-4-compliance.md)) |
@@ -107,4 +107,26 @@ The store after sync 7:
 - **No duplicates.** 14 documents for 14 issues and pages; no section held twice; no version with the same text as the one before it; nothing removed.
 - **Unchanged:** KAN-6 90/90 and Cart service design 300/300; no `MUST-NOT-APPEAR`; no display name or account id in the file.
 - **Tools:** only the nine on the client's read list, each also marked `readOnlyHint` by the server; none is Enriched. Every request answered 200 (202 for the session notice). The credit meter is to be read again after round 3.
+
+## Round 3 on Free (2026-12-24)
+
+Made the same way as round 2, on the fictional test data only, each step checked before it was taken (the issue's id and summary, the page's id, title and status). After each step the product's sync ran, then a check of the store file and of retrieval (`contexus retrieve` over a code store indexed in the scratch repository).
+
+| Step (UTC) | At Atlassian | Sync | Removed from the store |
+|---|---|---|---|
+| 04:16:49 delete KAN-7 (SHOP-4) | 204; then 404 | 7 listed; KAN-7 asked for again, 404 | KAN-7, "it cannot be read (not-readable)" |
+| 04:17:16 trash *Holiday promo 2026* | 204; status trashed | 5 listed; the page asked for again, **404** (the MCP server does not show a trashed page as trashed) | the promo page, the same reason |
+| 04:17:41 purge it | 204; then 404 even with status=trashed | 5 listed; nothing read | nothing more: already gone |
+
+After each step, for each removed document:
+
+- **The store:** no row in documents, versions, sections, entities, edges or search; only a hash of its id is kept, with the date and the reason. The check words (SHOP4-ASPEN, TEA-WINTER-01, PROMO-YEW, "gift tins") are not in the file's bytes, and no journal or WAL file is left.
+- **Retrieval:** `resolve` by key and by title finds nothing, now and as of 04:00, before the removal. `evidence` for each id it answered before the removal gives nothing. The `.ctx` pages and code store never held document text.
+- **Unrelated knowledge unchanged:** the other 12 documents have the same versions, text and entities as before round 3, checked by a hash of each. `resolve` still answers Pricing rules v4, KAN-6, Cafe invoicing v2 and KAN-8.
+
+Only read tools were called: `searchJiraIssuesUsingJql`, `getJiraIssue`, `listConfluenceSpaces`, `listConfluenceContent` and `getConfluenceContent`, plus the tool list.
+
+## Limit: Jira versions within one minute
+
+Jira dates an issue's change only to the minute, and gives no version number. Contexus still keeps every different state it reads (round 2: the label edits at 04:13:01 and 04:13:14 are KAN-4 v3 and v4). But both versions carry the time 04:13:00, so a question about a moment within that minute cannot tell them apart and is answered from the later one. Asked as of 04:13:05, KAN-4 is answered at v4, although at that moment only the first label had been added. Asked as of 04:12:59 it is answered at v2, which is right. Confluence versions carry their own number and a time to the millisecond, so pages are not affected. Contexus also keeps nothing between two reads: two edits made between syncs are one version, the later one. That holds for Jira and Confluence alike, except that Confluence keeps its own versions, which are read back.
 
