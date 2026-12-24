@@ -57,13 +57,36 @@ your questions or your documents is sent to anyone. There is no hosted service, 
 | When | What is deleted |
 |---|---|
 | `sources sign-out` | the tokens and every document kept for the account, with their history; the access is taken back at Atlassian when it answers |
-| Atlassian refuses to renew the access (you removed the app, an admin did, the grant ran out) | the same, at the next sync: every sync renews first. Until that sync, what was read before is still on the machine but is left out of replies once it is older than `freshness_minutes` |
+| Atlassian refuses to renew the access (you removed the app, an admin did, the grant ran out) | the same, at the next sync and not before: see "How soon a removal of access is noticed" below |
 | a document is deleted, trashed or no longer readable by you | that document and its whole history, at the next sync |
 | a choice is taken out of `sources.json` | its documents, at the next sync (and not answered from the moment it is taken out) |
 | another account signs in for the same site | everything of the earlier account |
 
 Deleted text is overwritten in the store file, not only unlinked (`secure_delete`, then the file is rewritten). What
 a backup or a file-system snapshot kept is outside the file.
+
+### How soon a removal of access is noticed
+
+Contexus learns that access was removed only when it syncs. Every sync first asks Atlassian to renew the access; a
+refusal signs the account out and deletes its tokens and every document kept, before anything is read. Between syncs
+nothing asks Atlassian, and a question is answered from the store on the machine. That the token still works says
+nothing: Atlassian went on accepting a token it had already given after the app was removed (it had eight hours left
+on the test site), which is why the renewal is asked for and not the token tried.
+
+So the time between the removal and its effect is set by when the next sync runs:
+
+| Setting | Given in replies as confirmed | Kept on the machine |
+|---|---|---|
+| `"auto": false` (the default) | until the last finished sync is older than `freshness_minutes` (60 by default). After that documents are left out and the reply says so; `include_unconfirmed=true` still gives them, marked NOT CONFIRMED | until the next `contexus sources sync` or `sources sign-out` by hand. There is no limit: a store that is never synced again is never deleted |
+| `"auto": true` | the same, until `freshness_minutes` after the last finished sync | until the first question asked after that age: it syncs first, the renewal is refused, and everything is deleted. With no question asked, nothing syncs and the store stays |
+
+- The longest that removed content is given as confirmed is therefore `freshness_minutes`, in both settings. Lower
+  it to shorten that time; each minute less means more syncs.
+- A sync that cannot reach Atlassian (no network, an error, the time limit of an automatic sync) deletes nothing
+  and signs nobody out: only Atlassian's refusal does. Until a sync gets through, the content stays, unconfirmed.
+- The same holds for one document you can no longer read while the app keeps its access: it is removed, with its
+  history, at the next sync of its scope.
+- To have it gone at once, run `contexus sources sign-out` (or `sources sync`) after removing the app.
 
 ### Isolation
 

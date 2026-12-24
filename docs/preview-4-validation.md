@@ -22,10 +22,10 @@ Results are in four lists per area: **passed**, **failed**, **untested** (could 
 | 6 Correlation and conflicts | 18 | 0 | 1 | 3 |
 | 7 Security, encryption, personal data, credentials | 12 | 0 | 2 | 3 |
 | 8 Zero-credit tool restrictions | 6 | 0 | 1 | 0 |
-| 9 npm, NuGet, CLI, MCP | 15 | 0 | 2 | 1 |
-| **All** | **114** | **0** | **16** | **17** |
+| 9 npm, NuGet, CLI, MCP | 16 | 0 | 2 | 1 |
+| **All** | **115** | **0** | **16** | **17** |
 
-Before the last two rounds of work the totals were 80, 0, 20 and 16, then 105, 0, 18 and 17. Rows moved to passed only where a test or a run now
+Before the last two rounds of work the totals were 80, 0, 20 and 16, then 105, 0, 18 and 17, then 114, 0, 16 and 17. Rows moved to passed only where a test or a run now
 checks them; rows that were built since are new rows. Nothing untested or unsupported was counted as passed.
 
 Failed is empty now. Checks that failed when first run and were fixed are marked "after a fix" below: the removal of
@@ -206,7 +206,7 @@ YAML file, and the first read after an upgrade, and sentences inside a code bloc
 **Unsupported**
 - Encrypting the store itself: decided 2026-12-23, warn only (compliance question 3).
 - Recognising a person's name written as plain words.
-- Knowing of a removal of access between two syncs (compliance question 9).
+- Knowing of a removal of access between two syncs. Sync by freshness is kept (decided 2026-12-24, compliance question 9); how long a removal takes to have effect is in `docs/privacy.md`.
 
 ## 8. Zero-credit tool restrictions
 
@@ -239,10 +239,11 @@ YAML file, and the first read after an upgrade, and sentences inside a code bloc
 - Claude Code 2.1.353 with the installed preview.4 server from `.mcp.json`: listed the tools, called `status`, `impact` and `memory`, quoted the route, and reported that no document was answered. By hand.
 - Clean machines, in containers with one runtime each and the network off after the install: Node.js 24 and 22 without .NET; the .NET SDK 10 and 8 without Node.js. `scripts/clean-machine-check.sh`; SDK 8 by hand as the image's own user, because that SDK's first run fails for a user with no account in the image, before the package is touched.
 - The MCP server's `memory` reply on the real site is the command line's, byte for byte. Site 2.
+- Linux, in an arm64 container (Ubuntu 24.04, Node.js 24, .NET SDKs 8 and 10) from the committed tree: JavaScript suite 247 of 247 with 1 skipped by design (it is for disks that do not tell `Load.ts` from `load.ts`), .NET suite 249 of 249 on .NET 8 and on .NET 10 (the first run on a real .NET 8 runtime), and the install check with the document tests through both installed programs. Not CI, not x64, not Node.js 22.
 - Dry runs: `npm publish --dry-run --tag next` (71 files, 436.1 kB) and `dotnet pack` (56.0 MB, 519 files). Nothing sent.
 
 **Untested**
-- Windows and Linux: nothing was run there (no CI run; it needs your approval).
+- Windows: nothing was run there (no CI run; it needs your approval). Linux on x64 in CI likewise; see the Linux row above.
 - Codex: not installed on this machine, so not run for preview.4 (it was for preview.3).
 
 **Unsupported**
@@ -251,8 +252,8 @@ YAML file, and the first read after an upgrade, and sentences inside a code bloc
 ## Not done, and why
 
 - **Standard-plan checks:** restricted content, a non-admin user, a move between projects. They need the paid trial.
-- **CI on Windows and Linux.** Paid minutes and a push need approval. Linux is covered in part by the clean-machine
-  containers; Windows by nothing.
+- **CI on Windows and Linux.** Paid minutes and a push need approval. Linux was run in a local arm64
+  container (both suites, the install check, the clean-machine check); Windows by nothing.
 - **Codex.** Not installed here.
 - **The credit meter** after the second sign-in and a day later, read by the site admin.
 - **A Jira web link on a real issue,** and reuse of an old refresh token.

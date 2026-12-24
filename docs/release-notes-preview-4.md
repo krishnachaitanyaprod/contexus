@@ -40,8 +40,11 @@ Not released. This page is what a person upgrading from preview.3 needs to know.
 - **Documents that were not synced lately are left out.** With the default (`"auto": false`,
   `"freshness_minutes": 60`), documents drop out of replies an hour after a sync by hand, with a note saying so.
   Set `freshness_minutes` to how often your sources change, or `"auto": true`.
-- **Removed access is found at the next sync**, not before: Atlassian keeps accepting a token it already gave for up
-  to eight hours.
+- **Removed access is found at the next sync, and only then.** Nothing asks Atlassian between syncs. With sync by
+  hand (the default) what was read stays on the machine until you sync or sign out; replies leave it out once the
+  last sync is older than `freshness_minutes`, unless it is asked for. With `"auto": true` the first question after
+  that age syncs, is refused and deletes it. See "How soon a removal of access is noticed" in
+  [privacy.md](privacy.md).
 - **Jira times changes to the minute.** A question about a moment inside the minute of a change is not answered from
   that issue.
 - No model is used: two documents that disagree are both given, and Contexus does not say which is right.
@@ -50,7 +53,7 @@ Not released. This page is what a person upgrading from preview.3 needs to know.
 
 ## Not yet checked (see [preview-4-validation.md](preview-4-validation.md))
 
-- Windows and Linux (no CI run was made for this version), and Codex (Claude Code was checked).
+- Windows: nothing was run there. Linux was run in a local container, not in CI. Codex (Claude Code was checked).
 - A site on a paid plan: page restrictions, a user who is not an admin.
 - `web_links` for an issue that has a link, on a real site (the reply for an issue with none was seen).
 - A real project of real size: the real-site check was 12 fictional documents and a small repository.

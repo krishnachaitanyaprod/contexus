@@ -1,0 +1,167 @@
+# Preview.4: final release checklist
+
+Frozen on 2026-12-24 on branch `preview-4`, version 1.0.0-preview.4. Nothing is pushed or published. No feature is
+added from here: only a fix for a failure found by the checks below.
+
+This page has three lists that are kept apart: what was checked and works, what must be done before a release, and
+what the release ships with as a known limit. The rows behind it are in
+[preview-4-validation.md](preview-4-validation.md) (115 passed, 0 failed, 16 untested, 17 unsupported); the commands
+are in [release-checklist.md](release-checklist.md).
+
+## 1. Verified
+
+Each line was run, not read from the code. "Real site" is a fictional Atlassian Cloud site on the Free plan (7
+issues, 5 pages), read with the packaged command.
+
+| Capability | Checked by |
+|---|---|
+| Sign-in approved by the person in their browser; read and search scopes only; more than reading is refused | tests; real site, twice |
+| Only read tools that use no Rovo credits are called | tests; a traced sync on the real site |
+| Choosing what is read: a project, single issues, a JQL filter, a space, a page, a page with the pages under it | tests; real site |
+| Incremental sync: a second sync reads nothing; what is no longer chosen is removed | tests; real site |
+| A deleted, trashed or no longer readable document is removed with its whole history | tests; real site |
+| Removal of the app's access: the next sync is refused, signs out and deletes everything kept | tests; real site |
+| One store per site and account; a copy put in another account's place is refused | tests |
+| Earlier page versions as Confluence still has them, marked as recovered; nothing made up for what is missing | tests; real site |
+| Ties between documents and code: names, paths, routes, issue keys, page addresses, commits, keys in code | tests; real site (every rule, no false tie in 12 documents) |
+| The memory of a thing (intent, knowledge, history), each line with its address, version and basis | tests; real site, through the CLI and MCP with the same reply |
+| What is not confirmed is left out and said to be; asked for, it is marked NOT CONFIRMED | tests; real site |
+| Automatic sync before a question when turned on and due; it never holds an answer past its time limit | tests; real site |
+| No imported text in the repository; personal fields refused, email addresses and mentions replaced | tests; real site |
+| Both packages: contents, each alone, both together, upgrade of each from preview.3, `-g` installs | `scripts/install-check.sh` on macOS |
+| A machine with only Node.js, and one with only .NET, with no network after the install | `scripts/clean-machine-check.sh` (Linux containers) |
+| No known advisory in either package's dependencies | `npm audit --omit=dev`, `dotnet list package --vulnerable` |
+| Claude Code calls `status`, `impact` and `memory` through the installed server | by hand, Claude Code 2.1.353 |
+| Everything preview.3 did | the preview.3 tests, all still in the suites |
+
+| Platform | JavaScript suite | .NET suite | Install check | Clean-machine check |
+|---|---|---|---|---|
+| macOS 27.2, Apple silicon (Node.js 24, .NET SDK 10) | 248 of 248 | 249 of 249 for each build; both ran on the .NET 10 runtime, the only one on the Mac | passed, with upgrades from preview.3 | passed |
+| Linux, arm64 container (Ubuntu 24.04, Node.js 24, .NET SDKs 8 and 10), from the committed tree | 247 of 247; 1 skipped by design (a test for disks that do not tell `Load.ts` from `load.ts`) | 249 of 249 on .NET 8, 249 of 249 on .NET 10 | passed, without the upgrade step | the containers above |
+| Windows | not run | not run | not run | not built for Windows |
+
+The Linux run was the first on a real .NET 8 runtime: on the Mac the .NET 8 build rolls forward to .NET 10. In a
+container that had the .NET 8 runtime but only the .NET 10 SDK, two tests of the .NET 8 build failed, because that
+build cannot load a newer SDK's project system; with both SDKs, as in CI, all pass. An installed tool is not in that
+position: where the .NET 10 SDK is, the tool runs its .NET 10 build.
+
+## 2. Must be done before a release
+
+None of these is a known defect in the code. Each needs a person, an approval or an answer from outside.
+
+| | Blocker | Who | Done when |
+|---|---|---|---|
+| B1 | **Windows.** Nothing of preview.4 has run on Windows: 74 new tests, the token file, the store's deletion while a file is open, BitLocker detection | you approve the push; CI runs | the three CI jobs are green on Windows, or section 5 is run by hand on a Windows machine |
+| B2 | **Linux on x64, in CI.** Linux was run locally in an arm64 container only, on Node.js 24 and not 22, and without the upgrade from preview.1 | the same push | the three CI jobs are green on Linux |
+| B3 | **The Rovo credit meter.** It read 0 of 50 before the second sign-in. About ten syncs and three direct read calls followed | you, as site admin | it still reads 0; read once more a day later, since Atlassian may post usage late |
+| B4 | **Atlassian's terms** (compliance questions 1, 2, 10 and what is left of 9): whether a local copy may be kept and for how long, whether the Developer Terms apply, whether the Rovo MCP server may be used to sync | Atlassian's answer, or your acceptance of the risk for a preview | each is answered or knowingly accepted, and written into [preview-4-compliance.md](preview-4-compliance.md) |
+| B5 | **The release itself:** the tag, the publish to npm (`--tag next`) and NuGet, the package pages | you | you decide to; nothing here does it |
+
+Not blockers, by your decisions: encrypting the store (warn only, question 3), a renewal before every answer
+(sync by freshness is kept, question 9).
+
+## 3. Ships as a known limit
+
+Written in [release-notes-preview-4.md](release-notes-preview-4.md) for the people who install it.
+
+**By design**
+- Atlassian Cloud only. No Data Center, API tokens or webhooks.
+- No model is used. Two documents that disagree are both given; Contexus does not say which is right, and does not
+  notice a disagreement in meaning.
+- Search and ties are by words and names. A requirement that names no code ("the checkout discount rule") is found
+  by its words, not tied to code.
+- Not read: Confluence comments, attachments, blog posts, whiteboards, databases, live docs; Jira attachments and
+  work logs.
+- The store is not encrypted by Contexus; sign-in warns when the disk is not.
+- A person's name written as plain words is not recognised as personal data.
+
+**From Atlassian**
+- Jira times changes to the minute, and keeps no earlier text: a question about a moment inside the minute of a
+  change is not answered from that issue, and edits between two syncs are one version.
+- A deleted document and one you may no longer read answer alike, so both are removed with their history.
+- At most the 25 newest earlier versions of a page are held; older ones are recorded as known, not held.
+
+**Access removed: how soon it takes effect**
+
+A removal of access is noticed only at a sync, never between two. In full:
+[privacy.md](privacy.md), "How soon a removal of access is noticed".
+
+| | Sync by hand (default) | `"auto": true` |
+|---|---|---|
+| Given in replies as confirmed | at most `freshness_minutes` (60 by default) after the last finished sync | the same |
+| Given when asked for with `include_unconfirmed=true`, marked NOT CONFIRMED | until the next sync by hand | until the first question after that age |
+| Kept on the machine | until the next sync or sign-out by hand; no limit | until the first question after that age, which syncs, is refused and deletes it; no question, no deletion |
+
+A sync that cannot reach Atlassian deletes nothing. The token still working is not a sign of access: Atlassian
+accepted one for hours after the app was removed.
+
+**Not checked** (could be; needs something this work could not use)
+- A site on a paid plan: a page restricted to another user, a user who is not an admin, an issue moved between
+  projects. They need the Standard trial.
+- A removal of access found by an automatic sync, end to end. The automatic sync and the refused renewal are each
+  tested and were each seen on the real site; the two together were not run.
+- A Jira web link on a real issue (off by default; the empty reply was seen), and reuse of an old refresh token.
+- A real project of real size: the real site held 12 fictional documents. Speed was measured on made-up stores
+  (2,000 documents: 1 to 4 s a question; 10,000: 3 to 7 s).
+- Codex with preview.4 (it ran with preview.3), and disk-encryption detection on Windows and Linux.
+
+## 4. The two packages to validate
+
+Built from the frozen code and checked by `scripts/install-check.sh` and `scripts/clean-machine-check.sh`. They
+hold no documentation page, so later changes to `docs/` do not change them.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `contexus-1.0.0-preview.4.tgz` (npm) | 436,211 bytes, 71 files | `d04f246791b7fd21655c5251d095b8a58bdeaf12c76753f66968f87a405419e7` |
+| `Contexus.1.0.0-preview.4.nupkg` (NuGet) | 56,043,870 bytes, 519 files | `eac4c6695fc4b7435886a37a586f75dc9e9ceb0b99dcc32c5942f8c1ca003b0f` |
+
+Neither file is in the repository. Whoever validates on another machine is given the two files and checks the sums
+first. A package built again from the same commit can differ in its bytes (file times); what is published must be
+the files that were validated, or the validation is run again on the new ones.
+
+## 5. Cross-platform validation
+
+### In CI (one push)
+
+`.github/workflows/ci.yml` runs on any push, on `ubuntu-latest` and `windows-latest`, and publishes nothing:
+
+| Job | Runs | On |
+|---|---|---|
+| `dotnet` | the .NET suite on .NET 8 and 10 | Linux, Windows |
+| `js` | the JavaScript suite with the .NET reader built, on Node.js 22 and 24 | Linux, Windows |
+| `install` | `install-check.sh` with an upgrade from 1.0.0-preview.1, the last version published | Linux, Windows |
+| | `clean-machine-check.sh` | Linux only |
+
+That is eight jobs, four of them on Windows, where a minute counts twice. It runs once per push: push the branch
+once, at the commit to release, and read the result before pushing again.
+
+What CI does not run on Windows: the sign-in, sync and document tests through the *installed* programs (that step
+of the install check is skipped there; the same tests run from the checkout in the `js` job), and the clean-machine
+check.
+
+### By hand on Windows, with the two files
+
+For a machine with Node.js 22 or 24 and the .NET SDK 8 or 10, in PowerShell, in an empty folder holding the files:
+
+```powershell
+Get-FileHash contexus-1.0.0-preview.4.tgz, Contexus.1.0.0-preview.4.nupkg -Algorithm SHA256   # compare with section 4
+npm init -y; npm install .\contexus-1.0.0-preview.4.tgz
+dotnet tool install --tool-path .\tools --add-source . Contexus --version 1.0.0-preview.4
+$env:CONTEXUS_DOTNET = "$PWD\tools\contexus-dotnet.exe"
+.\node_modules\.bin\contexus --version; .\tools\contexus-dotnet --version      # both say 1.0.0-preview.4
+cd <a small repository with C# and TypeScript>
+..\node_modules\.bin\contexus init; ..\node_modules\.bin\contexus status
+..\node_modules\.bin\contexus doctor
+..\node_modules\.bin\contexus retrieve impact entity=<a function in it>
+```
+
+Then, with a test Atlassian site: `contexus sources sign-in`, `sources status` (it names BitLocker and whether the
+disk is encrypted), `sources sync`, `retrieve memory about=<an issue key>`, and `sources sign-out`, after which the
+account's folder under `%LOCALAPPDATA%\contexus\knowledge` is gone.
+
+### What to look at first when a Windows run fails
+
+- The token file: its mode is not enforced on Windows, and the tests do not assert it there (compliance question 4).
+- Deleting a store while a file of it is open: handled after the sync closes it; never run on Windows.
+- The sync lock: left by a killed sync, it is taken over by asking whether the process still runs.
+- Opening the browser at sign-in (`cmd /c start`), and the BitLocker check.
