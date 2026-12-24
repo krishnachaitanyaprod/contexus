@@ -55,6 +55,7 @@ async function handle(req, res) {
     }
     if (p.grant_type === 'refresh_token') {
       fake.refreshes++;
+      if (fake.refreshFail?.length) { const f = fake.refreshFail.shift(); return f.html ? (res.writeHead(f.status, { 'content-type': 'text/html' }), res.end('<html>Bad gateway</html>')) : send(res, f.status, { error: f.error }); }
       if (fake.refreshError) return send(res, 400, { error: fake.refreshError, error_description: 'Incorrect request parameters' });
       if (!fake.refresh.get(p.refresh_token)) return send(res, 400, { error: 'invalid_grant', error_description: 'refresh token is not valid' });
       fake.refresh.set(p.refresh_token, false); // rotation: each refresh token is good once
@@ -87,7 +88,7 @@ async function handle(req, res) {
 }
 
 let diskEncryption = 'on';
-const env = () => ({ ...process.env, CONTEXUS_DISK_ENCRYPTION: diskEncryption, CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: `${base}/v2/mcp`, CONTEXUS_NO_BROWSER: '1', CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none' });
+const env = () => ({ ...process.env, CONTEXUS_DISK_ENCRYPTION: diskEncryption, CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: `${base}/v2/mcp`, CONTEXUS_NO_BROWSER: '1', CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_RENEW_PAUSE_MS: '20' });
 const run = (...args) => spawnSync(process.execPath, [bin, ...args], { cwd: repo, encoding: 'utf8', env: env() });
 
 /** Runs `sources sign-in` and plays the person: opens the address it prints, which the stand-in sends back to localhost. */
@@ -249,6 +250,48 @@ test('access removed while its token still works: the next sync renews first, is
   assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)), 'the tokens and the store are deleted');
   assert.match(JSON.parse(run('sources', 'status', '--json').stdout).signed_out, /invalid_request/);
   assert.equal((await signIn(port())).status, 0, 'signs in again');
+});
+
+test('a renewal that fails for a while is not lost access: no reply, 429, 5xx, a page that is not an answer, or one refusal not repeated', async () => {
+  const identity = auth.currentIdentity(Tenant);
+  const store = k.open(home.storePath(Tenant, identity), Tenant, identity);
+  store.close();
+  const kept = (why) => {
+    assert.equal(auth.currentIdentity(Tenant), identity, `${why}: still signed in`);
+    assert.ok(existsSync(home.storePath(Tenant, identity)), `${why}: the store is kept`);
+    assert.ok(existsSync(auth.tokensPath(Tenant, identity)), `${why}: the tokens are kept`);
+  };
+  for (const f of [{ status: 503, error: 'temporarily_unavailable' }, { status: 429, error: 'slow_down' }, { status: 500, error: 'server_error' },
+    { status: 400, html: true }, { status: 502, html: true }, { status: 400, error: 'something_new' }, { status: 403, error: 'invalid_request' }]) {
+    fake.refreshFail = [f];
+    const r = await runAsync('sources', 'sync');
+    assert.equal(r.status, 1, `${JSON.stringify(f)}: ${r.stderr}`);
+    assert.match(r.stderr, /renewing the access: .*nothing was read or removed/);
+    kept(JSON.stringify(f));
+  }
+  // Refused once with invalid_request, then renewed when asked again: a fault on the way, not lost access.
+  fake.refreshFail = [{ status: 400, error: 'invalid_request' }];
+  const n = fake.refreshes;
+  const once = await runAsync('sources', 'sync');
+  assert.equal(fake.refreshes, n + 2, 'asked again once');
+  assert.doesNotMatch(once.stderr, /no longer allows|renewing the access/);
+  kept('one invalid_request');
+  // Refused, then no answer at all: not known, so nothing is removed.
+  fake.refreshFail = [{ status: 400, error: 'invalid_request' }, { status: 503, error: 'temporarily_unavailable' }];
+  assert.equal((await runAsync('sources', 'sync')).status, 1);
+  kept('invalid_request then 503');
+  assert.equal(fake.refreshFail.length, 0);
+});
+
+test('several syncs at once renew one after another: each rotated refresh token is used once, and nobody is signed out', async () => {
+  const identity = auth.currentIdentity(Tenant);
+  const store = k.open(home.storePath(Tenant, identity), Tenant, identity);
+  store.close();
+  const all = await Promise.all([1, 2, 3, 4, 5].map(() => runAsync('sources', 'sync')));
+  for (const r of all) assert.doesNotMatch(r.stderr, /no longer allows|refused|signed out/, r.stderr);
+  assert.equal(auth.currentIdentity(Tenant), identity);
+  assert.ok(existsSync(home.storePath(Tenant, identity)));
+  assert.equal((await auth.access(Tenant, true)).identity, identity, 'the refresh token kept at the end still renews');
 });
 
 test('a renewal for another account is not kept, and the identity is signed out', async () => {

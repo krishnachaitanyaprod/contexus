@@ -239,8 +239,13 @@ async function revoke(tenant: string, identity: string): Promise<boolean> {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
-/** OAuth errors on a renewal that mean the access is gone (RFC 6749 §5.2), as Atlassian sends them. */
+/**
+ * OAuth errors on a renewal that mean the access is gone (RFC 6749 §5.2), as Atlassian sends them. Only invalid_grant
+ * says so in so many words; the others can also come from a fault on the way, so they count only when the same renewal,
+ * asked again after a pause, is refused the same way. No reply, 429 and 5xx are never lost access: nothing is removed.
+ */
 const Refused = new Set(['invalid_grant', 'invalid_request', 'unauthorized_client', 'invalid_client']);
+const AskAgainMs = Number(process.env.CONTEXUS_RENEW_PAUSE_MS ?? 1500);
 
 /** One process renews at a time: a rotated refresh token used twice could sign the identity out. */
 async function locked<T>(path: string, f: () => Promise<T>): Promise<T> {
@@ -249,8 +254,8 @@ async function locked<T>(path: string, f: () => Promise<T>): Promise<T> {
     try { closeSync(openSync(lock, 'wx', 0o600)); break; }
     catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-      try { if (Date.now() - statSync(lock).mtimeMs > 30_000) { rmSync(lock, { force: true }); continue; } } catch { continue; }
-      if (i > 300) throw new AuthError('another Contexus process has been renewing the token for over 30 seconds');
+      try { if (Date.now() - statSync(lock).mtimeMs > 90_000) { rmSync(lock, { force: true }); continue; } } catch { continue; }
+      if (i > 1000) throw new AuthError('another Contexus process has been renewing the token for over 100 seconds');
       await sleep(100);
     }
   }
@@ -277,13 +282,24 @@ export async function access(tenant: string, force = false): Promise<{ token: st
     const c = readJson<Client>(clientPath(tenant));
     if (!c) { lose(tenant, 'the registration is missing'); throw new SignedOut('the registration is missing; run contexus sources sign-in'); }
     let j: Record<string, unknown>;
-    try {
-      j = await json(await net(server.token_endpoint, {
-        method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: c.client_id }),
-      }), 'renewing the token');
-    } catch (e) {
+    const renew = async () => json(await net(server.token_endpoint, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t.refresh_token!, client_id: c.client_id }),
+    }), 'renewing the token');
+    const refusal = (e: unknown) => {
       const { code, status } = e as AuthError & { code?: string; status?: number };
+      return (status === 400 || status === 401) && code !== undefined && Refused.has(code) ? code : undefined;
+    };
+    try {
+      try { j = await renew(); }
+      catch (e) {
+        const first = refusal(e);
+        if (first === undefined || first === 'invalid_grant') throw e;
+        await sleep(AskAgainMs);
+        j = await renew(); // refused again the same way: lost access, below. Anything else: not known, nothing removed.
+      }
+    } catch (e) {
+      const code = refusal(e), status = (e as { status?: number }).status;
       // Atlassian answers a renewal after the app's access was removed with invalid_request (seen on the test site),
       // not only invalid_grant. A request that renewed before is refused only when the grant is gone, so any of
       // these, refused with 400 or 401, is lost access.
