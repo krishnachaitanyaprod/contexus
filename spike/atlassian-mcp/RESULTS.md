@@ -13,7 +13,7 @@ Status: **in progress.** Rounds are in [SEED.md](SEED.md); the tool is [spike.mj
 | 7 | Not AI summaries | Word for word; no Enriched tool | **Pass**: the text matches as typed. `getConfluenceContent` has `detail: ai_summary` and `summary`; Contexus must always send `detail: full` |
 | 8 | Versions and history | Pricing rules v1–v3; change log; comment edits | **Pass** for pages: three versions with their notes; v1 read back with PRICING-V1-ALDER. KAN-4's change log has 4 entries with from/to text, oldest first. A comment edit shows only `updated` on the comment; Jira keeps no earlier comment text |
 | 9 | Pagination | Small pages reach every item once | **Pass**: JQL with maxResults 3 used `nextPageToken` over KAN-1..3, 4..6, 7 with `isLast`. Confluence pages with limit 2: the cursor sits in `_links.next`, 2+2+1 pages, then no next link |
-| 10 | Change detection | After round 2, a query for "changed since" finds each change and nothing else, including a renamed page and a moved issue (new key, same id) | pending |
+| 10 | Change detection | After round 2, a sync reads each change and nothing else, including a renamed page; edits within one minute; no duplicates | **Pass on Free** (2026-12-24), see "Round 2" below. The move to another project (new key, same id) waits for Standard |
 | 11 | Deleted vs lost access | Round 3: does a deleted, trashed, purged, restricted or revoked item look different? If not, all are treated as inaccessible and removed | pending |
 | 12 | Credits | Meter before round 1 and the day after round 3; every tool used is checked against the Enriched list | **0 of 50 used** after sign-in and the reply-format probes, before the first sync (Atlassian Administration usage page, read by the site admin on 2026-12-24). Every tool called is on the client's read list and marked `readOnlyHint` by the server; none is Enriched. To read again after the complete synchronization tests (rounds 2 and 3) |
 | 13 | Rate limits | Headers and 429s | **Headers seen**: `x-ratelimit-limit: 250`, `-remaining`, and `-reset` (an epoch about a minute ahead). No 429 in 30 calls |
@@ -84,4 +84,27 @@ What the store holds after run 1:
 - **No `MUST-NOT-APPEAR`**: no Confluence comment or attachment text.
 - **No person**: the mention in SHOP-2's second comment is `[person]`; no display name, account id, `accountId` or `displayName` is in the file. The site's own address appears in each document's link.
 - Pricing rules holds versions 1 and 2 as recovered and 3 as observed. Each Jira issue holds one observed version, with its change log as sections.
+
+## Round 2 on Free (2026-12-24)
+
+Made through the site's own REST APIs in the admin's browser session, separately from Contexus, at 04:11 UTC: Pricing rules version 4 (PRICING-V4-DOGWOOD, note "v4"); on KAN-5 (SHOP-2) a fourth comment (SHOP2-C4-TERN) and " on 22 December" added to comment 1; KAN-4 (SHOP-1) moved to Done; new issue KAN-8 (SHOP-6, SHOP6-WILLOW); new page *Cafe invoicing* (CAFE-MAPLE); *Cart API: remove item* renamed *Cart API: remove a line*. Step 7, the move to VEND, waits for Standard. Two edits were added to test changes within one minute: *Cafe invoicing* version 2 (CAFE-MAPLE-V2) published a second after version 1, and labels `same-minute-a` and `same-minute-b` added to KAN-4 at 04:13:01 and 04:13:14, with a sync between them.
+
+Each sync was the product's own (`syncScopes` with the built readers), with the tools it called counted.
+
+| Sync | When (UTC) | Read | Result |
+|---|---|---|---|
+| 3 | 04:12:03, after the round-2 edits | KAN-4, KAN-5, KAN-8; Pricing rules, Cafe invoicing (and its version 1), Cart API | new versions: KAN-4 v2, KAN-5 v2, KAN-8 v1; Pricing rules v4, Cafe v1 recovered and v2 observed, Cart API v2. Nothing else read |
+| 4 | 04:13:08, after label a | KAN-4 | KAN-4 v3 (label a) |
+| 5 | 04:13:20, after label b, same minute | KAN-4 | KAN-4 v4 (label b). Jira showed the same updated minute as v3; read again because sync 4 read in that minute |
+| 6 | 04:14:02 | KAN-4, text unchanged | no new version |
+| 7 | 04:14:04 | nothing (lists only) | no change |
+
+The store after sync 7:
+
+- **Only what changed was read.** The others were listed and not read: KAN-1..3, 6, 7, the home page, *Cart service design* and the promo page each still hold the single version from the first sync.
+- **History kept.** Pricing rules v1–v4, each with its own check word (v4 does not hold PRICING-V3-CEDAR). KAN-5 v1 has three comments and no "on 22 December"; v2 has four, with comment 1 marked edited at 04:11. Cart API holds v1 titled "remove item" and v2 "remove a line": the same document, renamed. Cafe invoicing v1 holds CAFE-MAPLE without the v2 text.
+- **Within one minute.** Confluence: two versions a second apart are both held, since each has its own number. Jira: the two label edits made in one minute are v3 and v4, both timed 04:13 by Jira's minute.
+- **No duplicates.** 14 documents for 14 issues and pages; no section held twice; no version with the same text as the one before it; nothing removed.
+- **Unchanged:** KAN-6 90/90 and Cart service design 300/300; no `MUST-NOT-APPEAR`; no display name or account id in the file.
+- **Tools:** only the nine on the client's read list, each also marked `readOnlyHint` by the server; none is Enriched. Every request answered 200 (202 for the session notice). The credit meter is to be read again after round 3.
 
