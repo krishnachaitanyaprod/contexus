@@ -1,0 +1,42 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.krishnachaitanyaprod/contexus",
+  "title": "Contexus",
+  "description": "Project memory for coding agents: facts read from your code, with Jira and Confluence, kept locally.",
+  "version": "1.0.0-preview.4",
+  "repository": {
+    "url": "https://github.com/krishnachaitanyaprod/contexus",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "contexus",
+      "version": "1.0.0-preview.4",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    },
+    {
+      "registryType": "nuget",
+      "identifier": "Contexus",
+      "version": "1.0.0-preview.4",
+      "runtimeHint": "dnx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

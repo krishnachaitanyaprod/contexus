@@ -5,6 +5,10 @@ Not released. This page is what a person upgrading from preview.3 needs to know.
 
 ## New
 
+- **Set up through MCP, with nothing installed first.** `npx -y contexus@1.0.0-preview.4` (JavaScript and
+  TypeScript; Node.js) or `dnx Contexus@1.0.0-preview.4 -y --` (.NET, with or without JavaScript; the .NET 10 SDK and
+  Node.js) runs `init` and serves `mcp`. The READMEs start with it; installing a command is still there.
+
 - **Jira and Confluence beside the code** (Atlassian Cloud; optional). `contexus sources sign-in`, `sync`, `status`,
   `sign-out`. Read-only, through Atlassian's MCP server; kept on your machine outside every repository; deleted on
   sign-out or when the access is taken away. See [knowledge-store.md](knowledge-store.md) and [privacy.md](privacy.md).

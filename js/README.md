@@ -1,26 +1,83 @@
-# Contexus for JavaScript and TypeScript
+# Contexus
 
-See how your whole JavaScript or TypeScript system fits together, and let your AI coding tool see it too.
+A project memory bank for your AI coding agent, served over MCP.
 
-Contexus reads your code with the TypeScript compiler and writes what it finds into a `.ctx/` folder in the
-repository: what each service offers and calls, how the services connect across repositories, and what really
-runs when a route is handled. Every fact names its file and line. Nothing leaves your machine.
+Contexus reads your JavaScript or TypeScript repository with the TypeScript compiler and keeps what it finds as
+facts: what each service offers and calls, what runs when a route is handled, which tables it touches, how services
+connect across repositories. It can add what your Jira issues and Confluence pages say about that code. Your agent
+asks through MCP and gets answers that name their file and line, or their document and version. Everything is kept
+on your machine; no model, account or hosted service is needed.
 
-## Install
+## Set up with your agent
+
+Nothing has to be installed first; it needs Node.js 22.13 or later. In the repository:
 
 ```sh
-npm install -g contexus
+npx -y contexus@1.0.0-preview.4 init                                              # reads the code once and writes .ctx/
+claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.4 mcp    # Claude Code
+codex mcp add contexus -- npx -y contexus@1.0.0-preview.4 mcp                     # Codex
 ```
 
-Needs Node.js 22.13 or later. Or run it once without installing: `npx contexus index`.
+Any other agent that takes MCP servers is given the same thing as an entry:
 
-A repository that also holds C# or Visual Basic is read in the same run when the .NET tool is installed
-(`dotnet tool install -g Contexus --prerelease`; its own command is `contexus-dotnet`, so the two never meet on
-the path); without it, that code is said to be not read (docs/one-core.md). The two must be the same version:
-upgrade both (`npm install -g contexus`, `dotnet tool update -g Contexus --prerelease`). The first read after an
-upgrade reads the code again and says so.
+```json
+{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.4", "mcp"] } } }
+```
 
-## Use
+The agent starts the server in the repository's folder. It gets ten tools, among them `status` (what the memory is
+of, and whether the code changed since), `context`, `impact`, `evidence` and `memory`. Before every answer
+the code is checked against the last read, so a stale answer is said to be one. Your program is never run, and
+reading code sends nothing anywhere.
+
+### A repository that also holds C# or Visual Basic
+
+This package reads JavaScript and TypeScript. .NET code is read by the NuGet package `Contexus`, which holds the same
+server and reads both in one run: with the .NET 10 SDK, use `dnx Contexus@1.0.0-preview.4 -y --` in place of
+`npx -y contexus@1.0.0-preview.4` above. Or install it (`dotnet tool install -g Contexus --prerelease`; its command is
+`contexus-dotnet`) and this package finds it and reads the C# through it; the two must be the same version. Without
+it, the .NET code is said to be not read. Contexus installs no runtime.
+
+## Jira and Confluence beside the code (optional)
+
+The memory can also hold what your Jira issues and Confluence pages say, tied to the code they name. Atlassian Cloud
+only; access is read-only and you approve it in your own browser.
+
+1. Say what to read, in `.ctx/sources.json` in the repository (it holds no content and no secret):
+
+   ```json
+   { "atlassian": { "site": "https://<your-site>.atlassian.net",
+       "jira": { "projects": ["SHOP"], "issues": ["OPS-12"], "jql": ["project = PAY AND labels = checkout"] },
+       "confluence": { "spaces": ["ENG"], "pages": ["123456", { "id": "345678", "children": true }] },
+       "sync": { "auto": false, "freshness_minutes": 60 } } }
+   ```
+
+   Every list is optional: a project, single issues, a JQL filter, a space, a page, a page with the pages under it.
+
+2. Sign in and read them, with the same command you set up with (`CMD` is `npx -y contexus@1.0.0-preview.4`, or `contexus` when installed):
+
+   ```sh
+   CMD sources sign-in      # opens your browser; approve read-only access
+   CMD sources sync         # reads what sources.json chooses
+   CMD sources status       # who is signed in, what is held, when each choice last synced
+   ```
+
+3. Ask. Your agent now has the `memory` tool: the intent, knowledge and history of an issue, a page, a name, a file
+   or a change, each line with its address, version and basis. From a terminal: `CMD retrieve memory about=SHOP-12`.
+
+Documents are kept on this machine, outside every repository, and deleted when you sign out (`CMD sources sign-out`)
+or when a sync finds the access taken away. Documents not synced within `freshness_minutes` are left out of replies
+and said to be; `"auto": true` syncs before a question instead. No model is used: a document is tied to code only by
+exact names, paths, routes and issue keys.
+[How it works](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/knowledge-store.md) · [privacy, and how soon a removal of access is noticed](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/privacy.md)
+
+## Install as a command instead
+
+```sh
+npm install -g contexus@next     # the command is contexus
+```
+
+`contexus init --agent claude-code --agent codex` then reads the repository and adds the server to the agent's own
+file for the project. The same questions can be asked from a terminal:
 
 ```sh
 contexus index            # read the repository and write .ctx/
@@ -28,30 +85,13 @@ contexus link             # connect it to the other services of the system
 contexus find <words>     # find code by what it does: "place order"
 contexus brief <route>    # a route or function in a few plain sentences, and where each part is
 contexus brief <table>    # what adds, changes and deletes its rows, and from which routes and pages
-contexus brief            # the whole repository: projects, database, main parts, services, settings
 contexus flow <route>     # what happens when a route or function runs
 contexus callers <name>   # who calls a function (--up: back to the routes)
 contexus show <name>      # everything known about one thing
 ```
 
-Every command takes `--json`, so AI tools can use it directly. `contexus --help` lists them all.
-
-## Jira and Confluence beside the code (new in preview.4, optional)
-
-Contexus can keep what your Jira issues and Confluence pages say next to what the code does, and answer with both:
-
-```sh
-contexus sources sign-in                    # approve read-only access in your browser (Atlassian Cloud)
-contexus sources sync                       # read what .ctx/sources.json chooses
-contexus retrieve memory about=SHOP-12      # intent, knowledge and history for an issue, a page, a name, a file or a change
-```
-
-`.ctx/sources.json` names the site and what to read: projects, single issues, JQL filters, spaces, pages. Documents
-are read only through Atlassian's own read tools, kept on this machine outside every repository, and deleted when you
-sign out or the access is taken away. What a document says is tied to code only by exact names, paths, routes and
-issue keys, and is left out when it has not been synced lately. No model is used.
-[How it works](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/knowledge-store.md) ·
-[privacy](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/privacy.md)
+Every command takes `--json`. `contexus --help` lists them all. The first read after an upgrade reads the code again
+and says so.
 
 ## What it understands
 

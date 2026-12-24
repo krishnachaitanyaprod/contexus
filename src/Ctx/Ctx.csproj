@@ -20,7 +20,7 @@
     <ToolCommandName>contexus-dotnet</ToolCommandName>
     <PackageId>Contexus</PackageId>
     <Product>Contexus</Product>
-    <Description>Shows people and AI coding tools how a whole .NET system fits together: what each service offers and calls, how the services connect across repositories, and what really runs, as the C# compiler sees it. Writes plain files into the repository; nothing leaves the machine.</Description>
+    <Description>A project memory bank for AI coding agents, served over MCP: facts read from a whole .NET system as the C# compiler sees it (what each service offers and calls, how services connect, what really runs), with Jira and Confluence beside them. Kept on your machine; reading code sends nothing anywhere.</Description>
     <Authors>Chaitanya Mutyala</Authors>
     <Copyright>Copyright 2026 Chaitanya Mutyala</Copyright>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
@@ -29,7 +29,7 @@
     <RepositoryUrl>https://github.com/krishnachaitanyaprod/contexus.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
-    <PackageTags>contexus;dotnet-tool;roslyn;code-context;ai-agents;static-analysis;microservices;architecture</PackageTags>
+    <PackageTags>contexus;mcp;mcp-server;memory;dotnet-tool;roslyn;code-context;ai-agents;static-analysis;microservices;architecture</PackageTags>
     <!-- The compiler's messages in English only: the translations were a third of the package. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>

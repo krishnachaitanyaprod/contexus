@@ -22,10 +22,10 @@ Results are in four lists per area: **passed**, **failed**, **untested** (could 
 | 6 Correlation and conflicts | 18 | 0 | 1 | 3 |
 | 7 Security, encryption, personal data, credentials | 12 | 0 | 2 | 3 |
 | 8 Zero-credit tool restrictions | 6 | 0 | 1 | 0 |
-| 9 npm, NuGet, CLI, MCP | 16 | 0 | 2 | 1 |
-| **All** | **116** | **0** | **16** | **17** |
+| 9 npm, NuGet, CLI, MCP | 18 | 0 | 3 | 2 |
+| **All** | **118** | **0** | **17** | **18** |
 
-Before the last two rounds of work the totals were 80, 0, 20 and 16, then 105, 0, 18 and 17, then 114, 0, 16 and 17, then 115, 0, 16 and 17. Rows moved to passed only where a test or a run now
+Before the last two rounds of work the totals were 80, 0, 20 and 16, then 105, 0, 18 and 17, then 114, 0, 16 and 17, then 115, 0, 16 and 17, then 116, 0, 16 and 17. Rows moved to passed only where a test or a run now
 checks them; rows that were built since are new rows. Nothing untested or unsupported was counted as passed.
 
 Failed is empty now. Checks that failed when first run and were fixed are marked "after a fix" below: the removal of
@@ -241,14 +241,18 @@ YAML file, and the first read after an upgrade, and sentences inside a code bloc
 - Clean machines, in containers with one runtime each and the network off after the install: Node.js 24 and 22 without .NET; the .NET SDK 10 and 8 without Node.js. `scripts/clean-machine-check.sh`; SDK 8 by hand as the image's own user, because that SDK's first run fails for a user with no account in the image, before the package is touched.
 - The MCP server's `memory` reply on the real site is the command line's, byte for byte. Site 2.
 - Linux, in an arm64 container (Ubuntu 24.04, Node.js 24, .NET SDKs 8 and 10) from the committed tree: JavaScript suite 248 of 248 with 1 more skipped by design (it is for disks that do not tell `Load.ts` from `load.ts`), .NET suite 249 of 249 on .NET 8 and on .NET 10 (the first run on a real .NET 8 runtime), and the install check with the document tests through both installed programs. Not CI, not x64, not Node.js 22.
-- Dry runs: `npm publish --dry-run --tag next` (71 files, 436 kB) and `dotnet pack` (56.0 MB, 519 files). Nothing sent.
+- With nothing installed, the npm package started by `npx` from the package file: `init` in a repository never read, then the MCP server (10 tools, `status`, `impact`); and Claude Code 2.1.353 through `claude mcp add --scope project contexus -- npx … mcp` called both tools. In a repository that also holds C#, the reply says the .NET code was not read. By hand, on the final packages.
+- With nothing installed, the NuGet package started by `dnx` (.NET 10 SDK) from the package file: `init`, then the MCP server, which read C# and TypeScript in one run; and Claude Code through `claude mcp add … -- dnx … -y -- mcp` called both tools. `sources status` read the README's example `sources.json` through both. By hand, on the final packages.
+- Dry runs: `npm publish --dry-run --tag next` (71 files, 437 kB) and `dotnet pack` (56.0 MB, 519 files). Nothing sent.
 
 **Untested**
 - Windows: nothing was run there (no CI run; it needs your approval). Linux on x64 in CI likewise; see the Linux row above.
-- Codex: not installed on this machine, so not run for preview.4 (it was for preview.3).
+- Codex: not installed on this machine, so not run for preview.4 (it was for preview.3). The `codex mcp add` line in the README is from Codex's documentation, not from a run.
+- The commands as the README writes them, `npx -y contexus@1.0.0-preview.4` and `dnx Contexus@1.0.0-preview.4 -y --`: they fetch from npm and NuGet, where preview.4 is not published. The same commands were run with the package files in place of the names.
 
 **Unsupported**
 - Any language reader beyond those of preview.3.
+- An agent entry written by `init --agent` that starts without an installed command: it writes `contexus` or `contexus-dotnet`. Started through `npx` or `dnx`, the agent's own `mcp add` command is used instead (README). Proposed for preview.5 in `docs/preview-5-unified-install.md`.
 
 ## Not done, and why
 

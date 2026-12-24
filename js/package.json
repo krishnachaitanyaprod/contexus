@@ -1,7 +1,8 @@
 {
   "name": "contexus",
   "version": "1.0.0-preview.4",
-  "description": "See how your JavaScript and TypeScript system fits together, and let your AI coding tool see it too: routes, calls, services and settings read from the code into a .ctx/ folder.",
+  "mcpName": "io.github.krishnachaitanyaprod/contexus",
+  "description": "A project memory bank for AI coding agents, served over MCP: facts read from your JavaScript and TypeScript code (routes, calls, services, tables, settings), with Jira and Confluence beside them, kept on your machine.",
   "type": "module",
   "bin": {
     "contexus": "bin/contexus.js"
@@ -22,6 +23,9 @@
     "prepack": "npm run build"
   },
   "keywords": [
+    "mcp",
+    "mcp-server",
+    "memory",
     "context",
     "ai",
     "coding-agent",

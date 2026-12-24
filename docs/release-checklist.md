@@ -30,7 +30,7 @@ For 1.0.0-preview.4, what is verified, what must still be done and what ships as
 
 `install-check.sh` fails when a package holds tests, evaluations, the sandbox, reader sources, debug symbols of
 the tool, or a file that names the folder it was built in; and when a licence, notice or entry file is missing.
-Sizes at 1.0.0-preview.4: npm 436 kB (71 files), NuGet 56.0 MB (519 files: two .NET builds, each with the
+Sizes at 1.0.0-preview.4: npm 437 kB (71 files), NuGet 56.0 MB (519 files: two .NET builds, each with the
 compiler, and the core with the TypeScript compiler). At 1.0.0-preview.3: npm 370 KB (57 files), NuGet 54.6 MB (491 files).
 
 ## macOS
@@ -58,7 +58,7 @@ For 1.0.0-preview.4 (branch `preview-4`, not pushed, so no CI run at all) on the
 | `OLD_NUPKG=<folder> OLD_NPM=<contexus-1.0.0-preview.3.tgz> scripts/install-check.sh …` | passed: contents, each alone, both, the document tests through each installed program, upgrade of each from 1.0.0-preview.3 (built from `milestone-1`; never published), `-g` for both |
 | `npm audit --omit=dev`, `dotnet list src/Ctx package --vulnerable --include-transitive` | no known advisory |
 | `scripts/clean-machine-check.sh …` | passed on `node:24` and `node:22`, `sdk:10.0`; `sdk:8.0` by hand as the image's own user (that SDK's first run fails for a user with no account in the image). A run started straight after another can find the shared folder empty in the container: run it again |
-| `npm publish --dry-run --tag next` | 71 files, 436.1 kB packed; nothing sent |
+| `npm publish --dry-run --tag next` | 71 files, 437 kB packed (the size of the file the install check packed; the dry run was made before the last README change); nothing sent |
 | `dotnet pack src/Ctx -c Release -o <folder>` | Contexus.1.0.0-preview.4.nupkg, 56.0 MB; not pushed |
 
 An earlier version that was never published is checked from package files: build it from its branch in a worktree

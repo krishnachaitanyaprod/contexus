@@ -5,7 +5,7 @@ added from here: only a fix for a failure found by the checks below.
 
 This page has three lists that are kept apart: what was checked and works, what must be done before a release, and
 what the release ships with as a known limit. The rows behind it are in
-[preview-4-validation.md](preview-4-validation.md) (116 passed, 0 failed, 16 untested, 17 unsupported); the commands
+[preview-4-validation.md](preview-4-validation.md) (118 passed, 0 failed, 17 untested, 18 unsupported); the commands
 are in [release-checklist.md](release-checklist.md).
 
 ## 1. Verified
@@ -33,6 +33,7 @@ issues, 5 pages), read with the packaged command.
 | A machine with only Node.js, and one with only .NET, with no network after the install | `scripts/clean-machine-check.sh` (Linux containers) |
 | No known advisory in either package's dependencies | `npm audit --omit=dev`, `dotnet list package --vulnerable` |
 | Claude Code calls `status`, `impact` and `memory` through the installed server | by hand, Claude Code 2.1.353 |
+| Set up with nothing installed: `npx` (npm package) and `dnx` (NuGet package), `init` then the MCP server, in Claude Code | by hand, from the package files; see section 6 |
 | Everything preview.3 did | the preview.3 tests, all still in the suites |
 
 | Platform | JavaScript suite | .NET suite | Install check | Clean-machine check |
@@ -56,6 +57,7 @@ None of these is a known defect in the code. Each needs a person, an approval or
 | B2 | **Linux on x64, in CI.** Linux was run locally in an arm64 container only, on Node.js 24 and not 22, and without the upgrade from preview.1 | the same push | the three CI jobs are green on Linux |
 | B3 | **The Rovo credit meter.** It read 0 of 50 before the second sign-in. About ten syncs and three direct read calls followed | you, as site admin | it still reads 0; read once more a day later, since Atlassian may post usage late |
 | B4 | **Atlassian's terms** (compliance questions 1, 2, 10 and what is left of 9): whether a local copy may be kept and for how long, whether the Developer Terms apply, whether the Rovo MCP server may be used to sync | Atlassian's answer, or your acceptance of the risk for a preview | each is answered or knowingly accepted, and written into [preview-4-compliance.md](preview-4-compliance.md) |
+| B6 | **The registry name** `io.github.krishnachaitanyaprod/contexus` is now inside both packages. It cannot be changed once listed | you | you confirm it, or name another before publishing (the packages are then built again) |
 | B5 | **The release itself:** the tag, the publish to npm (`--tag next`) and NuGet, the package pages | you | you decide to; nothing here does it |
 
 Not blockers, by your decisions: encrypting the store (warn only, question 3), a renewal before every answer
@@ -106,14 +108,15 @@ accepted one for hours after the app was removed.
 
 ## 4. The two packages to validate
 
-Built from commit 8ea6b24, the last to change what is packed (one line of a note; the packages built before it are
+Built from the commit that made MCP setup the first thing in both READMEs and added the registry's name to both
+packages (README, description and search words only; no code changed since 8ea6b24; the packages built before are
 superseded), and checked by `scripts/install-check.sh` and `scripts/clean-machine-check.sh`. They
 hold no documentation page, so later changes to `docs/` do not change them.
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `contexus-1.0.0-preview.4.tgz` (npm) | 436,270 bytes, 71 files | `74def138023935d927162086a803ee864bec291aaa701ee8351c0bb495583239` |
-| `Contexus.1.0.0-preview.4.nupkg` (NuGet) | 56,044,008 bytes, 519 files | `823a6d13c3810d9437c4307e1aa1fc8662cd7ebe6538fea04ab3603d273901e1` |
+| `contexus-1.0.0-preview.4.tgz` (npm) | 437,232 bytes, 71 files | `b6f68fb8dd970807310df0afba765b388771a7d5d6b1e273f3c7d02344795b80` |
+| `Contexus.1.0.0-preview.4.nupkg` (NuGet) | 56,045,590 bytes, 519 files | `63c0bf0d0356a73064d55a3f3c2f618cb023d5144e17c885d1136cc73ac7a7a7` |
 
 Neither file is in the repository. Whoever validates on another machine is given the two files and checks the sums
 first. A package built again from the same commit can differ in its bytes (file times); what is published must be
@@ -165,3 +168,27 @@ account's folder under `%LOCALAPPDATA%\contexus\knowledge` is gone.
 - Deleting a store while a file of it is open: handled after the sync closes it; never run on Windows.
 - The sync lock: left by a killed sync, it is taken over by asking whether the process still runs.
 - Opening the browser at sign-in (`cmd /c start`), and the BitLocker check.
+
+## 6. Installation paths
+
+"Run" means run on macOS with the final packages, from the package files (preview.4 is on no registry).
+
+| Path | Needs | State |
+|---|---|---|
+| `npx -y contexus@1.0.0-preview.4 init`, then the agent's `mcp add … -- npx -y contexus@1.0.0-preview.4 mcp` | Node.js 22.13 or later | run, raw and in Claude Code. JavaScript and TypeScript only: .NET code is said to be not read |
+| `dnx Contexus@1.0.0-preview.4 -y -- init`, then `mcp add … -- dnx Contexus@1.0.0-preview.4 -y -- mcp` | the .NET 10 SDK and Node.js | run, raw and in Claude Code. Reads C#, Visual Basic, JavaScript and TypeScript in one run |
+| `npm install -g contexus@next`, then `contexus init --agent …` | Node.js | run by the install check and in Claude Code |
+| `dotnet tool install -g Contexus --prerelease`, then `contexus-dotnet init --agent …` | the .NET SDK 8, 9 or 10, and Node.js | run by the install check, on the .NET 10 SDK; the .NET 8 SDK in a container |
+| Both installed, the same version | both | run by the install check: `contexus` reads C# through the tool |
+| Any path in Codex | | not run: Codex is not on this machine |
+| Any path on Windows | | not run |
+
+Limits of setting up with nothing installed:
+- The repository is read once with `init` before the agent can ask; the server does not read a repository that was
+  never read, and its message names `contexus init`, not the `npx` or `dnx` form.
+- `init --agent` writes an entry that needs an installed command, so the agent's own `mcp add` command is used.
+- The version is written into the command. `npx` and `dnx` fetch the package at first use and need the network then.
+- `dnx` is part of the .NET 10 SDK. With .NET 8 or 9 the tool is installed first.
+
+What is proposed to remove these is in [preview-5-unified-install.md](preview-5-unified-install.md); what the MCP
+Registry asks for and what is prepared, in [mcp-registry.md](mcp-registry.md).
