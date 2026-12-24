@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const bin = join(here, '..', 'bin', 'contexus.js');
 let dir, homeDir, k, kh;
-const env = () => ({ ...process.env, CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_HOME: homeDir });
+// Atlassian is never reached from here: the MCP address is a closed port on this machine, so a sync fails as a network
+// failure does, which removes nothing.
+const env = () => ({ ...process.env, CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_HOME: homeDir, CONTEXUS_ATLASSIAN_MCP: 'http://127.0.0.1:9/v2/mcp' });
 const run = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: env() });
 const ask = (tool, ...args) => { const r = run(dir, 'retrieve', tool, 'format=json', ...args); assert.equal(r.status, 0, r.stderr + r.stdout); return JSON.parse(r.stdout); };
 const text = (tool, ...args) => { const r = run(dir, 'retrieve', tool, ...args); assert.equal(r.status, 0, r.stderr + r.stdout); return r.stdout; };
@@ -53,6 +55,9 @@ before(async () => {
   mkdirSync(home.tenantDir(Tenant), { recursive: true });
   writeFileSync(join(home.tenantDir(Tenant), 'identity'), 'acct-1\n');
   kh = k.open(home.storePath(Tenant, 'acct-1'), Tenant, 'acct-1');
+  // Signed in, with a token that is still good: a sync gets as far as the network.
+  writeFileSync(join(home.tenantDir(Tenant), 'acct-1', 'tokens.json'), JSON.stringify({ access_token: 'a', refresh_token: 'r', expires_at: new Date(Date.now() + 3600_000).toISOString(),
+    scope: 'read:jira:agent-interface', obtained_at: new Date().toISOString(), identity: 'acct-1' }), { mode: 0o600 });
   issueVersion(1, '2026-01-10T09:00:00Z', 'recovered', 'A cart total is doubled.', 'ISSUE-V1-MARKER');
   issueVersion(2, '2026-07-01T09:00:00Z', 'observed', 'A cart total is tripled now.', 'ISSUE-V2-MARKER');
   pageVersion(1, '2026-02-01T09:00:00Z', 'recovered', 'Discounts never apply twice. PAGE-MARKER-4410');
@@ -202,9 +207,9 @@ test('automatic sync runs only when turned on and due, and never blocks the answ
     assert.ok(!ask('impact', 'entity=addToCart').notes.some(n => /automatic sync/.test(n)), 'off by default');
     writeFileSync(cfg, JSON.stringify({ atlassian: { ...JSON.parse(was).atlassian, sync: { auto: true, freshness_minutes: 60 } } }));
     assert.ok(!ask('impact', 'entity=addToCart').notes.some(n => /automatic sync/.test(n)), 'synced a moment ago: not due');
-    writeFileSync(cfg, JSON.stringify({ atlassian: { ...JSON.parse(was).atlassian, jira: { projects: ['ORD', 'PAY'] }, sync: { auto: true, freshness_minutes: 60 } } }));
+    writeFileSync(cfg, JSON.stringify({ atlassian: { ...JSON.parse(was).atlassian, jira: { projects: ['ORD', 'PAY'] }, sync: { auto: true, freshness_minutes: 60, timeout_seconds: 2 } } }));
     const r = ask('impact', 'entity=addToCart');
-    assert.ok(r.notes.some(n => /the automatic sync failed: .*reader is not built.*answering from what was synced before/.test(n)), JSON.stringify(r.notes));
+    assert.ok(r.notes.some(n => /the automatic sync did not finish within 2 s and was stopped; answering from what was synced before/.test(n)), JSON.stringify(r.notes));
     assert.ok(r.items.some(i => i.source), 'answered from what was synced');
   } finally { writeFileSync(cfg, was); }
 });
@@ -215,7 +220,11 @@ test('sources status says what is configured, who is signed in, where it is kept
   const s = JSON.parse(r.stdout);
   assert.deepEqual([s.tenant, s.identity_signed_in, s.store.startsWith(homeDir), s.scopes.map(x => [x.scope, x.documents])],
     [Tenant, true, true, [['jira:project:ORD', 1], ['confluence:space:ENG', 1]]]);
-  assert.equal(run(dir, 'sources', 'sync').status, 2);
+  // Atlassian cannot be reached: the sync fails, and nothing held is removed.
+  const sy = run(dir, 'sources', 'sync');
+  assert.equal(sy.status, 1, sy.stderr);
+  assert.match(sy.stdout, /jira:project:ORD: partial; .* 0 removed\n  listing jira:project:ORD stopped: initialize: no reply from Atlassian/);
+  assert.deepEqual(JSON.parse(run(dir, 'sources', 'status', '--json').stdout).scopes.map(x => x.documents), [1, 1]);
 });
 
 test('on confirmed loss of access a document is gone from every reply and from its history, and its text from the file', () => {

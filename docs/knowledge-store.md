@@ -1,6 +1,6 @@
 # The knowledge store: documents beside the code
 
-Since preview.4 (Phase 1). This page is the contract between a source's connector (Jira, Confluence: not built yet)
+Since preview.4 (Phase 1). This page is the contract between a source's reader (Jira, Confluence)
 and the core. The code in `js/src/knowledge/`; the checks in `js/test/documents.test.js`.
 
 ## Where it is, and where it never is
@@ -77,8 +77,24 @@ with other text.
 
   A failed request removes nothing, and a stopped sync carries on from where it stopped. Everything stored has email
   addresses replaced by `[email]`, and mentions and account ids by `[person]`; a name written as plain words is not
-  recognised. The Jira and Confluence
-  readers (connectors.ts) wait for the spike's tool list; until they are built, sync says so and exits 2.
+  recognised.
+- The readers (jira.ts, confluence.ts), built from the replies recorded on a test site (spike/atlassian-mcp/RESULTS.md):
+  - Both call Atlassian's MCP server tools by name (`?tools=all`), only those on the client's read list, and only when
+    the server marks them `readOnlyHint`. Confluence text is always asked for in full (`detail: "full"`): Atlassian's
+    summary and AI summary are refused by the client.
+  - Jira, per project: listed by JQL in pages; each issue's type, status, priority, labels, components, fix versions,
+    description, comments, and change log (each change with the value before and after; a change of who an issue is
+    assigned to or reported by, or of any field whose values are accounts, says only that it changed). Jira gives no
+    version number and its `updated` comes only to the minute: a version is one state read, numbered here in the order
+    read and timed by `updated`; an issue is read again when `updated` differs or the last read was in that minute, and
+    the same text read again is not a new version. Jira keeps no earlier text of a comment, so no earlier version of an
+    issue is put together.
+  - Confluence, per space or page: current pages, each as markdown split at its headings, and each earlier version
+    Confluence keeps, read from Confluence. Comments and attachments are not read. Blog posts, whiteboards, databases
+    and live docs are not read in this version.
+  - Jira falls back to HTML when a body holds a mention or a panel; it is turned into markdown, mentions into `[person]`.
+  - "Cannot be read" is taken only from Atlassian's own answer: 404 or 403, or JQL saying the project does not exist;
+    any other error removes nothing.
 - Automatic, only with `"auto": true`: before a question through the CLI or MCP, scopes last synced longer ago than
   `freshness_minutes` are synced by `contexus sources sync --auto` in a separate process, stopped after
   `timeout_seconds`. A failed or stopped sync is said in the reply, which is answered from what was synced before.

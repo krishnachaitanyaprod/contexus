@@ -19,7 +19,7 @@ let homeDir, repo, base, srv, auth, mcpMod, engine, k, home;
 // --- the stand-in ---------------------------------------------------------------
 const fake = {
   registrations: [], authorizations: [], codes: new Map(), refresh: new Map(), access: new Map(), refreshes: 0, revoked: [],
-  expiresIn: 3600, grantScope: null, tools: [], fail429: new Set(), sub: Account,
+  expiresIn: 3600, grantScope: null, tools: [], args: [], lists: [], notReadOnly: new Set(), reply: null, fail429: new Set(), sub: Account,
 };
 const jwt = (sub) => `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub, iat: 1 })).toString('base64url')}.${randomBytes(8).toString('base64url')}`;
 function issue(scope) {
@@ -67,8 +67,16 @@ async function handle(req, res) {
     const m = JSON.parse(await body(req));
     if (!('id' in m)) { res.writeHead(202); return res.end(); }
     if (m.method === 'initialize') return send(res, 200, { jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-06-18', serverInfo: { name: 'stand-in' }, capabilities: {} } }, { 'mcp-session-id': 's1' });
+    if (m.method === 'tools/list') {
+      fake.lists.push(u.search);
+      const names = ['searchJiraIssuesUsingJql', 'getJiraIssue', 'listJiraIssueComments', 'listJiraIssueChangelogs', 'listConfluenceSpaces', 'listConfluenceContent',
+        'getConfluenceContent', 'listConfluenceContentVersions', 'getConfluenceContentVersion', 'createJiraIssue'];
+      return send(res, 200, { jsonrpc: '2.0', id: m.id, result: { tools: names.map(name => ({ name, annotations: { readOnlyHint: !name.startsWith('create') && !fake.notReadOnly.has(name) } })) } });
+    }
     if (m.method === 'tools/call') {
       fake.tools.push(m.params.name);
+      fake.args.push(m.params.arguments);
+      if (fake.reply) { const r = fake.reply(m.params.name, m.params.arguments); if (r) return send(res, 200, { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(r.body) }], isError: r.isError === true } }); }
       if (fake.fail429.has(m.params.name)) { fake.fail429.delete(m.params.name); return send(res, 429, { error: 'slow down' }, { 'retry-after': '0' }); }
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       return res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: `called ${m.params.name}` }] } })}\n\n`);
@@ -169,14 +177,24 @@ test('the MCP client calls only read tools, renews once on 401, waits out 429, a
   await assert.rejects(m.call('deleteJiraIssue', {}), /not a read tool/);
   await assert.rejects(m.call('getTeamworkGraphContext', {}), /not a read tool/, 'a tool that uses Rovo credits is refused');
   await assert.rejects(m.call('executeRead', {}), /not a read tool/);
+  await assert.rejects(m.call('getConfluenceContent', { contentId: '1', detail: 'ai_summary' }), /only the full text/, 'an AI summary is never asked for');
+  await assert.rejects(m.call('getConfluenceContent', { contentId: '1' }), /detail "full" must be asked for/);
+  await assert.rejects(m.call('getConfluenceContent', { contentId: '1', detail: 'full', content_format: 'url' }), /refused/);
+  fake.notReadOnly.add('listJiraIssueChangelogs');
+  await assert.rejects(m.call('listJiraIssueChangelogs', { issueIdOrKey: '1' }), /not marked read-only by the server/);
+  fake.notReadOnly.clear();
   assert.equal(fake.tools.length, n, 'nothing refused reached the server');
+  assert.ok(fake.lists.length > 0 && fake.lists.every(q => q === '?tools=all'), 'every tool is reached by its own name');
   // The server no longer takes the token: renewed once, then the call goes through.
   fake.access.clear();
   const r = await m.call('getJiraIssue', { issueIdOrKey: 'SHOP-1' });
   assert.equal(r.text, 'called getJiraIssue');
   fake.fail429.add('searchJiraIssuesUsingJql');
   assert.equal((await m.call('searchJiraIssuesUsingJql', { jql: 'project = SHOP' })).text, 'called searchJiraIssuesUsingJql');
-  assert.equal((await m.call('getConfluenceContent', { id: '1' }, 'executeRead')).text, 'called executeRead');
+  fake.reply = () => ({ isError: true, body: { error: true, message: 'Issue "9" not found', statusCode: 404 } });
+  const gone = await m.call('getJiraIssue', { issueIdOrKey: '9' });
+  assert.deepEqual([gone.isError, gone.status], [true, 404], 'the status inside an error reply is read');
+  fake.reply = null;
   assert.ok(m.calls.some(c => c.status === 429) && m.calls.some(c => c.status === 401));
 });
 

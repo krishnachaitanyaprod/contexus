@@ -25,6 +25,13 @@ export interface Read {
 }
 export interface Connector {
   source: 'jira' | 'confluence';
+  /**
+   * 'source' (the default): the source numbers its versions, and Listed.version is that number. 'observed': it does not
+   * (Jira); Listed.updated says when it last changed, to `precisionMs`, and each different text read is a new version
+   * numbered here in the order read. One read again with the text held is not a new version.
+   */
+  numbering?: 'source' | 'observed';
+  precisionMs?: number;
   /** One page of a scope's documents. */
   list(scope: string, cursor: string | null): Promise<{ items: Listed[]; next: string | null } | Gone>;
   /** The document as it is now. */
@@ -131,18 +138,23 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
     for (const it of todo) {
       try {
         const held = db.prepare('SELECT max(number) AS n FROM versions WHERE doc = ? AND held = 1').get(it.id) as { n: number | null };
-        const had = db.prepare('SELECT scope FROM documents WHERE id = ?').get(it.id) as { scope: string } | undefined;
-        if (held.n === null || it.version > held.n || had?.scope !== res.scope) {
+        const had = db.prepare('SELECT scope, checked_at FROM documents WHERE id = ?').get(it.id) as { scope: string; checked_at: string } | undefined;
+        if (held.n === null || had?.scope !== res.scope || changed(db, connector, it, held.n, had.checked_at)) {
           const cur = await connector.read(it.id);
           if (isGone(cur) || cur.trashed) {
             // Listed a moment ago, refused now: the access changed during the sync. Or put in the trash, which is taken
             // for deleted: it may never come back, and the person who trashed it meant it gone. Not kept, history included.
             if (had) { k.forget(db, it.id, isGone(cur) ? `it cannot be read (${cur.gone})` : 'it was put in the trash'); res.removed++; }
           } else {
-            put(db, cur, res.scope, 'observed', now());
-            // A document moved from another configured scope keeps its history; only where it is changes.
-            db.prepare('UPDATE documents SET scope = ?, key = ?, title = ?, url = ? WHERE id = ?').run(res.scope, cur.doc.key, cur.doc.title === null ? null : scrub(cur.doc.title), cur.doc.url, it.id);
-            res.read++;
+            if (connector.numbering === 'observed') {
+              // Numbered here: the text read is a new version only when it differs from the newest held.
+              const last = db.prepare('SELECT number, body_hash FROM versions WHERE doc = ? ORDER BY number DESC LIMIT 1').get(it.id) as { number: number; body_hash: string | null } | undefined;
+              const fresh = scrubbed(cur, res.scope);
+              if (last?.body_hash !== k.bodyHash(fresh.sections)) {
+                k.putVersion(db, fresh.doc, { ...cur.version, number: (last?.number ?? 0) + 1, how: 'observed', observed_at: now() }, fresh.sections, fresh.entities, cur.edges);
+                res.read++;
+              }
+            } else { put(db, cur, res.scope, 'observed', now()); res.read++; }
             const hist = await connector.history(it.id);
             const have = new Set((db.prepare('SELECT number FROM versions WHERE doc = ?').all(it.id) as { number: number }[]).map(r => r.number));
             let n = 0;
@@ -154,6 +166,9 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
               if (v === null || isGone(v)) { k.knowVersion(db, doc, { number: h.number, source_time: h.time, how: 'recovered' }); res.not_held++; }
               else { put(db, v, res.scope, 'recovered', null); res.versions++; }
             }
+            // A document moved from another configured scope keeps its history; only where it is changes. Set after the
+            // earlier versions, which may come without the current title.
+            db.prepare('UPDATE documents SET scope = ?, key = ?, title = ?, url = ? WHERE id = ?').run(res.scope, cur.doc.key, cur.doc.title === null ? null : scrub(cur.doc.title), cur.doc.url, it.id);
             k.setState(db, it.id, 'visible', now());
           }
         }
@@ -193,9 +208,28 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
 /** Whether a document read now belongs to a configured scope: only when a list of that scope in this sync held it. */
 const scopeHolds = (scope: string, _r: Read, listedIn: string | undefined) => listedIn === scope;
 
+/**
+ * Whether a listed document may have changed since the newest version held. With the source's own numbers: a higher
+ * number. Without (Jira): another "updated" time than the one held, or the same one when the last check was made within
+ * its precision of it, since a change later in that same minute shows the same time.
+ */
+function changed(db: Database, c: Connector, it: Listed, held: number, checkedAt: string): boolean {
+  if (c.numbering !== 'observed') return it.version > held;
+  const v = db.prepare('SELECT source_time FROM versions WHERE doc = ? AND number = ?').get(it.id, held) as { source_time: string } | undefined;
+  const listed = Date.parse(it.updated);
+  if (!v || Number.isNaN(listed) || listed !== Date.parse(v.source_time)) return true;
+  return Date.parse(checkedAt) < listed + (c.precisionMs ?? 0);
+}
+
+function scrubbed(r: Read, scope: string) {
+  return {
+    sections: r.sections.map(s => ({ ...s, title: s.title === null ? null : scrub(s.title), text: scrub(s.text) })),
+    entities: r.entities.map(e => ({ ...e, name: scrub(e.name) })),
+    doc: { ...r.doc, title: r.doc.title === null ? null : scrub(r.doc.title), scope },
+  };
+}
+
 function put(db: Database, r: Read, scope: string, how: 'observed' | 'recovered', observedAt: string | null): void {
-  const sections = r.sections.map(s => ({ ...s, title: s.title === null ? null : scrub(s.title), text: scrub(s.text) }));
-  const entities = r.entities.map(e => ({ ...e, name: scrub(e.name) }));
-  const doc = { ...r.doc, title: r.doc.title === null ? null : scrub(r.doc.title), scope };
+  const { sections, entities, doc } = scrubbed(r, scope);
   k.putVersion(db, doc, { ...r.version, how, observed_at: observedAt ?? undefined }, sections, entities, r.edges);
 }

@@ -1,23 +1,36 @@
 // A client for Atlassian's MCP server over streamable HTTP, that can only read. Every tool it calls must be on the list
 // below: tools that read or search Jira and Confluence and are not marked by Atlassian as using Rovo credits. A tool
 // that writes, deletes, manages, or uses credits cannot be called from here, whatever the token would allow.
+//
+// The server's default tool list reaches most tools only through a generic "executeRead"; asked with ?tools=all it
+// lists each tool by name with its own annotations, and those are what this client calls. Before the first call it
+// reads that list, and refuses a tool the server does not mark readOnlyHint.
 import * as auth from './auth.js';
 
 /** Read and search tools only, none of them "Enriched" (Atlassian's mark for tools that use Rovo credits). */
 export const ReadTools = new Set([
-  'getAccessibleAtlassianResources',
-  'listJiraProjects', 'searchJiraIssuesUsingJql', 'getJiraIssue', 'listJiraIssueComments', 'listJiraIssueChangelogs',
-  'listConfluenceSpaces', 'getConfluenceSpace', 'searchConfluence', 'listConfluenceContent', 'getConfluenceContent',
+  'searchJiraIssuesUsingJql', 'getJiraIssue', 'listJiraIssueComments', 'listJiraIssueChangelogs',
+  'listConfluenceSpaces', 'listConfluenceContent', 'getConfluenceContent',
   'listConfluenceContentVersions', 'getConfluenceContentVersion',
 ]);
-/** v2 reaches most tools through these two; the tool they name is held to the same list. */
-const Discovery = new Set(['discover', 'executeRead']);
+
+/**
+ * Arguments a tool may not be given. getConfluenceContent can return an AI summary of a page (detail: ai_summary) or
+ * an excerpt; only the full text is ever asked for, so nothing written by a model is taken for what a page says.
+ */
+function checkArgs(tool: string, args: Record<string, unknown>): void {
+  if ('detail' in args && args.detail !== 'full') throw new McpError(`${tool}: only the full text is read (detail "${String(args.detail)}" is refused)`, 'not-allowed');
+  if (tool === 'getConfluenceContent' && args.detail !== 'full') throw new McpError(`${tool}: detail "full" must be asked for`, 'not-allowed');
+  for (const k of ['content_format', 'responseContentFormat']) if (k in args && args[k] !== 'markdown' && args[k] !== 'html') throw new McpError(`${tool}: ${k} "${String(args[k])}" is refused`, 'not-allowed');
+  for (const k of ['includeEditableFields', 'draft', 'reactionDetail']) if (k in args && args[k] !== false && args[k] !== 'none') throw new McpError(`${tool}: ${k} is not asked for`, 'not-allowed');
+}
 
 export class McpError extends Error {
   constructor(message: string, readonly kind: 'transient' | 'refused' | 'protocol' | 'not-allowed', readonly status?: number) { super(message); }
 }
 
-export interface Reply { isError: boolean; text: string; structured: unknown }
+/** A tool's reply. `status` is the HTTP status Atlassian's tool reports for an error ({"error":true,"statusCode":404}). */
+export interface Reply { isError: boolean; text: string; structured: unknown; status?: number; json?: unknown }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const Protocol = '2025-06-18';
@@ -26,6 +39,7 @@ export class Mcp {
   private session: string | null = null;
   private ready = false;
   private id = 1;
+  private readOnly: Map<string, boolean> | null = null;
   /** Every request's outcome, for the sync's own record: tool, status, milliseconds. Never a body or a token. */
   readonly calls: { tool: string; status: number; ms: number; retried: number }[] = [];
 
@@ -40,13 +54,14 @@ export class Mcp {
         authorization: `Bearer ${token}`, 'mcp-protocol-version': Protocol };
       if (this.session) headers['mcp-session-id'] = this.session;
       let res: Response;
-      try { res = await fetch(auth.resource(), { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(this.timeoutMs) }); }
+      try { res = await fetch(endpoint(), { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(this.timeoutMs) }); }
       catch (e) {
         this.calls.push({ tool, status: 0, ms: Date.now() - started, retried: attempt });
         if (attempt + 1 >= this.tries) throw new McpError(`${tool}: no reply from Atlassian (${(e as Error).message})`, 'transient');
         await sleep(backoff(attempt)); continue;
       }
       this.calls.push({ tool, status: res.status, ms: Date.now() - started, retried: attempt });
+      await pace(res.headers);
       const sid = res.headers.get('mcp-session-id');
       if (sid) this.session = sid;
       if (res.status === 401 && !renewed) { renewed = true; ({ token } = await auth.access(this.tenant, true)); continue; }
@@ -73,16 +88,25 @@ export class Mcp {
     this.ready = true;
   }
 
-  /** Calls a read tool. `via` names the v2 discovery tool that reaches it, when it is not exposed directly. */
-  async call(tool: string, args: Record<string, unknown>, via?: 'executeRead'): Promise<Reply> {
+  /** Calls a read tool by name. An error Atlassian's tool says is passing (429, 5xx) is tried again, like a failed request. */
+  async call(tool: string, args: Record<string, unknown>): Promise<Reply> {
     if (!ReadTools.has(tool)) throw new McpError(`${tool} is not a read tool Contexus may call`, 'not-allowed');
-    if (via && !Discovery.has(via)) throw new McpError(`${via} is not a way to reach a tool`, 'not-allowed');
+    checkArgs(tool, args);
     if (!this.ready) await this.start();
-    const params = via ? { name: via, arguments: { tool, arguments: args } } : { name: tool, arguments: args };
-    const r = await this.post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params }, tool);
-    if (r?.error) throw new McpError(`${tool}: ${JSON.stringify(r.error).slice(0, 300)}`, 'protocol');
-    const result = (r?.result ?? {}) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
-    return { isError: result.isError === true, text: (result.content ?? []).filter(c => c.type === 'text').map(c => c.text ?? '').join('\n'), structured: result.structuredContent ?? null };
+    if (!this.readOnly) this.readOnly = new Map((await this.tools()).map(t => [t.name, (t.annotations as { readOnlyHint?: boolean } | undefined)?.readOnlyHint === true]));
+    if (this.readOnly.get(tool) !== true) throw new McpError(`${tool} is ${this.readOnly.has(tool) ? 'not marked read-only' : 'not offered'} by the server; not called`, 'not-allowed');
+    for (let attempt = 0; ; attempt++) {
+      const r = await this.post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name: tool, arguments: args } }, tool);
+      if (r?.error) throw new McpError(`${tool}: ${JSON.stringify(r.error).slice(0, 300)}`, 'protocol');
+      const result = (r?.result ?? {}) as { content?: { type: string; text?: string }[]; structuredContent?: unknown; isError?: boolean };
+      const text = (result.content ?? []).filter(c => c.type === 'text').map(c => c.text ?? '').join('\n');
+      let json: unknown;
+      try { json = JSON.parse(text); } catch { json = undefined; }
+      const code = (json as { statusCode?: unknown } | undefined)?.statusCode;
+      const status = result.isError === true && typeof code === 'number' ? code : undefined;
+      if (status !== undefined && (status === 429 || status >= 500) && attempt + 1 < this.tries) { await sleep(backoff(attempt)); continue; }
+      return { isError: result.isError === true, text, structured: result.structuredContent ?? null, status, json };
+    }
   }
 
   /** The tools the server offers this identity: names and annotations only. */
@@ -98,6 +122,17 @@ export class Mcp {
     } while (cursor);
     return all;
   }
+}
+
+/** Every tool the server has, each by its own name: the default list hides most of them behind executeRead. */
+const endpoint = () => { const u = new URL(auth.resource()); u.searchParams.set('tools', 'all'); return u.toString(); };
+
+/** Atlassian allows a number of calls a minute (x-ratelimit-*): when almost none are left, waits for the next minute. */
+async function pace(h: Headers): Promise<void> {
+  const left = Number(h.get('x-ratelimit-remaining')), reset = Number(h.get('x-ratelimit-reset'));
+  if (!h.has('x-ratelimit-remaining') || !Number.isFinite(left) || left > 2 || !Number.isFinite(reset)) return;
+  const wait = (reset > 1e12 ? reset : reset * 1000) - Date.now();
+  if (wait > 0) await sleep(Math.min(wait + 250, 65_000));
 }
 
 const backoff = (attempt: number) => Math.min(500 * 2 ** attempt, 30_000) * (0.75 + Math.random() / 2);

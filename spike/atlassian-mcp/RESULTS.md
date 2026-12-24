@@ -15,7 +15,7 @@ Status: **in progress.** Rounds are in [SEED.md](SEED.md); the tool is [spike.mj
 | 9 | Pagination | Small pages reach every item once | **Pass**: JQL with maxResults 3 used `nextPageToken` over KAN-1..3, 4..6, 7 with `isLast`. Confluence pages with limit 2: the cursor sits in `_links.next`, 2+2+1 pages, then no next link |
 | 10 | Change detection | After round 2, a query for "changed since" finds each change and nothing else, including a renamed page and a moved issue (new key, same id) | pending |
 | 11 | Deleted vs lost access | Round 3: does a deleted, trashed, purged, restricted or revoked item look different? If not, all are treated as inaccessible and removed | pending |
-| 12 | Credits | Meter before round 1 and the day after round 3; every tool used is checked against the Enriched list | pending |
+| 12 | Credits | Meter before round 1 and the day after round 3; every tool used is checked against the Enriched list | **0 of 50 used** after sign-in and the reply-format probes, before the first sync (Atlassian Administration usage page, read by the site admin on 2026-12-24). Every tool called is on the client's read list and marked `readOnlyHint` by the server; none is Enriched. To read again after the complete synchronization tests (rounds 2 and 3) |
 | 13 | Rate limits | Headers and 429s | **Headers seen**: `x-ratelimit-limit: 250`, `-remaining`, and `-reset` (an epoch about a minute ahead). No 429 in 30 calls |
 | 14 | Local retention permitted | Not stated in Atlassian's docs. Written answer requested ([RETENTION-QUESTION.md](RETENTION-QUESTION.md)) | **open**. Not a prerequisite for development (decision of 2026-12-23); to be settled before public release ([docs/preview-4-compliance.md](../../docs/preview-4-compliance.md)) |
 
@@ -67,3 +67,21 @@ The space also has Atlassian's onboarding space SD, which isn't configured. Uplo
 - **Confluence list** (`listConfluenceContent`): `data.results[{id, title, status, spaceId, snapshotToken: "v:N"}]`, with the cursor in `_links.next`.
 - **Confluence page** (`getConfluenceContent`, `detail: full`): `data.{id, title, status, spaceId, body{format, value, lossyConversion?, lostFeatures?}, metadata.version{number, createdAt, author, message}}`.
 - **Confluence versions**: `data.results[{number, message, createdAt, authorId}]`, newest first. `getConfluenceContentVersion` returns `body.value` for one version.
+
+## First syncs with the built readers (2026-12-24)
+
+`contexus sources sync` from a scratch repository whose `.ctx/sources.json` names project KAN and space BSHOP, with the store in a scratch `CONTEXUS_HOME`.
+
+| Run | Jira KAN | Confluence BSHOP | Time |
+|---|---|---|---|
+| 1, empty store | complete: 7 listed, 7 read | complete: 5 listed, 5 read, 2 earlier versions read | 7 s |
+| 2, nothing changed | complete: 7 listed, 0 read | complete: 5 listed, 0 read | about 2 s |
+
+What the store holds after run 1:
+
+- **Every check word**, once each, as typed: SHOP1-BIRCH, SHOP2-HAZEL, the three SHOP2 comment words and the edited comment's " (confirmed with finance)", SHOP3-ROWAN, SHOP4-ASPEN, PRICING-V1-ALDER, PRICING-V2-BIRCH and PRICING-V3-CEDAR (each in its own version), CARTDESIGN-FIR, CARTAPI-ELM and PROMO-YEW. SHOP1-ALDER is there only as the earlier description in KAN-4's change log, which is where Jira keeps it.
+- **Long texts**, checked by `seed/make-long-texts.mjs check` on the stored text: KAN-6 90/90 and Cart service design 300/300, none missing or altered, end marker present. Markdown escapes are taken out outside code.
+- **No `MUST-NOT-APPEAR`**: no Confluence comment or attachment text.
+- **No person**: the mention in SHOP-2's second comment is `[person]`; no display name, account id, `accountId` or `displayName` is in the file. The site's own address appears in each document's link.
+- Pricing rules holds versions 1 and 2 as recovered and 3 as observed. Each Jira issue holds one observed version, with its change log as sections.
+

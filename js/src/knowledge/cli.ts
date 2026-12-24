@@ -104,13 +104,13 @@ function status(root: string, c: overlay.Config | null, json: boolean, say: (s: 
   const report = { configured: true, tenant: c.tenant, site: c.site, identity_signed_in: identity !== null, identity, signed_out: reason, store: path, store_problem: outside,
     disk_encryption: path ? disk.encryption(path) : null,
     sync: c.sync, due: identity ? due(root) : [], scopes: syncs.map(s => ({ ...s, documents: counts.get(s.scope) ?? 0 })),
-    readers: { jira: 'not built in this version', confluence: 'not built in this version' } };
+    readers: { jira: 'issues, comments and change log', confluence: 'pages and their kept versions; no comments or attachments' } };
   if (json) { say(JSON.stringify(report, null, 2)); return 0; }
   say(`Documents for ${root}: ${c.site}`);
   say(identity ? `Signed in: ${identity}, to read only.` : `Signed in: no one${reason ? ` (signed out: ${reason})` : ''}; documents are not answered. Run contexus sources sign-in.`);
   if (path) say(`Kept in: ${path} (outside every repository${outside ? `: NOT, ${outside}` : ''}; disk encryption ${report.disk_encryption === 'on' ? 'on' : report.disk_encryption === 'off' ? 'OFF' : 'not known'}).`);
   for (const s of report.scopes) say(`  ${s.scope}: ${s.documents} documents; ${s.at ? `last synced ${s.at}${s.outcome && s.outcome !== 'complete' ? ` (${s.outcome})` : ''}` : 'never synced'}`);
   say(`Sync: ${c.sync.auto ? `automatic before a question, when a scope is older than ${c.sync.freshness_minutes} minutes (stopped after ${c.sync.timeout_seconds} s)` : 'by hand only (contexus sources sync)'}.`);
-  say('Readers: the Jira and Confluence readers are not built in this version.');
+  say('Readers: Jira issues with their comments and change log; Confluence pages with the versions Confluence keeps (no comments or attachments).');
   return 0;
 }
