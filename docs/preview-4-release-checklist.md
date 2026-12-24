@@ -5,7 +5,7 @@ added from here: only a fix for a failure found by the checks below.
 
 This page has three lists that are kept apart: what was checked and works, what must be done before a release, and
 what the release ships with as a known limit. The rows behind it are in
-[preview-4-validation.md](preview-4-validation.md) (118 passed, 0 failed, 17 untested, 18 unsupported); the commands
+[preview-4-validation.md](preview-4-validation.md) (119 passed, 0 failed, 16 untested, 18 unsupported); the commands
 are in [release-checklist.md](release-checklist.md).
 
 ## 1. Verified
@@ -55,7 +55,7 @@ None of these is a known defect in the code. Each needs a person, an approval or
 |---|---|---|---|
 | B1 | **Windows.** Nothing of preview.4 has run on Windows: 74 new tests, the token file, the store's deletion while a file is open, BitLocker detection | you approve the push; CI runs | the three CI jobs are green on Windows, or section 5 is run by hand on a Windows machine |
 | B2 | **Linux on x64, in CI.** Linux was run locally in an arm64 container only, on Node.js 24 and not 22, and without the upgrade from preview.1 | the same push | the three CI jobs are green on Linux |
-| B3 | **The Rovo credit meter.** It read 0 of 50 before the second sign-in. About ten syncs and three direct read calls followed | you, as site admin | it still reads 0; read once more a day later, since Atlassian may post usage late. Since 2026-12-03 Atlassian bills credits past the allowance by default |
+| B3 | ~~**The Rovo credit meter**~~ **Passed (2026-12-24):** 0 of 50 credits used, confirmed by the site admin after all syncs and direct read calls. Since 2026-12-03 Atlassian bills credits past the allowance by default, so the reading is worth repeating before public distribution | you, as site admin | done |
 | B4 | ~~**Atlassian's terms**~~ **Accepted for the preview (2026-12-24), as documented uncertainties and not as confirmed compliance.** Atlassian's published terms and MCP pages were read against what is built ([preview-4-compliance-review.md](preview-4-compliance-review.md)): no text asks for written approval, a listing or a certification, and no release-blocking deficiency was found. Atlassian has not reviewed or approved Contexus, and no document may say it is approved, certified or compliant | you | accepted for a preview. **Still open before public distribution:** the six points of the review's section 4, listed below |
 | B6 | ~~**The registry name**~~ **Done (2026-12-24):** `io.github.krishnachaitanyaprod/contexus`, the name inside both packages, is approved, and `server.json` is valid against the registry's schema ([mcp-registry.md](mcp-registry.md)). Nothing is submitted; the listing follows B5 | you | approved; the packages were not built again |
 | B5 | **The release itself:** the tag, the publish to npm (`--tag next`) and NuGet, the package pages | you | you decide to; nothing here does it. `docs/privacy.md` must be on the `main` branch when the packages are published: both READMEs link to it there, and it is the privacy notice |

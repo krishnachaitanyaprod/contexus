@@ -21,11 +21,11 @@ Results are in four lists per area: **passed**, **failed**, **untested** (could 
 | 5 Sections, memory, budgets, evidence | 9 | 0 | 1 | 2 |
 | 6 Correlation and conflicts | 18 | 0 | 1 | 3 |
 | 7 Security, encryption, personal data, credentials | 12 | 0 | 2 | 3 |
-| 8 Zero-credit tool restrictions | 6 | 0 | 1 | 0 |
+| 8 Zero-credit tool restrictions | 7 | 0 | 0 | 0 |
 | 9 npm, NuGet, CLI, MCP | 18 | 0 | 3 | 2 |
-| **All** | **118** | **0** | **17** | **18** |
+| **All** | **119** | **0** | **16** | **18** |
 
-Before the last two rounds of work the totals were 80, 0, 20 and 16, then 105, 0, 18 and 17, then 114, 0, 16 and 17, then 115, 0, 16 and 17, then 116, 0, 16 and 17. Rows moved to passed only where a test or a run now
+Before the last two rounds of work the totals were 80, 0, 20 and 16, then 105, 0, 18 and 17, then 114, 0, 16 and 17, then 115, 0, 16 and 17, then 116, 0, 16 and 17, then 118, 0, 17 and 18. Rows moved to passed only where a test or a run now
 checks them; rows that were built since are new rows. Nothing untested or unsupported was counted as passed.
 
 Failed is empty now. Checks that failed when first run and were fixed are marked "after a fix" below: the removal of
@@ -219,9 +219,10 @@ YAML file, and the first read after an upgrade, and sentences inside a code bloc
 - **Site: 0 of 50 Rovo credits used** after sign-in, the probes, rounds 1 to 3 and the syncs around the removal, read by the site admin.
 
 - Site 2: a traced sync called `searchJiraIssuesUsingJql`, `listConfluenceSpaces`, `listConfluenceContent` and the document reads only; the two tools added since (`getConfluenceContentDescendants`, `listJiraIssueRemoteIssueLinks`) answered and are on the read list.
+- **Site 2: 0 of 50 Rovo credits used,** confirmed by the site admin (the owner) on 2026-12-24 as the reading after all syncs. It is the admin's reading of Atlassian's usage page, not something a test reads.
 
 **Untested**
-- The credit meter after Site 2, and a day later (Atlassian may post usage late). Only the site admin can read it.
+- Nothing.
 
 ## 9. npm, NuGet, CLI and MCP compatibility
 
@@ -260,5 +261,4 @@ YAML file, and the first read after an upgrade, and sentences inside a code bloc
 - **CI on Windows and Linux.** Paid minutes and a push need approval. Linux was run in a local arm64
   container (both suites, the install check, the clean-machine check); Windows by nothing.
 - **Codex.** Not installed here.
-- **The credit meter** after the second sign-in and a day later, read by the site admin.
 - **A Jira web link on a real issue,** and reuse of an old refresh token.
