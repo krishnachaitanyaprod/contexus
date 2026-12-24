@@ -58,7 +58,21 @@ with other text.
 
 ## Sync
 
-- `contexus sources sync`: by hand. (No connector in this build: it says so and exits 2.)
+- `contexus sources sign-in`: the person approves read-only access in their browser. Contexus registers itself with
+  Atlassian's MCP server as a public client: no secret, PKCE, a redirect to localhost. The tokens are kept in
+  `<tenant>/<identity>/tokens.json` (readable by the user only) and renewed under a lock, because refresh tokens rotate.
+  A token granting more than reading is refused. Atlassian refusing a renewal signs the identity out at once.
+- `contexus sources sign-out`: takes the access back at Atlassian, and deletes the tokens and every document kept for
+  the identity.
+- `contexus sources sync`: by hand (engine.ts). Each run lists every configured scope in full, saving its place after
+  each page. It then reads only what is new or changed, and the earlier versions the source keeps (up to 25 a
+  document; any others are recorded as known but not held). Last, it asks again about each document no longer listed:
+  - one Atlassian says can't be read is removed (`forget`);
+  - one readable but outside every configured scope is removed;
+  - one with no clear answer is kept, and the sync is marked partial.
+
+  A failed request removes nothing, and a stopped sync carries on from where it stopped. The Jira and Confluence
+  readers (connectors.ts) wait for the spike's tool list; until they are built, sync says so and exits 2.
 - Automatic, only with `"auto": true`: before a question through the CLI or MCP, scopes last synced longer ago than
   `freshness_minutes` are synced by `contexus sources sync --auto` in a separate process, stopped after
   `timeout_seconds`. A failed or stopped sync is said in the reply, which is answered from what was synced before.

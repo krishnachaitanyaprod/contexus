@@ -1,50 +1,106 @@
-// contexus sources status|sync [--in <folder>] [--json]
-// The only commands that will reach the network once a connector is built. In this build there is no connector:
-// `sync` says so and changes nothing.
+// contexus sources status|sign-in|sign-out|sync [--in <folder>] [--json]
+// The only commands that reach the network. sign-in asks the person to approve read-only access in their browser;
+// sync reads the configured scopes; sign-out takes the access back and deletes everything kept for the identity.
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as home from './home.js';
 import * as overlay from './overlay.js';
+import * as auth from './auth.js';
 import { lastSyncs, due } from './sync.js';
-import { openForReading } from './db.js';
+import { open, openForReading, noteSync } from './db.js';
+import { Mcp } from './mcp.js';
+import { syncScopes, dropUnconfigured } from './engine.js';
+import { connectorFor } from './connectors.js';
 
-export const Usage = 'contexus sources status [--in <folder>] [--json]\ncontexus sources sync [--in <folder>]';
+export const Usage = `contexus sources status [--in <folder>] [--json]   what is configured, who is signed in, what was synced
+contexus sources sign-in [--in <folder>] [--port <n>]   approve read-only access in the browser
+contexus sources sync [--in <folder>]                  read what changed in the configured scopes
+contexus sources sign-out [--in <folder>]              take the access back and delete every document kept for it`;
 
-export function run(args: string[], say: (s: string) => void, tell: (s: string) => void): number {
+export async function run(args: string[], say: (s: string) => void, tell: (s: string) => void): Promise<number> {
   const sub = args[0];
   const at = args.indexOf('--in');
   const root = resolve(at >= 0 && args[at + 1] ? args[at + 1] : '.');
   let c: overlay.Config | null;
   try { c = overlay.config(root); } catch (e) { tell(`contexus sources: ${(e as Error).message}`); return 1; }
-  if (sub === 'status') {
-    if (!c) { say(args.includes('--json') ? JSON.stringify({ configured: false }) : `No documents are configured for ${root}: .ctx/${overlay.ConfigName} names none.`); return 0; }
-    const identity = home.identityOf(c.tenant);
-    const path = identity ? home.storePath(c.tenant, identity) : null;
-    let outside: string | null = null;
-    if (path) try { home.checkOutsideRepositories(path, root); } catch (e) { outside = (e as Error).message; }
-    const counts = new Map<string, number>();
-    if (path && existsSync(path) && !outside) {
-      const db = openForReading(path);
-      try { for (const r of db?.prepare("SELECT scope, count(*) AS n FROM documents WHERE state = 'visible' GROUP BY scope").all() as { scope: string; n: number }[] ?? []) counts.set(r.scope, Number(r.n)); }
-      finally { db?.close(); }
-    }
-    const syncs = lastSyncs(root) ?? c.scopes.map(scope => ({ scope, at: null, outcome: null }));
-    const report = { configured: true, tenant: c.tenant, site: c.site, identity_signed_in: identity !== null, store: path, store_problem: outside,
-      sync: c.sync, due: identity ? due(root) : [], scopes: syncs.map(s => ({ ...s, documents: counts.get(s.scope) ?? 0 })), connector: 'not built in this version' };
-    if (args.includes('--json')) { say(JSON.stringify(report, null, 2)); return 0; }
-    say(`Documents for ${root}: ${c.site}`);
-    say(identity ? `Signed in: an identity is signed in for ${c.tenant} on this machine.` : `Signed in: no identity is signed in for ${c.tenant} on this machine; documents are not answered.`);
-    if (path) say(`Kept in: ${path} (outside every repository${outside ? `: NOT, ${outside}` : ''}).`);
-    for (const s of report.scopes) say(`  ${s.scope}: ${s.documents} documents; ${s.at ? `last synced ${s.at}${s.outcome && s.outcome !== 'complete' ? ` (${s.outcome})` : ''}` : 'never synced'}`);
-    say(`Sync: ${c.sync.auto ? `automatic before a question, when a scope is older than ${c.sync.freshness_minutes} minutes (stopped after ${c.sync.timeout_seconds} s)` : 'by hand only (contexus sources sync)'}.`);
-    say('Connector: not built in this version; nothing is read from Atlassian yet.');
+  if (sub === 'status') return status(root, c, args.includes('--json'), say);
+  if (sub !== 'sign-in' && sub !== 'sign-out' && sub !== 'sync') { tell(Usage); return 1; }
+  if (!c) { tell(`contexus sources ${sub}: no documents are configured in ${root}/.ctx/${overlay.ConfigName}`); return 1; }
+
+  if (sub === 'sign-in') {
+    const p = args.indexOf('--port');
+    const port = p >= 0 ? Number(args[p + 1]) : auth.DefaultPort;
+    try {
+      const r = await auth.signIn(c.tenant, s => tell(s), port);
+      say(`Signed in to ${c.tenant} as ${r.identity} (an opaque id; no name or email is kept), to read only: ${r.scope ?? 'scopes not stated by Atlassian'}.`);
+      if (r.replaced) say(`The identity signed in before (${r.replaced}) is no longer answered for; its documents stay apart. Sign it in and out to delete them.`);
+      return 0;
+    } catch (e) { tell(`contexus sources sign-in: ${(e as Error).message}`); return 3; }
+  }
+  if (sub === 'sign-out') {
+    const r = await auth.signOut(c.tenant);
+    say(r.identity ? `Signed out ${r.identity}: the access was ${r.revoked ? 'taken back at Atlassian' : 'not confirmed as taken back at Atlassian (remove "Contexus" under your Atlassian account\'s connected apps)'}, and its tokens and every document kept for it were deleted.`
+      : `No identity was signed in for ${c.tenant}.`);
     return 0;
   }
-  if (sub === 'sync') {
-    if (!c) { tell(`contexus sources sync: no documents are configured in ${root}/.ctx/${overlay.ConfigName}`); return 1; }
-    tell('contexus sources sync: no connector is built in this version; nothing was read and nothing changed.');
-    return 2;
+
+  // sync
+  const identity = home.identityOf(c.tenant);
+  if (!identity) { tell(`contexus sources sync: ${auth.signedOutReason(c.tenant) ? `signed out: ${auth.signedOutReason(c.tenant)}` : 'no identity is signed in'}; run contexus sources sign-in`); return 3; }
+  const quiet = args.includes('--auto');
+  const db = open(home.storePath(c.tenant, identity), c.tenant, identity);
+  try {
+    const dropped = dropUnconfigured(db, c.scopes);
+    if (dropped > 0 && !quiet) say(`Removed ${dropped} documents whose scope is no longer configured.`);
+    const mcp = new Mcp(c.tenant);
+    let failed = false, unbuilt = 0;
+    for (const source of ['jira', 'confluence'] as const) {
+      const scopes = c.scopes.filter(s => s.startsWith(`${source}:`));
+      if (scopes.length === 0) continue;
+      const conn = connectorFor(source, mcp, c);
+      if (!conn) { unbuilt++; tell(`contexus sources sync: the ${source} reader is not built in this version; nothing was read for ${scopes.join(', ')}`); continue; }
+      const started = new Date().toISOString();
+      try {
+        for (const o of await syncScopes(db, conn, scopes, c.scopes)) {
+          noteSync(db, source, o.scope, started, o.outcome, JSON.stringify({ listed: o.listed, read: o.read, versions: o.versions, not_held: o.not_held, removed: o.removed, problems: o.problems.slice(0, 20) }));
+          if (o.outcome !== 'complete') failed = true;
+          if (!quiet) say(`${o.scope}: ${o.outcome}; ${o.listed} listed, ${o.read} read, ${o.versions} earlier versions read, ${o.not_held} known but not held, ${o.removed} removed${o.problems.length ? `\n  ${o.problems.slice(0, 5).join('\n  ')}` : ''}`);
+        }
+      } catch (e) {
+        failed = true;
+        for (const s of scopes) noteSync(db, source, s, started, 'failed', (e as Error).message.slice(0, 500));
+        tell(`contexus sources sync: ${(e as Error).message}`);
+        if (e instanceof auth.SignedOut) return 3;
+      }
+    }
+    if (unbuilt > 0 && !failed) return 2;
+    return failed ? 1 : 0;
+  } finally { db.close(); }
+}
+
+function status(root: string, c: overlay.Config | null, json: boolean, say: (s: string) => void): number {
+  if (!c) { say(json ? JSON.stringify({ configured: false }) : `No documents are configured for ${root}: .ctx/${overlay.ConfigName} names none.`); return 0; }
+  const identity = home.identityOf(c.tenant);
+  const path = identity ? home.storePath(c.tenant, identity) : null;
+  let outside: string | null = null;
+  if (path) try { home.checkOutsideRepositories(path, root); } catch (e) { outside = (e as Error).message; }
+  const counts = new Map<string, number>();
+  if (path && existsSync(path) && !outside) {
+    const db = openForReading(path);
+    try { for (const r of db?.prepare("SELECT scope, count(*) AS n FROM documents WHERE state = 'visible' GROUP BY scope").all() as { scope: string; n: number }[] ?? []) counts.set(r.scope, Number(r.n)); }
+    finally { db?.close(); }
   }
-  tell(Usage);
-  return 1;
+  const syncs = lastSyncs(root) ?? c.scopes.map(scope => ({ scope, at: null, outcome: null }));
+  const reason = identity ? null : auth.signedOutReason(c.tenant);
+  const report = { configured: true, tenant: c.tenant, site: c.site, identity_signed_in: identity !== null, identity, signed_out: reason, store: path, store_problem: outside,
+    sync: c.sync, due: identity ? due(root) : [], scopes: syncs.map(s => ({ ...s, documents: counts.get(s.scope) ?? 0 })),
+    readers: { jira: 'not built in this version', confluence: 'not built in this version' } };
+  if (json) { say(JSON.stringify(report, null, 2)); return 0; }
+  say(`Documents for ${root}: ${c.site}`);
+  say(identity ? `Signed in: ${identity}, to read only.` : `Signed in: no one${reason ? ` (signed out: ${reason})` : ''}; documents are not answered. Run contexus sources sign-in.`);
+  if (path) say(`Kept in: ${path} (outside every repository${outside ? `: NOT, ${outside}` : ''}).`);
+  for (const s of report.scopes) say(`  ${s.scope}: ${s.documents} documents; ${s.at ? `last synced ${s.at}${s.outcome && s.outcome !== 'complete' ? ` (${s.outcome})` : ''}` : 'never synced'}`);
+  say(`Sync: ${c.sync.auto ? `automatic before a question, when a scope is older than ${c.sync.freshness_minutes} minutes (stopped after ${c.sync.timeout_seconds} s)` : 'by hand only (contexus sources sync)'}.`);
+  say('Readers: the Jira and Confluence readers are not built in this version.');
+  return 0;
 }

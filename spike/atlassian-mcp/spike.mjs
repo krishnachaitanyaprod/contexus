@@ -251,8 +251,17 @@ async function tools() {
   console.log(`${all.length} tools; schemas in ${file('tools.json')}`);
 }
 
+// Read tools only, and none Atlassian marks Enriched (Rovo credits). Checked again for the tool executeRead names.
+const Enriched = /^(getTeamworkGraphContext|getPeopleInfo|getWorkPortfolio|getWorkActivity|getPullRequests|getCollaborators|search|searchCode|createConfluenceInfographicForPage|editConfluenceInfographicForPage|createConfluenceMauiApp|editConfluenceMauiApp)$/;
+function readOnly(name) {
+  if (Enriched.test(name)) fail(`${name} uses Rovo credits; not called`);
+  if (!/^(get|list|search|lookup|discover$|executeRead$)/.test(name) || /^getConfluenceMauiApp$/.test(name)) fail(`${name} is not a read tool; not called`);
+}
+
 async function call(name, json) {
   const argsIn = json ? JSON.parse(json) : {};
+  readOnly(name);
+  if (name === 'executeRead') readOnly(String(argsIn.tool ?? argsIn.name ?? ''));
   await connect();
   const r = await rpc('tools/call', { name, arguments: argsIn });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');

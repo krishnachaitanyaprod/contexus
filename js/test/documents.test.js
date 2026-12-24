@@ -204,7 +204,7 @@ test('automatic sync runs only when turned on and due, and never blocks the answ
     assert.ok(!ask('impact', 'entity=addToCart').notes.some(n => /automatic sync/.test(n)), 'synced a moment ago: not due');
     writeFileSync(cfg, JSON.stringify({ atlassian: { ...JSON.parse(was).atlassian, jira: { projects: ['ORD', 'PAY'] }, sync: { auto: true, freshness_minutes: 60 } } }));
     const r = ask('impact', 'entity=addToCart');
-    assert.ok(r.notes.some(n => /the automatic sync failed: .*no connector.*answering from what was synced before/.test(n)), JSON.stringify(r.notes));
+    assert.ok(r.notes.some(n => /the automatic sync failed: .*reader is not built.*answering from what was synced before/.test(n)), JSON.stringify(r.notes));
     assert.ok(r.items.some(i => i.source), 'answered from what was synced');
   } finally { writeFileSync(cfg, was); }
 });

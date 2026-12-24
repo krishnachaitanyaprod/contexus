@@ -17,7 +17,9 @@ Status: **in progress.** Rounds are in [SEED.md](SEED.md); the tool is [spike.mj
 | 11 | Deleted vs lost access | Round 3: does a deleted, trashed, purged, restricted or revoked item look different? If not, all are treated as inaccessible and removed | pending |
 | 12 | Credits | Meter before round 1 and the day after round 3; every tool used is checked against the Enriched list | pending |
 | 13 | Rate limits | Headers and 429s recorded in `log.jsonl` | pending |
-| 14 | Local retention permitted | Not stated in Atlassian's docs. Written answer requested ([RETENTION-QUESTION.md](RETENTION-QUESTION.md)) | **open**: no production connector until answered |
+| 14 | Local retention permitted | Not stated in Atlassian's docs. Written answer requested ([RETENTION-QUESTION.md](RETENTION-QUESTION.md)) | **open**. Not a prerequisite for development (decision of 2026-12-23); to be settled before public release ([docs/preview-4-compliance.md](../../docs/preview-4-compliance.md)) |
+
+Round 1 signs in with the product's own `contexus sources sign-in`, so the spike also tests the built sign-in. `spike.mjs` is used only to list tools and record raw replies, and it refuses any tool that isn't a read tool or that uses credits.
 
 ## From Atlassian's documentation (2026-12-23)
 
