@@ -366,7 +366,7 @@ test('sync: a stopped list is carried on from its place, and a failed request re
   c.calls.list.length = 0;
   const [o2] = await engine.syncScopes(db, c, ['jira:project:SHOP'], ['jira:project:SHOP']);
   assert.equal(o2.outcome, 'complete');
-  assert.deepEqual(c.calls.list.map(x => x[1]), ['2', '4'], 'carried on from the page it stopped at');
+  assert.deepEqual(c.calls.list.map(x => x[1]), ['2', '4', null, '2', '4'], 'carried on from the page it stopped at, then listed again: the list carried on is as old as the sync that stopped');
   assert.equal(db.prepare("SELECT max(number) AS n FROM versions WHERE doc = 'jira:b:5'").get().n, 2);
   // Not listed any more, and the source gives no clear answer: kept, and the sync says so.
   c.docs.get('jira:b:4').gone = 'forbidden';

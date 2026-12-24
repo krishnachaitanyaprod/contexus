@@ -48,7 +48,8 @@ export interface Outcome { scope: string; outcome: 'complete' | 'partial' | 'fai
 const Tables = `
 CREATE TABLE IF NOT EXISTS checkpoints (scope TEXT PRIMARY KEY, run TEXT NOT NULL, phase TEXT NOT NULL, cursor TEXT, started_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sync_seen (run TEXT NOT NULL, scope TEXT NOT NULL, id TEXT NOT NULL, version INT NOT NULL, updated TEXT NOT NULL, done INT NOT NULL DEFAULT 0,
-  PRIMARY KEY (run, scope, id));`;
+  PRIMARY KEY (run, scope, id));
+CREATE TABLE IF NOT EXISTS sync_pending (id TEXT PRIMARY KEY);`;
 
 /** A run older than this starts again from the list, rather than carrying on from a list that may be stale. */
 const StaleRunMs = 24 * 3600_000;
@@ -68,7 +69,7 @@ const Person = [
 ];
 export const scrub = (s: string) => Person.reduce((t, re) => t.replace(re, '[person]'), s.replace(Email, '[email]'));
 
-export interface Options { maxVersions?: number; now?: () => string }
+export interface Options { maxVersions?: number; now?: () => string; /** Set by the engine itself for the second pass over a scope carried on. */ again?: boolean }
 
 /** Removes what no configured scope asks for any more: a scope taken out of .ctx/sources.json takes its documents with it. */
 export function dropUnconfigured(db: Database, scopes: string[]): number {
@@ -86,6 +87,9 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
   const listedNow = new Map<string, string>();
   const runs = new Map<string, string>();
   const listedOk = new Set<string>();
+  // Scopes whose list was begun by an earlier sync that stopped. Their list is as old as that sync: once it is
+  // finished they are listed again here, so that what this sync reports is true as of this sync.
+  const carried: string[] = [];
 
   // 1. Lists.
   for (const scope of scopes) {
@@ -97,7 +101,7 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
       const run = createHash('sha1').update(`${scope}\u0000${now()}\u0000${Math.random()}`).digest('hex').slice(0, 12);
       cp = { run, phase: 'list', cursor: null, started_at: now() };
       db.prepare('INSERT OR REPLACE INTO checkpoints(scope, run, phase, cursor, started_at) VALUES (?, ?, ?, ?, ?)').run(scope, run, 'list', null, cp.started_at);
-    }
+    } else if (!o.again) carried.push(scope);
     runs.set(scope, cp.run);
     try {
       while (cp.phase === 'list') {
@@ -139,7 +143,10 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
       try {
         const held = db.prepare('SELECT max(number) AS n FROM versions WHERE doc = ? AND held = 1').get(it.id) as { n: number | null };
         const had = db.prepare('SELECT scope, checked_at FROM documents WHERE id = ?').get(it.id) as { scope: string; checked_at: string } | undefined;
-        if (held.n === null || had?.scope !== res.scope || changed(db, connector, it, held.n, had.checked_at)) {
+        // A document whose earlier versions were being read when a sync stopped is read again, to finish them.
+        const unfinished = db.prepare('SELECT 1 FROM sync_pending WHERE id = ?').get(it.id) !== undefined;
+        if (held.n === null || had?.scope !== res.scope || unfinished || changed(db, connector, it, held.n, had.checked_at)) {
+          db.prepare('INSERT OR IGNORE INTO sync_pending(id) VALUES (?)').run(it.id);
           const cur = await connector.read(it.id);
           if (isGone(cur) || cur.trashed) {
             // Listed a moment ago, refused now: the access changed during the sync. Or put in the trash, which is taken
@@ -171,6 +178,7 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
             db.prepare('UPDATE documents SET scope = ?, key = ?, title = ?, url = ? WHERE id = ?').run(res.scope, cur.doc.key, cur.doc.title === null ? null : scrub(cur.doc.title), cur.doc.url, it.id);
             k.setState(db, it.id, 'visible', now());
           }
+          db.prepare('DELETE FROM sync_pending WHERE id = ?').run(it.id);
         }
         db.prepare('UPDATE sync_seen SET done = 1 WHERE run = ? AND scope = ? AND id = ?').run(run, res.scope, it.id);
       } catch (e) {
@@ -200,6 +208,14 @@ export async function syncScopes(db: Database, connector: Connector, scopes: str
     if (res.outcome === 'complete') {
       db.prepare("UPDATE checkpoints SET phase = 'done' WHERE scope = ?").run(res.scope);
       db.prepare('DELETE FROM sync_seen WHERE run = ?').run(runs.get(res.scope)!);
+    }
+  }
+  const again = carried.filter(s => out.find(r => r.scope === s)?.outcome === 'complete');
+  if (again.length) {
+    for (const second of await syncScopes(db, connector, again, all, { ...o, again: true })) {
+      const first = out.find(r => r.scope === second.scope)!;
+      Object.assign(first, { outcome: second.outcome, listed: second.listed, read: first.read + second.read, versions: first.versions + second.versions,
+        not_held: first.not_held + second.not_held, removed: first.removed + second.removed, problems: [...first.problems, ...second.problems] });
     }
   }
   return out;
