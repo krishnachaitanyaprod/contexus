@@ -1,6 +1,6 @@
 # Contexus 1.0.0-preview.6
 
-Not released yet: built and tested on the branch `preview-6`. Both packages (`contexus` on npm, `Contexus` on NuGet)
+Released on 2026-12-25. Both packages (`contexus` on npm, `Contexus` on NuGet)
 are 1.0.0-preview.6 and are released as a pair. It supersedes 1.0.0-preview.5.
 
 A corrective release from a break test of preview.5: code written in unusual ways, broken files, folders that cannot

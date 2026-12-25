@@ -1,5 +1,8 @@
 # Contexus 1.0.0-preview.5
 
+Superseded by 1.0.0-preview.6 ([release-notes-preview-6.md](release-notes-preview-6.md)): in code written in unusual
+ways and in broken files it gave wrong answers as facts, and a symbolic link at `.ctx` let it write outside the repository.
+
 Released on 2026-12-25. Both packages (`contexus` on npm, `Contexus` on NuGet) are 1.0.0-preview.5 and are released
 as a pair. It supersedes 1.0.0-preview.4, which should not be used with more than one repository on the same
 Atlassian site (defect 1 below).
