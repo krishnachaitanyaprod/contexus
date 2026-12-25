@@ -25,6 +25,7 @@
     <Copyright>Copyright 2026 Chaitanya Mutyala</Copyright>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
     <PackageProjectUrl>https://github.com/krishnachaitanyaprod/contexus</PackageProjectUrl>
     <RepositoryUrl>https://github.com/krishnachaitanyaprod/contexus.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -58,6 +59,7 @@
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\assets\contexus-icon-128.png" Pack="true" PackagePath="\icon.png" />
     <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
     <None Include="..\..\NOTICE" Pack="true" PackagePath="\" />
     <None Include="..\..\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" />

@@ -4,6 +4,22 @@
   "title": "Contexus",
   "description": "Project memory for coding agents: facts read from your code, with Jira and Confluence, kept locally.",
   "version": "1.0.0-preview.4",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/krishnachaitanyaprod/contexus/main/assets/contexus-icon.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "512x512"
+      ]
+    },
+    {
+      "src": "https://raw.githubusercontent.com/krishnachaitanyaprod/contexus/main/assets/contexus-icon-128.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "128x128"
+      ]
+    }
+  ],
   "repository": {
     "url": "https://github.com/krishnachaitanyaprod/contexus",
     "source": "github"

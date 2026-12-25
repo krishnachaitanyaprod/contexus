@@ -143,6 +143,26 @@ Neither file is in the repository. Whoever validates on another machine is given
 first. A package built again from the same commit can differ in its bytes (file times); what is published must be
 the files that were validated, or the validation is run again on the new ones.
 
+### The same packages with the icon (2026-12-24)
+
+The owner approved an icon after the packages above were validated. It is in `assets/` (`contexus-icon.png`, 512 by
+512, and `contexus-icon-128.png`), and is named in four places: the top of both READMEs, the NuGet package's icon
+(`icon.png` inside the package), and `icons` in `server.json` (valid against the registry's schema). The npm
+registry has no icon of its own: the README carries it. All four name the file on the `main` branch, so the picture
+shows only once `preview-4` is merged there. The MCP server does not send an icon itself; that would be a code
+change and was not made.
+
+Both READMEs are inside the packages, so a pair with the icon is a different pair of files. It was built from the
+commit that added the icon (no code changed since afa71b6) and passed `scripts/install-check.sh` on macOS. Not run
+on it: CI, the clean-machine check, and the runs with `npx`, `dnx` and Claude Code.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `contexus-1.0.0-preview.4.tgz` (npm), with the icon | 437,895 bytes, 71 files | `b210fcddff9f67155e21d05d2aeb9545a23a5f6f2e106077105035cf9ee4c0d0` |
+| `Contexus.1.0.0-preview.4.nupkg` (NuGet), with the icon | 56,056,821 bytes, 520 files | `e75c9fa0382f94cc21a2d45465fcdd439ecdf3d146e2d362ffa80e4fb69fdbef` |
+
+The pair above it is kept unchanged. Which pair is published is the owner's decision.
+
 ## 5. Cross-platform validation
 
 ### In CI (one push)

@@ -28,6 +28,9 @@ Each listed version can never be changed afterwards: a correction is a new versi
   had to be there before the packages are published; this is why they were added now.
 - The descriptions and search words of both packages say what the server is.
 
+An icon, added on 2026-12-24: `icons` in `server.json` names the two PNG files under `assets/` on the `main` branch
+(512 by 512 and 128 by 128). The registry only keeps the addresses; they answer once the branch is merged.
+
 ## Checked
 
 - `server.json` against the registry's schema (2025-12-11, fetched on 2026-12-24) with a general JSON Schema

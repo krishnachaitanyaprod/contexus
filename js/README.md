@@ -1,5 +1,7 @@
 # Contexus
 
+![Contexus](https://raw.githubusercontent.com/krishnachaitanyaprod/contexus/main/assets/contexus-icon-128.png)
+
 A project memory bank for your AI coding agent, served over MCP.
 
 Contexus reads your JavaScript or TypeScript repository with the TypeScript compiler and keeps what it finds as
