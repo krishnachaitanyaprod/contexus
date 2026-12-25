@@ -10,6 +10,38 @@ connect across repositories. It can add what your Jira issues and Confluence pag
 asks through MCP and gets answers that name their file and line, or their document and version. Everything is kept
 on your machine; no model, account or hosted service is needed.
 
+## What it does
+
+- **Reads your code into facts.** Routes, calls between services, messages and jobs, the tables each route reads
+  and changes, settings, and the checks a route makes before its work. JavaScript and TypeScript; C# and
+  Visual Basic with the .NET package. Every fact names its file and line.
+- **Answers the questions a change raises.** What runs when this route is called? What depends on this function?
+  Which routes reach this table? Which tests relate to it? What is left unresolved?
+- **Connects repositories.** The `link` command matches the calls one service makes to the routes and messages
+  another serves, so a question does not stop at the edge of one repository.
+- **Remembers earlier states of the code.** The facts of earlier commits are kept, and two states are compared as
+  facts: which contracts, tables, flows, checks and settings changed.
+- **Adds Jira and Confluence (optional).** What an issue asks for, what a page says and how both changed, tied to
+  the code they name, each with its address and version.
+- **Says what it does not know.** Before every answer the code is checked against the last read. A stale answer, a
+  document not synced lately and anything that could not be worked out are said to be so, never passed off as fact.
+- **Stays on your machine.** No model, no Contexus account, no hosted service. Your program is never run.
+
+### The tools your agent gets
+
+| Tool | What it answers |
+|---|---|
+| `status` | What the memory is of, and whether the code changed since it was read |
+| `context` | The facts that matter for a task: the code named or changed, what starts it, what it does, who uses it, related tests |
+| `impact` | What depends on one thing, for a change to it: users, routes, jobs, tests, other repositories |
+| `slice` | Everything that happens from one way in (a route, job, event or method), step by step |
+| `neighbours` | What one thing calls, reads, writes and serves, and what does that to it |
+| `resolve` | What a name stands for; every candidate when it fits several |
+| `evidence` | The source lines a fact was read from, and whether the file changed since |
+| `compare` | What differs between two commits, or a commit and the files as they are, as facts |
+| `revisions` | Which earlier states of the code are kept |
+| `memory` | What is known about one thing: intent (issues), knowledge (code, pages) and history (commits, earlier versions) |
+
 ## Set up with your agent
 
 Nothing has to be installed first; it needs Node.js 22.13 or later. In the repository:
@@ -26,10 +58,26 @@ Any other agent that takes MCP servers is given the same thing as an entry:
 { "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.4", "mcp"] } } }
 ```
 
-The agent starts the server in the repository's folder. It gets ten tools, among them `status` (what the memory is
-of, and whether the code changed since), `context`, `impact`, `evidence` and `memory`. Before every answer
-the code is checked against the last read, so a stale answer is said to be one. Your program is never run, and
-reading code sends nothing anywhere.
+In .NET code:
+
+- C# and Visual Basic, from .NET Framework apps (Web Forms, WCF) to .NET 10
+- Routes, HTTP calls, messages, queues, gRPC and WCF, matched across services and repositories
+- Dependency injection, MediatR handlers, EF Core, EF6 and Dapper tables, settings, Docker, Kubernetes, Aspire
+- What a route checks before its work: authorization, validators, guard clauses, the error statuses it returns
+  and where it stops early
+
+In JavaScript and TypeScript code:
+
+- ES modules and CommonJS, JSX, the script blocks of Vue and Svelte files, and monorepos (npm, yarn and pnpm
+  workspaces, Nx, Turborepo, Lerna)
+- Routes served by Express, Koa, Hono, Fastify, NestJS, Next.js, SvelteKit, Nuxt, Remix, React Router and Medusa
+- HTTP calls made with fetch, axios and other clients, matched to the routes that answer them
+- Tables read and changed through Prisma, TypeORM, Sequelize, Mongoose, Drizzle, MikroORM, Objection, Knex, Kysely
+  and `.sql` files
+- Middleware, guards and validation rules, the events and jobs a route starts, and settings from `process.env`
+
+Both write the same `.ctx/`, so the .NET and JavaScript services of one system are connected with each other.
+
 
 ### A repository that also holds C# or Visual Basic
 
