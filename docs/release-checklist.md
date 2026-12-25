@@ -3,6 +3,9 @@
 Nothing here publishes. Each line is a command to run or a thing to look at; a release is made only when a person
 decides to, after all of them.
 
+How a validated version is then sent to npm, nuget.org, the MCP Registry and GitHub is in
+[release-automation.md](release-automation.md).
+
 For 1.0.0-preview.4, what is verified, what must still be done and what ships as a known limit are in
 [preview-4-release-checklist.md](preview-4-release-checklist.md).
 
@@ -105,7 +108,7 @@ gave the same entry with `-c` rather than trusting a scratch folder in the perso
 - The approval of a project's entry inside Claude Code and the trust of a project inside Codex: both are a person's
   step in the agent, by design.
 
-- Publishing, signing, and the package pages on npm and NuGet.
+- Publishing ([release-automation.md](release-automation.md)), signing, and the package pages on npm and NuGet.
 - Windows and Linux beyond what CI runs.
 - macOS in CI: macOS is validated locally, on one Mac, not CI-validated.
 - Node.js and .NET versions newer than the ones in the CI matrix.

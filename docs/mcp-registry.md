@@ -1,6 +1,10 @@
 # Listing Contexus in the MCP Registry
 
-Nothing has been submitted. This page says what the official registry (registry.modelcontextprotocol.io) asks for,
+**Listed since 1.0.0-preview.4.** Versions are now listed by the release workflow, with the job's own identity and
+no sign-in on a machine: see [release-automation.md](release-automation.md). 1.0.0-preview.5 is the latest;
+1.0.0-preview.4 is marked deprecated there. The rest of this page is as it was written before the first listing.
+
+This page says what the official registry (registry.modelcontextprotocol.io) asks for,
 what is prepared in the repository, and what a person does when they decide to list it. The requirements were read
 from the registry's own documentation on 2026-12-24; the registry calls itself a preview and says its rules and data
 may still change.

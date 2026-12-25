@@ -232,11 +232,23 @@ versions of `Contexus` only); the nuget.org user name is the repository variable
 - npm Trusted Publishing is not set up. The workflow's npm step is written, but npmjs.com asks for the owner's
   security key to open the package's settings. There: Settings, Trusted publishing, GitHub Actions; user
   `krishnachaitanyaprod`, repository `contexus`, workflow file `release.yml`, no environment, `npm publish` and
-  `npm dist-tag` allowed. The npm documentation also asks that `package.json` name the repository; `js/package.json`
-  does not, so the next release needs that line before npm will accept the workflow. The step is untested until then.
+  `npm dist-tag` allowed. The step is untested until its first use.
 - npm still has `next` on preview.4, and preview.4 is not marked deprecated on npm: both commands ask for the
   owner's one-time password.
 - The sign-in question was not tried against the real Atlassian site, nor a real revocation of access.
+
+## 9. Closed
+
+Preview.5 is closed with section 8 as its final state. After the release, on `main` only and in no published file:
+
+- `js/package.json` names the repository (the owner approved it), as npm asks before it accepts the release
+  workflow. The published `contexus@1.0.0-preview.5` does not carry the line and was not built or sent again; the
+  next version will.
+- [release-automation.md](release-automation.md) says how a release is published from here on: what is set up
+  once, the steps, the workflow's inputs, and how a version is marked as superseded.
+
+Carried to the next release, all the owner's on npm: the Trusted Publishing setting on npmjs.com, `next` moved to
+1.0.0-preview.5, and the deprecation of 1.0.0-preview.4 there.
 
 ## Where things are
 
