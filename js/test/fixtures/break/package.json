@@ -1,0 +1,1 @@
+{ "name": "js1", "version": "1.0.0", "dependencies": { "express": "4", "fastify": "5", "@prisma/client": "6", "bullmq": "5" } }

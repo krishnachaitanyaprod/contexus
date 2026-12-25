@@ -59,10 +59,9 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 async function run(argv: string[]): Promise<number> {
-  // Run as the .NET tool (contexus-dotnet): the help is the same, and says once which command to type.
+  // Run as the .NET tool (contexus-dotnet): the help is the same, with the command a person types there.
   const as = process.env.CONTEXUS_COMMAND;
-  let noted = false;
-  const helpSay = (t: string) => { if (as && !noted) { noted = true; say(`This is ${as}, the .NET tool: it takes the same commands. Where a line below says \`contexus\`, type \`${as}\`.\n`); } say(t); };
+  const helpSay = (t: string) => say(as ? t.replace(/\bcontexus\b(?![-@./])/g, as) : t);
   const asked = help.run(argv, helpSay, tell);
   if (asked !== null) return asked;
   if (argv[0] === '-v' || argv[0] === '--version') { say(`contexus ${version()} (JavaScript and TypeScript)`); return 0; }

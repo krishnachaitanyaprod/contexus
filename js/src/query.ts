@@ -1078,6 +1078,8 @@ function callers(c: Ctx, target: Row, up: boolean, limit: number | null = null, 
   if (app.length === 0) {
     c.out(`Nothing in the application calls ${target.name}${where(target)}.`);
     if (doors.length > 0) c.out(`It is a way in: it answers ${[...new Set(doors)].join(', ')}.`);
+    const maybe = ask.blind(c);
+    if (maybe !== null) c.out(maybe);
   } else {
     const byProject = new Map<string, Map<string, EdgeRow[]>>();
     for (const e of onPage(app)) {

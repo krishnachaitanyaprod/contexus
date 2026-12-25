@@ -20,7 +20,7 @@
     <ToolCommandName>contexus-dotnet</ToolCommandName>
     <PackageId>Contexus</PackageId>
     <Product>Contexus</Product>
-    <Description>A project memory bank for AI coding agents, served over MCP: facts read from a whole .NET system as the C# compiler sees it (what each service offers and calls, how services connect, what really runs), with Jira and Confluence beside them. Kept on your machine; reading code sends nothing anywhere.</Description>
+    <Description>A project memory bank for AI coding agents, served over MCP: facts read from a whole .NET system as the C# compiler sees it (what each service offers and calls, how services connect, what really runs), with Jira and Confluence beside them. Kept on your machine; reading code sends nothing anywhere. Needs Node.js 22.13 or newer beside the .NET SDK: the store, the pages and the answers are made by the shared core, which runs on Node.js.</Description>
     <Authors>Chaitanya Mutyala</Authors>
     <Copyright>Copyright 2026 Chaitanya Mutyala</Copyright>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
@@ -34,10 +34,15 @@
     <!-- The compiler's messages in English only: the translations were a third of the package. -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
-  <!-- SQLite's native builds for platforms a command-line tool does not run on (a browser, Mac Catalyst apps). -->
+  <!-- SQLite's native builds are kept for the platforms the .NET SDK itself is offered on. Left out: platforms a
+       command-line tool does not run on (a browser, Mac Catalyst apps) and rare Linux processors (armel, mips64,
+       ppc64le, riscv64, s390x, 32-bit x86, musl on 32-bit arm). -->
+  <PropertyGroup>
+    <KeptRuntimes>;linux-x64;linux-arm64;linux-arm;linux-musl-x64;linux-musl-arm64;osx-x64;osx-arm64;win-x64;win-arm64;win-x86;</KeptRuntimes>
+  </PropertyGroup>
   <Target Name="DropAppOnlyRuntimes" AfterTargets="ResolvePackageAssets">
     <ItemGroup>
-      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="$([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)').StartsWith('browser-')) Or $([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)').StartsWith('maccatalyst-'))" />
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="!$(KeptRuntimes.Contains(';%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier);'))" />
     </ItemGroup>
   </Target>
 
@@ -66,7 +71,7 @@
   </ItemGroup>
 
   <!-- Everything after reading the code is the shared core (js/), run with Node.js: the package carries its built
-       files beside each build of this tool, with the one package it loads to read JavaScript and TypeScript.
+       files once, under tools/core, for every build of this tool, with the one package it loads to read JavaScript and TypeScript.
        Build it first: npm ci and npm run build in js/. Nothing is copied into bin/, so a build in a checkout
        always runs the checkout's own core and never an older copy. -->
   <Target Name="BundleCore" BeforeTargets="_GetPackageFiles">
@@ -75,11 +80,11 @@
       <_CoreDist Include="..\..\js\dist\**" />
       <_CoreLib Include="..\..\js\node_modules\typescript\lib\typescript.js;..\..\js\node_modules\typescript\lib\lib*.d.ts" />
       <_CoreTs Include="..\..\js\node_modules\typescript\package.json;..\..\js\node_modules\typescript\LICENSE.txt;..\..\js\node_modules\typescript\ThirdPartyNoticeText.txt" />
-      <None Include="@(_CoreDist)" Pack="true" PackagePath="tools/net8.0/any/core/dist/;tools/net10.0/any/core/dist/" />
-      <None Include="..\..\js\bin\contexus.js" Pack="true" PackagePath="tools/net8.0/any/core/bin;tools/net10.0/any/core/bin" />
-      <None Include="..\..\js\package.json" Pack="true" PackagePath="tools/net8.0/any/core;tools/net10.0/any/core" />
-      <None Include="@(_CoreTs)" Pack="true" PackagePath="tools/net8.0/any/core/node_modules/typescript;tools/net10.0/any/core/node_modules/typescript" />
-      <None Include="@(_CoreLib)" Pack="true" PackagePath="tools/net8.0/any/core/node_modules/typescript/lib;tools/net10.0/any/core/node_modules/typescript/lib" />
+      <None Include="@(_CoreDist)" Pack="true" PackagePath="tools/core/dist/" />
+      <None Include="..\..\js\bin\contexus.js" Pack="true" PackagePath="tools/core/bin" />
+      <None Include="..\..\js\package.json" Pack="true" PackagePath="tools/core" />
+      <None Include="@(_CoreTs)" Pack="true" PackagePath="tools/core/node_modules/typescript" />
+      <None Include="@(_CoreLib)" Pack="true" PackagePath="tools/core/node_modules/typescript/lib" />
     </ItemGroup>
   </Target>
 

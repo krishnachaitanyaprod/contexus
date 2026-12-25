@@ -183,7 +183,10 @@ Both write the same `.ctx/`, so the .NET and JavaScript services of one system a
 
 Your program is never run, and reading code sends nothing over the network (the one thing that does use the
 network is `sources`, when you set it up: it reads from Atlassian and sends nothing of yours). No database is opened, no data file is read, and
-secrets are masked. The .NET version reads project files as text by default; `contexus-dotnet index --build` loads them
+secrets and personal data are masked: in the pages, in the store and in the lines of code an answer shows (the files
+themselves are not changed). `.env` files give only the names of their settings. For .NET settings files
+(`appsettings.json` and the like) a value is shown when it is not a secret, such as a retry count or a service address;
+passwords, keys, tokens and the secret part of a connection string are shown as `[masked]`. The .NET version reads project files as text by default; `contexus-dotnet index --build` loads them
 through MSBuild, as `dotnet build` and IDEs do, which runs the build steps they define and restores packages: use it
 only for a repository you trust. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
 

@@ -44,10 +44,10 @@ for f in npm-files.txt nupkg-files.txt; do
   [ -z "$bad" ] || { printf '%s\n' "$bad" | head -10 >&2; fail "$f holds files that do not belong in the package"; }
 done
 for need in LICENSE NOTICE README.md package.json bin/contexus.js dist/cli.js dist/build.json; do grep -qx "$need" "$work/npm-files.txt" || fail "the npm package lacks $need"; done
-for need in 'tools/net8.0/any/Ctx.dll' 'tools/net10.0/any/Ctx.dll' 'tools/net8.0/any/core/dist/cli.js' 'tools/net10.0/any/core/bin/contexus.js' 'tools/net8.0/any/core/node_modules/typescript/lib/typescript.js'; do grep -qx "$need" "$work/nupkg-files.txt" || fail "the NuGet package lacks $need"; done
+for need in 'tools/net8.0/any/Ctx.dll' 'tools/net10.0/any/Ctx.dll' 'tools/core/dist/cli.js' 'tools/core/bin/contexus.js' 'tools/core/node_modules/typescript/lib/typescript.js'; do grep -qx "$need" "$work/nupkg-files.txt" || fail "the NuGet package lacks $need"; done
 grep -qiE '^(LICENSE|LICENSE\.txt)$' "$work/nupkg-files.txt" || fail "the NuGet package lacks its licence"
 # No file of either package names the folder it was built in.
-mkdir -p "$work/unpacked" && tar -xzf "$tgz" -C "$work/unpacked" && zipx "$work/out/Contexus.$version.nupkg" "$work/unpacked/nupkg" 'tools/*/any/Ctx.dll' 'tools/*/any/core/dist/*'
+mkdir -p "$work/unpacked" && tar -xzf "$tgz" -C "$work/unpacked" && zipx "$work/out/Contexus.$version.nupkg" "$work/unpacked/nupkg" 'tools/*/any/Ctx.dll' 'tools/core/dist/*'
 if grep -rIl -- "$here" "$work/unpacked" >/dev/null 2>&1 || grep -rl -a -- "$here/src" "$work/unpacked/nupkg" >/dev/null 2>&1; then grep -rl -a -- "$here" "$work/unpacked" | head -5 >&2; fail "a packaged file names the folder it was built in"; fi
 echo "npm: $(wc -l < "$work/npm-files.txt" | tr -d ' ') files, $(( $(wc -c < "$tgz") / 1024 )) KB; NuGet: $(wc -l < "$work/nupkg-files.txt" | tr -d ' ') files, $(( $(wc -c < "$work/out/Contexus.$version.nupkg") / 1024 )) KB"
 
@@ -95,7 +95,7 @@ out="$("$net" index "$d")"; has "$out" 'Nothing changed since the last read|Read
 say "documents: both packages carry the readers, hold no site, account or token, and say who is signed in without the network"
 for need in dist/knowledge/jira.js dist/knowledge/confluence.js dist/knowledge/correlate.js dist/knowledge/mcp.js dist/knowledge/auth.js; do
   grep -qx "$need" "$work/npm-files.txt" || fail "the npm package lacks $need"
-  grep -qx "tools/net8.0/any/core/$need" "$work/nupkg-files.txt" || fail "the NuGet package lacks core/$need"
+  grep -qx "tools/core/$need" "$work/nupkg-files.txt" || fail "the NuGet package lacks core/$need"
 done
 # No Atlassian site but the one address of Atlassian's own server, nothing shaped like a token, and no file of a home folder.
 sites="$(grep -rIhoE '[A-Za-z0-9-]+\.atlassian\.(net|com)' "$work/unpacked" | sort -u | grep -vx 'mcp.atlassian.com' || true)"

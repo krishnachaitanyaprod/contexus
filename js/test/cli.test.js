@@ -53,9 +53,10 @@ test('help lists every command, and every command has a page with its usage and 
   assert.equal(run(work, 'help', 'nosuchcommand').status, 1);
 });
 
-test('run as the .NET tool, help says once which command to type', () => {
+test('run as the .NET tool, help names the command a person types there', () => {
   const r = spawnSync(process.execPath, [bin, 'help'], { cwd: work, encoding: 'utf8', env: { ...env, CONTEXUS_COMMAND: 'contexus-dotnet' } });
-  assert.match(r.stdout, /^This is contexus-dotnet, the \.NET tool: it takes the same commands\./);
+  assert.match(r.stdout, /Usage: contexus-dotnet <command>/);
+  assert.doesNotMatch(r.stdout, /Usage: contexus </);
 });
 
 test('what a retrieval came to is a field of the JSON reply; the exit code is 0 for a reply and 1 for none', () => {

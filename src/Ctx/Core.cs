@@ -25,6 +25,8 @@ public static class Core
         var named = Environment.GetEnvironmentVariable("CONTEXUS_CORE");
         if (!string.IsNullOrEmpty(named)) return File.Exists(named) ? Path.GetFullPath(named) : Directory.Exists(named) ? In(Path.GetFullPath(named)) : null;
         if (In(Path.Combine(AppContext.BaseDirectory, "core")) is { } bundled) return bundled;
+        // The installed package carries one copy for all its builds: tools/core, two folders above tools/<framework>/any.
+        if (In(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "core"))) is { } shared) return shared;
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
             if (File.Exists(Path.Combine(dir.FullName, "src", "Ctx", "Ctx.csproj")) && In(Path.Combine(dir.FullName, "js")) is { } checkout) return checkout;
         return null;

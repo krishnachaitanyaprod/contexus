@@ -245,6 +245,21 @@ const concrete = (l: Link) => typeArguments(l).filter(t => !/^T([A-Z][A-Za-z0-9]
 
 /** Lines the reader could not resolve that name the member: calls that may be there but are not facts. Read from the
  * files as they are, only the place is given. */
+/**
+ * What the reader could not follow anywhere in the repository and that may hold a call of anything: a member chosen
+ * by a name worked out when the program runs, a file left out or read only in part. "Nothing calls it" is said
+ * beside this, never alone, when there is any.
+ */
+export function blind(c: Ctx): string | null {
+  const rows = c.db.prepare(`SELECT CASE WHEN reason LIKE 'file left out%' THEN 'files left out'
+      WHEN reason LIKE 'file with a syntax error%' THEN 'files with a syntax error'
+      ELSE 'calls of a member chosen when the program runs' END AS what, count(*) AS n FROM gaps
+    WHERE reason LIKE 'file left out%' OR reason LIKE 'file with a syntax error%' OR reason LIKE 'call of a member chosen by a name%'
+    GROUP BY what ORDER BY what`).all() as { what: string; n: number }[];
+  if (rows.length === 0) return null;
+  return `The reader could not follow ${rows.map(r => `${r.n} ${r.n === 1 ? r.what.replace(/^files/, 'file').replace(/^calls/, 'call') : r.what}`).join(', ')}: a call may be there. They are listed in .ctx/gaps.md.`;
+}
+
 function unresolved(c: Ctx, target: Row): string[] {
   const name = short(noArgs(target.name));
   if (name.length < 3 || !['method', 'property', 'constructor'].includes(target.kind)) return [];
@@ -422,6 +437,8 @@ export function callers(c: Ctx, target: Row, up: boolean, limit: number | null, 
     c.out(`${unread.length > 0 ? 'No call the reader could resolve reaches' : 'Nothing in the application calls'} ${name}${where(target)}.`);
     const doors = net.serves(target.id);
     if (doors.length > 0) c.out(`It is a way in: it answers ${doors.join(', ')}.`);
+    const maybe = blind(c);
+    if (maybe !== null) c.out(maybe);
   } else {
     const n = new Set(app.map(x => x.call.src)).size;
     c.out(`${plural(n, 'place calls', 'places call')} ${name}${where(target)}, ${inProjects.length === 1 ? `${n === 1 ? '' : 'all '}in ${inProjects[0]}` : `in ${inProjects.length} projects`}`

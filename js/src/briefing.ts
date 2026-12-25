@@ -13,7 +13,8 @@ export const Usage = 'contexus brief <a route, a method, a table or another name
 /** A reply's text in its three parts: the lines about the revision, the facts, and the closing line about handles and ids. */
 function parts(text: string): { revision: string[]; body: string[]; closing: string } {
   const lines = text.split('\n');
-  const closing = lines.length > 0 && lines[lines.length - 1].startsWith('A handle (e:') ? lines.pop()! : '';
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const closing = lines.length > 0 && lines[lines.length - 1].startsWith('e:… is a handle') ? lines.pop()! : '';
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   const gap = lines.indexOf('');
   return gap < 0 ? { revision: [], body: lines, closing } : { revision: lines.slice(0, gap), body: lines.slice(gap + 1), closing };

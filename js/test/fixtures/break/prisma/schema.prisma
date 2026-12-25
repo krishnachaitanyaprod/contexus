@@ -1,0 +1,19 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+model User {
+  id Int @id
+}
+model Session {
+  id Int @id
+}
+model Refund {
+  id Int @id
+}
+model Audit {
+  id Int @id
+}
+model Order {
+  id Int @id
+}

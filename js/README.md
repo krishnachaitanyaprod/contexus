@@ -169,8 +169,8 @@ of one system.
 ## Safe by design
 
 The code is read in memory and never run. Nothing is installed, no database is opened, and no data file is
-read. Reading code sends nothing over the network; only `sources`, when you set it up, reads from Atlassian. Secrets and personal data are masked, and `.env` files give only the names of their settings, never the
-values. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
+read. Reading code sends nothing over the network; only `sources`, when you set it up, reads from Atlassian. Secrets and personal data are masked, in the pages, in the store and in the lines of code an answer shows
+(the files themselves are not changed). `.env` files give only the names of their settings, never the values. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
 
 ## Licence
 

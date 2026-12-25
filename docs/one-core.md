@@ -104,7 +104,7 @@ something would make results unreliable. Run it with `--source` before any bench
 
 ```sh
 cd js && npm ci && npm run build          # the core; writes dist/build.json
-dotnet pack src/Ctx -c Release -o <dir>   # fails if the core is not built; carries it under tools/<tfm>/any/core
+dotnet pack src/Ctx -c Release -o <dir>   # fails if the core is not built; carries it once under tools/core
 cd js && npm pack                         # the npm package
 ```
 
