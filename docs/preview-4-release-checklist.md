@@ -186,8 +186,20 @@ error both times: the suite runs for .NET 8 and .NET 10 at once, both wrote the 
 Windows refused the second writer. d6521b6 gives each test process its own log file (test helper and workflow
 only; nothing inside the packages). CI on d6521b6 (run 51702172846) passed all eight jobs, Linux and Windows.
 
-Still the owner's to give before anything is published or tagged: the final approval to publish, with the six
-contractual uncertainties accepted as they stand.
+### Published (2026-12-24)
+
+The owner approved publication and acknowledged the six contractual uncertainties as risks, not as confirmed
+compliance. They stay open in [preview-4-compliance-review.md](preview-4-compliance-review.md).
+
+| Where | What | Checked afterwards |
+|---|---|---|
+| Git | tag `v1.0.0-preview.4` on 058db2f | the tag answers on GitHub |
+| npm | `contexus@1.0.0-preview.4`, under the tag `next` (`latest` is still 1.0.0-preview.1, the owner's to move) | the published file has the SHA-256 above; `npx … init` and `npx … mcp` (10 tools) and `npm install` ran from the registry |
+| NuGet | `Contexus` 1.0.0-preview.4 | README and icon inside are the repository's; `dnx … init`, `dnx … mcp` (10 tools) and `dotnet tool install` ran from nuget.org. nuget.org signs the file, so its SHA-256 is `92a0cf54d681192f76724cce315bd01806e23e9db42cfa08022b79d1b88e7562`, not the one above |
+| MCP Registry | `io.github.krishnachaitanyaprod/contexus` 1.0.0-preview.4, with mcp-publisher 1.8.41 | the registry gives it back as active and latest, with both packages and both icons |
+| GitHub | the release for the tag, as a pre-release; the repository's description and topics | |
+
+Preview.4 is closed. What section 3 lists as not checked is still not checked.
 
 ## 5. Cross-platform validation
 

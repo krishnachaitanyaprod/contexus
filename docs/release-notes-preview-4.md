@@ -1,7 +1,8 @@
 # Contexus 1.0.0-preview.4
 
-Not released. This page is what a person upgrading from preview.3 needs to know. Both packages (`contexus` on npm,
-`Contexus` on NuGet) are 1.0.0-preview.4 and are released as a pair.
+Released on 2026-12-24. This page is what a person upgrading needs to know. Both packages (`contexus` on npm,
+`Contexus` on NuGet) are 1.0.0-preview.4 and are released as a pair. The last published version was 1.0.0-preview.1:
+preview.3 was not published, and its work is in this one. "Changed" below is against preview.3.
 
 ## New
 
@@ -57,7 +58,8 @@ Not released. This page is what a person upgrading from preview.3 needs to know.
 
 ## Not yet checked (see [preview-4-validation.md](preview-4-validation.md))
 
-- Windows: nothing was run there. Linux was run in a local container, not in CI. Codex (Claude Code was checked).
+- Windows and Linux (x64) were run in CI: both test suites and the install check. Not run: Windows by hand with an
+  agent, and Codex (Claude Code was checked).
 - A site on a paid plan: page restrictions, a user who is not an admin.
 - `web_links` for an issue that has a link, on a real site (the reply for an issue with none was seen).
 - A real project of real size: the real-site check was 12 fictional documents and a small repository.
