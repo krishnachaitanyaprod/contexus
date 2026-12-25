@@ -6,7 +6,7 @@ name: release
 #
 # No key or token is stored anywhere. NuGet and npm each trust this workflow file in this repository (Trusted
 # Publishing): GitHub gives the job a short-lived identity, which nuget.org exchanges for a key good for one hour
-# and npm accepts directly. The policies are set on nuget.org (the account's Trusted Publishing page) and on
+# and npm accepts directly; the MCP Registry accepts the same identity for the io.github.<owner>/ name. The policies are set on nuget.org (the account's Trusted Publishing page) and on
 # npmjs.com (the package's Settings), each for this repository and the file name release.yml.
 on:
   workflow_dispatch:
@@ -21,6 +21,10 @@ on:
         default: false
       npm:
         description: Publish the .tgz to npm
+        type: boolean
+        default: false
+      registry:
+        description: List this version in the MCP Registry (after both packages are public)
         type: boolean
         default: false
       npm_tag:
@@ -83,3 +87,21 @@ jobs:
         run: |
           npm install -g npm@latest   # Trusted Publishing needs npm 11.5.1 or later
           npm publish "pkg/contexus-$VERSION.tgz" --tag "$NPM_TAG"
+
+      # The entry is server.json as it is at the tag. The registry checks that both packages are public and carry the name.
+      - uses: actions/checkout@v4
+        if: inputs.registry
+        with:
+          ref: ${{ inputs.tag }}
+          path: src
+      - name: List in the MCP Registry
+        if: inputs.registry
+        working-directory: src
+        run: |
+          set -euo pipefail
+          grep -q "\"version\": \"$VERSION\"" server.json || { echo "server.json at $TAG does not name $VERSION"; exit 1; }
+          curl -sSL -o "$RUNNER_TEMP/mcp-publisher.tar.gz" https://github.com/modelcontextprotocol/registry/releases/download/v1.8.42/mcp-publisher_linux_amd64.tar.gz
+          echo "f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694  $RUNNER_TEMP/mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
+          "$RUNNER_TEMP/mcp-publisher" publish
