@@ -5,7 +5,7 @@ added from here: only a fix for a failure found by the checks below.
 
 This page has three lists that are kept apart: what was checked and works, what must be done before a release, and
 what the release ships with as a known limit. The rows behind it are in
-[preview-4-validation.md](preview-4-validation.md) (119 passed, 0 failed, 16 untested, 18 unsupported); the commands
+[preview-4-validation.md](preview-4-validation.md) (120 passed, 0 failed, 15 untested, 18 unsupported); the commands
 are in [release-checklist.md](release-checklist.md).
 
 ## 1. Verified
@@ -53,8 +53,8 @@ None of these is a known defect in the code. Each needs a person, an approval or
 
 | | Blocker | Who | Done when |
 |---|---|---|---|
-| B1 | **Windows.** Nothing of preview.4 has run on Windows: 74 new tests, the token file, the store's deletion while a file is open, BitLocker detection | you approve the push; CI runs | the three CI jobs are green on Windows, or section 5 is run by hand on a Windows machine |
-| B2 | **Linux on x64, in CI.** Linux was run locally in an arm64 container only, on Node.js 24 and not 22, and without the upgrade from preview.1 | the same push | the three CI jobs are green on Linux |
+| B1 | ~~**Windows**~~ **Done (2026-12-24):** all four Windows jobs are green in CI run 51694093730 on commit afa71b6 (2026-12-24), after four fixes ([preview-4-validation.md](preview-4-validation.md), area 9). Not covered by CI there: BitLocker detection, the document tests through the installed programs. Before: nothing of preview.4 had run on Windows: 74 new tests, the token file, the store's deletion while a file is open, BitLocker detection | you approve the push; CI runs | the three CI jobs are green on Windows, or section 5 is run by hand on a Windows machine |
+| B2 | ~~**Linux on x64, in CI**~~ **Done (2026-12-24):** all four Linux jobs are green in the same run, and were in the first one. Before: Linux was run locally in an arm64 container only, on Node.js 24 and not 22, and without the upgrade from preview.1 | the same push | the three CI jobs are green on Linux |
 | B3 | ~~**The Rovo credit meter**~~ **Passed (2026-12-24):** 0 of 50 credits used, confirmed by the site admin after all syncs and direct read calls. Since 2026-12-03 Atlassian bills credits past the allowance by default, so the reading is worth repeating before public distribution | you, as site admin | done |
 | B4 | ~~**Atlassian's terms**~~ **Accepted for the preview (2026-12-24), as documented uncertainties and not as confirmed compliance.** Atlassian's published terms and MCP pages were read against what is built ([preview-4-compliance-review.md](preview-4-compliance-review.md)): no text asks for written approval, a listing or a certification, and no release-blocking deficiency was found. Atlassian has not reviewed or approved Contexus, and no document may say it is approved, certified or compliant | you | accepted for a preview. **Still open before public distribution:** the six points of the review's section 4, listed below |
 | B6 | ~~**The registry name**~~ **Done (2026-12-24):** `io.github.krishnachaitanyaprod/contexus`, the name inside both packages, is approved, and `server.json` is valid against the registry's schema ([mcp-registry.md](mcp-registry.md)). Nothing is submitted; the listing follows B5 | you | approved; the packages were not built again |
@@ -125,15 +125,16 @@ accepted one for hours after the app was removed.
 
 ## 4. The two packages to validate
 
-Built from the commit that made MCP setup the first thing in both READMEs and added the registry's name to both
-packages (README, description and search words only; no code changed since 8ea6b24; the packages built before are
-superseded), and checked by `scripts/install-check.sh` and `scripts/clean-machine-check.sh`. They
+Built from afa71b6, the commit with the four Windows fixes that CI passed on every job (the packages built from
+1506250 are superseded), and checked by `scripts/install-check.sh` on macOS; CI ran the same check on Linux and
+Windows from the same commit. `scripts/clean-machine-check.sh` and the runs by hand with `npx`, `dnx` and Claude
+Code were made on the packages before, and not again on these. They
 hold no documentation page, so later changes to `docs/` do not change them.
 
 | File | Size | SHA-256 |
 |---|---|---|
-| `contexus-1.0.0-preview.4.tgz` (npm) | 437,232 bytes, 71 files | `b6f68fb8dd970807310df0afba765b388771a7d5d6b1e273f3c7d02344795b80` |
-| `Contexus.1.0.0-preview.4.nupkg` (NuGet) | 56,045,590 bytes, 519 files | `63c0bf0d0356a73064d55a3f3c2f618cb023d5144e17c885d1136cc73ac7a7a7` |
+| `contexus-1.0.0-preview.4.tgz` (npm) | 437,848 bytes, 71 files | `184fdf3c9c40959b2e30d4a6b2ae1da4ad690f8c3417a887885ca823ae552a21` |
+| `Contexus.1.0.0-preview.4.nupkg` (NuGet) | 56,047,779 bytes, 519 files | `56367de823e06d6242c812c6e320373b1aad64dd1f492b1704cc764e0fd5c750` |
 
 Neither file is in the repository. Whoever validates on another machine is given the two files and checks the sums
 first. A package built again from the same commit can differ in its bytes (file times); what is published must be

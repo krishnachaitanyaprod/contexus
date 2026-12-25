@@ -48,7 +48,7 @@ Node.js 24.14, .NET SDK 10.0.401, whose runtime ran both the .NET 8 and the .NET
 | `scripts/clean-machine-check.sh …` (docker through Colima) | passed: Node.js without .NET, .NET without Node.js, no network after the install |
 | `npm publish --dry-run --tag next` | 57 files, 379.6 kB packed; nothing sent |
 
-For 1.0.0-preview.4 (branch `preview-4`, not pushed, so no CI run at all) on the same Mac, on 2026-12-24:
+For 1.0.0-preview.4 (branch `preview-4`; CI passed on all eight jobs, Linux and Windows, in run 51694093730 on afa71b6) on the same Mac, on 2026-12-24:
 
 | Check | Result |
 |---|---|
