@@ -106,10 +106,11 @@ function runAsync(...args) {
     p.on('close', status => { printed.push(stdout, stderr); done({ status, stdout, stderr }); });
   });
 }
-function signIn(port, more = [], typed = null) {
+function signIn(port, more = [], typed = null, end = false) {
   return new Promise((done) => {
     const p = spawn(...command(['sources', 'sign-in', '--port', String(port), ...more]), { cwd: repo, env: { ...env(), ...(typed === null ? {} : { CONTEXUS_ASK: '1' }) } });
     if (typed !== null) p.stdin.write(typed);
+    if (end) p.stdin.end();
     let out = '', err = '', opened = false;
     p.stdout.on('data', d => { out += d; });
     p.stderr.on('data', d => {
@@ -340,7 +341,7 @@ test('access removed, automatic sync on: the first question past the freshness l
   assert.equal((await signIn(port())).status, 0, 'signs in again');
 });
 
-test('automatic sync is the person\'s to say at sign-in: asked once for a file that does not state it, written as answered, and a file that states it is never asked or changed', async () => {
+test('automatic sync is the person\'s to say at sign-in: only a typed yes turns it on, Enter alone does not, the answer is written, and a file that states it is never asked or changed', async () => {
   const cfg = join(repo, '.ctx', 'sources.json');
   const was = readFileSync(cfg, 'utf8');
   const bare = { atlassian: { site: Site, jira: { projects: ['SHOP'] }, confluence: { spaces: ['BSHOP'] }, sync: { freshness_minutes: 45 } } };
@@ -355,10 +356,20 @@ test('automatic sync is the person\'s to say at sign-in: asked once for a file t
     assert.match(r.out, /Automatic sync is off: nobody could be asked here/);
     assert.equal(readFileSync(cfg, 'utf8'), text, 'the file is as it was');
     assert.match(run('sources', 'status').stdout, /Sync: by hand only/);
-    // Asked, and yes (Enter): on, with every other setting kept.
-    r = await signIn(port(), [], '\n');
+    // Asked, and Enter alone, or the input ending: that is not a yes. Nothing is turned on and nothing is written.
+    for (const typed of ['\n', '   \n', '']) {
+      r = await signIn(port(), [], typed, typed === '');
+      assert.equal(r.status, 0, r.err);
+      assert.match(r.err, /Sync these documents by themselves before a question/);
+      assert.match(r.out, /Automatic sync is off: the question was not answered with yes or no, and nothing was written/);
+      assert.doesNotMatch(r.out, /Automatic sync is on/);
+      assert.equal(readFileSync(cfg, 'utf8'), text, `${JSON.stringify(typed)}: the file is as it was`);
+      assert.match(run('sources', 'status').stdout, /Sync: by hand only/);
+    }
+    // Asked, and yes typed: on, with every other setting kept.
+    r = await signIn(port(), [], 'y\n');
     assert.equal(r.status, 0, r.err);
-    assert.match(r.err, /Sync these documents by themselves before a question, when they were last read more than 45 minutes ago\?.*\[Y\/n\]/);
+    assert.match(r.err, /Sync these documents by themselves before a question, when they were last read more than 45 minutes ago\?.*Type y for yes or n for no/);
     assert.match(r.out, /Automatic sync is on/);
     assert.deepEqual(now(), { atlassian: { ...bare.atlassian, sync: { freshness_minutes: 45, auto: true } } });
     assert.match(run('sources', 'status').stdout, /Sync: automatic before a question, when a scope is older than 45 minutes/);

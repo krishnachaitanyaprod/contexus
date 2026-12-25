@@ -56,7 +56,7 @@ that again.
 ## Automatic sync, when you say so
 
 - `sources sign-in` asks once, after the sign-in, whether documents are synced by themselves before a question
-  (Enter is yes). The answer is written into `.ctx/sources.json` as `"sync": { "auto": true }` or `false`.
+  Only a typed yes turns it on: Enter alone turns nothing on and writes nothing. A typed answer is written into `.ctx/sources.json` as `"sync": { "auto": true }` or `false`.
   `--auto-sync` and `--no-auto-sync` say it with the command, for where nobody can be asked.
 - A file that already states `sync.auto` is never asked about and never changed. A file that does not state it stays
   off until you answer: a repository set up with preview.4 syncs as it did.
@@ -65,6 +65,8 @@ that again.
 - Several questions at once start one sync. The others read nothing and say that one is running. In preview.4 such
   a reply said "synced now" although its own sync had not run.
 - A sync that failed is tried again after `freshness_minutes`, not before every question.
+- Two syncs started in the same instant could both run: the second read the lock in the moment before the first
+  had written its process id, took it for abandoned and took it over. It now waits that moment out.
 
 ## Changed behaviour to know about
 

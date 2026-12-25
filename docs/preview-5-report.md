@@ -148,7 +148,7 @@ Windows and Linux: see section 7.
 1. **Contexus costs about 65% more than a plain agent** in tokens and money on these tasks, and on code-only
    questions it adds cost without adding correctness.
 2. **A document changed after the last sync is answered from the store unless automatic sync is on.** The reply
-   says so. Since your approval, sign-in asks once whether to turn it on (Enter is yes) and writes the answer
+   says so. Since your approval, sign-in asks whether to turn it on (only a typed yes does; Enter alone does not) and writes a typed answer
    into `sources.json`. A file that does not state `sync.auto` stays off until its owner answers, so repositories
    set up with preview.4 sync as before. With it on, a document changed inside `freshness_minutes` (60 by default)
    is still answered as last read, and marked so.
@@ -172,11 +172,12 @@ See section 7 for the state after your approval. Publishing is held until you sa
 ## 7. After the approval: automatic sync, and CI
 
 **Automatic sync, by consent.** `sources sign-in` asks once whether documents are synced by themselves before a
-question (Enter is yes) and writes the answer into `.ctx/sources.json`. `--auto-sync` and `--no-auto-sync` say it
-where nobody can be asked. A file that states `sync.auto` is never asked about or changed. A file that does not
+question and writes a typed answer into `.ctx/sources.json`. `--auto-sync` and `--no-auto-sync` say it
+where nobody can be asked. Only a typed yes turns it on: Enter alone, or no answer, turns nothing on and writes
+nothing. A file that states `sync.auto` is never asked about or changed. A file that does not
 state it stays off, so a repository set up with preview.4 syncs as before until its owner signs in again and answers.
 
-**What was checked, and two defects found on the way.**
+**What was checked, and three defects found on the way.**
 
 | Behaviour | Result |
 |---|---|
@@ -185,13 +186,13 @@ state it stays off, so a repository set up with preview.4 syncs as before until 
 | Four questions at once, source slow: the scope is listed once | test passes |
 | A reply whose own sync did not run said "synced now" | **defect, fixed**: it now says another sync is running |
 | A second automatic sync, started after the first finished, read everything again | **defect, fixed**: it finds nothing due and reads nothing |
+| Two syncs started in the same instant could both run (the lock was read before its owner had written it) | **defect, fixed**; found by the new test failing once in three runs, then 12 of 12 passed |
 | Atlassian failing: said, answered from before, not called current, not retried before every question | test passes |
-| Sign-in: asked once, answer written, stated choice untouched, flags, both flags refused | test passes |
+| Sign-in: only a typed yes turns it on; Enter alone, blanks or no input turn nothing on and write nothing; a typed answer is written; a stated choice is untouched; flags; both flags refused | test passes |
 
 **Local validation on the final code (macOS):** JS 261 of 261; .NET 249 of 249 on .NET 8 and on .NET 10; install
-check passed with upgrades from the published preview.4 of both packages. Packages kept in
-`~/Downloads/contexus-m1/p4-product/p5/final/`: npm 447,432 bytes, sha256 `54814f15…385cb989`; NuGet 56,075,270
-bytes, sha256 `d8a50d07…aba038fc`. They were built before the test-only change below; no package file changed after.
+check passed with upgrades from the published preview.4 of both packages. All three were run again after the
+consent and lock changes, with the same results. The packages published are named in section 8.
 
 **CI (Linux and Windows).** The first run (51724950824, commit 0656b4c) passed seven of eight jobs. The eighth,
 JS on Windows with Node 24, failed one test of 261: a test that compares two replies made a moment apart, where

@@ -1,5 +1,14 @@
 # Contexus 1.0.0-preview.4
 
+> **Superseded by 1.0.0-preview.5. Do not use preview.4 with more than one repository on the same Atlassian site.**
+> Preview.4 keeps one document store for the account, but treats it as belonging to the repository that synced
+> last. `sources sync` in a second repository that chooses other projects or spaces deletes every document the first
+> repository chose, with the history kept for them (the earlier states of Jira issues cannot be read from Jira
+> again). Nothing is deleted at Atlassian; the loss is in the local store. Preview.5 fixes it and takes a preview.4
+> store over as it is: see [release-notes-preview-5.md](release-notes-preview-5.md). Upgrade with
+> `npx -y contexus@1.0.0-preview.5`, `npm install -g contexus@1.0.0-preview.5` or
+> `dotnet tool update -g Contexus --version 1.0.0-preview.5`.
+
 Released on 2026-12-24. This page is what a person upgrading needs to know. Both packages (`contexus` on npm,
 `Contexus` on NuGet) are 1.0.0-preview.4 and are released as a pair. The last published version was 1.0.0-preview.1:
 preview.3 was not published, and its work is in this one. "Changed" below is against preview.3.

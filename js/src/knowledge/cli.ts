@@ -47,16 +47,18 @@ async function automatic(root: string, c: overlay.Config, asked: boolean | undef
     rl.on('close', () => { ended = true; wake?.(); });
     try {
       while (on === undefined) {
-        process.stderr.write(`Sync these documents by themselves before a question, when they were last read more than ${c.sync.freshness_minutes} minutes ago? Atlassian is then asked at those times, read-only, without asking you again. [Y/n] `);
+        process.stderr.write(`Sync these documents by themselves before a question, when they were last read more than ${c.sync.freshness_minutes} minutes ago? Atlassian is then asked at those times, read-only, without asking you again. Type y for yes or n for no: `);
         if (lines.length === 0 && !ended) await new Promise<void>(r => { wake = r; });
         wake = null;
         if (lines.length === 0) { process.stderr.write('\n'); break; }
         const a = lines.shift()!.trim().toLowerCase();
-        if (a === '' || a === 'y' || a === 'yes') on = true;
+        // Only a typed yes turns it on. Enter alone is no answer: nothing is turned on and nothing is written.
+        if (a === 'y' || a === 'yes') on = true;
         else if (a === 'n' || a === 'no') on = false;
+        else if (a === '') break;
       }
     } finally { rl.close(); }
-    if (on === undefined) { say('Automatic sync is off: the question was not answered. Run contexus sources sign-in --auto-sync to turn it on.'); return; }
+    if (on === undefined) { say('Automatic sync is off: the question was not answered with yes or no, and nothing was written. Run contexus sources sign-in --auto-sync to turn it on.'); return; }
   }
   if (stated !== on) overlay.setAuto(root, on);
   say(on ? `Automatic sync is on: a question first syncs a scope last read more than ${c.sync.freshness_minutes} minutes ago ("sync": { "auto": true } in .ctx/sources.json; false turns it off).`
@@ -110,8 +112,16 @@ export async function run(args: string[], say: (s: string) => void, tell: (s: st
   mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });
   const mine = () => { try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); return true; } catch { return false; } };
   if (!mine()) {
+    // The lock is made and then written: read in between it is empty, which is a sync starting, not one that was
+    // killed. It is read again for a moment before it is taken for abandoned.
     let pid = NaN;
-    try { pid = Number(readFileSync(lock, 'utf8').trim()); } catch { /* gone meanwhile */ }
+    for (let i = 0; i < 25; i++) {
+      let text: string | null = null;
+      try { text = readFileSync(lock, 'utf8').trim(); } catch { /* gone meanwhile */ }
+      if (text === null) break;
+      if (text !== '') { pid = Number(text); break; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
     let alive = false;
     try { if (Number.isInteger(pid) && pid > 0) { process.kill(pid, 0); alive = true; } } catch (e) { alive = (e as NodeJS.ErrnoException).code === 'EPERM'; }
     // Left by a sync that was killed: taken over.

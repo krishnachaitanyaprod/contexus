@@ -247,8 +247,9 @@ parts, each with its share of the budget:
   `freshness_minutes` are synced by `contexus sources sync --auto` in a separate process, stopped after
   `timeout_seconds`. A failed or stopped sync is said in the reply, which is answered from what was synced before.
   - **Who turns it on.** The person, at `contexus sources sign-in`. A `sources.json` that does not state `sync.auto`
-    is asked about once, after the sign-in ("Sync these documents by themselves before a question…? [Y/n]"), and the
-    answer, yes or no, is written into the file; `--auto-sync` and `--no-auto-sync` say it with the command. Where
+    is asked about once, after the sign-in ("Sync these documents by themselves before a question…? Type y for yes or n for no"). Only a typed
+    yes turns it on; Enter alone is no answer, and then nothing is turned on or written. A typed answer, yes or no,
+    is written into the file; `--auto-sync` and `--no-auto-sync` say it with the command. Where
     nobody can be asked (no terminal) and no flag is given, nothing is turned on and the command says so.
   - **A file that states `auto` is never asked about and never changed**, and a file that does not state it is off
     until the person answers: a repository set up with an earlier version syncs as it did before the upgrade.
