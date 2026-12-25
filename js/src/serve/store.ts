@@ -115,9 +115,10 @@ export class Store {
   /** The relations documents state about code: listed beside it, never walked. */
   besideRelations(): string[] { return this.besideRels ??= this.knowledge?.documents ? overlay.beside(this.db) : []; }
   /** A document's section as one version holds it. */
-  /** The scope a document was synced under, or null. */
-  docScope(doc: string): string | null {
-    try { return (this.db.prepare('SELECT scope FROM k.documents WHERE id = ?').get(doc) as { scope: string } | undefined)?.scope ?? null; } catch { return null; }
+  /** The scopes that hold a document. */
+  docScopes(doc: string): string[] {
+    try { return (this.db.prepare('SELECT scope FROM k.doc_scopes WHERE doc = ?').all(doc) as { scope: string }[]).map(r => r.scope); } catch { /* a store of before */ }
+    try { const s = (this.db.prepare('SELECT scope FROM k.documents WHERE id = ?').get(doc) as { scope: string } | undefined)?.scope; return s ? [s] : []; } catch { return []; }
   }
   /** The documents answered now whose key, or whose title, is exactly this (letters of either case): their ids. */
   docsNamed(term: string): string[] {

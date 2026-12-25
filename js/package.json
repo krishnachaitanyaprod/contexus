@@ -1,6 +1,6 @@
 {
   "name": "contexus",
-  "version": "1.0.0-preview.4",
+  "version": "1.0.0-preview.5",
   "mcpName": "io.github.krishnachaitanyaprod/contexus",
   "description": "A project memory bank for AI coding agents, served over MCP: facts read from your JavaScript and TypeScript code (routes, calls, services, tables, settings), with Jira and Confluence beside them, kept on your machine.",
   "type": "module",

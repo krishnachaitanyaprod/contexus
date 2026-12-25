@@ -1,8 +1,9 @@
 // Lays the knowledge store over a code store's connection for one question, as temporary views with the same names
 // and columns as the code store's tables, so every query of retrieval reads both without a change. Nothing is copied:
 // the code store, its kept revisions and the pages written from it never hold a document.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import type { Database } from '../sqlite.js';
 import * as home from './home.js';
 import { Format, infoOf, bodyHash } from './db.js';
@@ -29,7 +30,13 @@ export interface Knowledge {
   documents: number;
   /** Documents whose version in force at that time is known to exist but whose text was never read: left out, not filled in. */
   not_held: { key: string; version: number }[];
-  synced: { scope: string; at: string | null; outcome: string | null }[];
+  /** Each scope's last sync, and `checked`: when a sync of it last finished whole, which is the last time its documents were compared with the source. */
+  synced: { scope: string; at: string | null; outcome: string | null; checked?: string | null }[];
+  /**
+   * Whether what is given was compared with the source just now (every scope's last whole sync is younger than
+   * VerifiedMs) or is what was last read: held text is never called current on the strength of an older sync.
+   */
+  verified?: boolean;
   sync: Config['sync'];
   /** Set when documents are configured and none can be answered: why. */
   problem?: string;
@@ -48,6 +55,8 @@ export const PrecisionMs: Record<string, number> = { jira: 60_000 };
 export class ConfigError extends Error {}
 
 export const ConfigName = 'sources.json';
+/** A whole sync younger than this counts as having just compared the documents with the source. */
+export const VerifiedMs = 2 * 60_000;
 
 export function config(root: string): Config | null {
   const p = join(root, '.ctx', ConfigName);
@@ -60,9 +69,20 @@ export function config(root: string): Config | null {
   let host: string;
   try { const u = new URL(a.site); if (u.protocol !== 'https:' || !/\.atlassian\.net$/i.test(u.hostname)) throw new Error('not an Atlassian Cloud site'); host = u.hostname.toLowerCase(); }
   catch (e) { throw new ConfigError(`.ctx/${ConfigName}: atlassian.site "${a.site}" is not an https://<name>.atlassian.net address (${(e as Error).message})`); }
-  const strings = (x: unknown) => (Array.isArray(x) ? x.filter(s => typeof s === 'string') as string[] : []);
-  const jira = (a.jira ?? {}) as Record<string, unknown>, conf = (a.confluence ?? {}) as Record<string, unknown>;
   const bad = (what: string): never => { throw new ConfigError(`.ctx/${ConfigName}: ${what}`); };
+  // A setting that is not known is an error, never passed over: a misspelt "projects" would otherwise read nothing and say nothing.
+  const part = (x: unknown, name: string, known: string[]): Record<string, unknown> => {
+    if (x === undefined) return {};
+    if (x === null || typeof x !== 'object' || Array.isArray(x)) return bad(`${name} is not a group of settings ({ ... })`);
+    for (const key of Object.keys(x)) if (!known.includes(key)) {
+      const near = known.find(w => w.startsWith(key.toLowerCase().slice(0, 4)) || key.toLowerCase().startsWith(w.slice(0, 4)));
+      bad(`${name}.${key} is not a setting${near ? ` (did you mean "${near}"?)` : ''}; ${name} takes: ${known.join(', ')}`);
+    }
+    return x as Record<string, unknown>;
+  };
+  part(a, 'atlassian', ['site', 'jira', 'confluence', 'sync']);
+  const jira = part(a.jira, 'atlassian.jira', ['projects', 'issues', 'jql', 'web_links']), conf = part(a.confluence, 'atlassian.confluence', ['spaces', 'pages']);
+  const strings = (x: unknown, name: string, shape: RegExp, eg: string): string[] => list(x, name).map(s => (typeof s === 'string' && shape.test(s.trim()) ? s.trim() : bad(`${name}: ${JSON.stringify(s)} is not ${eg}`)));
   // What is chosen is taken as written, and an entry that cannot be read as a choice is an error: nothing is guessed
   // at, and nothing wider than what is written is ever read.
   const list = (x: unknown, name: string): unknown[] => (x === undefined ? [] : Array.isArray(x) ? x : bad(`${name} is not a list`));
@@ -96,12 +116,14 @@ export function config(root: string): Config | null {
   });
   // The same choice written twice is one scope; a page also chosen with the pages under it is the wider choice only.
   const trees = new Set(pages.filter(s => s.startsWith('confluence:tree:')).map(s => s.slice('confluence:tree:'.length)));
-  const scopes = [...new Set([...strings(jira.projects).map(k => `jira:project:${k.toUpperCase()}`), ...filters, ...issues,
-    ...strings(conf.spaces).map(k => `confluence:space:${k}`), ...pages.filter(s => !(s.startsWith('confluence:page:') && trees.has(s.slice('confluence:page:'.length))))])];
+  const scopes = [...new Set([...strings(jira.projects, 'atlassian.jira.projects', /^[A-Za-z][A-Za-z0-9_]*$/, 'a project key such as SHOP').map(k => `jira:project:${k.toUpperCase()}`), ...filters, ...issues,
+    ...strings(conf.spaces, 'atlassian.confluence.spaces', /^~?[A-Za-z0-9_.-]+$/, 'a space key such as SHOP').map(k => `confluence:space:${k}`), ...pages.filter(s => !(s.startsWith('confluence:page:') && trees.has(s.slice('confluence:page:'.length))))])];
   if (jira.web_links !== undefined && typeof jira.web_links !== 'boolean') bad('atlassian.jira.web_links is true or false');
-  const s = (a.sync ?? {}) as Record<string, unknown>;
-  const minutes = typeof s.freshness_minutes === 'number' && s.freshness_minutes > 0 ? s.freshness_minutes : 60;
-  const timeout = typeof s.timeout_seconds === 'number' && s.timeout_seconds > 0 ? s.timeout_seconds : 120;
+  const s = part(a.sync, 'atlassian.sync', ['auto', 'freshness_minutes', 'timeout_seconds']);
+  if (s.auto !== undefined && typeof s.auto !== 'boolean') bad('atlassian.sync.auto is true or false');
+  const positive = (x: unknown, name: string, or: number) => (x === undefined ? or : typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : bad(`${name}: ${JSON.stringify(x)} is not a number above 0`));
+  const minutes = positive(s.freshness_minutes, 'atlassian.sync.freshness_minutes', 60);
+  const timeout = positive(s.timeout_seconds, 'atlassian.sync.timeout_seconds', 120);
   return { tenant: host, site: `https://${host}`, scopes, webLinks: jira.web_links === true, sync: { auto: s.auto === true, freshness_minutes: minutes, timeout_seconds: timeout } };
 }
 
@@ -154,6 +176,9 @@ export function attach(db: Database, root: string, at: string | null, by: Knowle
   }
   const scopes = c.scopes.length > 0 ? c.scopes : ['-'];
   const marks = scopes.map(() => '?').join(', ');
+  // A document is held by every scope that lists it; a store not yet synced by this version keeps one scope a document.
+  const shared = !!db.prepare("SELECT 1 FROM k.sqlite_master WHERE name = 'doc_scopes'").get();
+  const held = shared ? `d.id IN (SELECT doc FROM k.doc_scopes WHERE scope IN (${marks}))` : `d.scope IN (${marks})`;
   db.exec('CREATE TEMP TABLE kpick (doc TEXT PRIMARY KEY, version INT, held INT); CREATE TEMP TABLE kat (t TEXT)');
   db.prepare('INSERT INTO temp.kat(t) VALUES (?)').run(at);
   // The version in force at the time asked: the latest whose time at the source is not after it. A document put aside
@@ -161,7 +186,7 @@ export function attach(db: Database, root: string, at: string | null, by: Knowle
   const T = '(SELECT t FROM temp.kat)';
   db.prepare(`INSERT INTO temp.kpick(doc, version, held)
     SELECT d.id, v.number, v.held FROM k.documents d JOIN k.versions v ON v.doc = d.id
-    WHERE d.scope IN (${marks}) AND (d.state = 'visible' OR (${T} IS NOT NULL AND d.state_at > ${T}))
+    WHERE ${held} AND (d.state = 'visible' OR (${T} IS NOT NULL AND d.state_at > ${T}))
       AND v.number = (SELECT max(number) FROM k.versions w WHERE w.doc = d.id AND (${T} IS NULL OR w.source_time <= ${T}))`)
     .run(...scopes);
   k.not_held = (db.prepare('SELECT d.key, d.id, p.version FROM temp.kpick p JOIN k.documents d ON d.id = p.doc WHERE p.held = 0 ORDER BY d.key, d.id').all() as { key: string | null; id: string; version: number }[])
@@ -179,10 +204,12 @@ export function attach(db: Database, root: string, at: string | null, by: Knowle
   for (const s of k.synced) {
     const done = s.outcome === 'complete' ? s.at : (db.prepare("SELECT max(finished_at) AS t FROM k.syncs WHERE scope = ? AND outcome = 'complete'").get(s.scope) as { t: string | null }).t;
     const attempt = s.at && s.outcome !== 'complete' ? `; the last sync, ${s.at}, was ${s.outcome ?? 'not finished'}` : '';
+    s.checked = done;
     if (!s.at) k.stale.push({ scope: s.scope, why: 'never synced' });
     else if (!done) k.stale.push({ scope: s.scope, why: `no sync of it ever finished${attempt}` });
     else if (at === null && nowMs - Date.parse(done) > c.sync.freshness_minutes * 60_000) k.stale.push({ scope: s.scope, why: `last synced ${done}, ${Math.round((nowMs - Date.parse(done)) / 60_000)} minutes ago, more than the ${c.sync.freshness_minutes} set${attempt}` });
   }
+  k.verified = at === null && k.synced.length > 0 && k.synced.every(s => s.checked && s.outcome === 'complete' && nowMs - Date.parse(s.checked) <= VerifiedMs);
   // A time asked inside the minute a version is timed at: which version held then is not known.
   if (at !== null) {
     const t = Date.parse(at);
@@ -206,7 +233,8 @@ export function attach(db: Database, root: string, at: string | null, by: Knowle
            CREATE TEMP TABLE kmiss (id TEXT PRIMARY KEY, entity TEXT, reason TEXT, attrs TEXT, source TEXT)`);
   db.exec('SAVEPOINT kties');
   const ti = db.prepare('INSERT OR IGNORE INTO temp.kties(id, src, rel, dst, attrs, source) VALUES (?, ?, ?, ?, ?, ?)');
-  for (const t of tied.ties) ti.run(`t:${t.src}>${t.rel}>${t.dst}`, t.src, t.rel, t.dst, JSON.stringify({ ...t.attrs, evidence: { kind: 'address', doc: t.doc, version: t.version, anchor: t.anchor, url: t.url } }), t.doc.split(':')[0]);
+  // A tie's id is short: it is printed at the end of every line that gives the tie, and the names it is made of are long.
+  for (const t of tied.ties) ti.run(`t:${createHash('sha1').update(`${t.src}>${t.rel}>${t.dst}`).digest('hex').slice(0, 16)}`, t.src, t.rel, t.dst, JSON.stringify({ ...t.attrs, evidence: { kind: 'address', doc: t.doc, version: t.version, anchor: t.anchor, url: t.url } }), t.doc.split(':')[0]);
   const mi = db.prepare('INSERT OR IGNORE INTO temp.kmiss(id, entity, reason, attrs, source) VALUES (?, ?, ?, ?, ?)');
   for (const m of tied.missing) mi.run(`m:${m.entity}:${m.reason}`, m.entity, m.reason, JSON.stringify({ evidence: { kind: 'address', doc: m.doc, version: m.version, anchor: m.anchor } }), m.doc.split(':')[0]);
   db.exec('RELEASE kties; CREATE INDEX temp.kties_src ON kties(src, rel); CREATE INDEX temp.kties_dst ON kties(dst, rel); CREATE INDEX temp.kmiss_entity ON kmiss(entity)');
@@ -244,3 +272,19 @@ export function section(db: Database, doc: string, version: number, anchor: stri
   } catch { return null; }
 }
 
+
+/** What .ctx/sources.json itself states for "sync.auto": true or false, or undefined when the file leaves it out (it then counts as off). */
+export function autoStated(root: string): boolean | undefined {
+  try {
+    const v = JSON.parse(readFileSync(join(root, '.ctx', ConfigName), 'utf8'))?.atlassian?.sync?.auto;
+    return typeof v === 'boolean' ? v : undefined;
+  } catch { return undefined; }
+}
+
+/** Writes the person's answer about automatic sync into .ctx/sources.json; every other setting stays as it is. */
+export function setAuto(root: string, on: boolean): void {
+  const path = join(root, '.ctx', ConfigName);
+  const j = JSON.parse(readFileSync(path, 'utf8'));
+  j.atlassian.sync = { ...(j.atlassian.sync ?? {}), auto: on };
+  writeFileSync(path, `${JSON.stringify(j, null, 2)}\n`);
+}

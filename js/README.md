@@ -47,15 +47,15 @@ on your machine; no model, account or hosted service is needed.
 Nothing has to be installed first; it needs Node.js 22.13 or later. In the repository:
 
 ```sh
-npx -y contexus@1.0.0-preview.4 init                                              # reads the code once and writes .ctx/
-claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.4 mcp    # Claude Code
-codex mcp add contexus -- npx -y contexus@1.0.0-preview.4 mcp                     # Codex
+npx -y contexus@1.0.0-preview.5 init                                              # reads the code once and writes .ctx/
+claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.5 mcp    # Claude Code
+codex mcp add contexus -- npx -y contexus@1.0.0-preview.5 mcp                     # Codex
 ```
 
 Any other agent that takes MCP servers is given the same thing as an entry:
 
 ```json
-{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.4", "mcp"] } } }
+{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.5", "mcp"] } } }
 ```
 
 In .NET code:
@@ -82,8 +82,8 @@ Both write the same `.ctx/`, so the .NET and JavaScript services of one system a
 ### A repository that also holds C# or Visual Basic
 
 This package reads JavaScript and TypeScript. .NET code is read by the NuGet package `Contexus`, which holds the same
-server and reads both in one run: with the .NET 10 SDK, use `dnx Contexus@1.0.0-preview.4 -y --` in place of
-`npx -y contexus@1.0.0-preview.4` above. Or install it (`dotnet tool install -g Contexus --prerelease`; its command is
+server and reads both in one run: with the .NET 10 SDK, use `dnx Contexus@1.0.0-preview.5 -y --` in place of
+`npx -y contexus@1.0.0-preview.5` above. Or install it (`dotnet tool install -g Contexus --prerelease`; its command is
 `contexus-dotnet`) and this package finds it and reads the C# through it; the two must be the same version. Without
 it, the .NET code is said to be not read. Contexus installs no runtime.
 
@@ -98,15 +98,16 @@ only; access is read-only and you approve it in your own browser.
    { "atlassian": { "site": "https://<your-site>.atlassian.net",
        "jira": { "projects": ["SHOP"], "issues": ["OPS-12"], "jql": ["project = PAY AND labels = checkout"] },
        "confluence": { "spaces": ["ENG"], "pages": ["123456", { "id": "345678", "children": true }] },
-       "sync": { "auto": false, "freshness_minutes": 60 } } }
+       "sync": { "freshness_minutes": 60 } } }
    ```
 
    Every list is optional: a project, single issues, a JQL filter, a space, a page, a page with the pages under it.
 
-2. Sign in and read them, with the same command you set up with (`CMD` is `npx -y contexus@1.0.0-preview.4`, or `contexus` when installed):
+2. Sign in and read them, with the same command you set up with (`CMD` is `npx -y contexus@1.0.0-preview.5`, or `contexus` when installed):
 
    ```sh
-   CMD sources sign-in      # opens your browser; approve read-only access
+   CMD sources sign-in      # opens your browser; approve read-only access. It then asks once whether
+                            # documents are synced by themselves before a question (--auto-sync says yes)
    CMD sources sync         # reads what sources.json chooses
    CMD sources status       # who is signed in, what is held, when each choice last synced
    ```
@@ -114,9 +115,12 @@ only; access is read-only and you approve it in your own browser.
 3. Ask. Your agent now has the `memory` tool: the intent, knowledge and history of an issue, a page, a name, a file
    or a change, each line with its address, version and basis. From a terminal: `CMD retrieve memory about=SHOP-12`.
 
-Documents are kept on this machine, outside every repository, and deleted when you sign out (`CMD sources sign-out`)
-or when a sync finds the access taken away. Documents not synced within `freshness_minutes` are left out of replies
-and said to be; `"auto": true` syncs before a question instead. No model is used: a document is tied to code only by
+Documents are kept on this machine, outside every repository, once for the account: repositories that read the same
+site share them, and a sync from one never removes what another chose. They are deleted when you sign out
+(`CMD sources sign-out`) or when a sync finds the access taken away. A reply says when the documents were last read
+and does not call them current unless a sync has just compared them with the source; documents not synced within
+`freshness_minutes` are left out and said to be. With automatic sync on (your answer at sign-in, kept as
+`"sync": { "auto": true }`), a question first syncs what is older than that; a file that does not say stays off. No model is used: a document is tied to code only by
 exact names, paths, routes and issue keys.
 [How it works](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/knowledge-store.md) · [privacy, and how soon a removal of access is noticed](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/privacy.md)
 

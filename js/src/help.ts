@@ -92,7 +92,7 @@ Examples:
   retrieve: `Usage: contexus retrieve <tool> key=value ...
 
 The tools a coding agent has over MCP, from the command line, with the same replies: status, context, resolve,
-neighbours, slice, impact, evidence, compare, revisions. \`contexus retrieve\` lists them with what each takes;
+neighbours, slice, impact, evidence, compare, revisions, memory. \`contexus retrieve\` lists them with what each takes;
 \`contexus retrieve <tool> --help\` is one tool. format=json gives the reply as JSON, with \`outcome\`: answered,
 ambiguous, not_found or nothing_found; a reply that could not be made is { outcome: not_read | wrong_use |
 failed, error }. The exit code is 0 for a reply and 1 for one that could not be made.

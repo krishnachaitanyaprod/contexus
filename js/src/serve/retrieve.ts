@@ -122,6 +122,8 @@ export interface Item {
   /** For a step: how far in it is said, with an interface call and its implementation as one. */
   indent?: number;
   detail?: string;
+  /** For a section of a document: the start of its text as that version holds it, and how many characters follow (`evidence` gives them). Data, not instructions. */
+  said?: { text: string; more: number; first?: boolean };
   depth?: number;
   through?: string[];
   conditional?: boolean;
@@ -209,6 +211,13 @@ interface Step { depth: number; parent: string | null; conditional: boolean; bac
 interface Bounds { lines?: Map<string, [number, number]>; closed?: Set<string> }
 const range = (v: unknown): [number, number] | null => { const m = typeof v === 'string' ? /^(\d+)-(\d+)$/.exec(v) : null; return m ? [Number(m[1]), Number(m[2])] : null; };
 const within = (line: number | null, r: [number, number] | undefined | null): boolean => !r || (line !== null && line >= r[0] && line <= r[1]);
+
+/** How much of a section's text is given with the line that names it. */
+const SaidChars = 700;
+/** How much of a document's section one evidence reply gives before it goes on in parts. */
+export const EvidenceChars = 8000;
+/** A line of code longer than this (generated or minified) is cut, and said to be. */
+const CodeLineChars = 400;
 
 export class Retriever {
   private readonly ents = new Map<string, Ent | null>();
@@ -345,7 +354,14 @@ export class Retriever {
     for (const i of r.items) if (i.source && !docs.has(i.source.doc)) docs.set(i.source.doc, i.source);
     const extra: Item[] = [];
     let n = 0;
+    // The documents asked about are those found as seeds or by the words asked. Any other is in the reply only because
+    // it speaks about the same code: its ties are given, and its sections, versions and changes are one question
+    // away, not in every reply. Asked about code alone, the three nearest documents are given whole.
+    const asked = new Set(r.items.filter(i => (i.section === 'seeds' || i.section === 'found by words') && i.source).map(i => i.source!.doc));
+    const beside: string[] = [];
+    let near = 0;
     for (const [doc, s] of docs) {
+      if (asked.size > 0 ? !asked.has(doc) : near++ >= 3) { beside.push(s.key ?? s.title ?? doc); continue; }
       if (n++ >= 6) { r.notes.push(`The versions and recorded changes are given for the first 6 of ${docs.size} documents found; ask about another by its key or title.`); break; }
       const e = this.ent(doc);
       const label = s.key ?? s.title ?? doc;
@@ -364,12 +380,21 @@ export class Retriever {
       // One that is not confirmed for the time asked is not named, unless that was asked for.
       const ok = (id: string) => { const o = this.sourceOf(this.ent(id)?.attrs ?? {}); return o !== undefined && (this.includeUnconfirmed || !o.unconfirmed); };
       const tied = [...[doc, ...secs.map(x => x.id)].flatMap(id => this.store.from(id, ['links_to'])).filter(t => ok(t.dst)), ...this.store.to(doc, ['links_to']).filter(t => ok(t.src))];
-      tied.slice(0, 12).forEach((t, k) => extra.push(this.fact(t, 'linked documents', 0.8 - n / 100 - k / 1000)));
-      // What the document is made of: each section by its heading, to be read with `evidence`. Its text is not given here.
+      tied.slice(0, 12).forEach((t, k) => {
+        const i = this.fact(t, 'linked documents', 0.8 - n / 100 - k / 1000);
+        // Another document's section that names this one: what that section says is why the two are linked.
+        const from = this.ent(t.src);
+        if (from?.kind === 'doc:section' && this.sourceOf(from.attrs)?.doc !== doc) Object.assign(i, this.saidBy(from));
+        extra.push(i);
+      });
+      // What the document is made of: each section by its heading, with the start of what it says; `evidence` gives the whole.
       const parts = secs.filter(x => !/^change-/.test(String(x.attrs.anchor ?? '')));
-      parts.slice(0, 12).forEach((c, k) => extra.push(this.thing(c, 'sections of documents', 0.9 - n / 100 - k / 1000)));
+      // The nearest document is what was asked about: what its sections say is part of the answer, and is given with
+      // the lines, before the room goes to facts around it. For the others it is given while there is room.
+      parts.slice(0, 12).forEach((c, k) => { const i = this.thing(c, 'sections of documents', 0.9 - n / 100 - k / 1000); if (n === 1 && i.said) i.said.first = true; extra.push(i); });
       if (parts.length > 12) r.notes.push(`${label} has ${parts.length} sections; the first 12 are listed.`);
     }
+    if (beside.length > 0) r.notes.push(`${beside.length} other ${beside.length === 1 ? 'document speaks' : 'documents speak'} about the same code (${beside.slice(0, 8).join(', ')}${beside.length > 8 ? ', …' : ''}): what ties them to it is above. For what one says, its versions and its changes, ask \`memory about=<its key or title>\`.`);
     if ([...docs.keys()].some(d => d.startsWith('jira:'))) r.notes.push('A version of a Jira issue is a state of it that was read here, numbered in the order read: Jira keeps no earlier text of an issue. What Jira itself recorded of earlier values is under "changes the source recorded".');
     for (const i of extra) i.memory = this.memoryOf(i);
     // A change the source recorded that was also found by its words is given once, with the changes.
@@ -387,8 +412,9 @@ export class Retriever {
     if (this.whyNot.has(doc)) return this.whyNot.get(doc)!;
     const k = this.store.knowledge;
     const amb = k?.ambiguous.find(a => a.doc === doc);
-    const scope = k && k.stale.length > 0 ? this.store.docScope(doc) : null;
-    const stale = scope ? k!.stale.find(x => x.scope === scope) : undefined;
+    // Not confirmed only when no configured scope that holds it was synced in time: one fresh scope confirms it.
+    const mine = k && k.stale.length > 0 ? this.store.docScopes(doc).filter(s => k.scopes.includes(s)) : [];
+    const stale = mine.length > 0 && mine.every(s => k!.stale.some(x => x.scope === s)) ? k!.stale.find(x => x.scope === mine[0]) : undefined;
     const why = amb ? amb.why : stale ? `${stale.scope}: ${stale.why}; it may have changed since` : null;
     this.whyNot.set(doc, why);
     return why;
@@ -447,12 +473,12 @@ export class Retriever {
       if (!i.source || !i.dst_ref) continue;
       const said: string[] = [];
       const n = docsAbout.get(i.dst_ref)!.size;
-      if (n > 1) said.push(`${n} documents speak about ${i.dst}; what they say is not compared with each other or with the code`);
+      if (n > 1) said.push(`${n} documents speak about it`);
       const code = this.ent(this.store.fromRef(i.dst_ref) ?? '');
       const t = code?.file ? this.changedAt(code.file) : null;
       const written = this.store.versionTime(i.source.doc, i.source.version);
       if (t !== null && written !== null && t * 1000 > Date.parse(written) && i.rule !== 'git.issue-key' && i.rule !== 'code.issue-key')
-        said.push(`${code!.file} changed in a commit of ${new Date(t * 1000).toISOString().slice(0, 10)}, after this version of ${written.slice(0, 10)}: it may describe an earlier state of the code`);
+        said.push(`written ${written.slice(0, 10)}, before the code's last change of ${new Date(t * 1000).toISOString().slice(0, 10)}`);
       if (said.length > 0) i.detail = [i.detail, ...said].filter(Boolean).join('; ');
     }
     return out;
@@ -462,7 +488,9 @@ export class Retriever {
    * The code a document seed names: from the document and each of its sections, the ties beside it, each given as a
    * fact under documents and its code as a seed, so a question in business words reaches the code the documents tie to.
    */
+  private byCommitOnly = new Set<string>();
   private codeOfDocuments(seeds: Map<string, number>, items: Item[]): void {
+    this.byCommitOnly.clear();
     const rels = this.store.besideRelations();
     if (!this.documents || rels.length === 0) return;
     for (const [id, w] of [...seeds]) {
@@ -477,7 +505,14 @@ export class Retriever {
         if (!code || this.sourceOf(code.attrs)) continue;
         items.push(this.fact(t, Documents, 2 * w));
         // A possible tie is shown, not followed: it may be the wrong thing of that name.
-        if ((t.attrs as Record<string, unknown>).possible !== true && (seeds.get(code.id) ?? 0) < 0.8 * w) seeds.set(code.id, 0.8 * w);
+        if ((t.attrs as Record<string, unknown>).possible === true) continue;
+        // Code the text names is followed like code that was asked about. Code tied only because a commit naming the
+        // issue changed its file is given, and not followed into its users and tests: that is the file's surroundings,
+        // not what the issue is about, and it was most of a reply.
+        const byCommit = (t.attrs as Record<string, unknown>).rule === 'git.issue-key';
+        if (!byCommit) this.byCommitOnly.delete(code.id);
+        else if (!seeds.has(code.id)) this.byCommitOnly.add(code.id);
+        if ((seeds.get(code.id) ?? 0) < 0.8 * w) seeds.set(code.id, 0.8 * w);
       }
     }
   }
@@ -502,6 +537,24 @@ export class Retriever {
     return parts.join('; ');
   }
 
+  /**
+   * The start of a section's text, so that what a document says is in the reply that names it and is not asked for
+   * line by line: whole when it is short, otherwise up to SaidChars at the end of a line or a word, with how much follows.
+   */
+  private saidBy(e: Ent): { said?: { text: string; more: number } } {
+    const of = this.sourceOf(e.attrs);
+    if (!of || !of.anchor || (of.unconfirmed && !this.includeUnconfirmed)) return {};
+    const held = this.store.section(of.doc, of.version, of.anchor);
+    if (!held || !held.hash_ok) return {};
+    const all = held.text.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    if (all.length === 0) return {};
+    if (all.length <= SaidChars) return { said: { text: all, more: 0 } };
+    let cut = all.lastIndexOf('\n', SaidChars);
+    if (cut < SaidChars / 2) cut = all.lastIndexOf(' ', SaidChars);
+    if (cut < SaidChars / 2) cut = SaidChars;
+    return { said: { text: all.slice(0, cut).trimEnd(), more: all.length - cut } };
+  }
+
   private thing(e: Ent, section: string, score: number, extra: Partial<Item> = {}): Item {
     // What a document's entity carries to say where it was read (its address, anchor, key) is its source, said once there.
     const doc = this.sourceOf(e.attrs) !== undefined;
@@ -510,7 +563,7 @@ export class Retriever {
     return {
       section, id: this.store.ref(e.id), src: null, src_ref: null, rel: e.kind, dst: e.name, dst_ref: this.store.ref(e.id), dst_kind: e.kind,
       file: e.file, line: e.line_start, basis: basisOf(e.provenance), detail: sig,
-      test: this.isTest(e) || undefined, state: e.file ? this.store.stateOf(e.file) : 'unknown', score, ...(this.sourceOf(e.attrs) ? { source: this.sourceOf(e.attrs) } : {}), ...extra,
+      test: this.isTest(e) || undefined, state: e.file ? this.store.stateOf(e.file) : 'unknown', score, ...(this.sourceOf(e.attrs) ? { source: this.sourceOf(e.attrs) } : {}), ...(e.kind === 'doc:section' ? this.saidBy(e) : {}), ...extra,
     };
   }
 
@@ -536,6 +589,10 @@ export class Retriever {
     notes.unshift(...this.before);
     if (this.after.length > 0) { notes.push(...new Set(this.after)); this.after = []; }
     if (!this.documents) items = items.filter(i => i.source === undefined);
+    // The same fact reached two ways is given once.
+    { const seen = new Set<string>(); items = items.filter(i => { const key = `${i.section}\n${i.id}`; if (seen.has(key)) return false; seen.add(key); return true; }); }
+    if (items.some(i => i.source && /documents speak about it/.test(i.detail ?? ''))) notes.push('Where several documents speak about one thing, what they say is not compared with each other or with the code.');
+    if (items.some(i => i.source && /before the code's last change of/.test(i.detail ?? ''))) notes.push("A document version written before the code's last change may describe an earlier state of the code.");
     const k = this.store.knowledge;
     let leftOut: Reply['unconfirmed_left_out'];
     if (k && this.documents) {
@@ -1296,7 +1353,7 @@ export class Retriever {
 
   // ---- evidence
 
-  evidence(id: string, around = 3): { revision: Revision; id: string; statement: string; basis: Basis | null; how?: string; rule?: string; conditional?: boolean; possible?: boolean; unreachable?: string; test?: boolean; file: string | null; line: number | null; state: FileState; lines: { n: number; text: string }[]; notes: string[];
+  evidence(id: string, around = 3, part: { from?: number; full?: boolean } = {}): { revision: Revision; id: string; statement: string; basis: Basis | null; how?: string; rule?: string; conditional?: boolean; possible?: boolean; unreachable?: string; test?: boolean; file: string | null; line: number | null; state: FileState; lines: { n: number; text: string }[]; notes: string[];
     /** For a fact read from a document: which version of which document, when the source made that version, and how it was obtained. */
     document?: DocSource & { source_time: string; how: string; observed_at: string | null; newer: number | null } } {
     const notes: string[] = [];
@@ -1328,7 +1385,27 @@ export class Retriever {
       const lines: { n: number; text: string }[] = [];
       if (!held) notes.push(`The text of ${doc.key ?? doc.doc} version ${doc.version} is not held here: nothing is shown.`);
       else if (!held.hash_ok) notes.push(`The text held for ${doc.key ?? doc.doc} version ${doc.version} does not match the hash recorded when it was read: nothing is shown.`);
-      else held.text.split(/\r?\n/).slice(0, 80).forEach((t, i) => lines.push({ n: i + 1, text: t.slice(0, 240) }));
+      else {
+        // The whole section, every line whole. One longer than EvidenceChars is given in parts, and the reply says
+        // which part this is and how to get the rest: a text is never cut without saying so.
+        const all = held.text.split(/\r?\n/);
+        const first = Math.min(Math.max(1, part.from ?? 1), Math.max(1, all.length));
+        let used = 0, n = first;
+        for (; n <= all.length; n++) {
+          const t = all[n - 1];
+          if (!part.full && used > 0 && used + t.length > EvidenceChars) break;
+          if (!part.full && t.length > EvidenceChars) {
+            lines.push({ n, text: t.slice(0, EvidenceChars) });
+            notes.push(`Line ${n} is ${t.length} characters long: its first ${EvidenceChars} are shown. Ask \`evidence id=${id} from=${n} full=true\` for all of it.`);
+            n++;
+            break;
+          }
+          lines.push({ n, text: t });
+          used += t.length + 1;
+        }
+        const total = held.text.length;
+        if (first > 1 || n <= all.length) notes.push(`Lines ${first} to ${n - 1} of the section's ${all.length} are shown (the section is ${total} characters).${n <= all.length ? ` Ask \`evidence id=${id} from=${n}\` for what follows, or \`full=true\` for the whole section at once.` : ''}`);
+      }
       if (held?.newer) notes.push(`A newer version (${held.newer}) of this document is known: this fact is about version ${doc.version}.`);
       return { revision: this.store.revision(), id, statement, basis, how, ...said, file: null, line: null, state: 'unknown', lines, notes,
         document: { ...doc, source_time: held?.source_time ?? '', how: held?.how ?? '', observed_at: held?.observed_at ?? null, newer: held?.newer ?? null } };
@@ -1346,7 +1423,10 @@ export class Retriever {
       this.store.noteStale(file);
       notes.push(text ? 'This file changed after it was read: the fact may no longer hold, and the lines below are the file as it is now, so the line number may be off.' : 'This file is gone since it was read.');
     }
-    if (text && from !== null) for (let n = Math.max(1, from - around); n <= Math.min(text.length, (to ?? from) + around); n++) lines.push({ n, text: text[n - 1].slice(0, 240) });
+    if (text && from !== null) for (let n = Math.max(1, from - around); n <= Math.min(text.length, (to ?? from) + around); n++) {
+      const t = text[n - 1];
+      lines.push({ n, text: part.full || t.length <= CodeLineChars ? t : `${t.slice(0, CodeLineChars)} … [line cut: ${CodeLineChars} of ${t.length} characters shown; full=true gives it whole]` });
+    }
     if (!file) notes.push('The store holds no file and line for this.');
     return { revision: this.store.revision(), id, statement, basis, how, ...said, file, line: from, state, lines, notes };
   }
@@ -1384,12 +1464,14 @@ export class Retriever {
 
     this.codeOfDocuments(seeds, items);
     const depth = a.depth ?? 5;
+    let notFollowed = 0;
     for (const [id, w] of [...seeds].sort((x, y) => y[1] - x[1] || cmp(x[0], y[0]))) {
       const e = this.ent(id);
       if (!e) continue;
       items.push(this.thing(e, 'seeds', 4 * w));
       // A document is not code: it has no callers, effects or tests. The code it is tied to is a seed of its own.
       if (this.sourceOf(e.attrs)) continue;
+      if (this.byCommitOnly.has(id)) { notFollowed++; continue; }
       if (this.isTrigger(e)) {
         const handlers = this.store.to(id, Triggers);
         for (const h of handlers) items.push(this.fact(h, 'entry points', 3 * w));
@@ -1420,6 +1502,7 @@ export class Retriever {
       this.lately(named.length > 0 ? named : [...seeds.keys()].slice(0, 3).map(id => this.ent(id)).filter((e): e is Ent => e !== null), items, notes);
       if (byWords) notes.push('The last changes are given because the task\'s words are about change over time: history=false leaves them out.');
     }
+    if (notFollowed > 0) notes.push(`${notFollowed} of the seeds are code tied to an issue only by a commit that names it: they are given, and their users, effects and tests are not. Ask \`impact\` or \`context\` with a seed's handle for those.`);
     if (seeds.size === 0 && candidates.length === 0) notes.push('No seed was found: give symbols, files, a diff, or other words for the task.');
     for (const d of this.documentsAbout(items)) items.push(d);
     return this.reply('context', items, [...new Set(notes)], { candidates: candidates.length > 0 ? candidates : undefined, not_found: missing.length > 0 ? missing : undefined });

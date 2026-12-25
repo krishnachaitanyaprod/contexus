@@ -109,6 +109,17 @@ test('sources.json: every kind of choice becomes one scope, written twice it is 
   assert.equal(overlay.config(root).webLinks, false, 'web links are read only when asked for');
   for (const [a, why] of [
     [{ jira: { issues: ['SHOP'] } }, /"SHOP" is not an issue key/],
+    // A setting that is not known was passed over in preview.4: the sync then read nothing and said nothing.
+    [{ jira: { project: ['SHOP'] } }, /atlassian\.jira\.project is not a setting \(did you mean "projects"\?\); atlassian\.jira takes: projects, issues, jql, web_links/],
+    [{ confluence: { space: ['BSHOP'] } }, /atlassian\.confluence\.space is not a setting \(did you mean "spaces"\?\)/],
+    [{ confluense: { spaces: ['BSHOP'] } }, /atlassian\.confluense is not a setting \(did you mean "confluence"\?\)/],
+    [{ jira: ['SHOP'] }, /atlassian\.jira is not a group of settings/],
+    [{ jira: { projects: ['SHOP', 7] } }, /atlassian\.jira\.projects: 7 is not a project key such as SHOP/],
+    [{ jira: { projects: 'SHOP' } }, /atlassian\.jira\.projects is not a list/],
+    [{ confluence: { spaces: [''] } }, /atlassian\.confluence\.spaces: "" is not a space key/],
+    [{ sync: { auto: 'yes' } }, /atlassian\.sync\.auto is true or false/],
+    [{ sync: { freshness_minutes: '5' } }, /atlassian\.sync\.freshness_minutes: "5" is not a number above 0/],
+    [{ sync: { freshnes_minutes: 5 } }, /atlassian\.sync\.freshnes_minutes is not a setting \(did you mean "freshness_minutes"\?\)/],
     [{ jira: { issues: 'SHOP-1' } }, /issues is not a list/],
     [{ jira: { jql: ['project = SHOP order by created'] } }, /has an ORDER BY/],
     [{ jira: { jql: [''] } }, /is not a JQL filter/],
@@ -178,8 +189,8 @@ test('overlapping choices hold a document once, under the first that lists it; t
   assert.equal(db.prepare("SELECT count(*) AS n FROM versions WHERE doc = 'jira:102'").get().n, 2);
   s.issues.get('103').labels = [];
   const left = ['jira:issue:SHOP-2', 'jira:jql:labels = pricing'];
-  await engine.syncScopes(db, reader(), left, left);
-  assert.equal(engine.dropUnconfigured(db, left), 1, 'only SHOP-3, which no choice holds any more');
+  const after = await engine.syncScopes(db, reader(), left, left);
+  assert.equal(after.reduce((n, o) => n + o.removed, 0) + engine.dropUnconfigured(db, left), 1, 'only SHOP-3, which no choice holds any more');
   assert.deepEqual(ids(db), ['jira:101 in jira:jql:labels = pricing', 'jira:102 in jira:issue:SHOP-2', 'jira:201 in jira:jql:labels = pricing']);
   assert.equal(db.prepare("SELECT count(*) AS n FROM versions WHERE doc = 'jira:102' AND held = 1").get().n, 2, 'its history came with it');
   assert.equal(db.prepare("SELECT count(*) AS n FROM sections WHERE text LIKE '%CHECK-SHOP-3%'").get().n, 0);

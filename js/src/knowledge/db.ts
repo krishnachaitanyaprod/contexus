@@ -20,8 +20,19 @@ import { checkOutsideRepositories } from './home.js';
 import { refs } from './text.js';
 
 export const Format = '1';
-/** What is derived from each version's text: '2' adds a section entity per section and the references in k_refs. */
-const Layout = '2';
+/**
+ * What is derived from each version's text, and what is kept beside the documents: '2' adds a section entity per
+ * section and the references in k_refs; '3' adds which scopes hold each document (doc_scopes) and which repository
+ * chose which scope (claims), so that one repository's sync does not decide for another.
+ */
+const Layout = '3';
+/** A claim whose repository folder is no longer there is kept this long, in case the folder is only away (a drive not mounted). */
+export const ClaimGraceMs = 30 * 24 * 3600_000;
+
+const Sharing = `
+CREATE TABLE IF NOT EXISTS doc_scopes (doc TEXT NOT NULL, scope TEXT NOT NULL, PRIMARY KEY (doc, scope));
+CREATE INDEX IF NOT EXISTS doc_scopes_scope ON doc_scopes(scope);
+CREATE TABLE IF NOT EXISTS claims (repo TEXT NOT NULL, scope TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (repo, scope));`;
 
 /** The relations a document's facts may have. beside: listed next to the code it is about, never walked. within: between documents. */
 export const Relations: Record<string, 'beside' | 'within'> = {
@@ -58,7 +69,7 @@ CREATE INDEX k_refs_ref ON k_refs(kind, ref);
 CREATE INDEX k_edges_src ON k_edges(src, rel);
 CREATE INDEX k_edges_dst ON k_edges(dst, rel);
 CREATE INDEX k_entities_id ON k_entities(id);
-CREATE INDEX versions_time ON versions(doc, source_time);`;
+CREATE INDEX versions_time ON versions(doc, source_time);` + Sharing;
 
 const now = () => new Date().toISOString();
 /** Times are kept as ISO UTC, so that comparing them as text compares them as times. */
@@ -92,14 +103,22 @@ export function open(path: string, tenant: string, identity: string): Database {
   if (info.format !== Format) { db.close(); throw new KnowledgeError(`${path} has format ${info.format ?? 'unknown'}; this version reads format ${Format}`); }
   if (info.tenant !== tenant || info.identity !== identity) { db.close(); throw new KnowledgeError(`${path} belongs to another tenant or identity`); }
   if (fresh) db.prepare("INSERT INTO info(key, value) VALUES ('layout', ?)").run(Layout);
-  else if (info.layout !== Layout) upgrade(db);
+  else if (info.layout !== Layout) upgrade(db, info.layout);
   return db;
 }
 
-/** A store written before layout 2: the section entities and references of every held version are derived from its text. */
-function upgrade(db: Database): void {
+/**
+ * A store written before layout 2: the section entities and references of every held version are derived from its text.
+ * One written before layout 3: every document is held by the one scope it was kept under, and each such scope gets a
+ * claim of no named repository, which lasts for the grace time: the repositories that chose them are not known yet.
+ */
+function upgrade(db: Database, from: string | undefined): void {
   db.exec('BEGIN');
   try {
+    db.exec(Sharing);
+    db.exec('INSERT OR IGNORE INTO doc_scopes(doc, scope) SELECT id, scope FROM documents');
+    db.prepare("INSERT OR IGNORE INTO claims(repo, scope, at) SELECT DISTINCT '', scope, ? FROM documents").run(now());
+    if (from === '2') { db.prepare("INSERT OR REPLACE INTO info(key, value) VALUES ('layout', ?)").run(Layout); db.exec('COMMIT'); return; }
     db.exec(`CREATE TABLE IF NOT EXISTS k_refs (doc TEXT NOT NULL, version INT NOT NULL, anchor TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL,
       PRIMARY KEY (doc, version, anchor, kind, ref)); CREATE INDEX IF NOT EXISTS k_refs_ref ON k_refs(kind, ref);`);
     const versions = db.prepare('SELECT v.doc, v.number, d.key, d.title FROM versions v JOIN documents d ON d.id = v.doc WHERE v.held = 1').all() as { doc: string; number: number; key: string | null; title: string | null }[];
@@ -194,8 +213,9 @@ export function putVersion(db: Database, doc: Doc, v: Version, sections: Section
   db.exec('BEGIN');
   try {
     db.prepare(`INSERT INTO documents(id, source, scope, key, title, url, state, first_seen, checked_at) VALUES (?, ?, ?, ?, ?, ?, 'visible', ?, ?)
-                ON CONFLICT(id) DO UPDATE SET scope = excluded.scope, key = excluded.key, title = excluded.title, url = excluded.url, state = 'visible', state_at = NULL, checked_at = excluded.checked_at`)
+                ON CONFLICT(id) DO UPDATE SET key = excluded.key, title = excluded.title, url = excluded.url, state = 'visible', state_at = NULL, checked_at = excluded.checked_at`)
       .run(doc.id, doc.source, doc.scope, doc.key, doc.title, doc.url, t, t);
+    db.prepare('INSERT OR IGNORE INTO doc_scopes(doc, scope) VALUES (?, ?)').run(doc.id, doc.scope);
     db.prepare(`INSERT OR REPLACE INTO versions(doc, number, source_time, observed_at, how, held, body_hash) VALUES (?, ?, ?, ?, ?, 1, ?)`)
       .run(doc.id, v.number, iso(v.source_time, 'source_time'), v.observed_at ? iso(v.observed_at, 'observed_at') : v.how === 'observed' ? t : null, v.how, hash);
     const sec = db.prepare('INSERT INTO sections(doc, version, anchor, ord, title, text) VALUES (?, ?, ?, ?, ?, ?)');
@@ -226,6 +246,7 @@ export function knowVersion(db: Database, doc: Doc, v: Version): void {
   const t = now();
   db.prepare(`INSERT INTO documents(id, source, scope, key, title, url, state, first_seen, checked_at) VALUES (?, ?, ?, ?, ?, ?, 'visible', ?, ?)
               ON CONFLICT(id) DO UPDATE SET checked_at = excluded.checked_at`).run(doc.id, doc.source, doc.scope, doc.key, doc.title, doc.url, t, t);
+  db.prepare('INSERT OR IGNORE INTO doc_scopes(doc, scope) VALUES (?, ?)').run(doc.id, doc.scope);
   db.prepare('INSERT OR IGNORE INTO versions(doc, number, source_time, observed_at, how, held, body_hash) VALUES (?, ?, ?, NULL, ?, 0, NULL)')
     .run(doc.id, v.number, iso(v.source_time, 'source_time'), v.how);
 }
@@ -245,7 +266,7 @@ export function forget(db: Database, doc: string, why: string): number {
   try {
     // A tie written by another document to this one goes too: it would name what can no longer be read.
     n += Number(db.prepare('DELETE FROM k_edges WHERE dst = ? OR dst IN (SELECT id FROM k_entities WHERE doc = ?)').run(doc, doc).changes);
-    for (const t of ['k_edges', 'k_entities', 'k_search', 'k_refs', 'sections', 'versions']) n += Number(db.prepare(`DELETE FROM ${t} WHERE doc = ?`).run(doc).changes);
+    for (const t of ['k_edges', 'k_entities', 'k_search', 'k_refs', 'sections', 'versions', 'doc_scopes']) n += Number(db.prepare(`DELETE FROM ${t} WHERE doc = ?`).run(doc).changes);
     n += Number(db.prepare('DELETE FROM documents WHERE id = ?').run(doc).changes);
     db.prepare('INSERT OR REPLACE INTO removed(doc_hash, at, why) VALUES (?, ?, ?)').run(sha1(doc), now(), why);
     db.exec('COMMIT');
@@ -256,4 +277,42 @@ export function forget(db: Database, doc: string, why: string): number {
 
 export function noteSync(db: Database, source: string, scope: string, started: string, outcome: 'complete' | 'partial' | 'failed', detail = ''): void {
   db.prepare('INSERT OR REPLACE INTO syncs(source, scope, started_at, finished_at, outcome, detail) VALUES (?, ?, ?, ?, ?, ?)').run(source, scope, started, now(), outcome, detail);
+}
+
+/**
+ * Records which scopes a repository chose (its .ctx/sources.json as it is now) and returns every scope some repository
+ * still chooses. `check` says what another repository chooses now: its scopes, null when it chooses none of this
+ * tenant any more, or undefined when that cannot be told (its folder is away, its file cannot be read). A claim that
+ * cannot be told is kept for the grace time, counted from that repository's last sync.
+ */
+export function claim(db: Database, repo: string, scopes: string[], check: (repo: string) => string[] | null | undefined, nowMs = Date.now()): string[] {
+  const t = new Date(nowMs).toISOString();
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM claims WHERE repo = ?').run(repo);
+    const put = db.prepare('INSERT OR REPLACE INTO claims(repo, scope, at) VALUES (?, ?, ?)');
+    for (const s of scopes) put.run(repo, s, t);
+    const others = db.prepare('SELECT repo, max(at) AS at FROM claims WHERE repo <> ? GROUP BY repo').all(repo) as { repo: string; at: string }[];
+    for (const o of others) {
+      const now2 = o.repo === '' ? undefined : check(o.repo);
+      if (now2 === undefined) { if (nowMs - Date.parse(o.at) > ClaimGraceMs) db.prepare('DELETE FROM claims WHERE repo = ?').run(o.repo); continue; }
+      if (now2 === null) { db.prepare('DELETE FROM claims WHERE repo = ?').run(o.repo); continue; }
+      for (const r of db.prepare('SELECT scope FROM claims WHERE repo = ?').all(o.repo) as { scope: string }[]) if (!now2.includes(r.scope)) db.prepare('DELETE FROM claims WHERE repo = ? AND scope = ?').run(o.repo, r.scope);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return (db.prepare('SELECT DISTINCT scope FROM claims ORDER BY scope').all() as { scope: string }[]).map(r => r.scope);
+}
+
+/** The scopes other repositories chose, with how many repositories each. */
+export function claimedElsewhere(db: Database, repo: string): { scope: string; repos: number }[] {
+  try { return (db.prepare("SELECT scope, count(*) AS repos FROM claims WHERE repo <> ? AND repo <> '' GROUP BY scope ORDER BY scope").all(repo) as { scope: string; repos: number }[]).map(r => ({ scope: r.scope, repos: Number(r.repos) })); }
+  catch { return []; }
+}
+
+/** documents.scope names one scope that holds the document now: after a scope let go of some, it is set to one that still does. */
+export function settle(db: Database): void {
+  db.exec(`UPDATE documents SET scope = (SELECT min(s.scope) FROM doc_scopes s WHERE s.doc = documents.id)
+           WHERE NOT EXISTS (SELECT 1 FROM doc_scopes s WHERE s.doc = documents.id AND s.scope = documents.scope)
+             AND EXISTS (SELECT 1 FROM doc_scopes s WHERE s.doc = documents.id)`);
 }

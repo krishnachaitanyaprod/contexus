@@ -290,7 +290,8 @@ test('Confluence: one page as a scope, and a space that cannot be seen takes its
   const out = await engine.syncScopes(db, c, ['confluence:page:98567'], scopes);
   assert.deepEqual([out[0].outcome, out[0].listed, out[0].read], ['complete', 1, 1]);
   await engine.syncScopes(db, c, ['confluence:space:BSHOP'], scopes);
-  assert.equal(db.prepare("SELECT scope FROM documents WHERE id = 'confluence:98567'").get().scope, 'confluence:space:BSHOP');
+  assert.deepEqual(db.prepare("SELECT scope FROM doc_scopes WHERE doc = 'confluence:98567' ORDER BY scope").all().map(r => r.scope), ['confluence:page:98567', 'confluence:space:BSHOP'], 'held by both, kept once');
+  assert.equal(db.prepare("SELECT count(*) AS n FROM versions WHERE doc = 'confluence:98567'").get().n, 1);
   s.spaces.clear();
   const c2 = new ConfluenceReader(client(s.answer), config);
   const [o] = await engine.syncScopes(db, c2, ['confluence:space:BSHOP'], ['confluence:space:BSHOP']);

@@ -1,0 +1,2 @@
+You are working in the eShop storefront repository (ASP.NET Core). The team's requirements are kept in Jira (project ESHOP) and Confluence (space ESHOP). Unit tests run with: DOTNET_ROLL_FORWARD=Major dotnet test tests/UnitTests/UnitTests.csproj
+Give your answer as your final message, and say plainly what you could not find out.

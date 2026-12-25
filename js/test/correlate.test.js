@@ -143,8 +143,34 @@ test('a question in business words reaches the code the documents found tie to',
 
 test('two documents about one thing are said not to be compared; a document older than the code\'s last change says so', () => {
   const t = said('context', 'symbols=OrderService.place');
-  assert.match(t, /2 documents speak about OrderService\.place; what they say is not compared with each other or with the code/);
-  assert.match(said('context', 'symbols=cartTotal'), /KAN-1: Description mentions cartTotal \([^)]*src\/cart\.ts changed in a commit of 2026-03-\d\d, after this version of 2026-03-01: it may describe an earlier state of the code\)/);
+  assert.match(t, /mentions OrderService\.place \(2 documents speak about it[;)]/);
+  assert.match(t, /note: Where several documents speak about one thing, what they say is not compared with each other or with the code\./);
+  assert.equal(t.split('not compared with each other').length, 2, 'said once for the reply, not on every line');
+  const older = said('context', 'symbols=cartTotal');
+  assert.match(older, /KAN-1: Description mentions cartTotal \([^)]*written 2026-03-01, before the code's last change of 2026-03-\d\d\)/);
+  assert.match(older, /note: A document version written before the code's last change may describe an earlier state of the code\./);
+});
+
+test('a reply does not repeat itself: an address once, a fact once, several evidences in one call, and code tied only by a commit not followed', () => {
+  const t = said('context', 'symbols=OrderService.place');
+  assert.equal(t.split('https://acme.atlassian.net/browse/KAN-1').length, 2, 'the address of KAN-1 is written once; after that the lines name KAN-1');
+  const r = ask('context', 'symbols=OrderService.place');
+  const keys = r.items.map(i => `${i.section}\n${i.id}`);
+  assert.equal(new Set(keys).size, keys.length, 'no fact twice in one section');
+  // The ids are short: preview.4 wrote the whole of both names at the end of every line.
+  const two = r.items.filter(i => i.section === 'stated in documents' && i.source.anchor).slice(0, 2).map(i => i.id);
+  assert.equal(two.length, 2);
+  assert.ok(two.every(id => /^f:t:[0-9a-f]{16}$/.test(id)), two.join(' '));
+  const both = said('evidence', `ids=${two.join(',')}`);
+  assert.equal(both.split('revision: ').length, 2, 'the revision is said once for the call');
+  for (const id of two) assert.ok(both.includes(`${id}: `), `the evidence of ${id} is in the one reply`);
+  assert.equal(JSON.parse(run('retrieve', 'evidence', `ids=${two.join(',')}`, 'format=json').stdout).length, 2);
+  // KAN-1 is tied to src/orders/service.ts only because a commit that names it changed the file: the file is given,
+  // and what uses it is not gathered as if the issue were about that.
+  const m = ask('memory', 'about=KAN-1');
+  assert.ok(m.items.some(i => i.rule === 'git.issue-key' && /service\.ts/.test(i.dst)), 'the tie is given');
+  assert.ok(m.notes.some(n => /tied to an issue only by a commit that names it: they are given, and their users, effects and tests are not/.test(n)));
+  assert.ok(m.items.some(i => i.section === 'seeds' && i.dst === 'cartTotal'), 'code the text names is still a seed');
 });
 
 test('a page with no headings is cut into parts: the part that holds a word is found, cited and given alone', () => {
@@ -165,7 +191,12 @@ test('a page with no headings is cut into parts: the part that holds a word is f
   const big = run('retrieve', 'context', 'task=QUOKKAFINAL shipping rules thresholds', 'budget=4000');
   assert.ok(small.stdout.length < big.stdout.length, `${small.stdout.length} characters within 300 tokens, ${big.stdout.length} within 4000`);
   assert.match(small.stdout, /Not shown, to stay within 300 tokens: .*stated in documents \d+/);
-  assert.ok(!/Paragraph 3 of the shipping rules/.test(small.stdout + big.stdout), 'a reply names sections; their text comes only from evidence');
+  // What a section says is given with its line while there is room, and never in place of a fact: within 300 tokens
+  // the lines stand alone and the reply counts the sections whose words it left out.
+  assert.doesNotMatch(small.stdout, /says: /);
+  assert.match(small.stdout, /Not shown, to stay within 300 tokens: .*what sections say \(evidence gives it\) \d+/);
+  assert.match(big.stdout, /says: Paragraph \d+ of the shipping rules/);
+  assert.match(big.stdout, /… \d+ more characters: evidence id=e:[0-9a-f]+/, 'a long section is started, and says how much follows and how to get it');
 });
 
 test('documents of a sync that is old, partial or never made are left out and counted; asked for, they are given marked NOT CONFIRMED', () => {
@@ -239,7 +270,7 @@ test('lost access takes the references and the ties with the text; a store of th
   kh.close();
   kh = k.open(home.storePath(Tenant, 'acct-1'), Tenant, 'acct-1');
   assert.ok(kh.prepare('SELECT count(*) AS n FROM k_refs').get().n > 0);
-  assert.equal(kh.prepare("SELECT value FROM info WHERE key = 'layout'").get().value, '2');
+  assert.equal(kh.prepare("SELECT value FROM info WHERE key = 'layout'").get().value, '3');
   assert.ok(ask('context', 'symbols=cartTotal').items.some(i => i.source?.key === 'KAN-1' && i.rule === 'doc.exact-symbol'));
 });
 

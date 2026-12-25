@@ -67,9 +67,9 @@ let tooOld = false;
 let otherVersion: string | null = null;
 /** Why there is no .NET reader to run: said wherever C# code is left unread. */
 export function dotnetMissing(): string {
-  return otherVersion !== null ? `the .NET reader on this machine is version ${otherVersion} and this is version ${fingerprint.version()}, and the two are not run together: bring both to the same version (\`dotnet tool update -g Contexus\` and \`npm install -g contexus\`)`
-    : tooOld ? 'the .NET reader on this machine is an older version that this one cannot run as a reader: update it with `dotnet tool update -g Contexus`'
-    : 'the .NET reader was not found on this machine: install it with `dotnet tool install -g Contexus` (its command is contexus-dotnet; it needs the .NET SDK 8 or newer), or set CONTEXUS_DOTNET to its dll or command';
+  return otherVersion !== null ? `the .NET reader on this machine is version ${otherVersion} and this is version ${fingerprint.version()}, and the two are not run together: bring both to the same version (\`dotnet tool update -g Contexus --version ${fingerprint.version()}\`, or \`npm install -g contexus@${otherVersion}\`)`
+    : tooOld ? `the .NET reader on this machine is an older version that this one cannot run as a reader: update it with \`dotnet tool update -g Contexus --version ${fingerprint.version()}\``
+    : `the .NET reader was not found on this machine: install it with \`dotnet tool install -g Contexus --version ${fingerprint.version()}\` (its command is contexus-dotnet; it needs the .NET SDK 8 or newer), or set CONTEXUS_DOTNET to its dll or command`;
 }
 
 /** How the readers on this machine would be named in a store they wrote now: what a kept store or revision is compared with. */

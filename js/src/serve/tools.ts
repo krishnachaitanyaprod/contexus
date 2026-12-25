@@ -29,7 +29,7 @@ const out = (a: Args, r: ReturnType<Retriever['resolve']>) => (str(a, 'format') 
 const common = {
   repo: { type: 'string', description: 'Folder of the repository. Default: the folder the server was started in.' },
   rev: { type: 'string', description: 'A commit, branch or tag: the facts of that commit, with files and source lines as that commit has them. Read once and kept; later questions about it read nothing. Default: the working folder as last read.' },
-  budget: { type: 'number', description: `Largest reply, in tokens (default ${render.DefaultBudget}, at most ${render.MaxBudget}). What is left out is counted.` },
+  budget: { type: 'number', description: `Leave this out at first: the default (${render.DefaultBudget} tokens) gives what is nearest to what was asked, and the reply counts what it left out and says how to ask for it. Give a larger one (at most ${render.MaxBudget}) only after a reply said that something you need was left out; a narrower question is better than a larger budget.` },
   include_stale: { type: 'boolean', description: 'Also give facts read from files that changed since the read, marked STALE. By default they are left out and counted, with their files.' },
   format: { type: 'string', enum: ['text', 'json'] },
   at: { type: 'string', description: 'A time (2026-11-30 or 2026-11-30T14:00Z): documents from Jira and Confluence as they were then, by the version in force at that time. With rev and no at, documents are taken at the commit\'s date. Default: their latest version.' },
@@ -89,9 +89,16 @@ export const Tools: Tool[] = [
     run: (r, a) => out(a, r.impact(str(a, 'entity'), num(a, 'depth'), flag(a, 'history'))),
   },
   {
-    name: 'evidence', example: 'evidence id=f:3082e91ce7cdd7bb', description: 'The source lines a fact was read from, as the file is now, with whether the file changed since. Takes the id at the end of any line of another reply.',
-    properties: { id: { type: 'string', description: 'f:… (a fact), g:… (something unresolved), e:… or a name (an entity).' }, around: { type: 'number', description: 'Lines of context each side (default 3).' }, repo: common.repo, rev: common.rev, at: common.at, format: common.format }, required: ['id'],
-    run: (r, a) => { const e = r.evidence(str(a, 'id'), num(a, 'around')); return str(a, 'format') === 'json' ? JSON.stringify(e) : render.evidenceText(e); },
+    name: 'evidence', example: 'evidence id=f:3082e91ce7cdd7bb', description: 'The source a fact was read from: for code, the lines as the file is now, with whether the file changed since; for a document, the whole section of the version the fact is about. A long section comes in parts, and the reply says how to get the rest. Takes the id at the end of any line of another reply.',
+    properties: { id: { type: 'string', description: 'f:… (a fact), g:… (something unresolved), e:… or a name (an entity).' }, ids: { type: 'array', items: { type: 'string' }, description: 'Several ids at once, in place of id: one reply holds the evidence of each, in the order given.' }, around: { type: 'number', description: 'Lines of context each side (default 3).' }, from: { type: 'number', description: 'For a long document section: the line to start at, as the reply before said.' }, full: { type: 'boolean', description: 'The whole section, or whole lines of code, however long.' }, repo: common.repo, rev: common.rev, at: common.at, format: common.format }, required: ['id'],
+    run: (r, a) => {
+      const many = [...new Set((Array.isArray(a.ids) ? a.ids : typeof a.ids === 'string' ? a.ids.split(',') : []).filter((x): x is string => typeof x === 'string' && x.trim() !== '').map(x => x.trim()))].slice(0, 20);
+      const ids = many.length > 0 ? many : [str(a, 'id')];
+      const all = ids.map(id => r.evidence(id, num(a, 'around'), { from: num(a, 'from'), full: flag(a, 'full') }));
+      if (str(a, 'format') === 'json') return JSON.stringify(all.length === 1 ? all[0] : all);
+      // The revision and the documents' state are the same for each: said once, at the top.
+      return all.map((e, k) => (k === 0 ? render.evidenceText(e) : render.evidenceText(e).split('\n').slice(render.evidenceHead(e)).join('\n'))).join('\n\n');
+    },
   },
   {
     name: 'compare', example: 'compare from=HEAD~5 to=HEAD', description: 'What differs between two states of the code, as facts: routes and members (contracts), tables (database), checks (validation), calls and messages (flows), packages and outside calls (dependencies), projects, types and registrations (architecture), settings. Both sides are read the same way (each commit\'s files alone), so a difference is in the code; one that may come from how completely a side was read is marked. A line that only moved is not a change. Reads a commit the first time it is named (as long as one read of the repository) and keeps it.',
@@ -192,6 +199,8 @@ export function normalise(tool: Tool, given: Args): { args: Args; error?: string
     }
   const unknown = Object.keys(a).filter(k => !(k in tool.properties));
   if (unknown.length > 0) return { args: a, error: `${tool.name} does not take ${unknown.map(k => `"${k}"`).join(', ')}.\n  ${usage(tool)}` };
+  // Several ids in place of one: the first stands for the required one.
+  if (tool.name === 'evidence' && typeof a.id !== 'string' && a.ids !== undefined) a.id = list(a, 'ids')[0] ?? '';
   for (const k of tool.required) if (str(a, k).length === 0) return { args: a, error: `${tool.name} needs ${k}=….\n  ${usage(tool)}` };
   return { args: a };
 }
@@ -302,6 +311,7 @@ function open(root: string, rev: string, at: string | null = null): Store {
 export const Instructions = [
   'Contexus holds facts read from this repository\'s code by a compiler-based reader: routes, handlers, calls, tables, messages, settings, checks, and links to other repositories.',
   'It gives facts with file and line. It does not reason or judge: read the cited lines (the `evidence` tool) before relying on a fact.',
+  'Ask narrowly and leave `budget` out: the default reply holds what is nearest to what was asked and counts the rest. A section of a document comes with the start of what it says; `evidence` gives a whole section or the lines of code, and takes several ids at once (ids=…). Documents are given as last read: the first lines of a reply say when, and whether that was checked with the source just now.',
   'Use `context` before changing code (give the symbols, files or "diff": "working"), `impact` before changing something others may depend on, `slice` to see what a route or method does.',
   'Every reply starts with the revision the facts are about. Facts from files that changed since the read are left out and counted (include_stale=true gives them, marked STALE): read those files, or run `contexus index`. A reply about code that calls other code starts with an outline of the steps, each with a handle: ask `slice <handle>` for one branch instead of a larger budget. Near facts carry their line of source after |. Facts marked inferred were worked out by a rule, not resolved by the compiler. "unresolved" lists what the reader could not work out.',
   'For the code as it was: add rev=<commit, branch or tag> to any tool; the reply is about that commit, with its own files and lines. `compare` gives what differs between two commits (or a commit and the working folder) as facts; `revisions` lists what is kept.',

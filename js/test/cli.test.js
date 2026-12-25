@@ -2,7 +2,7 @@
 // retrieval came to as a field of the JSON reply, the same reply by both ways, and a session over a git repository.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -23,6 +23,16 @@ before(() => { work = mkdtempSync(join(tmpdir(), 'contexus-cli-')); });
 after(() => rmSync(work, { recursive: true, force: true }));
 
 const Commands = ['init', 'index', 'status', 'link', 'find', 'brief', 'flow', 'callers', 'show', 'code', 'diff', 'doctor', 'compare', 'revisions', 'retrieve', 'mcp', 'sql'];
+
+test('help retrieve names every tool the server has, and the advice to install the .NET reader names this version', async () => {
+  const { Tools } = await import('../dist/serve/tools.js');
+  const page = run(work, 'help', 'retrieve').stdout;
+  for (const t of Tools) assert.match(page, new RegExp(`\\b${t.name}\\b`), `help retrieve names ${t.name}`);
+  const { dotnetMissing } = await import('../dist/harvest.js');
+  const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  // `dotnet tool install -g Contexus` alone finds no preview: NuGet answers that the package is not there.
+  assert.ok(dotnetMissing().includes(`dotnet tool install -g Contexus --version ${version}`), dotnetMissing());
+});
 
 test('help lists every command, and every command has a page with its usage and an example', () => {
   const main = run(work, 'help');

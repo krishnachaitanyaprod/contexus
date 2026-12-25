@@ -200,6 +200,30 @@ export async function signIn(tenant: string, say: (s: string) => void, port = De
 
 export const currentIdentity = (tenant: string) => home.identityOf(tenant);
 
+/** What each permission asked for is needed for, in words for the person. */
+const NeededFor: Record<string, string> = {
+  'read:jira:agent-interface': 'reading Jira issues, their comments and change log',
+  'search:jira:agent-interface': 'finding the issues of a Jira project, filter or key: without it no Jira issue is read at all',
+  'read:confluence:agent-interface': 'reading Confluence pages and their versions',
+  'search:confluence:agent-interface': 'searching Confluence',
+  offline_access: 'staying signed in: without it the access ends within hours and sign-in is needed again',
+};
+/**
+ * The permissions asked for that Atlassian did not grant, each with what it is needed for; null when Atlassian did not
+ * say what it granted. The person can untick items on Atlassian's page, and a sign-in with fewer still succeeds there.
+ */
+export function missingFrom(scope: string | null): { scope: string; needed_for: string }[] | null {
+  if (scope === null) return null;
+  const got = new Set(scope.split(/\s+/));
+  return Scopes.filter(s => !got.has(s)).map(s => ({ scope: s, needed_for: NeededFor[s] ?? 'reading' }));
+}
+/** What was granted to the identity signed in: undefined when no one is. */
+export function grantOf(tenant: string): string | null | undefined {
+  const id = home.identityOf(tenant);
+  if (!id) return undefined;
+  return readJson<Tokens>(tokensPath(tenant, id))?.scope ?? null;
+}
+
 /** Why no identity is signed in, when one was and lost it; null otherwise. */
 export function signedOutReason(tenant: string): string | null {
   try { return readFileSync(signedOutNote(tenant), 'utf8').trim() || null; } catch { return null; }

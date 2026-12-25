@@ -1,0 +1,9 @@
+Review the branch feature/ESHOP-6-express-shipping (one commit on top of main) against Jira story ESHOP-6. Do not check out the branch and do not change any file: read it with git (for example `git diff main...feature/ESHOP-6-express-shipping`). The story as it stands in Jira:
+
+ESHOP-6: Offer express shipping at checkout
+
+Buyers can choose express shipping for an order. Rates and limits are as specified on the Confluence page "Order pricing and shipping", section "Express shipping". The shipping method belongs to the order (`Order.ShippingCost`).
+
+Acceptance: an express order is charged the express rate.
+
+List the defects you find, each with file, line and the reason, and say for each whether it breaks the requirement or is a fault in the code.

@@ -1,0 +1,1 @@
+The free shipping threshold in the code is 75. What was it before, from when and why was it changed, and which requirement and which commit made the change? Also: what did the requirement for the basket line limit say in its earlier versions, and what does the code enforce today? Do not change any file.

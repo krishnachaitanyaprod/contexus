@@ -81,6 +81,7 @@ async function handle(req, res) {
     if (m.method === 'tools/call') {
       fake.tools.push(m.params.name);
       fake.args.push(m.params.arguments);
+      if (fake.slowMs) await new Promise(r => setTimeout(r, fake.slowMs));
       if (fake.reply) { const r = fake.reply(m.params.name, m.params.arguments); if (r) return send(res, 200, { jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(r.body) }], isError: r.isError === true } }); }
       if (fake.fail429.has(m.params.name)) { fake.fail429.delete(m.params.name); return send(res, 429, { error: 'slow down' }, { 'retry-after': '0' }); }
       res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -105,9 +106,10 @@ function runAsync(...args) {
     p.on('close', status => { printed.push(stdout, stderr); done({ status, stdout, stderr }); });
   });
 }
-function signIn(port) {
+function signIn(port, more = [], typed = null) {
   return new Promise((done) => {
-    const p = spawn(...command(['sources', 'sign-in', '--port', String(port)]), { cwd: repo, env: env() });
+    const p = spawn(...command(['sources', 'sign-in', '--port', String(port), ...more]), { cwd: repo, env: { ...env(), ...(typed === null ? {} : { CONTEXUS_ASK: '1' }) } });
+    if (typed !== null) p.stdin.write(typed);
     let out = '', err = '', opened = false;
     p.stdout.on('data', d => { out += d; });
     p.stderr.on('data', d => {
@@ -338,6 +340,178 @@ test('access removed, automatic sync on: the first question past the freshness l
   assert.equal((await signIn(port())).status, 0, 'signs in again');
 });
 
+test('automatic sync is the person\'s to say at sign-in: asked once for a file that does not state it, written as answered, and a file that states it is never asked or changed', async () => {
+  const cfg = join(repo, '.ctx', 'sources.json');
+  const was = readFileSync(cfg, 'utf8');
+  const bare = { atlassian: { site: Site, jira: { projects: ['SHOP'] }, confluence: { spaces: ['BSHOP'] }, sync: { freshness_minutes: 45 } } };
+  const put = (j) => { const t = JSON.stringify(j); writeFileSync(cfg, t); return t; };
+  const now = () => JSON.parse(readFileSync(cfg, 'utf8'));
+  try {
+    // A file written for an earlier version says nothing of it: off, as it was, and a sign-in where nobody can be asked changes nothing.
+    let text = put(bare);
+    assert.match(run('sources', 'status').stdout, /Sync: by hand only/);
+    let r = await signIn(port());
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /Automatic sync is off: nobody could be asked here/);
+    assert.equal(readFileSync(cfg, 'utf8'), text, 'the file is as it was');
+    assert.match(run('sources', 'status').stdout, /Sync: by hand only/);
+    // Asked, and yes (Enter): on, with every other setting kept.
+    r = await signIn(port(), [], '\n');
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.err, /Sync these documents by themselves before a question, when they were last read more than 45 minutes ago\?.*\[Y\/n\]/);
+    assert.match(r.out, /Automatic sync is on/);
+    assert.deepEqual(now(), { atlassian: { ...bare.atlassian, sync: { freshness_minutes: 45, auto: true } } });
+    assert.match(run('sources', 'status').stdout, /Sync: automatic before a question, when a scope is older than 45 minutes/);
+    // Asked, something else typed, then no: off, and written, so that it is not asked again.
+    put(bare);
+    r = await signIn(port(), [], 'perhaps\nn\n');
+    assert.match(r.out, /Automatic sync is off: run contexus sources sync by hand/);
+    assert.equal(now().atlassian.sync.auto, false);
+    text = readFileSync(cfg, 'utf8');
+    r = await signIn(port(), [], 'y\n');
+    assert.doesNotMatch(r.err + r.out, /Sync these documents|Automatic sync/, 'a stated choice is not asked about');
+    assert.equal(readFileSync(cfg, 'utf8'), text, 'nor changed');
+    // The same for one that says on, written by hand in any layout.
+    text = `{ "atlassian": { "site": "${Site}",\n   "jira": { "projects": ["SHOP"] },   "sync": { "auto": true } } }\n`;
+    writeFileSync(cfg, text);
+    r = await signIn(port(), [], 'n\n');
+    assert.equal(readFileSync(cfg, 'utf8'), text);
+    // Said with the command, where nobody can be asked: written as said; both at once is refused before anything is opened.
+    put(bare);
+    r = await signIn(port(), ['--auto-sync']);
+    assert.equal(now().atlassian.sync.auto, true);
+    assert.match(r.out, /Automatic sync is on/);
+    r = await signIn(port(), ['--no-auto-sync']);
+    assert.equal(now().atlassian.sync.auto, false, 'the person changes their mind with the other flag');
+    const n = fake.authorizations.length;
+    const both = run('sources', 'sign-in', '--auto-sync', '--no-auto-sync');
+    assert.equal(both.status, 1);
+    assert.match(both.stderr, /--auto-sync or --no-auto-sync, not both/);
+    assert.equal(fake.authorizations.length, n);
+  } finally { writeFileSync(cfg, was); }
+});
+
+test('automatic sync keeps to the freshness set, reads once when several ask at once, and what was not compared with the source is never said to be current', async () => {
+  const code = mkdtempSync(join(tmpdir(), 'ctx-connect-auto-'));
+  const at = (args) => new Promise((done) => {
+    const p = spawn(...command(args), { cwd: code, env: env() });
+    let stdout = '', stderr = '';
+    p.stdout.on('data', d => { stdout += d; }); p.stderr.on('data', d => { stderr += d; });
+    p.on('close', status => { printed.push(stdout, stderr); done({ status, stdout, stderr }); });
+    p.stdin.end('');
+  });
+  const ask = async (...more) => { const r = await at(['retrieve', 'impact', 'format=json', 'entity=addToCart', ...more]); assert.equal(r.status, 0, r.stderr + r.stdout); return JSON.parse(r.stdout); };
+  const config = (sync) => writeFileSync(join(code, '.ctx', 'sources.json'), JSON.stringify({ atlassian: { site: Site, jira: { projects: ['SHOP'] }, ...(sync ? { sync } : {}) } }));
+  const identity = auth.currentIdentity(Tenant);
+  /** Makes every sync so far `minutes` older, the oldest first so that no two ever share a time. */
+  const age = (minutes) => {
+    const db = k.open(home.storePath(Tenant, identity), Tenant, identity);
+    const shift = (t) => new Date(Date.parse(t) - minutes * 60_000).toISOString();
+    for (const x of db.prepare('SELECT rowid AS r, started_at AS s, finished_at AS f FROM syncs ORDER BY started_at').all())
+      db.prepare('UPDATE syncs SET started_at = ?, finished_at = ? WHERE rowid = ?').run(shift(x.s), x.f ? shift(x.f) : null, x.r);
+    db.close();
+  };
+  // One issue at the source, which names addToCart; its text and time change below.
+  const minute = (ms) => { const d = new Date(ms); d.setUTCSeconds(0, 0); return d.toISOString().replace(/:00\.000Z$/, '+0000'); };
+  const issue = { id: '20001', key: 'SHOP-1', word: 'AUTO-FIRST-4410', updated: minute(Date.now() - 7200_000) };
+  let fail = false;
+  fake.reply = (tool, a) => {
+    if (fail) return { isError: true, body: { error: true, message: 'Service unavailable', statusCode: 503 } };
+    if (tool === 'searchJiraIssuesUsingJql') return { body: { data: { isLast: true, issues: [{ id: issue.id, key: issue.key, fields: { updated: issue.updated } }] } } };
+    if (tool === 'getJiraIssue') return { body: { data: { id: issue.id, key: issue.key, appliedContentFormat: 'markdown', fields: {
+      summary: 'Cart totals', description: `See addToCart in web/src/cart.ts. ${issue.word}`, updated: issue.updated, created: issue.updated, issuetype: { name: 'Story' }, status: { name: 'To Do' },
+      priority: { name: 'High' }, project: { key: 'SHOP' }, labels: [], components: [], fixVersions: [], comment: { total: 0, comments: [] } } } } };
+    if (tool === 'listJiraIssueComments') return { body: { data: { startAt: 0, total: 0, isLast: true, comments: [] } } };
+    if (tool === 'listJiraIssueChangelogs') return { body: { data: { startAt: 0, total: 0, isLast: true, values: [] } } };
+    return null;
+  };
+  const lists = () => fake.tools.filter(t => t === 'searchJiraIssuesUsingJql').length;
+  const text = (r) => JSON.stringify(r);
+  // What a reply says of its documents: compared with the source just now, or as last read. In words too, once below.
+  const current = (r) => r.knowledge.verified === true;
+  const words = async () => (await at(['retrieve', 'impact', 'entity=addToCart'])).stdout;
+  const Now = /compared with the source just now/, Last = /AS LAST READ, not compared with the source since/;
+  try {
+    cpSync(join(here, 'fixtures', 'tests'), code, { recursive: true });
+    for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one']]) spawnSync('git', a, { cwd: code });
+    assert.equal((await at(['index', '.'])).status, 0);
+
+    // A file that does not say: off, as in every earlier version. Atlassian is not asked, and nothing is called current.
+    config(null);
+    let n = lists();
+    let r = await ask();
+    assert.equal(lists(), n, 'not stated: no sync by itself');
+    assert.ok(!current(r));
+
+    // On, never synced: the question syncs first, and only then is the text said to be compared just now.
+    config({ auto: true, freshness_minutes: 60 });
+    r = await ask();
+    assert.equal(lists(), n + 1, 'one sync');
+    assert.ok(r.notes.some(x => /documents: synced now before answering \(1 due, freshness 60 minutes\)/.test(x)), text(r.notes));
+    assert.ok(current(r));
+    assert.match(await words(), Now);
+    assert.ok(r.items.some(i => i.source?.key === 'SHOP-1'), 'the issue is in the answer');
+    // Asked again at once: inside the interval, Atlassian is not asked again.
+    await ask(); await ask();
+    assert.equal(lists(), n + 1);
+
+    // Ten minutes later the source has changed. Inside the 60 minutes set, nothing is read: the answer is what was
+    // last read, and says so; it does not say "just now" on the strength of a sync ten minutes old.
+    age(10);
+    issue.word = 'AUTO-SECOND-5521'; issue.updated = minute(Date.now() - 60_000);
+    r = await ask();
+    assert.equal(lists(), n + 1, 'inside the freshness interval');
+    assert.ok(!current(r));
+    const w = await words();
+    assert.match(w, Last);
+    assert.doesNotMatch(w, Now);
+    assert.ok(!r.notes.some(x => /synced now/.test(x)));
+    // The interval is the one set: with 5 minutes the same store is due, is synced, and the new text is what is held.
+    config({ auto: true, freshness_minutes: 5 });
+    r = await ask();
+    assert.equal(lists(), n + 2);
+    assert.ok(current(r));
+    const ev = await at(['retrieve', 'evidence', 'format=json', `id=${r.items.find(i => i.source?.key === 'SHOP-1').id}`]);
+    assert.match(ev.stdout, /AUTO-SECOND-5521/);
+
+    // Several questions at once, all past the interval, the source slow: one sync reads; the others do not read the
+    // same documents again, say that one is running, and are answered.
+    age(10);
+    fake.slowMs = 150;
+    n = lists();
+    const many = await Promise.all([1, 2, 3, 4].map(() => ask()));
+    fake.slowMs = 0;
+    assert.equal(lists(), n + 1, 'the scope was listed once for the four questions');
+    const busy = many.filter(m => m.notes.some(x => /another sync of these documents is running, so none was started; answering from what was synced before/.test(x)));
+    const ran = many.filter(m => m.notes.some(x => /synced now before answering/.test(x)));
+    assert.equal(busy.length + ran.length, 4, text(many.map(m => m.notes)));
+    assert.ok(ran.length >= 1);
+    assert.ok(!existsSync(join(home.tenantDir(Tenant), identity, 'sync.lock')));
+    // An automatic sync that gets its turn after another has finished finds nothing due and reads nothing.
+    const after = await at(['sources', 'sync', '--auto']);
+    assert.deepEqual([after.status, lists()], [0, n + 1]);
+    // By hand is always read: the person asked.
+    assert.equal((await at(['sources', 'sync'])).status, 0);
+    assert.equal(lists(), n + 2);
+
+    // Past the interval and Atlassian fails: said, answered from before, and nothing is called current. The failed
+    // try is not repeated before every question; the next one is after the interval.
+    age(10);
+    fail = true;
+    n = fake.tools.length;
+    r = await ask('include_unconfirmed=true');
+    assert.ok(r.notes.some(x => /the automatic sync failed: .*answering from what was synced before/.test(x)), text(r.notes));
+    assert.ok(!current(r));
+    assert.match(text(r), /NOT CONFIRMED/);
+    const tried = fake.tools.length;
+    assert.ok(tried > n);
+    r = await ask('include_unconfirmed=true');
+    assert.equal(fake.tools.length, tried, 'not tried again inside the interval');
+    assert.ok(!current(r));
+    assert.doesNotMatch(await words(), Now);
+  } finally { fake.reply = null; fake.slowMs = 0; rmSync(code, { recursive: true, force: true }); }
+});
+
 test('a renewal that fails for a while is not lost access: no reply, 429, 5xx, a page that is not an answer, or one refusal not repeated', async () => {
   const identity = auth.currentIdentity(Tenant);
   const store = k.open(home.storePath(Tenant, identity), Tenant, identity);
@@ -386,7 +560,7 @@ test('several syncs at once renew one after another: each rotated refresh token 
   assert.doesNotMatch((await runAsync('sources', 'sync')).stderr, /another sync/);
   writeFileSync(lock, String(process.pid));
   const held = await runAsync('sources', 'sync', '--auto');
-  assert.deepEqual([held.status, held.stderr], [0, '']);
+  assert.deepEqual([held.status, held.stderr], [4, ''], 'it leaves quietly, and its exit says that it read nothing');
   rmSync(lock);
   assert.equal(auth.currentIdentity(Tenant), identity);
   assert.ok(existsSync(home.storePath(Tenant, identity)));
@@ -404,6 +578,28 @@ test('a renewal for another account is not kept, and the identity is signed out'
   assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)));
   const r = await signIn(port());
   assert.equal(r.status, 0, r.err);
+});
+
+test('a sign-in that Atlassian grants less than was asked for says what is missing and what will not work, and status keeps saying it', async () => {
+  // What happened on the test site: the person left one box unticked, and preview.4 said only "Signed in".
+  fake.grantScope = 'read:jira:agent-interface read:confluence:agent-interface offline_access';
+  const r = await signIn(port());
+  fake.grantScope = null;
+  assert.equal(r.status, 1, 'not reported as a plain success');
+  assert.match(r.err, /Atlassian granted less than was asked for/);
+  assert.match(r.err, /search:jira:agent-interface: needed for finding the issues of a Jira project, filter or key: without it no Jira issue is read at all/);
+  assert.match(r.err, /search:confluence:agent-interface/);
+  assert.doesNotMatch(r.err, /  read:jira:agent-interface/);
+  assert.match(r.err, /sign-in again and leave every item/);
+  const st = run('sources', 'status');
+  assert.match(st.stdout, /NOT GRANTED at sign-in: search:jira:agent-interface/);
+  const j = JSON.parse(run('sources', 'status', '--json').stdout);
+  assert.deepEqual(j.not_granted.map(m => m.scope), ['search:jira:agent-interface', 'search:confluence:agent-interface']);
+  // Signed in again with everything: nothing is said to be missing.
+  const again = await signIn(port());
+  assert.equal(again.status, 0, again.err);
+  assert.doesNotMatch(run('sources', 'status').stdout, /NOT GRANTED/);
+  assert.deepEqual(JSON.parse(run('sources', 'status', '--json').stdout).not_granted, []);
 });
 
 test('sign-in warns when the disk is not encrypted, and says when it cannot tell', async () => {
@@ -549,6 +745,92 @@ test('sync: deleted, refused, moved out of scope, moved between scopes, and a wh
   db.close();
   const bytes = readFileSync(join(homeDir, 'engine', 'three.db'));
   for (const w of ['MARK-1', 'MARK-2', 'MARK-3', 'MARK-4', 'VEND1-SPRUCE', 'Text 5 moved']) assert.ok(!bytes.includes(w), `${w} is not left in the file`);
+});
+
+test('two repositories, one account: a sync from one does not remove what the other chose, nor its history; deletion and lost access still remove for both', async () => {
+  const db = k.open(join(homeDir, 'engine', 'shared.db'), Tenant, 'acct-e');
+  const c = source();
+  const A = '/repos/a', B = '/repos/b';
+  // What each repository's .ctx/sources.json says now; undefined: its folder is away.
+  const chosen = new Map([[A, ['jira:project:SHOP']], [B, ['jira:project:VEND']]]);
+  const check = (r) => chosen.get(r);
+  c.docs.set('jira:b:1', { scope: 'jira:project:SHOP', key: 'SHOP-1', title: 'One', versions: [{ number: 1, time: '2026-12-01T10:00:00Z', text: 'one SHARED-ONE-V1' }] });
+  c.docs.set('jira:b:2', { scope: 'jira:project:SHOP', key: 'SHOP-2', title: 'Two', versions: [{ number: 1, time: '2026-12-01T10:00:00Z', text: 'two' }] });
+  c.docs.set('jira:b:9', { scope: 'jira:project:VEND', key: 'VEND-1', title: 'Nine', versions: [{ number: 1, time: '2026-12-01T10:00:00Z', text: 'nine' }] });
+  const sync = async (repo) => {
+    const mine = chosen.get(repo);
+    const live = k.claim(db, repo, mine, check);
+    const out = await engine.syncScopes(db, c, mine, live);
+    return out.reduce((n, o) => n + o.removed, 0) + engine.dropUnconfigured(db, live);
+  };
+  const docs = () => db.prepare('SELECT id FROM documents ORDER BY id').all().map(r => r.id);
+  assert.equal(await sync(A), 0);
+  // The source drops version 1 of SHOP-1 from what it gives (Jira keeps no earlier text): only the store has it now.
+  c.docs.get('jira:b:1').versions.push({ number: 2, time: '2026-12-03T10:00:00Z', text: 'one, changed' });
+  assert.equal(await sync(A), 0);
+  assert.equal(await sync(B), 0, 'the defect of preview.4: this removed everything of A');
+  assert.deepEqual(docs(), ['jira:b:1', 'jira:b:2', 'jira:b:9']);
+  assert.deepEqual(db.prepare("SELECT number FROM versions WHERE doc = 'jira:b:1' AND held = 1 ORDER BY number").all().map(r => r.number), [1, 2], 'the observed history is kept');
+  assert.equal(db.prepare("SELECT count(*) AS n FROM sections WHERE text LIKE '%SHARED-ONE-V1%'").get().n, 1);
+
+  // Both choose SHOP: held once, read once.
+  chosen.set(B, ['jira:project:VEND', 'jira:project:SHOP']);
+  c.calls.read.length = 0;
+  assert.equal(await sync(B), 0);
+  assert.deepEqual(c.calls.read, [], 'what A read is not read again for B');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM documents').get().n, 3);
+  // A stops choosing SHOP: B still does, nothing goes.
+  chosen.set(A, []);
+  assert.equal(await sync(A), 0);
+  assert.deepEqual(docs(), ['jira:b:1', 'jira:b:2', 'jira:b:9']);
+  // Deleted at the source: gone for every repository at the next sync of any that reads it.
+  c.docs.get('jira:b:2').gone = 'not-found';
+  assert.equal(await sync(B), 1);
+  assert.deepEqual(docs(), ['jira:b:1', 'jira:b:9']);
+  // B stops choosing SHOP too: now no repository does, and it goes with its history.
+  chosen.set(B, ['jira:project:VEND']);
+  assert.equal(await sync(B), 1);
+  assert.deepEqual(docs(), ['jira:b:9']);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM versions WHERE doc = 'jira:b:1'").get().n, 0);
+  // Access to VEND is taken away: removed, whoever chose it.
+  chosen.set(A, ['jira:project:VEND']);
+  await sync(A);
+  c.goneScopes.add('jira:project:VEND');
+  assert.equal(await sync(B), 1);
+  assert.deepEqual(docs(), []);
+  db.close();
+  assert.ok(!readFileSync(join(homeDir, 'engine', 'shared.db')).includes('SHARED-ONE-V1'), 'the removed text is not left in the file');
+});
+
+test('a repository whose folder is away keeps its choice for the grace time and loses it after; one whose file names the scope no more loses it at once', async () => {
+  const db = k.open(join(homeDir, 'engine', 'claims.db'), Tenant, 'acct-e');
+  const t0 = Date.parse('2026-12-01T00:00:00Z');
+  const day = 24 * 3600_000;
+  assert.deepEqual(k.claim(db, '/a', ['jira:project:SHOP'], () => undefined, t0), ['jira:project:SHOP']);
+  assert.deepEqual(k.claim(db, '/b', ['jira:project:VEND'], () => undefined, t0 + 29 * day), ['jira:project:SHOP', 'jira:project:VEND'], 'away for 29 days: kept');
+  assert.deepEqual(k.claim(db, '/b', ['jira:project:VEND'], () => undefined, t0 + 31 * day), ['jira:project:VEND'], 'away for more than the grace time: let go');
+  k.claim(db, '/a', ['jira:project:SHOP', 'jira:project:OPS'], () => undefined, t0 + 32 * day);
+  assert.deepEqual(k.claim(db, '/b', ['jira:project:VEND'], () => ['jira:project:OPS'], t0 + 32 * day), ['jira:project:OPS', 'jira:project:VEND'], 'its file no longer names SHOP');
+  assert.deepEqual(k.claim(db, '/b', ['jira:project:VEND'], () => null, t0 + 32 * day), ['jira:project:VEND'], 'it has no documents configured any more');
+  db.close();
+});
+
+test('a store written by preview.4 is taken over as it is: every document held by its one scope, and a sync from another repository removes nothing', async () => {
+  const path = join(homeDir, 'engine', 'old.db');
+  let db = k.open(path, Tenant, 'acct-e');
+  const c = source();
+  c.docs.set('jira:b:1', { scope: 'jira:project:SHOP', key: 'SHOP-1', title: 'One', versions: [{ number: 1, time: '2026-12-01T10:00:00Z', text: 'one' }] });
+  await engine.syncScopes(db, c, ['jira:project:SHOP'], ['jira:project:SHOP']);
+  db.exec("DROP TABLE doc_scopes; DROP TABLE claims; UPDATE info SET value = '2' WHERE key = 'layout'");
+  db.close();
+  db = k.open(path, Tenant, 'acct-e');
+  assert.deepEqual(db.prepare('SELECT doc, scope FROM doc_scopes').all().map(r => [r.doc, r.scope]), [['jira:b:1', 'jira:project:SHOP']]);
+  c.docs.set('jira:b:9', { scope: 'jira:project:VEND', key: 'VEND-1', title: 'Nine', versions: [{ number: 1, time: '2026-12-01T10:00:00Z', text: 'nine' }] });
+  const live = k.claim(db, '/repos/b', ['jira:project:VEND'], () => undefined);
+  await engine.syncScopes(db, c, ['jira:project:VEND'], live);
+  assert.equal(engine.dropUnconfigured(db, live), 0);
+  assert.deepEqual(db.prepare('SELECT id FROM documents ORDER BY id').all().map(r => r.id), ['jira:b:1', 'jira:b:9']);
+  db.close();
 });
 
 test('sync: a scope taken out of sources.json takes its documents with it', async () => {

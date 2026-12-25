@@ -1,0 +1,2 @@
+You are working in the eshop-admin repository (TypeScript), the back-office client of the eShop storefront. The storefront's own repository (ASP.NET Core) is checked out beside it at ../eshop; you may read it. The team's requirements are kept in Jira (project ESHOP) and Confluence (space ESHOP).
+Give your answer as your final message, and say plainly what you could not find out.

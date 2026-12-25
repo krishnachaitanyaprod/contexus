@@ -3,7 +3,7 @@
   "name": "io.github.krishnachaitanyaprod/contexus",
   "title": "Contexus",
   "description": "Project memory for coding agents: facts read from your code, with Jira and Confluence, kept locally.",
-  "version": "1.0.0-preview.4",
+  "version": "1.0.0-preview.5",
   "icons": [
     {
       "src": "https://raw.githubusercontent.com/krishnachaitanyaprod/contexus/main/assets/contexus-icon.png",
@@ -28,7 +28,7 @@
     {
       "registryType": "npm",
       "identifier": "contexus",
-      "version": "1.0.0-preview.4",
+      "version": "1.0.0-preview.5",
       "transport": {
         "type": "stdio"
       },
@@ -42,7 +42,7 @@
     {
       "registryType": "nuget",
       "identifier": "Contexus",
-      "version": "1.0.0-preview.4",
+      "version": "1.0.0-preview.5",
       "runtimeHint": "dnx",
       "transport": {
         "type": "stdio"

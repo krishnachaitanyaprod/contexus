@@ -97,7 +97,7 @@ export class Mcp {
     checkArgs(tool, args);
     if (!this.ready) await this.start();
     if (!this.readOnly) this.readOnly = new Map((await this.tools()).map(t => [t.name, (t.annotations as { readOnlyHint?: boolean } | undefined)?.readOnlyHint === true]));
-    if (this.readOnly.get(tool) !== true) throw new McpError(`${tool} is ${this.readOnly.has(tool) ? 'not marked read-only' : 'not offered'} by the server; not called`, 'not-allowed');
+    if (this.readOnly.get(tool) !== true) throw new McpError(this.readOnly.has(tool) ? `${tool} is not marked read-only by the server; not called` : `${tool} is not offered by the server to this sign-in, so it was not called: the permission for it was most likely not granted (\`contexus sources status\` says which); run \`contexus sources sign-in\` again and leave every item ticked`, 'not-allowed');
     for (let attempt = 0; ; attempt++) {
       const r = await this.post({ jsonrpc: '2.0', id: this.id++, method: 'tools/call', params: { name: tool, arguments: args } }, tool);
       if (r?.error) throw new McpError(`${tool}: ${JSON.stringify(r.error).slice(0, 300)}`, 'protocol');

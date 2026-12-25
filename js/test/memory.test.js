@@ -111,7 +111,8 @@ test('an issue by its key: what it asks for, the code it is tied to, and how bot
   assert.ok(at('INTENT:') > 0 && at('INTENT:') < at('KNOWLEDGE:') && at('KNOWLEDGE:') < at('HISTORY:'));
   assert.match(t, /Free shipping threshold changed_in src\/cart\.ts \(also history\)/);
   assert.doesNotMatch(t, /"kind":"address"|registered with the key/, 'a document is cited, not dumped');
-  assert.doesNotMatch(t, /An order of 51 ships free/, 'a reply names sections; their text comes from evidence');
+  // What the section says is under its line, so that reading the requirement does not take a call for each section.
+  assert.match(t, /says: [^]*An order of 51 ships free/, 'the words of the acceptance criteria are in the reply that names them');
   // The text of the acceptance criteria, from its evidence, word for word, with its address.
   const ac = sections(intent, 'sections of documents').find(i => i.source.anchor === 'description-acceptance-criteria');
   const ev = JSON.parse(run(dir, 'retrieve', 'evidence', `id=${ac.id}`, 'format=json').stdout);

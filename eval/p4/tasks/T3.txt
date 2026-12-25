@@ -1,0 +1,1 @@
+We plan to change `BasketService.SetQuantities` so that it throws an exception instead of returning a result when a quantity is above the limit. List everything that would be affected: the callers, the pages or routes through which it is reached, what each caller does with the result today, and the tests that relate to it. Do not change any file.

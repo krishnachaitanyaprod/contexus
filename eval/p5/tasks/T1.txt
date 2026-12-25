@@ -1,0 +1,1 @@
+What are the shipping rules for an order as the business currently requires them, and where is each rule implemented in the code on main? Say which required rules are not implemented on main. Do not change any file.

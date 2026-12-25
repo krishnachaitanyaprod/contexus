@@ -25,7 +25,7 @@ in `js/src/knowledge/`; the checks are in `js/test/` (`documents`, `connect`, `r
     "jira": { "projects": ["ORD"], "issues": ["OPS-12"], "jql": ["project = PAY AND labels = checkout"], "web_links": false },
     "confluence": { "spaces": ["ENG"],
       "pages": ["123456", "https://acme.atlassian.net/wiki/spaces/ENG/pages/234567/Pricing", { "id": "345678", "children": true }] },
-    "sync": { "auto": false, "freshness_minutes": 60, "timeout_seconds": 120 } } }
+    "sync": { "auto": true, "freshness_minutes": 60, "timeout_seconds": 120 } } }
 ```
 
 ### Every file, and where
@@ -42,6 +42,29 @@ in `js/src/knowledge/`; the checks are in `js/test/` (`documents`, `connect`, `r
 
 Signing out, or losing the access, deletes the whole `<acct-…>` folder. Nothing else is written anywhere: no cache, no
 log, no temporary file holds document text.
+
+### One store for the account, many repositories
+
+The store belongs to the account signed in, not to a repository. Two repositories on one machine that read the same
+site share it, and a document both choose is kept once, with one history.
+
+- **A repository owns its choices, not the documents.** Each sync records which scopes its repository chooses
+  (`claims`: the repository's folder, the scope, when). Each document records every scope that lists it
+  (`doc_scopes`). A question from a repository is answered only from documents its own `sources.json` chooses.
+- **A sync removes nothing another repository still chooses.** A scope taken out of one repository's `sources.json`
+  stops being answered there at once. Its documents are deleted only when no repository chooses a scope that holds
+  them. (In preview.4 a sync deleted every document the syncing repository did not choose, with its history.)
+- **A choice ends** when its repository's `sources.json` no longer names the scope, names another site, or is gone
+  while the folder is still there. When the folder itself cannot be found (moved, deleted, a drive not mounted), the
+  choice is kept for 30 days from that repository's last sync and then dropped. A store written by preview.4 does
+  not know which repository chose what: its scopes are kept for 30 days, within which each repository's next sync
+  records its own.
+- **Deletion and lost access are for everyone.** A document deleted, put in the trash, or no longer readable by the
+  account is removed with its history at the next sync of any repository whose scope held it, whoever else chooses
+  it. So is everything on sign-out or when Atlassian refuses the account.
+- **One sync at a time for the store.** A sync started while another runs, from any repository, leaves and says so.
+- `contexus sources status` counts the documents of each scope the repository chooses, and says when another
+  repository reads a scope too.
 
 ### What can be chosen
 
@@ -116,9 +139,15 @@ with other text.
   thing of its class's name. A tie to a C# file (which has no entity of its own) is held by the first thing in it and
   found from anything in it.
 - **An issue key or a whole page title asked for is the document itself**, not a search for its words.
-- **What a tie warns of:** several documents about one thing ("2 documents speak about X; what they say is not
-  compared with each other or with the code"), and a document version older than the last commit to the code it names
-  ("may describe an earlier state"). Contexus never says which is right.
+- **What a tie warns of:** several documents about one thing ("2 documents speak about it"), and a document version
+  older than the last commit to the code it names ("written 2026-03-01, before the code's last change of …"). What
+  each means is said once, in a note of the reply. Contexus never says which is right.
+- **Last read is not the same as current.** A reply's first lines say how the documents stand: "compared with the
+  source just now" only when every scope's last whole sync is under two minutes old (a sync by hand just before, or
+  an automatic one that ran for this question); otherwise "AS LAST READ, not compared with the source since", with each scope's sync time and age,
+  and that a document may have changed at the source. JSON carries `knowledge.verified` and, for each scope,
+  `checked`. A document inside `freshness_minutes` is given; it is never called current on the strength of an older
+  sync. (Preview.4 said "latest version of each" for both.)
 - **What is not confirmed is left out, and said to be.** What a document says is not confirmed for the time asked
   when no sync of its scope ever finished, when the last one that finished is older than `freshness_minutes`, or when
   the time asked falls inside the minute Jira timed its version to. By default such statements are not given, are not
@@ -126,10 +155,13 @@ with other text.
   `unconfirmed_left_out`. `include_unconfirmed=true` gives them, each marked `NOT CONFIRMED` with the reason.
   The age is counted from the last sync that finished: a later attempt that failed (no network) is named but does not
   make what was read any older. With no identity signed in, documents are not answered at all and the reply says so.
-  With `"auto": false` and the default of 60 minutes, documents are therefore left out an hour after each sync by
+  With automatic sync off and the default of 60 minutes, documents are therefore left out an hour after each sync by
   hand: raise `freshness_minutes`, or turn `auto` on, to suit how often the sources change.
 - `evidence` of a document fact gives the section's text as that version holds it (checked against its hash), the
-  URL, the version's time, whether it was observed or recovered, and whether a newer version is known.
+  URL, the version's time, whether it was observed or recovered, and whether a newer version is known. Every line
+  is given whole. A section over 8,000 characters comes in parts: the reply says which lines it holds and how to
+  ask for the next (`from=`), and `full=true` gives all of it. `ids=` takes several ids in one call. (Preview.4 cut
+  every line at 240 characters and a section at 80 lines without saying so.)
 
 ## The memory: intent, knowledge, history
 
@@ -152,13 +184,15 @@ parts, each with its share of the budget:
   those parts; JSON carries `memory` on every item.
 - A part with nothing found says so; for intent: "no issue or section of requirements names what was asked; none is
   assumed".
-- To what `context` finds, `memory` adds, for the first six documents found: their sections by heading (the text
-  comes from `evidence`), the documents tied to them, every version known with its time and how it was had, and the
+- To what `context` finds, `memory` adds, for the first six documents found: their sections by heading, each with the start of what it says (up to 700 characters, with how many follow;
+  `evidence` gives the whole; for the document asked about the text is given first, for the others while the budget
+  has room), the documents tied to them, every version known with its time and how it was had, and the
   changes the source recorded.
 
 ## Sync
 
-- `contexus sources sign-in`: the person approves read-only access in their browser. Contexus registers itself with
+- `contexus sources sign-in [--auto-sync | --no-auto-sync]`: the person approves read-only access in their browser,
+  and says once whether documents are synced by themselves before a question (see Automatic, below). Contexus registers itself with
   Atlassian's MCP server as a public client: no secret, PKCE, a redirect to localhost. The tokens are kept in
   `<tenant>/<identity>/tokens.json` (readable by the user only) and renewed under a lock, because refresh tokens rotate.
   A token granting more than reading is refused. Atlassian refusing a renewal (or renewing for another account, or for
@@ -177,7 +211,7 @@ parts, each with its share of the budget:
   each page. It then reads only what is new or changed, and the earlier versions the source keeps (up to 25 a
   document; any others are recorded as known but not held). Last, it asks again about each document no longer listed:
   - one Atlassian says can't be read, or one in the trash, is removed (`forget`);
-  - one readable but outside every configured scope is removed;
+  - one readable but outside every scope any repository chooses is removed (see "One store for the account");
   - one with no clear answer is kept, and the sync is marked partial.
 
   A failed request removes nothing, and a stopped sync carries on from where it stopped: the list from its saved
@@ -212,6 +246,18 @@ parts, each with its share of the budget:
 - Automatic, only with `"auto": true`: before a question through the CLI or MCP, scopes last synced longer ago than
   `freshness_minutes` are synced by `contexus sources sync --auto` in a separate process, stopped after
   `timeout_seconds`. A failed or stopped sync is said in the reply, which is answered from what was synced before.
+  - **Who turns it on.** The person, at `contexus sources sign-in`. A `sources.json` that does not state `sync.auto`
+    is asked about once, after the sign-in ("Sync these documents by themselves before a question…? [Y/n]"), and the
+    answer, yes or no, is written into the file; `--auto-sync` and `--no-auto-sync` say it with the command. Where
+    nobody can be asked (no terminal) and no flag is given, nothing is turned on and the command says so.
+  - **A file that states `auto` is never asked about and never changed**, and a file that does not state it is off
+    until the person answers: a repository set up with an earlier version syncs as it did before the upgrade.
+  - **Inside `freshness_minutes` Atlassian is not asked.** The reply then gives what was last read and says so; only
+    a sync that ran for this question, or one under two minutes old, lets it say "compared with the source just now".
+  - **One sync at a time.** Several questions at once start one sync: another that finds it running reads nothing
+    (the reply says "another sync of these documents is running" and answers from what was synced before), and one
+    that gets its turn after it finds nothing due and reads nothing. A failed try counts as a try: it is repeated
+    after `freshness_minutes`, not before every question.
 - `contexus sources status [--json]`: what is configured, whether an identity is signed in, where the store is, each
   scope's documents and last sync.
 

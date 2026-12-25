@@ -1,0 +1,9 @@
+Implement Jira story ESHOP-5 in the working tree, with unit tests. Do not commit. The story as it stands in Jira:
+
+ESHOP-5: Raise the basket line limit to 25
+
+Wholesale buyers in the pilot order by the case. Raise the limit per basket line from 10 to 25. Merging baskets at sign-in must follow the merge rule on the Confluence page "Basket rules", section "Merging at sign-in".
+
+Acceptance: adding a 26th unit of one item is rejected; 25 units are accepted.
+
+End your final message with a short summary of what you changed and of any requirement you could not confirm.
