@@ -637,7 +637,8 @@ export class Retriever {
       // The line itself, for facts near what was asked: read from the file as it is now, so only when the file is unchanged.
       if (i.file && i.line && i.state !== 'stale' && i.state !== 'unknown' && (i.depth ?? 0) <= Near && i.src !== null && i.other_repository === undefined) {
         if (!text.has(i.file)) text.set(i.file, this.store.lines(i.file));
-        const l = text.get(i.file)?.[i.line - 1]?.trim();
+        const all = text.get(i.file);
+        const l = all?.[i.line - 1] !== undefined ? redact.shownOf(all, i.line, i.file ?? null).trim() : undefined;
         if (l) i.code = redact.shown(l.replace(/[^\x20-\x7e\u00a0-\uffff]/g, ' '), i.file ?? null).slice(0, 140);
       }
     }
@@ -1426,7 +1427,7 @@ export class Retriever {
     let hidden = 0;
     if (text && from !== null) for (let n = Math.max(1, from - around); n <= Math.min(text.length, (to ?? from) + around); n++) {
       // What looks like a secret or personal data is left out of the lines shown, as it is left out of the store.
-      const t = redact.shown(text[n - 1], file);
+      const t = redact.shownOf(text, n, file);
       if (t !== text[n - 1]) hidden++;
       lines.push({ n, text: part.full || t.length <= CodeLineChars ? t : `${t.slice(0, CodeLineChars)} … [line cut: ${CodeLineChars} of ${t.length} characters shown; full=true gives it whole]` });
     }

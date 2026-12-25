@@ -12,7 +12,8 @@
 // - Relations are from a fixed list, none of which is a relation the code walks, so a document is never followed as
 //   if it were code.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { privateDir, privateFile } from './home.js';
 import { dirname } from 'node:path';
 import { DatabaseSync, Database, openReadOnly } from '../sqlite.js';
 import * as search from '../search.js';
@@ -87,8 +88,9 @@ const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 export function open(path: string, tenant: string, identity: string): Database {
   checkOutsideRepositories(path, null);
   const fresh = !existsSync(path);
-  if (fresh) mkdirSync(dirname(path), { recursive: true });
+  privateDir(dirname(path));
   const db = new DatabaseSync(path);
+  privateFile(path);
   // A sync and a question may use the store at once (a question while a sync writes, two syncs): each waits for the
   // other for up to ten seconds and then goes on, where without this it would fail at once with "database is locked".
   db.exec('PRAGMA busy_timeout = 10000; PRAGMA secure_delete = ON; PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = OFF;');

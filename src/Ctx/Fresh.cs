@@ -20,6 +20,8 @@ public static partial class Fresh
     // SQL files the reader takes facts from (a new appsettings.Development.json is a change, like a new source file).
     [GeneratedRegex(@"(^|/)([^/]+\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\.json|nuget\.config|packages\.config|packages\.lock\.json|appsettings[^/]*\.json|local\.settings\.json|launchSettings\.json|(web|app)(\.[^/]+)?\.config|[^/]+\.sql)$", RegexOptions.IgnoreCase)]
     private static partial Regex Project();
+    [GeneratedRegex(@"\.(csproj|vbproj)$", RegexOptions.IgnoreCase)]
+    private static partial Regex ProjectFile();
     [GeneratedRegex(@"(^|/)\.env(\.[^/]+)?$")]
     private static partial Regex Env();
     [GeneratedRegex(@"^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=", RegexOptions.Multiline)]
@@ -27,7 +29,7 @@ public static partial class Fresh
 
     /// <summary>What a file must look like to change this reader's facts, for the check before each answer, which is
     /// made from the store by code that knows no reader: the patterns above, as the store keeps them.</summary>
-    public const string Covers = """{"source":"\\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$","watched":"(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|packages\\.lock\\.json|appsettings[^/]*\\.json|local\\.settings\\.json|launchSettings\\.json|(web|app)(\\.[^/]+)?\\.config|[^/]+\\.sql|\\.env(\\.[^/]+)?)$","skip":["bin","obj","node_modules",".git",".ctx"]}""";
+    public const string Covers = """{"source":"\\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$","watched":"(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|packages\\.lock\\.json|appsettings[^/]*\\.json|local\\.settings\\.json|launchSettings\\.json|(web|app)(\\.[^/]+)?\\.config|[^/]+\\.sql|\\.env(\\.[^/]+)?)$","skip":["bin","obj","node_modules",".git",".ctx"],"restore":true}""";
 
     static bool Skipped(string p) => p.Split('/').Any(x => x is "bin" or "obj" or "node_modules" or ".git" or ".ctx");
 
@@ -52,6 +54,14 @@ public static partial class Fresh
         var watched = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var p in paths.Distinct())
             if (Fingerprint(root, p) is { } f) watched[p] = f;
+        // The restore output of each project (obj/project.assets.json, not in git): it decides which packages the
+        // reader can resolve, so a restore made after the read is a change. One that is not there is kept as "absent".
+        foreach (var project in Listed(root).Where(p => !Skipped(p) && ProjectFile().IsMatch(p)))
+        {
+            var dir = project.Contains('/') ? project[..project.LastIndexOf('/')] + "/" : "";
+            var assets = dir + "obj/project.assets.json";
+            watched[assets] = Fingerprint(root, assets) ?? "absent";
+        }
         return new Dictionary<string, string>(watched, StringComparer.Ordinal);
     }
 

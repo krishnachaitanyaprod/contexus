@@ -157,6 +157,20 @@ on a repository of 2,612 TypeScript files (docmost, December 2026, one laptop):
 | `.ctx/` after a read | 111 MB: the store (93 MB) and the reader's own file, packed (18 MB) |
 | `.ctx/versions.db` once revisions are kept | 88 MB for the first, about 0.25 MB more for each later one that differs by a file |
 
+Large repositories, read once each with the published preview.6 on a 16 GB laptop that was doing other work at the
+same time (hardening phase, 2026-12-25; the times are upper bounds):
+
+| Repository | Files | A read | Memory at most | Store | First question, then the next |
+|---|---|---|---|---|---|
+| nopCommerce (.NET) | 5,063 | 1.6 min | 6.8 GB | 0.3 GB | 11 s, 3 s |
+| Orchard Core (.NET) | 10,417 | 3.9 min | 8.5 GB | 0.3 GB | 9 s, 0.6 s |
+| twenty (TypeScript) | 45,547 | 18 min | 6.3 GB | 1.1 GB | 33 s, 1.2 s |
+| n8n (TypeScript) | 31,302 | 30 min | 4.7 GB | 2.6 GB | 2.8 min, 23 s |
+
+The first question after a read keeps the store as a revision, which is what takes the time. In preview.6 the first
+question about the n8n store was aborted for lack of memory every time; from the next version a question about a
+store over 512 MB runs with the memory a read is given. Nothing is printed while a long read or a first question runs.
+
 These are one repository's numbers, not a promise for another. A read grows with the size of the repository;
 there is no read of only the changed files, and none is planned until one can be shown to equal a full read.
 The size is mostly the store's text keys; making it smaller is a change of the store's layout, put off.

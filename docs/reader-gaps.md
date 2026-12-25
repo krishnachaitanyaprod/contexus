@@ -292,3 +292,52 @@ Checked by `js/test/paths.test.js` on every system CI runs.
 - With git's `core.autocrlf` (the Windows default), a commit is read from its files as git keeps them, not converted
   to CR LF, so its facts match the lines read from git at that commit. The working folder is read as checked out:
   a revision read there and the export of the same commit can be two revisions when the line ends differ.
+
+## Not read, found by the hardening phase (2026-12-25)
+
+Found by reading fifteen public repositories the readers had not seen, against answer keys written from the source
+alone (docs/hardening-preview-6.md). Each is absent from the store; where a gap is recorded it is said.
+
+Routes:
+
+- ASP.NET Core: `MapHealthChecks(...)` and YARP's `MapForwarder(...)` are not read as routes, and **no gap is
+  recorded** for them. `MapGet/MapPost/…`, `MapGroup` and controllers are read.
+- A route prefix that comes from a package that is not on the machine (a base class or extension method of a
+  submodule or an unrestored package) is read as `/{}`: the route is there with its file and line, its full path is not.
+- Express: routes registered in a loop over a table of names (`for (const [name, c] of Object.entries(routes))
+  app.get(`/api/${name}`, …)`) are read once with `{}` in place of the name, not once per name. A router handed to
+  `app.use()` as the result of a call the reader cannot follow is not mounted, and its routes keep the path they
+  were registered with. A route whose path is a regular expression is a gap, not a route.
+- Express: an app or router handed to a function as an untyped parameter is read when the parameter is named
+  `app` or `router` and the project depends on `express`. Under another name it is not, and no gap is recorded.
+- React Router: `app/routes.ts` that lists routes by hand (`route('about', './pages/about.tsx')`) is a gap ("routes
+  set in app/routes by code the reader does not follow"); the file-name conventions (flat routes, `@react-router/fs-routes`,
+  `remix-flat-routes`, and nested folders with `react-router-auto-routes`) are read. The root layout's `loader` is
+  not a route, and what it reads is not added to the routes under it.
+
+Tables:
+
+- Mongoose: a model looked up by name (`mongoose.model('Article')`, with the schema registered in another file) is
+  not tied to the calls made on it: the routes are read, their collections are not. A model imported as a value is read.
+- TypeORM: `getRepository(Entity)` / `dataSource.getRepository(Entity)` called inline is not read as a table, and
+  **no gap is recorded**. Repositories injected with `@InjectRepository` are read.
+- Tables reached only through a relation (`include`, `connect`, `with`, an EF navigation property loaded with
+  `Include`, an eager relation) are not recorded as read; the table the query starts from is.
+- MediatR: a handler reached through a notification or domain event published by another handler is not added to
+  what the route reads or writes; the handler the route sends to directly is.
+- .NET, a clone that was never restored: calls into packages (MediatR, EF Core) are unresolved, so what a route
+  reads may be missing. The read says so ("Packages: for N projects none of the packages could be found…") and a
+  `dotnet restore` made afterwards is seen as a change and read.
+
+Callers:
+
+- A function that is only handed on as a value (a middleware named in a route, a callback) has no callers; the
+  places are listed as `references`. A call site of a route's middleware can be listed twice, once for the file
+  and once for the route's handler.
+- Calls through a table of functions keyed by a computed name are not followed.
+
+Size:
+
+- The largest repository read was 31,302 files (n8n): the read took minutes and several GB of memory, and the first
+  question after it keeps the store as a revision, which takes minutes more (numbers in docs/details.md). Nothing
+  is printed while either runs.

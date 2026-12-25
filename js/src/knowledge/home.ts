@@ -3,7 +3,7 @@
 // imported or derived from it can be committed, packed or copied with the code.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import * as gitSafe from '../git.js';
@@ -59,4 +59,19 @@ export function checkOutsideRepositories(path: string, repo: string | null): voi
   try { top = execFileSync('git', gitSafe.args(real, ['rev-parse', '--show-toplevel']), { stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }).toString('utf8').trim(); }
   catch { /* not in a working tree */ }
   if (top.length > 0) throw new HomeError(`the knowledge folder ${p} is inside the git working tree ${top}; set CONTEXUS_HOME to a folder outside any repository`);
+}
+
+/**
+ * The folder kept for one account, for this user of the machine only (0700): it holds the text of the documents and
+ * the sign-in, and another account on the machine has no business reading either. A folder made by an earlier
+ * version is set to the same. Where the system has no such modes (Windows) the user's own folder already is private.
+ */
+export function privateDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { chmodSync(dir, 0o700); } catch { /* not ours to change, or no modes here */ }
+}
+
+/** The same for a file in it (0600). */
+export function privateFile(path: string): void {
+  try { if (existsSync(path)) chmodSync(path, 0o600); } catch { /* as above */ }
 }

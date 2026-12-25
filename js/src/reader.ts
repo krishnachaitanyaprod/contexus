@@ -92,6 +92,19 @@ interface Fields { names: Set<string>; open: boolean; seen: boolean }
 /** What a value is to the code that follows it: the parsed body itself (data), or something the body is reached through (res.json(), response.data, req.body). */
 interface Shape { data?: boolean; json?: boolean; props?: Record<string, Shape>; chain?: RegExp }
 const BodyShape: Shape = { data: true };
+/** Whether a function body holds `<name>.get('/path', …)` (or another verb) with the path written out: the mark of a function that is handed an app to add routes to. */
+function registersRoutes(body: ts.Node, name: string): boolean {
+  let found = false;
+  const walk = (x: ts.Node): void => {
+    if (found) return;
+    if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && ts.isIdentifier(x.expression.expression) && x.expression.expression.text === name &&
+        Verbs.includes(x.expression.name.text) && x.arguments.length >= 2 && ts.isStringLiteralLike(x.arguments[0]) && x.arguments[0].text.startsWith('/')) { found = true; return; }
+    ts.forEachChild(x, walk);
+  };
+  walk(body);
+  return found;
+}
+
 /** The request a handler is given: req.body (express, fastify), ctx.request.body (koa), await request.json() (fetch's Request), c.req.json() (hono). */
 const RequestShape: Shape = { json: true, props: { body: BodyShape, request: { json: true, props: { body: BodyShape } }, req: { json: true } } };
 const TrpcShape: Shape = { props: { input: BodyShape } };
@@ -270,6 +283,7 @@ export class Reader {
   private clientFiles = new Map<ts.SourceFile, boolean>();
   private strategies: Map<string, string[]> | null = null;
   private expressStrategies: Map<string, string[]> | null = null;
+  private readonly routeFiles = new Map<string, 'flat' | 'nested'>();
   private readonly passportCalls: { owner: string; names: string[]; file: string; line: number }[] = [];
   private program!: ts.Program;
   readonly stats: ReadStats = { files: 0, skipped: 0 };
@@ -1211,6 +1225,16 @@ export class Reader {
           this.declToId.set(left, id);
           this.declToId.set(st.expression, id);
           this.exportFn(file, target, id);
+        } else if (wrappedFunction(right)) {
+          // exports.index = async(function* (req, res) { … }): the wrapped function is what runs, as for const index = wrap(fn).
+          const fn = wrappedFunction(right)!;
+          const id = this.add(sf, 'function', target, st, moduleId, fn);
+          fnAttrs(id, fn, target);
+          this.declToId.set(fn, id);
+          this.declToId.set(left, id);
+          this.declToId.set(st.expression, id);
+          this.facts.entities.get(id)!.attrs.wrapped_by = stripExpr((right as ts.CallExpression).expression).getText(sf).slice(0, 60);
+          this.exportFn(file, target, id);
         } else if (ts.isClassExpression(right)) declareClass(right, target, moduleId, st);
       }
     }
@@ -1236,6 +1260,12 @@ export class Reader {
                (n.type ? /^(\w+\.)?FastifyInstance\b/.test(n.type.getText(sf)) : n.name.text === 'fastify' ||
                 ts.isCallExpression(n.parent.parent) && ts.isPropertyAccessExpression(n.parent.parent.expression) && n.parent.parent.expression.name.text === 'register' && n.parent.parent.arguments[0] === n.parent))
         this.addRouter(sf, n, n.name.text, 'router', own, project, true);
+      // module.exports = function (app, passport) { app.get('/login', …) } in JavaScript, where nothing says what
+      // app is: in a project that uses Express, a parameter named app or router by convention, on which the function
+      // registers a route with a path written out, is the app it is called with.
+      else if (ts.isParameter(n) && ts.isIdentifier(n.name) && !n.type && !n.initializer && /^(app|router)$/.test(n.name.text) && project.deps.some(d => d.name === 'express') &&
+               ts.isFunctionLike(n.parent) && (n.parent as ts.FunctionLikeDeclaration).body && registersRoutes((n.parent as ts.FunctionLikeDeclaration).body!, n.name.text))
+        this.addRouter(sf, n, n.name.text, n.name.text === 'app' ? 'app' : 'router', own, project, true, true);
       // function init(app: Koa = new Koa()): a parameter that is a new app when none is given.
       else if (ts.isParameter(n) && ts.isIdentifier(n.name) && n.initializer) {
         const other = this.otherRouter(n.initializer);
@@ -1473,7 +1503,7 @@ export class Reader {
     return false;
   }
 
-  private addRouter(sf: ts.SourceFile, decl: ts.Node, name: string, kind: 'app' | 'router', parent: string, project: Project, param = false): void {
+  private addRouter(sf: ts.SourceFile, decl: ts.Node, name: string, kind: 'app' | 'router', parent: string, project: Project, param = false, express = false): void {
     if (this.routers.has(decl)) return;
     const file = this.rel(sf);
     let id: string;
@@ -1489,7 +1519,7 @@ export class Reader {
     const init = ts.isVariableDeclaration(decl) || ts.isParameter(decl) ? decl.initializer : ts.isExportAssignment(decl) ? decl.expression
       : ts.isExpressionStatement(decl) && ts.isBinaryExpression(decl.expression) ? decl.expression.right : undefined;
     const other = init ? this.otherRouter(init) : null;
-    const via = other?.via ?? (param && !expressType((decl as ts.ParameterDeclaration).type?.getText(sf) ?? '', this.importsOf(sf)) ? 'fastify' : 'express');
+    const via = other?.via ?? (param && !express && !expressType((decl as ts.ParameterDeclaration).type?.getText(sf) ?? '', this.importsOf(sf)) ? 'fastify' : 'express');
     const info: RouterInfo = { id, kind, file, line: this.line(sf, decl), name, project, via, own: other?.own ?? [''] };
     this.routers.set(decl, info);
     this.routersById.set(id, info);
@@ -5345,7 +5375,7 @@ export class Reader {
       else if (p.frameworks.includes('nuxt') && (inside = under('pages') ?? under('app/pages')) !== null) {
         const path = nuxtPath(inside.replace(/\.vue$/, ''));
         if (path !== null && /\.vue$/.test(file)) this.serve(`js:module:${file}`, 'GET', path, file, 1, 'nuxt page', false, false);
-      } else if ((p.frameworks.includes('remix') || p.frameworks.includes('react-router')) && (inside = under('app/routes')) !== null) this.remixRoute(sf, file, inside);
+      } else if ((p.frameworks.includes('remix') || p.frameworks.includes('react-router')) && (inside = under('app/routes')) !== null) this.remixRoute(sf, file, inside, this.routeFilesOf(p));
       else if ((deps.has('@medusajs/framework') || deps.has('@medusajs/medusa') || p.name === '@medusajs/medusa') && (inside = under('src/api')) !== null) {
         const parts = inside.split('/');
         if (!/^route\.[cm]?[jt]s$/.test(parts.pop()!)) continue;
@@ -5554,8 +5584,31 @@ export class Reader {
     this.serve(id, m ? m[1].toUpperCase() : 'ANY', routes.join(prefix, path), file, this.exportLine(sf, 'default'), 'nuxt server route', false, false);
   }
 
-  private remixRoute(sf: ts.SourceFile, file: string, inside: string): void {
-    const path = remixPath(inside);
+  /**
+   * How the files under app/routes become routes in a React Router project, from its app/routes.ts: 'nested' for
+   * react-router-auto-routes (plain folders nest), 'flat' for the flat-routes conventions and for a project with no
+   * such file. A routes file that sets the routes some other way is a gap: the file names are then not the routes.
+   */
+  private routeFilesOf(p: Project): 'flat' | 'nested' {
+    const known = this.routeFiles.get(p.dir);
+    if (known) return known;
+    let mode: 'flat' | 'nested' = 'flat';
+    const base = (p.dir ? `${p.dir}/` : '') + 'app/routes';
+    for (const ext of ['.ts', '.js', '.mts', '.mjs']) {
+      const sf = this.program.getSourceFile(join(this.root, base + ext));
+      if (!sf) continue;
+      const text = sf.text;
+      if (/['"]react-router-auto-routes['"]/.test(text)) mode = 'nested';
+      else if (!/flatRoutes|remix-flat-routes|@react-router\/fs-routes/.test(text))
+        this.facts.gap('routes set in app/routes by code the reader does not follow: the files under app/routes are read by their names, which may not be the routes', `js:module:${base + ext}`, base + ext, 1);
+      break;
+    }
+    this.routeFiles.set(p.dir, mode);
+    return mode;
+  }
+
+  private remixRoute(sf: ts.SourceFile, file: string, inside: string, mode: 'flat' | 'nested' = 'flat'): void {
+    const path = remixPath(inside, mode === 'nested');
     if (path === null) return;
     const exports = this.moduleExports(sf);
     const has = (n: string) => exports.has(n);
@@ -6284,17 +6337,21 @@ function nuxtPath(bare: string): string | null {
  * notes._index.tsx, a folder with route.tsx, and remix-flat-routes folders ending in + (_auth+/settings+/profile.tsx).
  * Null for a file that is not a route.
  */
-function remixPath(inside: string): string | null {
+function remixPath(inside: string, nested = false): string | null {
+  // react-router-auto-routes: every folder is part of the path; a name that starts with + is kept beside the routes
+  // and is not one, as are .server and .client modules and tests.
+  if (nested && (inside.split('/').some(s => s.startsWith('+') || s.startsWith('__')) || /\.(server|client|test|spec)\.[cm]?[jt]sx?$/.test(inside))) return null;
   const parts = inside.replace(/\.(md|mdx|[cm]?[jt]sx?)$/, '').split('/');
   const last = parts.pop()!;
   const names: string[] = [];
   for (const folder of parts) {
-    if (folder.endsWith('+')) names.push(folder.slice(0, -1));
+    if (nested) names.push(folder);
+    else if (folder.endsWith('+')) names.push(folder.slice(0, -1));
     else if (parts[parts.length - 1] === folder && ['route', 'index', '_index', '_layout', 'layout', 'page'].includes(last)) names.push(folder);
     else return null; // a module kept next to a folder route, not a route itself
   }
   if (!['route', 'index', '_layout', 'layout', 'page'].includes(last)) names.push(last);
-  else if (last === 'index' && parts.length > 0 && parts[parts.length - 1].endsWith('+')) names.push('_index');
+  else if (last === 'index' && parts.length > 0 && (nested || parts[parts.length - 1].endsWith('+'))) names.push('_index');
   const segs: string[] = [];
   for (const raw of names.join('.').replace(/\[\.\]/g, '\u0000').split('.')) {
     const seg = raw.replace(/\u0000/g, '.').replace(/^\[(.*)\]$/, '$1');

@@ -483,6 +483,13 @@ async function read(root: string, o: { json: boolean; force: boolean; build: boo
   if (dn && withoutBuild)
     say('\nRead without the build: project files and sources were read as text, and nothing the repository defines was run.\n' +
         'For a repository you trust, `contexus index --build` loads the projects through MSBuild, as IDEs do: more exact, and it runs the build steps they define.');
+  // Read before any restore: no package of these projects was there, so calls into them (a mediator, an ORM) are
+  // unresolved and what a route does may be missing. Said here, not only in the gaps, because the cure is one command.
+  const bare = [...f.gaps.values()].filter(g => /none of its \d+ packages could be resolved/.test(String(g.attrs.detail ?? ''))).length;
+  if (dn && bare > 0)
+    say(`\nPackages: for ${plural(bare, 'project')} none of the packages could be found on this machine (not restored yet, or restored elsewhere), so calls into them are unresolved and what a route does may be missing.\n` +
+        `Run \`dotnet restore\` in the repository: the next question, or \`${process.env.CONTEXUS_COMMAND ?? 'contexus'} index\`, then reads the code again with them.`);
+  if (dn && withoutBuild) { /* said above */ }
   else if (dn && dn.projects_read > dn.projects_full)
     say('\nSome projects could not be loaded by the build on this machine and were read from their project file and source files instead (see .ctx/gaps.md).');
   // A project that loaded fully can still produce build warnings (an outdated package, say): not our news to report.

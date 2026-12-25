@@ -1170,7 +1170,7 @@ export function waysIn(c: Ctx, target: Row, most = 30): { paths: string[][]; loo
 export interface Step { id: string; depth: number; marks?: string[] }
 
 function flow(c: Ctx, start: Row, steps: boolean): number {
-  let starts: { id: string; title: string }[];
+  let starts: { id: string; title: string; unfollowed?: string }[];
   if (start.kind === 'http_route') {
     const served = c.edges("dst = ? AND rel = 'serves_http'", start.id);
     if (served.length === 0) {
@@ -1178,7 +1178,11 @@ function flow(c: Ctx, start: Row, steps: boolean): number {
       c.out(`Nothing in this repository serves ${start.name}.${callers.length > 0 ? ` It is called by ${more([...new Set(callers.map(e => c.name(e.src)))], 6)}: the service that answers it is elsewhere (contexus link).` : ''}`);
       return 0;
     }
-    starts = served.map(e => ({ id: e.src, title: `${(attrs(e).text as string) ?? start.name} → handled by ${c.name(e.src)} (${e.evidence_file}:${e.evidence_line})${attrs(e).via ? ` [${attrs(e).via}]` : ''}${Array.isArray(attrs(e).middleware) ? ` after ${(attrs(e).middleware as string[]).join(', ')}` : ''}` }));
+    // A handler the reader could not follow (written as a value it cannot resolve) is said to be so: the code that
+    // registers the route is not its handler, and what that code calls is not what the route does.
+    starts = served.map(e => typeof attrs(e).handler_text === 'string'
+      ? { id: e.src, unfollowed: attrs(e).handler_text as string, title: `${(attrs(e).text as string) ?? start.name} → registered in ${c.name(e.src)} (${e.evidence_file}:${e.evidence_line})${attrs(e).via ? ` [${attrs(e).via}]` : ''}${Array.isArray(attrs(e).middleware) ? ` after ${(attrs(e).middleware as string[]).join(', ')}` : ''}` }
+      : { id: e.src, title: `${(attrs(e).text as string) ?? start.name} → handled by ${c.name(e.src)} (${e.evidence_file}:${e.evidence_line})${attrs(e).via ? ` [${attrs(e).via}]` : ''}${Array.isArray(attrs(e).middleware) ? ` after ${(attrs(e).middleware as string[]).join(', ')}` : ''}` });
   } else starts = [{ id: start.id, title: `${start.kind} ${start.name}${where(start)}` }];
 
   const report: object[] = [];
@@ -1235,6 +1239,11 @@ function flow(c: Ctx, start: Row, steps: boolean): number {
   };
   starts.forEach((s, i) => {
     if (i > 0 && !c.json) c.out('');
+    if (s.unfollowed !== undefined) {
+      if (c.json) report.push({ start: c.name(s.id), title: s.title, handler_not_followed: s.unfollowed, functions: [], http_calls: [], settings: [], packages: {}, shows: [] });
+      else { c.out(s.title); c.out(`  its handler is written as ${s.unfollowed}, which the reader could not follow: what the route does is not known here. Read the code at that line.`); }
+      return;
+    }
     done.add(s.id);
     section(s.id, s.title, '', 3);
   });
@@ -1306,7 +1315,7 @@ function code(c: Ctx, target: Row, limit: number, range: string | null, about: s
     if (hits.length === 0) { c.out(`${target.kind} ${name} (${target.file}:${from}-${to}): no line has "${asked}".`); return 0; }
     picked = [...new Set(hits.flatMap(n => [n - 1, n, n + 1]))].filter(n => n >= from && n <= to).sort((a, b) => a - b);
   }
-  const lines = picked.slice(0, limit).map(n => ({ n, text: redact.shown(all[n - 1], net ? 'x.cs' : 'x.ts') }));
+  const lines = picked.slice(0, limit).map(n => ({ n, text: redact.shownOf(all, n, net ? 'x.cs' : 'x.ts') }));
   const more = picked.length > lines.length ? `${picked.length - lines.length} more lines (raise --limit, ${net ? 'ask for one member of it, or for part of it' : 'or ask for part of it'} with --lines from-to or --about words)` : null;
   const last = lines.length > 0 ? lines[lines.length - 1].n : from;
   if (c.json) {
@@ -1343,7 +1352,8 @@ function body(c: Ctx, target: Row): string[] | null {
   else { const file = resolve(c.root, target.file); if (!file.startsWith(resolve(c.root) + sep) || !existsSync(file)) return null; text = readFileSync(file, 'utf8'); }
   const all = text.replace(/\r\n/g, '\n').split('\n');
   const net = c.dotnet(target);
-  return all.slice(target.line_start - 1, Math.min(all.length, Math.max(target.line_end ?? target.line_start, target.line_start))).map(l => redact.shown(l, net ? 'x.cs' : 'x.ts'));
+  const first = target.line_start, last = Math.min(all.length, Math.max(target.line_end ?? target.line_start, target.line_start));
+  return Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => redact.shownOf(all, first + i, net ? 'x.cs' : 'x.ts'));
 }
 
 /** One member between a commit and another, or the files as they are: the lines that went and the lines that came. */

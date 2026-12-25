@@ -84,9 +84,12 @@ export function open(root: string): Database {
     try { made.exec(Schema); made.prepare('INSERT INTO info(key, value) VALUES (?, ?)').run('format', String(Format)); } finally { made.close(); }
     if (!existsSync(path)) renameSync(tmp, path); else rmSync(tmp);
   }
-  const db = new DatabaseSync(path);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 60000;');
-  const format = (db.prepare("SELECT value FROM info WHERE key = 'format'").get() as { value?: string } | undefined)?.value;
+  let db: Database, format: string | undefined;
+  try {
+    db = new DatabaseSync(path);
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 60000;');
+    format = (db.prepare("SELECT value FROM info WHERE key = 'format'").get() as { value?: string } | undefined)?.value;
+  } catch (e) { throw damaged(path, e); }
   if (format !== String(Format)) { db.close(); throw new VersionsError(`${path} has format ${format ?? 'unknown'} and this version keeps format ${Format}: it was left as it is. Move it away to start a new one.`); }
   // Made before a row said which reader it came from: the column is added, and the rows kept so far are their revision's one reader's.
   for (const t of ['v_entities', 'v_edges', 'v_gaps'])
@@ -97,9 +100,22 @@ export function open(root: string): Database {
 export function openForReading(root: string): Database | null {
   const path = pathOf(root);
   if (!existsSync(path)) return null;
-  const db = openReadOnly(path);
-  db.exec('PRAGMA busy_timeout = 60000;');
-  return db;
+  try {
+    const db = openReadOnly(path);
+    db.exec('PRAGMA busy_timeout = 60000;');
+    db.prepare("SELECT value FROM info WHERE key = 'format'").get();
+    return db;
+  } catch (e) { throw damaged(path, e); }
+}
+
+/**
+ * A file that is not a database, or one cut short: said as what it is and what to do, never as SQLite's words alone.
+ * It is not removed: it holds the revisions kept and pinned, which the person may want to look at first.
+ */
+function damaged(path: string, e: unknown): Error {
+  const m = (e as Error).message ?? String(e);
+  if (!/not a database|malformed|no such table|disk image/i.test(m)) return e as Error;
+  return new VersionsError(`${path} is damaged (${m}): the earlier states of the code kept in it cannot be read, and no new one is kept. The facts of the code as it is now are in store.db and are not affected. Move the file away or delete it, then run \`contexus index --force\`: revisions are kept again from then on.`);
 }
 
 // ---- which revision a store is

@@ -2,9 +2,10 @@ import * as contract from './contract.js';
 import * as harvest from './harvest.js';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { Door, Name as BoundaryName, parse as parseDoors, clean, json as doorsJson } from './boundary.js';
 import { ordinal } from './facts.js';
 import * as routes from './routes.js';
@@ -207,6 +208,11 @@ async function fetchOnce(root: string, entry: string, name: string, log: (s: str
     if (folder !== null && existsSync(folder) && statSync(folder).isDirectory()) {
       const file = join(folder, '.ctx', BoundaryName);
       if (!existsSync(file)) {
+        // A folder with no context of its own is read here as code. The list is kept in git, so a repository can
+        // carry any line: one that names this repository, a folder above it, the home folder or a folder that is not
+        // a project would have every file under it read.
+        const not = notOneService(root, folder);
+        if (not !== null) return failed(not);
         const r = await readFolder(root, folder, log);
         return r.doors === null ? failed(r.problem!) : { name, source, at: 'its code, read here (it has no context of its own; kept in .ctx/cache/)', doors: r.doors, problem: null, self: false };
       }
@@ -232,6 +238,20 @@ async function fetchOnce(root: string, entry: string, name: string, log: (s: str
 }
 
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
+
+/** Why a folder without a context is not read as one service's code, or null when it may be. */
+export function notOneService(root: string, folder: string): string | null {
+  const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  const f = real(folder), r = real(root), h = real(homedir());
+  const holds = (outer: string, inner: string) => inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
+  if (f === r) return 'it is this repository itself';
+  if (holds(f, r)) return 'it is a folder that holds this repository, not one service: nothing under it was read';
+  if (holds(f, h)) return 'it is the home folder or a folder above it, not one service: nothing under it was read';
+  let names: string[];
+  try { names = readdirSync(f); } catch { return 'it could not be opened'; }
+  const project = names.some(n => n === '.git' || n === 'package.json' || n === 'pnpm-workspace.yaml' || /\.(sln|slnx|csproj|vbproj)$/i.test(n));
+  return project ? null : 'it has no .ctx/boundary.json and is not a project folder (no .git, package.json, solution or project file at its top): nothing under it was read';
+}
 
 /** Read from the folder's code and cached in .ctx/cache/services/: nothing is written into the folder. */
 async function readFolder(root: string, folder: string, log: (s: string) => void): Promise<{ doors: Door[] | null; problem: string | null }> {

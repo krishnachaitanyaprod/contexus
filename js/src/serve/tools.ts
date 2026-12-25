@@ -8,6 +8,7 @@ import { Memories, Memory, Retriever } from './retrieve.js';
 import * as render from './render.js';
 import { Kept, Store, StoreError } from './store.js';
 import * as status from '../status.js';
+import * as harvest from '../harvest.js';
 import * as fresh from '../fresh.js';
 import * as place from '../place.js';
 import * as versions from '../versions/db.js';
@@ -254,6 +255,26 @@ export function locate(start: string): { root: string; searched: string } {
 }
 
 /** Runs one tool on the store of a repository, opened for this call so the answer is about the store and files as they are now. */
+/** A sentence when the store was written by another build than the tools here, else null. Never fails a reply. */
+function otherBuild(root: string): string | null {
+  try {
+    const meta = harvest.metaOf(join(root, '.ctx', 'store.db'));
+    if (!meta.pipeline_version) return null;
+    const now = harvest.pipelineNow((meta.engine ?? '').split('+').filter(e => e.length > 0));
+    if (meta.pipeline_version === now || /@not installed/.test(now)) return null;
+    return `This context was written by another build (${meta.pipeline_version}) than the tools here (${now}): it holds what that build read. \`${process.env.CONTEXUS_COMMAND ?? 'contexus'} index\` reads the code again with this one.`;
+  } catch { return null; }
+}
+
+/** What a tool says when it could not answer: a damaged store in a sentence with what to do, anything else as it was said. */
+function failure(tool: string, how: string, e: unknown): string {
+  const m = (e as Error).message ?? String(e);
+  if (e instanceof versions.VersionsError) return m;
+  if (/no such table|no such column|malformed|not a database|disk image/i.test(m)) return `The store under .ctx is damaged or incomplete (${m}). Run \`contexus index --force\` to read the code again.`;
+  if (/LIKE or GLOB pattern too complex/i.test(m)) return `${tool}: the name asked for is too long to look up. Give a name, a route, file:line or a handle.`;
+  return `${tool} ${how}: ${m}`;
+}
+
 export function call(name: string, given: Args, defaultRoot: string, confined = false): { text: string; failed: boolean; structured?: boolean } {
   const r = answer(name, given, defaultRoot, confined);
   // Asked for JSON: a reply that could not be made is JSON too, and says which way it failed.
@@ -311,7 +332,7 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
     ? `There is no Contexus store in ${asked} or in any folder above it up to ${searched}. Run \`contexus index\` at the top of the repository first.` : m;
   if (tool.raw) {
     try { return { text: from + tool.raw(root, args), failed: false }; }
-    catch (e) { return { text: `${tool.name} could not be answered: ${(e as Error).message}`, failed: true }; }
+    catch (e) { return { text: failure(tool.name, 'could not be answered', e), failed: true }; }
   }
   let store: Store;
   const at = str(args, 'at');
@@ -328,6 +349,9 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
   if (only.length > 0) retriever.only = only as Memory[];
   if (args.include_unconfirmed === true || args.include_unconfirmed === 'true') retriever.includeUnconfirmed = true;
   if (synced) retriever.before.push(synced);
+  // After an upgrade the store is still what the earlier build read, until the code is read again: said in every
+  // reply made from it, as `status` says it, so that a fact an earlier build got wrong is not taken for this one's.
+  if (!store.kept) { const o = otherBuild(root); if (o) retriever.before.push(o); }
   // The tools read nothing themselves: a reply about changed files says so and leaves their facts out. So that the next
   // question has them, the code is read again in the background (as the questions `callers` and `flow` arrange it).
   if (!store.kept && str(args, 'format') !== 'json') {
@@ -339,7 +363,7 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
     } catch { /* the reply says what changed all the same */ }
   }
   try { return { text: from + tool.run(retriever, args), failed: false }; }
-  catch (e) { return { text: `${tool.name} failed: ${(e as Error).message}`, failed: true }; }
+  catch (e) { return { text: failure(tool.name, 'failed', e), failed: true }; }
   finally { store.close(); }
 }
 
