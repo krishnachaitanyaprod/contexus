@@ -222,7 +222,10 @@ test('what is not confirmed is left out of every part, and the MCP server gives 
     const r = spawnSync(...command(['mcp']), { cwd: dir, encoding: 'utf8', env: env(), input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'memory', arguments: args } }) + '\n' });
     return JSON.parse(r.stdout.trim().split('\n').pop()).result.content[0].text;
   };
-  assert.equal(call({ about: 'KAN-1' }).trim(), said('about=KAN-1').trim());
+  // The two replies are made a moment apart, and a sync's age is given in whole minutes: the age is left out of the
+  // comparison, which once fell on each side of the half minute on a slow machine.
+  const ageless = (t) => t.trim().replace(/\((under a minute|\d+ min) ago\)/g, '(age)');
+  assert.equal(ageless(call({ about: 'KAN-1' })), ageless(said('about=KAN-1')));
   const list = spawnSync(...command(['mcp']), { cwd: dir, encoding: 'utf8', env: env(), input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n' });
   const tool = JSON.parse(list.stdout.trim().split('\n').pop()).result.tools.find(t => t.name === 'memory');
   assert.ok(tool && /intent/.test(tool.description) && tool.inputSchema.properties.about && tool.inputSchema.properties.include_unconfirmed && tool.inputSchema.properties.memory);

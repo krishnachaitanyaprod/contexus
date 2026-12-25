@@ -141,7 +141,7 @@ What limits these numbers:
 Packages built and kept beside the results, not published: npm `contexus-1.0.0-preview.5.tgz`, 446 kB, sha256
 `b9cbec2c…cdef7c0`; NuGet `Contexus.1.0.0-preview.5.nupkg`, 56.1 MB, sha256 `8b839019…d77b2658`.
 
-Not run: Windows and Linux. Preview.4 was validated there by CI; nothing was pushed, so CI did not run.
+Windows and Linux: see section 7.
 
 ## 5. Remaining limitations
 
@@ -164,12 +164,42 @@ Not run: Windows and Linux. Preview.4 was validated there by CI; nothing was pus
 
 ## 6. Release readiness
 
-Ready for your review, not yet for publishing. Before publishing:
+See section 7 for the state after your approval. Publishing is held until you say so.
 
-- Run CI once (Windows, Linux, macOS). That needs a push, so it needs your approval.
-- Limit 2 is decided: automatic sync is asked for at sign-in (section 7).
 - `README.md`, `js/README.md` and `server.json` already name preview.5 on the branch; they are right only once the
   packages are published.
+
+## 7. After the approval: automatic sync, and CI
+
+**Automatic sync, by consent.** `sources sign-in` asks once whether documents are synced by themselves before a
+question (Enter is yes) and writes the answer into `.ctx/sources.json`. `--auto-sync` and `--no-auto-sync` say it
+where nobody can be asked. A file that states `sync.auto` is never asked about or changed. A file that does not
+state it stays off, so a repository set up with preview.4 syncs as before until its owner signs in again and answers.
+
+**What was checked, and two defects found on the way.**
+
+| Behaviour | Result |
+|---|---|
+| Inside `freshness_minutes` Atlassian is not asked; past it, one sync | test passes |
+| A reply inside the interval says "as last read", never "just now" | test passes |
+| Four questions at once, source slow: the scope is listed once | test passes |
+| A reply whose own sync did not run said "synced now" | **defect, fixed**: it now says another sync is running |
+| A second automatic sync, started after the first finished, read everything again | **defect, fixed**: it finds nothing due and reads nothing |
+| Atlassian failing: said, answered from before, not called current, not retried before every question | test passes |
+| Sign-in: asked once, answer written, stated choice untouched, flags, both flags refused | test passes |
+
+**Local validation on the final code (macOS):** JS 261 of 261; .NET 249 of 249 on .NET 8 and on .NET 10; install
+check passed with upgrades from the published preview.4 of both packages. Packages kept in
+`~/Downloads/contexus-m1/p4-product/p5/final/`: npm 447,432 bytes, sha256 `54814f15…385cb989`; NuGet 56,075,270
+bytes, sha256 `d8a50d07…aba038fc`. They were built before the test-only change below; no package file changed after.
+
+**CI (Linux and Windows).** The first run (51724950824, commit 0656b4c) passed seven of eight jobs. The eighth,
+JS on Windows with Node 24, failed one test of 261: a test that compares two replies made a moment apart, where
+the sync's age read "under a minute ago" in one and "1 min ago" in the other. The product was right both times;
+the test now leaves the age out of the comparison. The result of the run after that change is recorded below.
+
+**Not done:** the real-site check of the sign-in question (it needs you at the browser), and a real revocation of
+access. The agent comparison was not run again.
 
 ## Where things are
 
