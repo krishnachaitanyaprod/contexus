@@ -15,9 +15,9 @@ checking each against the release's `SHA256SUMS`. It runs only when a person sta
 
 | Service | Trusts the workflow | Used for a release |
 |---|---|---|
-| nuget.org | yes: policy "contexus release workflow" on the owner's account | 1.0.0-preview.5 |
-| MCP Registry | yes: the `io.github.krishnachaitanyaprod/` name needs no setting | 1.0.0-preview.5, and the deprecation of 1.0.0-preview.4 |
-| npm | set by the owner on 2026-12-25, and shown by npm as **pending validation**: npm asks for one publication through it before 2026-12-27, 05:50 UTC | never; the step is written and untested |
+| nuget.org | yes: policy "contexus release workflow" on the owner's account | 1.0.0-preview.5, 1.0.0-preview.6 |
+| MCP Registry | yes: the `io.github.krishnachaitanyaprod/` name needs no setting | 1.0.0-preview.5, 1.0.0-preview.6, and the deprecation of 1.0.0-preview.4 |
+| npm | yes: set by the owner on 2026-12-25, label "contexus release workflow" | 1.0.0-preview.6, under the tag `latest`, with a signed provenance statement. This was the first publication through it, inside the two days npm asked for |
 
 ## Set up once
 
@@ -26,14 +26,15 @@ checking each against the release's `SHA256SUMS`. It runs only when a person sta
 | nuget.org, the account's Trusted Publishing page | a policy for the owner `krishnachaitanyaprod`, the repository `contexus`, the workflow file `release.yml`, no environment; allowed to push new versions of `Contexus` only | yes |
 | GitHub, the repository's variables | `NUGET_USER`: the nuget.org user name the policy belongs to (a name, not a secret) | yes |
 | `js/package.json` | `repository` names this repository; npm compares it with the workflow's repository | yes, from the version after 1.0.0-preview.5 |
-| npmjs.com, the `contexus` package: Settings, Trusted publishing, GitHub Actions | user `krishnachaitanyaprod`, repository `contexus`, workflow file `release.yml`, no environment; allow `npm publish` and `npm dist-tag` | yes, label "contexus release workflow"; pending validation (below) |
+| npmjs.com, the `contexus` package: Settings, Trusted publishing, GitHub Actions | user `krishnachaitanyaprod`, repository `contexus`, workflow file `release.yml`, no environment; allow `npm publish` and `npm dist-tag` | yes, label "contexus release workflow"; used for 1.0.0-preview.6 |
 
-**npm's validation.** npm shows a new connection as "Pending validation" and says to publish once through it
-before a date two days after it was made (here 2026-12-27, 05:50 UTC). No version was due in that time, a
-published version is not sent again, and the owner decided on 2026-12-25 that no version is made only to validate
-the connection: it is looked at again at the next release that has something to ship, so the date may pass. What npm does with the connection then is not written
-on the page and was not tried. Before the next release, look at the package's Settings: if the connection is gone
-or refused, the owner deletes it and makes it again with the same values, then starts the workflow.
+**npm's validation.** npm showed the new connection as "Pending validation" and asked for one publication through
+it before 2026-12-27, 05:50 UTC. 1.0.0-preview.6 was published through it on 2026-12-25 (run 51845649101). What the
+package's Settings page shows since then was not looked at: it needs the owner's sign-in.
+
+**What the first npm run found.** The step gave npm the file as `pkg/contexus-<version>.tgz`; npm reads `name/name`
+as a GitHub repository and refused it (`EALLOWGIT`), after nuget.org had already taken its package in the same run
+(51845549564). The step now gives `./pkg/…`, and the workflow was started again for npm alone. Nothing was sent twice.
 
 When a policy and the workflow do not agree (the file is renamed, the repository moves, an environment is added
 on one side only), the service refuses the job and nothing is sent. Change both together.
@@ -73,8 +74,9 @@ on one side only), the service refuses the job and nothing is sent. Change both 
    If npm refuses the workflow, publish the same file by hand, as the owner:
    `npm publish <folder>/contexus-<version>.tgz --tag next`.
 
-5. **List the version in the MCP Registry**, once both packages answer on their registries (nuget.org can take
-   some minutes). The entry is `server.json` as it is at the tag; the registry checks that both packages are
+5. **List the version in the MCP Registry**, once both packages answer on their registries. nuget.org took about
+   ten minutes for 1.0.0-preview.6, and the registry refuses the version until then: wait for
+   `curl -s https://api.nuget.org/v3-flatcontainer/contexus/index.json` to name it. The entry is `server.json` as it is at the tag; the registry checks that both packages are
    public and carry the name.
 
    ```sh
@@ -122,6 +124,5 @@ A published version is never changed or removed: a correction is a new version.
 
 ## Not covered
 
-- The npm step has never run. Its first use is the first real check of it.
 - The workflow does not build, test, tag or write release notes; those stay a person's, on purpose.
 - Signing beyond what the registries do themselves.

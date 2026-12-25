@@ -33,7 +33,8 @@ For 1.0.0-preview.4, what is verified, what must still be done and what ships as
 
 `install-check.sh` fails when a package holds tests, evaluations, the sandbox, reader sources, debug symbols of
 the tool, or a file that names the folder it was built in; and when a licence, notice or entry file is missing.
-Sizes at 1.0.0-preview.4: npm 437 kB (71 files), NuGet 56.0 MB (519 files: two .NET builds, each with the
+Sizes at 1.0.0-preview.6: npm 370 kB (72 files), NuGet 40.0 MB (the core is packed once, and SQLite for the common
+platforms only). Sizes at 1.0.0-preview.4: npm 437 kB (71 files), NuGet 56.0 MB (519 files: two .NET builds, each with the
 compiler, and the core with the TypeScript compiler). At 1.0.0-preview.3: npm 370 KB (57 files), NuGet 54.6 MB (491 files).
 
 ## macOS
