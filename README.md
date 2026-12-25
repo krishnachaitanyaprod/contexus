@@ -52,8 +52,8 @@ Nothing has to be installed first. Pick the line for your repository:
 
 | Your repository holds | The command (`CMD` below) | Needs |
 |---|---|---|
-| JavaScript or TypeScript | `npx -y contexus@1.0.0-preview.5` | Node.js 22.13 or later |
-| C# or Visual Basic, with or without JavaScript | `dnx Contexus@1.0.0-preview.5 -y --` | the .NET 10 SDK, and Node.js 22.13 or later |
+| JavaScript or TypeScript | `npx -y contexus@1.0.0-preview.6` | Node.js 22.13 or later |
+| C# or Visual Basic, with or without JavaScript | `dnx Contexus@1.0.0-preview.6 -y --` | the .NET 10 SDK, and Node.js 22.13 or later |
 
 Then, in the repository:
 
@@ -66,18 +66,18 @@ codex mcp add contexus -- CMD mcp                     # Codex
 For example, for a TypeScript repository and Claude Code:
 
 ```sh
-npx -y contexus@1.0.0-preview.5 init
-claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.5 mcp
+npx -y contexus@1.0.0-preview.6 init
+claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.6 mcp
 ```
 
 Any other agent that takes MCP servers is given the same thing as an entry:
 
 ```json
-{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.5", "mcp"] } } }
+{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.6", "mcp"] } } }
 ```
 
 ```json
-{ "mcpServers": { "contexus": { "command": "dnx", "args": ["Contexus@1.0.0-preview.5", "-y", "--", "mcp"] } } }
+{ "mcpServers": { "contexus": { "command": "dnx", "args": ["Contexus@1.0.0-preview.6", "-y", "--", "mcp"] } } }
 ```
 
 The agent starts the server in the repository's folder and gets the ten tools above. Your program is never run, and

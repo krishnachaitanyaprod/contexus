@@ -11,7 +11,7 @@
     <RollForward>Major</RollForward>
     <!-- The collector is an analyzer only so the compiler hands us every operation; it is never shipped as one. -->
     <NoWarn>$(NoWarn);RS1030;RS1036;RS1038;RS1041;RS2008;RS1008</NoWarn>
-    <Version>1.0.0-preview.5</Version>
+    <Version>1.0.0-preview.6</Version>
     <PackAsTool>true</PackAsTool>
     <!-- The package holds no debug symbols and no path of the machine that built it. -->
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
