@@ -29,8 +29,9 @@ checking each against the release's `SHA256SUMS`. It runs only when a person sta
 | npmjs.com, the `contexus` package: Settings, Trusted publishing, GitHub Actions | user `krishnachaitanyaprod`, repository `contexus`, workflow file `release.yml`, no environment; allow `npm publish` and `npm dist-tag` | yes, label "contexus release workflow"; pending validation (below) |
 
 **npm's validation.** npm shows a new connection as "Pending validation" and says to publish once through it
-before a date two days after it was made (here 2026-12-27, 05:50 UTC). No version was due in that time, and a
-published version is not sent again, so the date may pass. What npm does with the connection then is not written
+before a date two days after it was made (here 2026-12-27, 05:50 UTC). No version was due in that time, a
+published version is not sent again, and the owner decided on 2026-12-25 that no version is made only to validate
+the connection: it is looked at again at the next release that has something to ship, so the date may pass. What npm does with the connection then is not written
 on the page and was not tried. Before the next release, look at the package's Settings: if the connection is gone
 or refused, the owner deletes it and makes it again with the same values, then starts the workflow.
 

@@ -249,7 +249,7 @@ Preview.5 is closed with section 8 as its final state. After the release, on `ma
 
 - npm Trusted Publishing was set by the owner on npmjs.com on 2026-12-25, with the values of section 8. npm shows
   it as pending validation until one publication goes through it, and names 2026-12-27, 05:50 UTC as the date for
-  that; nothing was published for it. See "npm's validation" in the automation page.
+  that; nothing was published for it, and by the owner's decision no version is made only to validate it. See "npm's validation" in the automation page.
 
 Carried to the next release, the owner's on npm: `next` moved to 1.0.0-preview.5, the deprecation of
 1.0.0-preview.4 there, and a look at the connection's state before the workflow's npm step is first used.
