@@ -19,6 +19,14 @@ checking each against the release's `SHA256SUMS`. It runs only when a person sta
 | MCP Registry | yes: the `io.github.krishnachaitanyaprod/` name needs no setting | 1.0.0-preview.5, 1.0.0-preview.6, and the deprecation of 1.0.0-preview.4 |
 | npm | yes: set by the owner on 2026-12-25, label "contexus release workflow" | 1.0.0-preview.6, under the tag `latest`, with a signed provenance statement. This was the first publication through it, inside the two days npm asked for |
 
+**1.0.0-preview.6 is closed (2026-12-25).** npm: `latest` and `next` both name it; 1.0.0-preview.5 and `0.0.0-stage`
+are deprecated there by the owner. nuget.org: 1.0.0-preview.5 is deprecated (critical bugs, with a message naming
+1.0.0-preview.6); nuget.org says this can take some hours to show. MCP Registry: 1.0.0-preview.6 is active and the
+latest, 1.0.0-preview.5 and 1.0.0-preview.4 are deprecated. GitHub: the 1.0.0-preview.5 release says in its title and
+first line that it is superseded. Checked from the public registries, in an empty folder: `npx -y contexus@latest`,
+`npx -y contexus@next`, `dotnet tool install Contexus --prerelease` and `dnx Contexus@1.0.0-preview.6` all give
+1.0.0-preview.6, and each program read a small repository and answered `status` and `impact` over MCP.
+
 ## Set up once
 
 | Where | What | Done |
@@ -115,7 +123,7 @@ SHA-256, which is written in the workflow; a newer tool means changing both line
 |---|---|
 | MCP Registry | `gh workflow run release.yml -f tag=v<old version> -f registry_deprecate="<the reason, and the version to use>"` |
 | nuget.org | the package's page, Manage package, Deprecation; by the owner, in the browser |
-| npm | `npm deprecate contexus@<old version> "<the reason>"`; by the owner. Trusted Publishing does not cover this command |
+| npm | `npm deprecate contexus@<old version> "<the reason>"`; by the owner. Trusted Publishing does not cover this command. The owner's account asks for a confirmation in the browser at each such command, so they are typed by the owner |
 | npm tags | `npm dist-tag add contexus@<version> latest` (or `next`); by the owner, or by the workflow's `npm_tag` at publication |
 | GitHub | the old release's title and notes say which version replaces it and why |
 | The repository | the old version's release notes say the same at the top |
