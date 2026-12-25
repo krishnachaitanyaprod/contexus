@@ -38,6 +38,27 @@ const tell = (s: string) => process.stderr.write(s + '\n');
 linker.useFolderReader(async (folder, log) => indexer.boundaryOf(folder, log, version()));
 
 export async function main(argv: string[]): Promise<number> {
+  try { return await run(argv); }
+  catch (e) {
+    // Whatever went wrong, a person gets a sentence and a status, never a stack of the tool's own files.
+    if (process.env.CTX_TRACE === '1') throw e;
+    const err = e as NodeJS.ErrnoException;
+    if (e instanceof fresh.LockError) { tell(`contexus: ${err.message}.`); return 1; }
+    const at = typeof err.path === 'string' ? err.path : null;
+    if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS') { tell(`contexus: ${at ?? 'a file or folder'} cannot be ${/\.ctx([\\/]|$)/.test(at ?? '') || err.syscall === 'mkdir' ? 'written: the context folder (.ctx) is read-only or belongs to another user' : 'opened: no permission'}.`); return 1; }
+    if (err.code === 'ENOTDIR' || err.code === 'EEXIST' || err.code === 'EISDIR') { tell(`contexus: ${at ?? 'a path'} is in the way: Contexus keeps its context in a folder named .ctx, and something else has that name or sits inside it. Move it away and run this again.`); return 1; }
+    if (err.code === 'ENOSPC') { tell('contexus: the disk is full, so the context could not be written.'); return 1; }
+    if (/^ERR_SQLITE/.test(err.code ?? '') || /no such table|database disk image is malformed|file is not a database/i.test(err.message ?? '')) {
+      tell(`contexus: the store under .ctx is damaged or incomplete (${redact.text(err.message, process.cwd())}). Run \`contexus index --force\` to read the code again.`);
+      return 2;
+    }
+    tell(`contexus: stopped by an error in the tool itself: ${err.name}: ${redact.text(err.message ?? '', process.cwd())}`);
+    tell('     Run it again with CTX_TRACE=1 to see where, and report it with that output.');
+    return 2;
+  }
+}
+
+async function run(argv: string[]): Promise<number> {
   // Run as the .NET tool (contexus-dotnet): the help is the same, and says once which command to type.
   const as = process.env.CONTEXUS_COMMAND;
   let noted = false;
@@ -250,7 +271,7 @@ async function ask(command: string, args: string[]): Promise<number> {
   // never run again by a question, and a read without it would put less exact facts in its place: the note says what to run.
   const built = stale !== null && stale.noBuild === false;
   if (stale !== null && !built && stale.readSeconds <= fresh.AutoSeconds) {
-    const release = fresh.lock(folder);
+    const release = lockOrNone(folder);
     if (release !== null) {
       try {
         const what = stale.version !== null ? `the last read was made by Contexus ${stale.version}` : `${plural(stale.changed.length, 'file')} changed since the last read`;
@@ -268,6 +289,11 @@ async function ask(command: string, args: string[]): Promise<number> {
   return query.run(command, args, say, tell, stale);
 }
 
+/** The read lock for a read nobody asked for: when it cannot be had for any reason, the answer comes from the last read. */
+function lockOrNone(folder: string): (() => void) | null {
+  try { return fresh.lock(folder); } catch { return null; }
+}
+
 function take(args: string[], flag: string): boolean {
   const at = args.indexOf(flag);
   if (at < 0) return false;
@@ -277,7 +303,7 @@ function take(args: string[], flag: string): boolean {
 
 async function background(folder: string): Promise<number> {
   const root = longPath(folder);
-  const release = fresh.lock(root);
+  const release = lockOrNone(root);
   if (release === null) return 0;
   try {
     let only: string[] | undefined;
@@ -305,8 +331,10 @@ async function init(args: string[]): Promise<number> {
   if (code !== 0) return code;
   const root = longPath(folder);
   const made = linker.ensureList(root);
-  const command = process.env.CONTEXUS_COMMAND ?? 'contexus';
-  const e = setup.entry(command);
+  const here = fileURLToPath(import.meta.url);
+  const how = setup.started(process.env.CONTEXUS_COMMAND ?? 'contexus', version(), here);
+  const command = how.typed;
+  const e = setup.entry(process.env.CONTEXUS_COMMAND ?? 'contexus', version(), here);
   say('');
   say(`Other services: .ctx/services.txt ${made ? 'was made, empty' : 'is kept as it is'}. List the git addresses or folders of the services this one calls or is called by, one per line, then run \`${command} link\`.`);
   say('For git:        the Markdown in .ctx/ and .ctx/services.txt are yours to commit; the databases are ignored by .ctx/.gitignore and are written again from the code.');
@@ -314,6 +342,7 @@ async function init(args: string[]): Promise<number> {
     say(`Coding agents:  nothing outside .ctx/ was written. \`${command} init --agent claude-code\` or \`--agent codex\` adds the server to that agent's file for this project. For any other agent that takes MCP servers, this is the entry:`);
     say(setup.generic(e));
   } else for (const a of agents) say(`Coding agents:  ${setup.register(root, a, e, global).say}`);
+  if (!how.installed) say(`Not installed:  this ran through ${how.command}, so there is no \`contexus\` command on this machine afterwards; the entry above starts the server the same way, at this version.`);
   say(`Next:           \`${command} status\` says what the context is of and whether the code changed since; \`${command} brief\` gives the overview; \`${command} help\` lists the questions.`);
   return 0;
 }
@@ -386,7 +415,7 @@ async function read(root: string, o: { json: boolean; force: boolean; build: boo
   } catch (e) {
     const err = e as NodeJS.ErrnoException;
     if (e instanceof harvest.HarvestError) { tell(`contexus: ${err.message}`); return 2; }
-    if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS') { tell(`contexus: could not write the context folder under ${root}: ${err.message}`); return 1; }
+    if (e instanceof fresh.LockError || err.code !== undefined && !/^ERR_/.test(err.code)) throw e;   // said by main, with the path it is about
     if (process.env.CTX_TRACE === '1') throw e;
     tell(`contexus: stopped by an error in the tool itself: ${err.name}: ${redact.text(err.message, root)}`);
     tell('     Run it again with CTX_TRACE=1 to see where, and report it with that output.');

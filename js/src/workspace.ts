@@ -41,6 +41,8 @@ export interface Workspace {
   ignoredByGit: boolean;
   /** Links in the repository that lead outside it: never followed. */
   linksOut: string[];
+  /** package.json and project.json files that are not JSON: the packages they ask for are not known. */
+  badManifests: string[];
 }
 
 export const SourceExt = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte)$/i;
@@ -169,10 +171,11 @@ export function read(root: string): Workspace {
   const packageFiles = exists.filter(f => posix.basename(f) === 'package.json');
   const nxFiles = exists.filter(f => posix.basename(f) === 'project.json' && !listedSet.has(posix.join(posix.dirname(f), 'package.json')));
   const projects: Project[] = [];
+  const badManifests: string[] = [];
   for (const f of [...packageFiles, ...nxFiles].sort()) {
     const dir = posix.dirname(f) === '.' ? '' : posix.dirname(f);
     const json = readJson(join(root, f));
-    if (json === null) continue;
+    if (json === null) { badManifests.push(f); continue; }
     const text = readFileSync(join(root, f), 'utf8');
     const deps: Dependency[] = [];
     for (const [field, dev] of [['dependencies', false], ['devDependencies', true], ['peerDependencies', false], ['optionalDependencies', false]] as const) {
@@ -244,7 +247,7 @@ export function read(root: string): Workspace {
   envFiles.sort((a, b) => (a.file < b.file ? -1 : 1));
 
   const others = exists.filter(f => /(^|\/)(next\.config\.(js|mjs|cjs|ts)|nest-cli\.json|angular\.json|nswag\.json|openapitools\.json|orval\.config\.(js|mjs|cjs|ts)|[^/]+\.prisma|[^/]+\.sql|[^/]+\.(?:ejs|hbs|handlebars|pug|jade|njk|nunjucks|eta|mustache|html?))$/i.test(f));
-  return { root, sources: sources.sort(), all: exists, envFiles, others, projects, workspaces, projectOf, ignoredByGit: listed !== null, linksOut };
+  return { root, sources: sources.sort(), all: exists, envFiles, others, projects, workspaces, projectOf, ignoredByGit: listed !== null, linksOut, badManifests };
 }
 
 export function isTest(file: string): boolean {

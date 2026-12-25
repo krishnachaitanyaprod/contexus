@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import type { Facts, Attrs } from './facts.js';
+import { sha } from './facts.js';
 
 // Keeps secrets and personal data out of .ctx: what looks like a credential or identifies a person becomes [masked]
 // and is listed in gaps.md. The same rules as the .NET version.
@@ -150,21 +151,64 @@ export function maskCodeDotnet(line: string): string {
   return line.replace(/[A-Za-z_][A-Za-z0-9_]*\s*[=:]\s*"[^"]*"/g, m => text(m));
 }
 
+/** A card number wherever it stands: digits that pass the check every card number passes. */
+function cards(s: string): string {
+  return /\d{4}/.test(s) ? s.replace(CardLike, m => (luhn(m) ? Mark : m)) : s;
+}
+
+/** For a name or an id: only what is a secret whatever stands around it (a token, a card or social security number, an address of a person). */
+export function inName(s: string): string {
+  if (s.includes('eyJ')) s = s.replace(Jwt, Mark);
+  s = s.replace(KnownToken, Mark);
+  if (s.includes('@')) s = s.replace(Email, Mark);
+  if (s.includes('-')) s = s.replace(Ssn, Mark);
+  return cards(s);
+}
+
+/** A line of a file shown to a person or an agent: what code holds between quotes, and what is a secret wherever it stands. */
+export function shown(line: string, file: string | null): string {
+  const code = /\.(cs|vb|cshtml|razor)$/i.test(file ?? '') ? maskCodeDotnet(line) : maskCode(line);
+  return cards(text(code));
+}
+
 /** The last check before anything is written: each fact holding a masked value gets a line in the gaps. */
 export function apply(facts: Facts, root: string): number {
   let masked = 0;
+  // Names and ids first: a card number, a token or an address written into a route's path or a called URL
+  // (/api/users/4111111111111111) would otherwise be kept as the name of the route.
+  const renamed = new Map<string, string>();
+  for (const e of [...facts.entities.values()]) {
+    const id = inName(e.id), name = inName(e.name);
+    if (id === e.id && name === e.name) continue;
+    facts.entities.delete(e.id);
+    e.name = name;
+    if (id !== e.id) { renamed.set(e.id, id); e.id = id; }
+    const there = facts.entities.get(id);
+    if (!there) facts.entities.set(id, e);
+  }
+  if (renamed.size > 0) {
+    for (const e of [...facts.edges.values()]) {
+      const src = renamed.get(e.src) ?? e.src, dst = renamed.get(e.dst) ?? e.dst;
+      if (src === e.src && dst === e.dst) continue;
+      facts.edges.delete(e.id);
+      e.src = src; e.dst = dst;
+      e.id = sha(src, e.rel, dst, e.disc, e.provenance);
+      if (!facts.edges.has(e.id)) facts.edges.set(e.id, e);
+    }
+    for (const g of facts.gaps.values()) if (g.entity !== null && renamed.has(g.entity)) g.entity = renamed.get(g.entity)!;
+  }
   const clean = (attrs: Attrs): boolean => {
     let hit = false;
     for (const key of Object.keys(attrs)) {
       const v = attrs[key];
       if (typeof v === 'string') {
-        const t = text(v, root);
+        const t = cards(text(v, root));
         if (t !== v) attrs[key] = t;
         hit ||= t.includes(Mark);
       } else if (Array.isArray(v)) {
         for (let i = 0; i < v.length; i++) {
           if (typeof v[i] !== 'string') continue;
-          v[i] = text(v[i] as string, root);
+          v[i] = cards(text(v[i] as string, root));
           hit ||= (v[i] as string).includes(Mark);
         }
       }

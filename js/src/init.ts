@@ -12,7 +12,24 @@ export type Outcome = 'written' | 'already there' | 'left as it is' | 'to run';
 export interface Registered { agent: Agent; file: string | null; outcome: Outcome; say: string }
 
 /** How an agent starts the server: the command this was run as, for the folder the agent is started in. */
-export function entry(command: string): Entry { return { command, args: ['mcp'] }; }
+export function entry(command: string, version = '', here = ''): Entry { const s = started(command, version, here); return { command: s.command, args: [...s.args, 'mcp'] }; }
+
+/**
+ * How this was started, so that what is written for an agent starts the same thing. Run without an install (npx,
+ * pnpm dlx, yarn dlx, bunx; dnx for the .NET tool) there is no `contexus` on the PATH afterwards: the entry then
+ * names that runner and this version. `here` is where this file is; `typed` is the same as one line for a person.
+ */
+export function started(command: string, version: string, here: string): { command: string; args: string[]; typed: string; installed: boolean } {
+  const path = here.replace(/\\/g, '/');
+  const pinned = version && version !== '0.0.0' ? `@${version}` : '';
+  const run = (c: string, args: string[]) => ({ command: c, args, typed: [c, ...args].join(' '), installed: false });
+  if (command === 'contexus-dotnet' && /\/\.nuget\/packages\//i.test(path) && !/\/\.store\//.test(path)) return run('dnx', [`Contexus${pinned}`, '-y', '--']);
+  if (/\/_npx\//.test(path)) return run('npx', ['-y', `contexus${pinned}`]);
+  if (/\/dlx-[^/]*\//.test(path) && /pnpm/i.test(path + (process.env.npm_config_user_agent ?? ''))) return run('pnpm', ['dlx', `contexus${pinned}`]);
+  if (/\/(dlx-|xfs-)[^/]*\//.test(path)) return run('yarn', ['dlx', `contexus${pinned}`]);
+  if (/\/bunx-[^/]*\//.test(path)) return run('bunx', [`contexus${pinned}`]);
+  return { command, args: [], typed: command, installed: true };
+}
 
 /** The entry as each kind of agent's file holds it: for a person to paste where no agent is named. */
 export function generic(e: Entry): string {

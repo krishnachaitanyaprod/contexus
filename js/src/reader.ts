@@ -258,6 +258,7 @@ export class Reader {
   private readonly byMemberName = new Map<string, ts.Declaration | null>();  // a member name -> the one interface member of that name
   private methodOwners: Map<string, ts.Node[]> | null = null;                // a method name -> the classes that have one
 
+  private readonly eventWrappers = new Map<ts.Node, { kind: 'emit' | 'on'; name: number; handler: number | null } | null>();
   private envDefaults = false;                                    // while reading a prefix: an environment setting with a default is that default
   private nestConfig: Map<string, ts.ObjectLiteralExpression> | null = null; // registerAs('app', () => ({ ... })): the object for each name
   private gqlDocs = new Map<ts.Node, GqlOperation | null>();
@@ -283,7 +284,15 @@ export class Reader {
     this.program = this.createProgram(roots);
     this.checker = this.program.getTypeChecker();
     mark('program');
-    const files = roots.map(r => this.program.getSourceFile(r)).filter((s): s is ts.SourceFile => !!s);
+    // A file nested deeper than any person writes (60,000 chained +, generated data) would run the reader out of stack:
+    // it is left out and said, and the rest is read.
+    const files = roots.map(r => this.program.getSourceFile(r)).filter((s): s is ts.SourceFile => !!s).filter(sf => {
+      if (depthOf(sf, MaxDepth) < MaxDepth) return true;
+      this.facts.gap('file left out: its code is nested too deeply to read (generated code or data?)', null, this.rel(sf), null);
+      this.facts.files.delete(this.rel(sf));
+      this.stats.skipped++;
+      return false;
+    });
     this.prismaSchema();
     this.sqlFiles();
     for (const sf of files) this.declare(sf);
@@ -301,6 +310,8 @@ export class Reader {
     this.libs.finish(this.sqlTexts);
     for (const u of this.unresolvedAliases.values())
       this.facts.gap(`imports through the path alias ${u.prefix} that the reader could not resolve: what they import is not followed`, u.project, u.file, u.line, `${u.count} import${u.count === 1 ? '' : 's'}, for example ${u.example}`);
+    for (const f of this.ws.badManifests)
+      this.facts.gap('package file that is not valid JSON: the packages it asks for are not known, so calls into frameworks and libraries may be read as ordinary code', null, f, null);
     if (this.ws.linksOut.length > 0)
       this.facts.gap('files reached through a link that leads outside the repository: not read', null, this.ws.linksOut[0], null,
         `${this.ws.linksOut.length} link${this.ws.linksOut.length === 1 ? '' : 's'}, for example ${this.ws.linksOut[0]}`);
@@ -381,6 +392,21 @@ export class Reader {
         });
       }
     }
+    // A schema the reader got nothing or less from, or none at all where the client is used: every prisma.x.y() is then lost, and that is said.
+    const schemas = this.ws.others.filter(f => f.endsWith('.prisma'));
+    for (const file of schemas) {
+      let text = '';
+      try { text = readFileSync(join(this.root, file), 'utf8'); } catch { this.facts.gap('Prisma schema that could not be opened: its tables are not recorded', null, file, null); continue; }
+      const heads = (text.match(/^\s*model\s+\w+/gm) ?? []).length;
+      const whole = (text.match(/^\s*model\s+(\w+)\s*\{([\s\S]*?)^\s*\}/gm) ?? []).length;
+      const open = (text.match(/\{/g) ?? []).length, close = (text.match(/\}/g) ?? []).length;
+      if (heads > whole || open !== close) this.facts.gap('Prisma schema the reader could read only in part: some of its tables, and what the code does to them, may be missing', null, file, null, `${whole} of ${heads} models read`);
+    }
+    if (this.prismaModels.size === 0) {
+      const uses = this.ws.projects.filter(p => p.deps.some(d => d.name === '@prisma/client' || d.name === 'prisma'));
+      if (schemas.length > 0) this.facts.gap('Prisma schema with no model the reader could read: what the code reads and writes through the Prisma client is not recorded', null, schemas[0], null);
+      else if (uses.length > 0) this.facts.gap('Prisma client used, but no schema.prisma in the repository: what the code reads and writes through it is not recorded', uses[0].id, uses[0].file, null);
+    }
     // Every model is a table, used in the code or not; the relations join them.
     const table = (client: string) => {
       const model = this.prismaModels.get(client)!;
@@ -430,11 +456,30 @@ export class Reader {
   private prismaCall(callee: ts.PropertyAccessExpression, owner: string, file: string, line: number): boolean {
     if (this.prismaModels.size === 0 || !(Object.hasOwn(PrismaOps, callee.name.text))) return false;
     const holder = stripExpr(callee.expression);
-    if (!ts.isPropertyAccessExpression(holder)) return false;
-    const model = this.prismaModels.get(holder.name.text);
-    if (!model) return false;
+    // prisma['refund'].create(...), prisma[tbl].update(...): the model by a name; when the name is not in the code, that is said.
+    let client: string | null = null;
+    if (ts.isElementAccessExpression(holder)) {
+      const base = stripExpr(holder.expression);
+      const loop = this.loopItems(callee);
+      const names = (loop ? loop.items.map(item => this.evalString(holder.argumentExpression, 0, new Map<ts.Node, Binding>([[loop.decl, { expr: item, env: null }]]))) : [this.evalString(holder.argumentExpression)]);
+      const known = names.filter((v): v is string => v !== null && this.prismaModels.has(v));
+      if (known.length === names.length && known.length > 1) { for (const k of new Set(known)) this.prismaWrite(k, callee, owner, file, line); return true; }
+      if (known.length === 1 && names.length === 1) client = known[0];
+      else {
+        if (!/prisma|^tx$|^trx$|^db$|client/i.test(base.getText().split('.').pop() ?? '')) return false;
+        this.facts.gap('Prisma model chosen by a name worked out when the program runs: the table read or written is not known', owner, file, line, maskCode(callee.getText()).replace(/\s+/g, ' ').slice(0, 60));
+        return true;
+      }
+    } else if (ts.isPropertyAccessExpression(holder)) client = holder.name.text;
+    if (client === null || !this.prismaModels.has(client)) return false;
+    this.prismaWrite(client, callee, owner, file, line);
+    return true;
+  }
+
+  private prismaWrite(client: string, callee: ts.PropertyAccessExpression, owner: string, file: string, line: number): boolean {
+    const model = this.prismaModels.get(client)!;
     const t = this.facts.entity(`db:table:${model.table.toLowerCase()}`, 'db_table', model.table, model.file, model.line);
-    t.attrs.model = holder.name.text[0].toUpperCase() + holder.name.text.slice(1);
+    t.attrs.model = client[0].toUpperCase() + client.slice(1);
     const e = this.facts.edge(owner, PrismaOps[callee.name.text] ? 'writes_table' : 'reads_table', t.id, file, line);
     e.attrs.via = 'Prisma';
     e.attrs.op = callee.name.text;
@@ -501,7 +546,18 @@ export class Reader {
         continue;
       }
       let text: string;
-      try { text = readFileSync(abs, 'utf8'); } catch { continue; }
+      try { text = readFileSync(abs, 'utf8'); }
+      catch (e) {
+        this.facts.gap('file left out: it could not be opened', null, rel, null, (e as NodeJS.ErrnoException).code === 'EACCES' || (e as NodeJS.ErrnoException).code === 'EPERM' ? 'no permission to read it' : (e as NodeJS.ErrnoException).code ?? '');
+        this.stats.skipped++;
+        continue;
+      }
+      // Not text at all (an image or archive under a source file's name): never read as code.
+      if (text.includes('\u0000') || (text.match(/\uFFFD/g)?.length ?? 0) > 8) {
+        this.facts.gap('file left out: it holds binary data, not code', null, rel, null);
+        this.stats.skipped++;
+        continue;
+      }
       const lines = text.split('\n');
       if (lines.length > 3 && text.length / lines.length > 400) {
         this.facts.gap('file left out: it looks minified or bundled', null, rel, null);
@@ -815,7 +871,47 @@ export class Reader {
           if (vid) return vid;
         }
       }
+      // const { deleteUser } = await import('./userService'), or the same with require, inside a function.
+      if (ts.isBindingElement(d) && !d.dotDotDotToken && ts.isObjectBindingPattern(d.parent) && ts.isVariableDeclaration(d.parent.parent) && d.parent.parent.initializer) {
+        const key = d.propertyName && ts.isIdentifier(d.propertyName) ? d.propertyName.text : ts.isIdentifier(d.name) ? d.name.text : null;
+        const vid = key ? this.moduleMember(d.parent.parent.initializer, key) : null;
+        if (vid) return vid;
+      }
     }
+    // m.deleteUser, where const m = await import('./userService').
+    if (ts.isIdentifier(n) && ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) {
+      const holder = stripExpr(n.parent.expression);
+      const from = requireOf(holder) ? holder : ts.isIdentifier(holder) ? this.declarations(holder).map(d => ts.isVariableDeclaration(d) && d.initializer && !ts.isPropertyAccessExpression(stripExpr(d.initializer)) && requireOf(d.initializer) ? d.initializer : undefined).find(x => x) : undefined;
+      // import('./x').then(m => m.deleteUser(id)): the parameter is the module.
+      const then = !from && ts.isIdentifier(holder) ? this.declarations(holder).map(d => {
+        if (!ts.isParameter(d) || !isFunction(d.parent) || d.parent.parameters[0] !== d) return undefined;
+        const c = d.parent.parent;
+        return ts.isCallExpression(c) && ts.isPropertyAccessExpression(c.expression) && c.expression.name.text === 'then' && c.arguments[0] === d.parent && requireOf(c.expression.expression) && !ts.isPropertyAccessExpression(stripExpr(c.expression.expression)) ? c.expression.expression : undefined;
+      }).find(x => x) : undefined;
+      const vid = from || then ? this.moduleMember((from ?? then)!, n.text) : null;
+      if (vid) return vid;
+    }
+    return null;
+  }
+
+  /** What a module loaded in place (import('./x'), require('./x')) exports under a name: the entity of the repository. */
+  private moduleMember(loaded: ts.Expression, name: string): string | null {
+    const x = stripExpr(loaded);
+    const spec = ts.isPropertyAccessExpression(x) ? null : requireOf(x);
+    if (!spec) return null;
+    const target = this.resolve(spec, loaded.getSourceFile().fileName);
+    const sf = target ? this.program.getSourceFile(target) : undefined;
+    const mod = sf ? this.checker.getSymbolAtLocation(sf) : undefined;
+    if (!mod) return null;
+    try {
+      const exp = this.checker.getExportsOfModule(mod).find(e => e.name === name);
+      for (const d of this.target(exp)?.declarations ?? []) {
+        const id = this.declToId.get(d);
+        if (id) return id;
+        if ((ts.isVariableDeclaration(d) || ts.isPropertyAssignment(d)) && d.initializer) { const v = this.declToId.get(stripExpr(d.initializer)) ?? this.bodyToId.get(stripExpr(d.initializer)); if (v) return v; }
+        if (ts.isShorthandPropertyAssignment(d)) for (const vd of this.checker.getShorthandAssignmentValueSymbol(d)?.declarations ?? []) { const v = this.declToId.get(vd); if (v) return v; }
+      }
+    } catch { /* not known */ }
     return null;
   }
 
@@ -891,6 +987,16 @@ export class Reader {
     if (this.facts.generated.has(file)) m.attrs.generated = true;
     this.facts.edge(project.id, 'declares', moduleId, file, 1);
     this.bodyToId.set(sf, moduleId);
+    // A file the parser could not read to the end as written: what follows the first error may be missing or wrong.
+    const broken = ((sf as unknown as { parseDiagnostics?: ts.DiagnosticWithLocation[] }).parseDiagnostics ?? []).filter(d => d.category === ts.DiagnosticCategory.Error);
+    if (broken.length > 0) {
+      const first = broken.reduce((a, b) => (b.start < a.start ? b : a));
+      const at = sf.getLineAndCharacterOfPosition(first.start).line + 1;
+      const g = this.facts.gap('file with a syntax error: the code after the error may be read wrongly or not at all', moduleId, file, at,
+        `${broken.length} error${broken.length === 1 ? '' : 's'}, the first: ${ts.flattenDiagnosticMessageText(first.messageText, ' ').slice(0, 80)}`);
+      m.attrs.syntax_errors = broken.length;
+      void g;
+    }
     const imports = this.importsOf(sf);
     const isExpress = (name: string) => imports.get(name)?.spec === 'express';
     const fastify = project.deps.some(d => d.name === 'fastify') || [...imports.values()].some(i => i.spec === 'fastify');
@@ -1623,6 +1729,20 @@ export class Reader {
       for (const e of names) this.emitEvent(owner, e, file, line, 'emitEventStep', test, o && prop(o.obj, 'data'));
       return names.length > 0;
     }
+    // emit('order.placed', data) and on('order.placed', handler), small functions of the repository that hand the name on to an emitter.
+    const wrapper = n.arguments[0] && (ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee)) ? this.eventWrapper(ts.isPropertyAccessExpression(callee) ? callee.name : callee) : null;
+    if (wrapper && n.arguments[wrapper.name]) {
+      const names = this.eventNames(n.arguments[wrapper.name]);
+      if (wrapper.kind === 'emit') for (const e of names) this.emitEvent(owner, e, file, line, callee.getText(sf).replace(/^this\./, ''), test, n.arguments[wrapper.name + 1]);
+      else if (wrapper.handler !== null && n.arguments[wrapper.handler]) {
+        const h = stripExpr(n.arguments[wrapper.handler]);
+        const fn = isFunction(h) ? h : this.fnOf(h);
+        const handler = (fn && (this.bodyToId.get(fn) ?? this.declToId.get(fn))) ?? owner;
+        const lines: [number, number] | undefined = handler === owner && isFunction(h) ? [this.line(sf, h), sf.getLineAndCharacterOfPosition(h.end).line + 1] : undefined;
+        for (const e of names) this.listens.push({ handler, name: e, file, line, sure: true, test, lines });
+      }
+      return false;
+    }
     if (!ts.isPropertyAccessExpression(callee) || !n.arguments[0]) return false;
     const m = callee.name.text;
     const holder = callee.expression.getText(sf);
@@ -1647,6 +1767,29 @@ export class Reader {
       for (const e of this.eventNames(a0)) this.listens.push({ handler, name: e, file, line, sure: false, test, lines });
     }
     return false;
+  }
+
+  /** A function of the repository that only hands an event's name on: function emit(name, data) { bus.emit(name, data) }. */
+  private eventWrapper(nameNode: ts.Node): { kind: 'emit' | 'on'; name: number; handler: number | null } | null {
+    const fn = this.fnOf(nameNode);
+    if (!fn || !('body' in fn) || !fn.body || fn.parameters.length === 0) return null;
+    const cached = this.eventWrappers.get(fn);
+    if (cached !== undefined) return cached;
+    this.eventWrappers.set(fn, null);
+    const index = (e: ts.Expression | undefined): number => { const x = e && stripExpr(e); return x && ts.isIdentifier(x) ? fn.parameters.findIndex(p => ts.isIdentifier(p.name) && p.name.text === x.text) : -1; };
+    let found: { kind: 'emit' | 'on'; name: number; handler: number | null } | null = null;
+    const visit = (x: ts.Node): void => {
+      if (found || isFunction(x) && x !== fn) return;
+      if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && !/\$emit|socket|\bio\b|\bws\b|stream|\breq\b|\bres\b|process|window|document/i.test(x.expression.expression.getText())) {
+        const m = x.expression.name.text, i = index(x.arguments[0]);
+        if (i >= 0 && /^(emit|emitAsync|publish|dispatch)$/.test(m)) found = { kind: 'emit', name: i, handler: null };
+        else if (i >= 0 && /^(on|once|addListener|subscribe)$/.test(m) && index(x.arguments[1]) >= 0) found = { kind: 'on', name: i, handler: index(x.arguments[1]) };
+      }
+      if (!found) ts.forEachChild(x, visit);
+    };
+    ts.forEachChild(fn.body as ts.Node, visit);
+    this.eventWrappers.set(fn, found);
+    return found;
   }
 
   /** { name: 'product.deleted', data } or { eventName: ... }: the event an object names. */
@@ -2637,6 +2780,8 @@ export class Reader {
     if (this.trpcSend(n, owner, file, line, test)) return;
     if (ts.isPropertyAccessExpression(callee) && this.prismaCall(callee, owner, file, line)) return;
     if (this.libs.call(sf, n, owner)) return;
+    // app[t.method](t.path, t.h), handlers[kind](payload): the member is chosen by a value.
+    if (ts.isElementAccessExpression(callee)) { this.computedCall(sf, n, callee, owner, file, line, test); return; }
     if (ts.isPropertyAccessExpression(callee)) {
       const name = callee.name.text;
       if (this.routers.size > 0 && (Verbs.includes(name) || ['use', 'route', 'register', 'on', 'del', 'openapi'].includes(name) || MountLike.test(name)) && this.express(sf, n, callee, name, owner, test)) return;
@@ -4627,6 +4772,77 @@ export class Reader {
     return true;
   }
 
+  /**
+   * A call of a member chosen by a value. On a router it registers a route: app[t.method](t.path, t.h) in a loop over
+   * a list written in the code gives one route for each item. On an object written in the code it may run any of
+   * the functions the object holds. What cannot be worked out is said as a gap, never left out in silence.
+   */
+  private computedCall(sf: ts.SourceFile, n: ts.CallExpression, callee: ts.ElementAccessExpression, owner: string, file: string, line: number, test: boolean): void {
+    const key = callee.argumentExpression;
+    const loop = this.loopItems(n);
+    const envs: (Env | null)[] = loop ? loop.items.map(item => new Map<ts.Node, Binding>([[loop.decl, { expr: item, env: null }]])) : [null];
+    const router = this.routers.size > 0 ? this.routerOf(callee.expression) : null;
+    if (router) {
+      let missed = false, mounts = false;
+      for (const env of envs) {
+        const verb = this.evalString(key, 0, env)?.toLowerCase() ?? null;
+        if (verb === null || verb.includes('{}')) { missed = true; continue; }
+        if (verb === 'use' || MountLike.test(verb)) { mounts = true; continue; }
+        if (!Verbs.includes(verb) && !(verb === 'del' && router.via === 'koa')) continue;
+        if (verb === 'get' && n.arguments.length === 1) continue;
+        const path = n.arguments[0] ? this.evalString(n.arguments[0], 0, env) : null;
+        if (path === null) { missed = true; continue; }
+        const rest = [...n.arguments].slice(1);
+        let last: ts.Expression | undefined = rest[rest.length - 1];
+        const lx = last && stripExpr(last);
+        const b = lx && env && (ts.isIdentifier(lx) || ts.isPropertyAccessExpression(lx)) ? this.bound(lx, env) : undefined;
+        if (b) last = b.expr;
+        let handler = owner, handlerText: string | null = null;
+        if (last) {
+          const fn = handlerFunction(last);
+          const id = fn ? this.declToId.get(fn) ?? this.bodyToId.get(fn) : this.handlerEntity(last);
+          if (id) handler = id; else handlerText = last.getText(last.getSourceFile()).slice(0, 80);
+        }
+        const mw = rest.slice(0, -1).filter(h => !ts.isObjectLiteralExpression(stripExpr(h)));
+        this.pending.push({ router: router.id, verb, paths: [path], handler, handlerText, middleware: mw.map(h => stripExpr(h).getText(sf).replace(/\s+/g, ' ').slice(0, 60)), file, line, test, mw });
+      }
+      if (missed) this.facts.gap('route registered under a method or path worked out when the program runs: not listed', owner, file, line, maskCode(n.getText(sf)).replace(/\s+/g, ' ').slice(0, 80));
+      if (mounts) this.facts.gap('router mounted by a member name worked out when the program runs: what it mounts is not followed', owner, file, line);
+      return;
+    }
+    // handlers[kind](payload), handlers an object written in the code: the function under that name, or any of them.
+    const o = this.objectOf(callee.expression, null);
+    if (!o) {
+      // A member of something of the repository, by a name only known when it runs: said, since a "nothing calls it" would be wrong.
+      const recv = stripExpr(callee.expression);
+      const k = stripExpr(key);
+      if (ts.isNumericLiteral(k) || this.globalObject(recv)) return;
+      let own = recv.kind === ts.SyntaxKind.ThisKeyword;
+      try { own ||= (this.checker.getTypeAtLocation(recv).getSymbol()?.declarations ?? []).some(d => this.declToId.has(d) || this.sourceOf.has(d.getSourceFile().fileName) && (ts.isClassLike(d) || ts.isInterfaceDeclaration(d) || ts.isObjectLiteralExpression(d))); } catch { /* not known */ }
+      if (own) this.facts.gap('call of a member chosen by a name worked out when the program runs: what it runs is not followed', owner, file, line, maskCode(callee.getText(sf)).replace(/\s+/g, ' ').slice(0, 60));
+      return;
+    }
+    const names = new Set(envs.map(env => this.evalString(key, 0, env)).filter((v): v is string => v !== null && !v.includes('{}')));
+    const exact = names.size > 0 && names.size === envs.length;
+    let made = 0;
+    for (const p of o.obj.properties) {
+      const pn = (ts.isPropertyAssignment(p) || ts.isMethodDeclaration(p) || ts.isShorthandPropertyAssignment(p)) && p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) ? p.name.text : null;
+      if (pn === null || exact && !names.has(pn)) continue;
+      const v = ts.isPropertyAssignment(p) ? stripExpr(p.initializer) : null;
+      const id = ts.isMethodDeclaration(p) ? this.declToId.get(p) ?? this.bodyToId.get(p)
+        : ts.isShorthandPropertyAssignment(p) ? this.entityOf(p.name)
+        : v && isFunction(v) ? this.declToId.get(v) ?? this.bodyToId.get(v) ?? this.declToId.get(p)
+        : v && (ts.isIdentifier(v) || ts.isPropertyAccessExpression(v)) ? this.entityOf(ts.isPropertyAccessExpression(v) ? v.name : v) : null;
+      const kind = id ? this.facts.entities.get(id)?.kind : null;
+      if (!id || id === owner || kind !== 'function' && kind !== 'method') continue;
+      const one = exact && names.size === 1;
+      const e = this.facts.edge(owner, 'calls', id, file, line, one ? 'parsed' : 'inferred');
+      if (!one) Object.assign(e.attrs, { possible: true, rule: 'call.member-by-name', via: `${maskCode(callee.getText(sf)).replace(/\s+/g, ' ').slice(0, 60)}: the member is chosen when the program runs, and this is one it can be` });
+      made++;
+    }
+    if (made === 0 && !exact) this.facts.gap('call of a member chosen by a name worked out when the program runs: what it runs is not followed', owner, file, line, maskCode(callee.getText(sf)).replace(/\s+/g, ' ').slice(0, 60));
+  }
+
   private mount(router: RouterInfo, args: ts.Expression[], file: string, line: number, at?: ts.Node): void {
     // app.use(mount('/api', api)): koa-mount hands on the prefix and the app.
     const only = args.length === 1 ? stripExpr(args[0]) : null;
@@ -4687,26 +4903,26 @@ export class Reader {
   }
 
   /** loopItems, when the items are objects written out in the code. */
-  private loopObjects(n: ts.Node): { param: string; items: ts.ObjectLiteralExpression[] } | null {
+  private loopObjects(n: ts.Node): { param: string; decl: ts.Node; items: ts.ObjectLiteralExpression[] } | null {
     const loop = this.loopItems(n);
     const items = loop?.items.filter(ts.isObjectLiteralExpression) ?? [];
-    return loop && items.length > 0 ? { param: loop.param, items } : null;
+    return loop && items.length > 0 ? { param: loop.param, decl: loop.decl, items } : null;
   }
 
   /** For code inside list.forEach(x => ...) or for (const x of list), list written out in the code: x and the items of the list. */
-  private loopItems(n: ts.Node): { param: string; items: ts.Expression[] } | null {
+  private loopItems(n: ts.Node): { param: string; decl: ts.Node; items: ts.Expression[] } | null {
     for (let p: ts.Node | undefined = n.parent; p && !ts.isSourceFile(p); p = p.parent) {
       if (ts.isForOfStatement(p) && ts.isVariableDeclarationList(p.initializer)) {
         const d = p.initializer.declarations[0];
         const items = d && ts.isIdentifier(d.name) ? this.arrayItems(p.expression, 0) : null;
-        return items ? { param: (d.name as ts.Identifier).text, items } : null;
+        return items ? { param: (d.name as ts.Identifier).text, decl: d, items } : null;
       }
       if (ts.isArrowFunction(p) || ts.isFunctionExpression(p)) {
         const call = p.parent;
         const first = p.parameters[0];
         if (!first || !ts.isIdentifier(first.name) || !ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || !['forEach', 'map', 'filter', 'some', 'every'].includes(call.expression.name.text)) return null;
         const items = this.arrayItems(call.expression.expression, 0);
-        return items ? { param: first.name.text, items } : null;
+        return items ? { param: first.name.text, decl: first, items } : null;
       }
       if (ts.isFunctionLike(p)) return null;
     }
@@ -5887,6 +6103,22 @@ function languageOf(file: string): string {
   return 'javascript';
 }
 
+/** Deepest nesting the reader follows: far past hand-written code, well inside the stack Node.js gives. */
+const MaxDepth = 1500;
+
+/** How deep a file's syntax tree goes, counted without recursion and no further than the limit. */
+function depthOf(sf: ts.SourceFile, limit: number): number {
+  let deepest = 0;
+  const stack: [ts.Node, number][] = [[sf, 0]];
+  while (stack.length > 0) {
+    const [n, d] = stack.pop()!;
+    if (d > deepest) deepest = d;
+    if (d >= limit) return d;
+    ts.forEachChild(n, c => { stack.push([c, d + 1]); });
+  }
+  return deepest;
+}
+
 function stripExpr(e: ts.Expression): ts.Expression {
   while (true) {
     if (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e) || ts.isTypeAssertionExpression(e) || ts.isAwaitExpression(e)) e = e.expression;
@@ -6246,7 +6478,7 @@ function handlerFunction(arg: ts.Expression): ts.FunctionLikeDeclaration | null 
 function requireOf(e: ts.Expression): string | null {
   let x = stripExpr(e);
   if (ts.isPropertyAccessExpression(x)) x = stripExpr(x.expression);
-  if (ts.isCallExpression(x) && ts.isIdentifier(x.expression) && x.expression.text === 'require' && x.arguments.length === 1 && ts.isStringLiteralLike(x.arguments[0]))
+  if (ts.isCallExpression(x) && (ts.isIdentifier(x.expression) && x.expression.text === 'require' || x.expression.kind === ts.SyntaxKind.ImportKeyword) && x.arguments.length >= 1 && ts.isStringLiteralLike(x.arguments[0]))
     return x.arguments[0].text;
   return null;
 }

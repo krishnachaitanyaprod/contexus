@@ -638,7 +638,7 @@ export class Retriever {
       if (i.file && i.line && i.state !== 'stale' && i.state !== 'unknown' && (i.depth ?? 0) <= Near && i.src !== null && i.other_repository === undefined) {
         if (!text.has(i.file)) text.set(i.file, this.store.lines(i.file));
         const l = text.get(i.file)?.[i.line - 1]?.trim();
-        if (l) i.code = redact.maskCode(l.replace(/[^\x20-\x7e\u00a0-\uffff]/g, ' ')).slice(0, 140);
+        if (l) i.code = redact.shown(l.replace(/[^\x20-\x7e\u00a0-\uffff]/g, ' '), i.file ?? null).slice(0, 140);
       }
     }
     if (list.some(i => i.other_repository !== undefined && i.state === 'stale')) {
@@ -1423,10 +1423,14 @@ export class Retriever {
       this.store.noteStale(file);
       notes.push(text ? 'This file changed after it was read: the fact may no longer hold, and the lines below are the file as it is now, so the line number may be off.' : 'This file is gone since it was read.');
     }
+    let hidden = 0;
     if (text && from !== null) for (let n = Math.max(1, from - around); n <= Math.min(text.length, (to ?? from) + around); n++) {
-      const t = text[n - 1];
+      // What looks like a secret or personal data is left out of the lines shown, as it is left out of the store.
+      const t = redact.shown(text[n - 1], file);
+      if (t !== text[n - 1]) hidden++;
       lines.push({ n, text: part.full || t.length <= CodeLineChars ? t : `${t.slice(0, CodeLineChars)} … [line cut: ${CodeLineChars} of ${t.length} characters shown; full=true gives it whole]` });
     }
+    if (hidden > 0) notes.push(`${hidden === 1 ? '1 line holds' : `${hidden} lines hold`} a value that looks like a secret or personal data: it is shown as ${redact.Mark}. The file itself has it.`);
     if (!file) notes.push('The store holds no file and line for this.');
     return { revision: this.store.revision(), id, statement, basis, how, ...said, file, line: from, state, lines, notes };
   }

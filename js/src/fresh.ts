@@ -45,8 +45,12 @@ function kind(path: string): 'source' | 'watched' | null {
 function fingerprint(root: string, path: string): string | null {
   const abs = join(root, path);
   try { if (!statSync(abs).isFile()) return null; } catch { return null; }
-  if (!EnvFile.test(path)) return fileHash(abs);
-  const names = readFileSync(abs, 'utf8').split('\n').map(l => /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=/.exec(l)?.[1] ?? '').filter(n => n.length > 0);
+  try {
+    if (!EnvFile.test(path)) return fileHash(abs);
+  } catch { return 'unreadable'; }
+  let text = '';
+  try { text = readFileSync(abs, 'utf8'); } catch { return 'unreadable'; }
+  const names = text.split('\n').map(l => /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=/.exec(l)?.[1] ?? '').filter(n => n.length > 0);
   return 'names:' + createHash('sha1').update(names.join('\n')).digest('hex');
 }
 
@@ -189,30 +193,61 @@ export function lock(root: string): (() => void) | null {
       writeSync(fd, String(process.pid));
       closeSync(fd);
       return () => { try { rmSync(file); } catch { /* already gone */ } };
-    } catch {
-      try { if (Date.now() - statSync(file).mtimeMs > 600_000) { rmSync(file); continue; } } catch { continue; }
+    } catch (e) {
+      // Not "it is there already": the folder cannot be written (read-only, no permission, a file where a folder should be).
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST' && code !== 'EISDIR') throw new LockError(code === 'ENOENT' || code === 'ENOTDIR'
+        ? `${join(root, '.ctx')} is not a folder that can be written into`
+        : `${join(root, '.ctx')} cannot be written into (${code ?? 'unknown error'}): it is read-only, or belongs to another user`);
+      try {
+        const st = statSync(file);
+        const age = Date.now() - st.mtimeMs;
+        // A lock that names no process (empty, a folder, not a number) is nobody's: the command that makes one writes its
+        // process id at once, so a moment is enough to know. One that names a process is left alone for ten minutes.
+        if (age > 600_000 || age > 3_000 && owner(file) === null) { rmSync(file, { recursive: true, force: true }); continue; }
+      } catch { continue; }
       return null;
     }
   }
   return null;
 }
 
+/** The lock could not be taken for a reason waiting will not change. */
+export class LockError extends Error {}
+
+/** The process a lock file names, or null when it names none. */
+function owner(file: string): number | null {
+  try {
+    const pid = Number(readFileSync(file, 'utf8').trim() || 'x');
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch (e) {
+    // Read between its making and its writing, or gone meanwhile: not known yet. A folder or an unreadable file names nobody.
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? -1 : null;
+  }
+}
+
+/** How long a read asked for by a person waits for another read before it says so and stops. */
+const MaxWaitMs = Number(process.env.CONTEXUS_LOCK_WAIT_SECONDS ?? 1200) * 1000;
+
 /**
  * The lock for a read a person asked for (`contexus index`): a read going on is waited for, then this one starts.
- * A lock whose command is no longer running was left over, and is taken over at once.
+ * A lock whose command is no longer running was left over, and is taken over at once. The wait has an end: after
+ * twenty minutes the command stops and says which process holds the lock.
  */
 export async function lockWaiting(root: string, waiting: () => void): Promise<() => void> {
   const file = join(root, '.ctx', 'reading.lock');
-  mkdirSync(join(root, '.ctx'), { recursive: true });
+  try { mkdirSync(join(root, '.ctx'), { recursive: true }); }
+  catch (e) { throw new LockError(`${join(root, '.ctx')} could not be made (${(e as NodeJS.ErrnoException).code ?? 'unknown error'}): the folder is read-only, or something that is not a folder has that name`); }
+  const started = Date.now();
   for (let said = false; ; ) {
     const release = lock(root);
     if (release !== null) return release;
+    const pid = owner(file);
     let gone = false;
-    try {
-      const pid = Number(readFileSync(file, 'utf8'));
-      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) try { process.kill(pid, 0); } catch (e) { gone = (e as NodeJS.ErrnoException).code === 'ESRCH'; }
-    } catch { /* released meanwhile */ }
-    if (gone) { try { rmSync(file); } catch { /* taken over by another */ } continue; }
+    if (pid !== null && pid > 0 && pid !== process.pid) try { process.kill(pid, 0); } catch (e) { gone = (e as NodeJS.ErrnoException).code === 'ESRCH'; }
+    if (gone) { try { rmSync(file, { recursive: true, force: true }); } catch { /* taken over by another */ } continue; }
+    if (Date.now() - started > MaxWaitMs)
+      throw new LockError(`another command has been reading the code here for ${Math.round((Date.now() - started) / 60000)} minutes${pid !== null && pid > 0 ? ` (process ${pid})` : ''}. Stop it, or remove ${file} if it is left over, and run this again`);
     if (!said) { said = true; waiting(); }
     await new Promise(done => setTimeout(done, 250));
   }

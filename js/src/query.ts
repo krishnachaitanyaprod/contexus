@@ -1301,7 +1301,7 @@ function code(c: Ctx, target: Row, limit: number, range: string | null, about: s
     if (hits.length === 0) { c.out(`${target.kind} ${name} (${target.file}:${from}-${to}): no line has "${asked}".`); return 0; }
     picked = [...new Set(hits.flatMap(n => [n - 1, n, n + 1]))].filter(n => n >= from && n <= to).sort((a, b) => a - b);
   }
-  const lines = picked.slice(0, limit).map(n => ({ n, text: net ? redact.maskCodeDotnet(all[n - 1]) : redact.maskCode(all[n - 1]) }));
+  const lines = picked.slice(0, limit).map(n => ({ n, text: redact.shown(all[n - 1], net ? 'x.cs' : 'x.ts') }));
   const more = picked.length > lines.length ? `${picked.length - lines.length} more lines (raise --limit, ${net ? 'ask for one member of it, or for part of it' : 'or ask for part of it'} with --lines from-to or --about words)` : null;
   const last = lines.length > 0 ? lines[lines.length - 1].n : from;
   if (c.json) {
@@ -1338,7 +1338,7 @@ function body(c: Ctx, target: Row): string[] | null {
   else { const file = resolve(c.root, target.file); if (!file.startsWith(resolve(c.root) + sep) || !existsSync(file)) return null; text = readFileSync(file, 'utf8'); }
   const all = text.replace(/\r\n/g, '\n').split('\n');
   const net = c.dotnet(target);
-  return all.slice(target.line_start - 1, Math.min(all.length, Math.max(target.line_end ?? target.line_start, target.line_start))).map(l => net ? redact.maskCodeDotnet(l) : redact.maskCode(l));
+  return all.slice(target.line_start - 1, Math.min(all.length, Math.max(target.line_end ?? target.line_start, target.line_start))).map(l => redact.shown(l, net ? 'x.cs' : 'x.ts'));
 }
 
 /** One member between a commit and another, or the files as they are: the lines that went and the lines that came. */

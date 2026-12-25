@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { totalmem } from 'node:os';
 import { getHeapStatistics } from 'node:v8';
 import { fileURLToPath } from 'node:url';
@@ -18,15 +18,25 @@ if (major < 22 || (major === 22 && minor < 13)) {
 const want = Math.min(Math.floor((totalmem() / 1048576) * 0.75), 32768);
 const limit = getHeapStatistics().heap_size_limit / 1048576;
 if ((args[0] === 'index' || args[0] === 'link') && !process.env.CONTEXUS_HEAP && want > limit + 512) {
-  const run = spawnSync(process.execPath, [...process.execArgv, `--max-old-space-size=${want}`, fileURLToPath(import.meta.url), ...args],
-    { stdio: 'inherit', env: { ...process.env, CONTEXUS_HEAP: String(want) } });
-  if (run.error) {
-    console.error(`contexus: ${run.error.message}`);
-    process.exit(2);
-  }
-  if (run.signal === 'SIGABRT' || run.status === 134)
+  // The second process is stopped when this one is: a signal is handed on, and it watches for this one going away.
+  const child = spawn(process.execPath, [...process.execArgv, `--max-old-space-size=${want}`, fileURLToPath(import.meta.url), ...args],
+    { stdio: 'inherit', env: { ...process.env, CONTEXUS_HEAP: String(want), CONTEXUS_PARENT: String(process.pid) } });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { try { child.kill(signal); } catch { /* gone */ } });
+  process.on('exit', () => { try { child.kill(); } catch { /* gone */ } });
+  const [status, signal] = await new Promise(done => {
+    child.on('error', e => { console.error(`contexus: ${e.message}`); done([2, null]); });
+    child.on('exit', (code, sig) => done([code, sig]));
+  });
+  if (signal === 'SIGABRT' || status === 134)
     console.error(`contexus: the repository is too large to read in ${Math.round(want / 1024)} GB of memory. Index one part at a time: contexus index <folder>`);
-  process.exit(run.status ?? (run.signal === 'SIGINT' ? 130 : 2));
+  process.exit(status ?? (signal === 'SIGINT' ? 130 : 2));
+}
+
+// Started by the lines above: when that process is killed outright (kill -9 hands nothing on), this one stops too.
+const parent = Number(process.env.CONTEXUS_PARENT);
+if (Number.isInteger(parent) && parent > 1) {
+  setInterval(() => { try { process.kill(parent, 0); } catch (e) { if (e.code === 'ESRCH') process.exit(143); } }, 1000).unref();
+  delete process.env.CONTEXUS_PARENT;   // not handed on to anything this starts
 }
 
 const { main } = await import('../dist/cli.js');
