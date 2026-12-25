@@ -1,6 +1,8 @@
 # Contexus 1.0.0-preview.5
 
-Not published. Built and tested on the branch `preview-5`; nothing was pushed.
+Released on 2026-12-25. Both packages (`contexus` on npm, `Contexus` on NuGet) are 1.0.0-preview.5 and are released
+as a pair. It supersedes 1.0.0-preview.4, which should not be used with more than one repository on the same
+Atlassian site (defect 1 below).
 
 A corrective release: the defects the product validation of preview.4 found, and smaller replies. No new language,
 integration or tool; the store's design is unchanged. The validation, the three-agent comparison and what is still

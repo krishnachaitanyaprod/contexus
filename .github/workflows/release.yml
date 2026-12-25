@@ -1,0 +1,85 @@
+name: release
+
+# Publishes the two package files attached to a GitHub release, and nothing else: it builds nothing. The files are
+# the ones validated before the release (docs/release-checklist.md); each is checked against the release's
+# SHA256SUMS before it is sent. Started by a person only, for one tag.
+#
+# No key or token is stored anywhere. NuGet and npm each trust this workflow file in this repository (Trusted
+# Publishing): GitHub gives the job a short-lived identity, which nuget.org exchanges for a key good for one hour
+# and npm accepts directly. The policies are set on nuget.org (the account's Trusted Publishing page) and on
+# npmjs.com (the package's Settings), each for this repository and the file name release.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, for example v1.0.0-preview.5
+        required: true
+        type: string
+      nuget:
+        description: Publish the .nupkg to nuget.org
+        type: boolean
+        default: false
+      npm:
+        description: Publish the .tgz to npm
+        type: boolean
+        default: false
+      npm_tag:
+        description: The npm tag to publish under (next or latest)
+        type: string
+        default: next
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # the short-lived identity nuget.org and npm trust
+    env:
+      TAG: ${{ inputs.tag }}
+      NPM_TAG: ${{ inputs.npm_tag }}
+    steps:
+      - name: The release's files, checked against its SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a version tag: $TAG"; exit 1; }
+          [[ "$NPM_TAG" =~ ^(next|latest)$ ]] || { echo "npm tag is next or latest"; exit 1; }
+          version="${TAG#v}"
+          mkdir pkg && cd pkg
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "contexus-$version.tgz" -p "Contexus.$version.nupkg" -p SHA256SUMS
+          sha256sum -c SHA256SUMS
+          grep -q "  contexus-$version.tgz$" SHA256SUMS && grep -q "  Contexus.$version.nupkg$" SHA256SUMS
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-dotnet@v4
+        if: inputs.nuget
+        with:
+          dotnet-version: 10.0.x
+      - name: NuGet sign-in (a key for one hour, from this job's identity)
+        if: inputs.nuget
+        id: nuget
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish to nuget.org
+        if: inputs.nuget
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push "pkg/Contexus.$VERSION.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+
+      - uses: actions/setup-node@v4
+        if: inputs.npm
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Publish to npm
+        if: inputs.npm
+        run: |
+          npm install -g npm@latest   # Trusted Publishing needs npm 11.5.1 or later
+          npm publish "pkg/contexus-$VERSION.tgz" --tag "$NPM_TAG"
