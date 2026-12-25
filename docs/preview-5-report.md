@@ -196,7 +196,8 @@ bytes, sha256 `d8a50d07…aba038fc`. They were built before the test-only change
 **CI (Linux and Windows).** The first run (51724950824, commit 0656b4c) passed seven of eight jobs. The eighth,
 JS on Windows with Node 24, failed one test of 261: a test that compares two replies made a moment apart, where
 the sync's age read "under a minute ago" in one and "1 min ago" in the other. The product was right both times;
-the test now leaves the age out of the comparison. The result of the run after that change is recorded below.
+the test now leaves the age out of the comparison. The second run (51726259215, commit 2208904) passed all eight
+jobs: .NET, JS on Node 22 and 24, and the install check, each on Linux and on Windows.
 
 **Not done:** the real-site check of the sign-in question (it needs you at the browser), and a real revocation of
 access. The agent comparison was not run again.
