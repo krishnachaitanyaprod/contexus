@@ -161,7 +161,33 @@ on it: CI, the clean-machine check, and the runs with `npx`, `dnx` and Claude Co
 | `contexus-1.0.0-preview.4.tgz` (npm), with the icon | 437,895 bytes, 71 files | `b210fcddff9f67155e21d05d2aeb9545a23a5f6f2e106077105035cf9ee4c0d0` |
 | `Contexus.1.0.0-preview.4.nupkg` (NuGet), with the icon | 56,056,821 bytes, 520 files | `e75c9fa0382f94cc21a2d45465fcdd439ecdf3d146e2d362ffa80e4fb69fdbef` |
 
-The pair above it is kept unchanged. Which pair is published is the owner's decision.
+The pair above it is kept unchanged.
+
+### The final pair (2026-12-24)
+
+The owner approved the packages with the icon, and asked for both READMEs to say what Contexus does before how to
+set it up. The READMEs are inside the packages, so the pair was built once more, from the content of b0292d5 (icon
+and the READMEs as they are now; no code changed since afa71b6). This is the pair to publish.
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `contexus-1.0.0-preview.4.tgz` (npm), final | 438,966 bytes, 71 files | `bdfd45d541f113df1160e6d606fc7d7fd3a8e1c9719178f0679df99900a16b50` |
+| `Contexus.1.0.0-preview.4.nupkg` (NuGet), final | 56,057,963 bytes, 520 files | `d30d5fa71e2319d21ec9b6e8329975cdecc88d078fe966325f15483bb32d0897` |
+
+Checked on this pair: `scripts/install-check.sh` on macOS; the README in each package is the same file as in the
+repository; the NuGet icon is the same file as `assets/contexus-icon-128.png` and the package's metadata names it;
+both carry the version and the registry name; both icon addresses and the README's links answer on `main`. Not run
+again on this pair: the clean-machine check and the runs with `npx`, `dnx` and Claude Code, which were run on the
+afa71b6 pair; only README text and the icon differ.
+
+`preview-4` was merged into `main` by fast-forward and both were pushed. CI on b0292d5 (run 51698214194) passed
+seven jobs of eight; the .NET job on Windows failed one test, and a different one when run again, with the same
+error both times: the suite runs for .NET 8 and .NET 10 at once, both wrote the one log file that CI turns on, and
+Windows refused the second writer. d6521b6 gives each test process its own log file (test helper and workflow
+only; nothing inside the packages). CI on d6521b6 (run 51702172846) passed all eight jobs, Linux and Windows.
+
+Still the owner's to give before anything is published or tagged: the final approval to publish, with the six
+contractual uncertainties accepted as they stand.
 
 ## 5. Cross-platform validation
 
