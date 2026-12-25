@@ -97,6 +97,26 @@ public sealed partial class CoreReader(string root, Facts facts)
     /// A source file reached through a link that leads outside the repository (a linked file or folder) is not the
     /// repository's: it is taken out before anything is read, and named as a gap.
     /// </summary>
+    /// <summary>Deepest nesting followed: far past hand-written code. Counted without recursion, and no further than the limit.</summary>
+    const int MaxDepth = 1500;
+
+    static bool TooDeep(SyntaxTree tree)
+    {
+        try
+        {
+            var stack = new Stack<(SyntaxNode Node, int Depth)>();
+            stack.Push((tree.GetRoot(), 0));
+            while (stack.Count > 0)
+            {
+                var (n, d) = stack.Pop();
+                if (d >= MaxDepth) return true;
+                foreach (var c in n.ChildNodes()) stack.Push((c, d + 1));
+            }
+            return false;
+        }
+        catch (InsufficientExecutionStackException) { return true; }
+    }
+
     void Inside(LoadResult load)
     {
         var pruned = new Dictionary<Compilation, Compilation>();
@@ -104,9 +124,16 @@ public sealed partial class CoreReader(string root, Facts facts)
         {
             var p = load.Projects[i];
             var outside = p.Compilation.SyntaxTrees.Where(t => t.FilePath.Length > 0 && Loader.LeavesThroughLink(_root, t.FilePath)).ToList();
-            if (outside.Count == 0) continue;
-            facts.Gap("files reached through a link that leads outside the repository: not read", $"dotnet:project:{Rel(p.Path)}", Rel(outside[0].FilePath), null,
-                      $"{outside.Count} files, for example {Rel(outside[0].FilePath)}");
+            // Code nested deeper than any person writes (generated data, tens of thousands of chained calls) runs a
+            // reader out of stack or takes minutes: the file is left out and said, and the rest is read.
+            var deep = p.Compilation.SyntaxTrees.Where(t => t.FilePath.Length > 0 && !outside.Contains(t) && TooDeep(t)).ToList();
+            foreach (var t in deep)
+                facts.Gap("file left out: its code is nested too deeply to read (generated code or data?)", $"dotnet:project:{Rel(p.Path)}", Rel(t.FilePath), null);
+            if (outside.Count == 0 && deep.Count == 0) continue;
+            if (outside.Count > 0)
+                facts.Gap("files reached through a link that leads outside the repository: not read", $"dotnet:project:{Rel(p.Path)}", Rel(outside[0].FilePath), null,
+                          $"{outside.Count} files, for example {Rel(outside[0].FilePath)}");
+            outside.AddRange(deep);
             var kept = p.Compilation.RemoveSyntaxTrees(outside);
             pruned[p.Compilation] = kept;
             load.Projects[i] = p with { Compilation = kept };

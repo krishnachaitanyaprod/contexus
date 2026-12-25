@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Ctx;
@@ -225,6 +226,53 @@ public static partial class Redact
         return switches >= t.Length * 0.45;
     }
 
+    /// <summary>A card number wherever it stands: digits that pass the check every card number passes.</summary>
+    static string Cards(string s) => s.Any(char.IsDigit) ? CardLike().Replace(s, m => Luhn(m.Value) ? Mark : m.Value) : s;
+
+    /// <summary>For a name or an id: only what is a secret whatever stands around it (a token, a card or social
+    /// security number, the address of a person).</summary>
+    public static string InName(string s)
+    {
+        if (s.Contains("eyJ", StringComparison.Ordinal)) s = Jwt().Replace(s, Mark);
+        s = KnownToken().Replace(s, Mark);
+        if (s.Contains('@')) s = Email().Replace(s, Mark);
+        if (s.Contains('-')) s = Ssn().Replace(s, Mark);
+        return Cards(s);
+    }
+
+    static bool Control(char c) => c < ' ' || c == '\u007f' || c == '\u0085' || c == '\u2028' || c == '\u2029';
+
+    /// <summary>A name on one line. Text of the repository is printed inside replies and pages line by line: a route
+    /// path with line breaks in it could otherwise write lines that look like the tool's own. A line break is shown
+    /// as the two characters \n, any other control character as a space.</summary>
+    public static string OneLine(string s)
+    {
+        if (!s.Any(Control)) return s;
+        var b = new StringBuilder(s.Length + 8);
+        for (var i = 0; i < s.Length; i++)
+        {
+            var c = s[i];
+            if (c == '\r' && i + 1 < s.Length && s[i + 1] == '\n') continue;
+            if (c is '\n' or '\r' or '\u0085' or '\u2028' or '\u2029') b.Append("\\n");
+            else b.Append(Control(c) ? ' ' : c);
+        }
+        return b.ToString();
+    }
+
+    /// <summary>The same for a value kept beside a fact: line breaks and control characters become one space.</summary>
+    static string Flat(string s)
+    {
+        if (!s.Any(Control)) return s;
+        var b = new StringBuilder(s.Length);
+        var gap = false;
+        foreach (var c in s)
+        {
+            if (Control(c)) { if (!gap) b.Append(' '); gap = true; }
+            else { b.Append(c); gap = false; }
+        }
+        return b.ToString();
+    }
+
     // ---------------------------------------------------------------- the facts as a whole
 
     /// <summary>The last check before anything is written: every text in the facts goes through <see cref="Text"/>,
@@ -232,6 +280,40 @@ public static partial class Redact
     public static int Apply(Facts facts, string root)
     {
         var masked = 0;
+        // Names and ids first: a card number, a token or an address written into a route's path or a called URL would
+        // otherwise be kept as the name of the route. And each name stays on one line (see OneLine).
+        var renamed = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var e in facts.Entities.Values.ToList())
+        {
+            string id = OneLine(InName(e.Id)), name = OneLine(InName(e.Name));
+            if (id == e.Id && name == e.Name) continue;
+            facts.Entities.Remove(e.Id);
+            if (id != e.Id) renamed[e.Id] = id;
+            if (facts.Entities.ContainsKey(id)) continue;
+            var n = new Entity { Id = id, Kind = e.Kind, Name = name, File = e.File, LineStart = e.LineStart, LineEnd = e.LineEnd, Provenance = e.Provenance };
+            foreach (var (k, v) in e.Attrs) n.Attrs[k] = v;
+            facts.Entities[id] = n;
+        }
+        if (renamed.Count > 0)
+        {
+            foreach (var e in facts.Edges.Values.ToList())
+            {
+                string src = renamed.GetValueOrDefault(e.Src, e.Src), dst = renamed.GetValueOrDefault(e.Dst, e.Dst);
+                if (src == e.Src && dst == e.Dst) continue;
+                facts.Edges.Remove(e.Id);
+                var id = Facts.Sha(src, e.Rel, dst, e.Disc, e.Provenance);
+                if (facts.Edges.ContainsKey(id)) continue;
+                var n = new Edge { Id = id, Src = src, Rel = e.Rel, Dst = dst, Disc = e.Disc, Provenance = e.Provenance, Origin = e.Origin, File = e.File, Line = e.Line };
+                foreach (var (k, v) in e.Attrs) n.Attrs[k] = v;
+                facts.Edges[id] = n;
+            }
+            foreach (var g in facts.Gaps.Values.Where(g => g.Entity != null && renamed.ContainsKey(g.Entity)).ToList())
+            {
+                var n = new Gap { Id = g.Id, Entity = renamed[g.Entity!], Reason = g.Reason, File = g.File, Line = g.Line };
+                foreach (var (k, v) in g.Attrs) n.Attrs[k] = v;
+                facts.Gaps[g.Id] = n;
+            }
+        }
         bool Clean(SortedDictionary<string, object?> attrs)
         {
             var hit = false;
@@ -240,14 +322,14 @@ public static partial class Redact
                 switch (attrs[key])
                 {
                     case string s:
-                        var t = Text(s, root);
+                        var t = Flat(Cards(Text(s, root)));
                         if (!ReferenceEquals(t, s) && t != s) attrs[key] = t;
                         hit |= t.Contains(Mark, StringComparison.Ordinal);
                         break;
                     case List<string> list:
                         for (var i = 0; i < list.Count; i++)
                         {
-                            list[i] = Text(list[i], root);
+                            list[i] = Flat(Cards(Text(list[i], root)));
                             hit |= list[i].Contains(Mark, StringComparison.Ordinal);
                         }
                         break;
