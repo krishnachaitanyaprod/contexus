@@ -70,11 +70,19 @@ public static class Indexer
 
 public static class Query
 {
+    /// <summary>The log CTX_TESTS_LOG asks for. The tests run once for each .NET version, at the same time, and Windows
+    /// lets only one process write a file: so each run has its own file, named after its process.</summary>
+    public static void Log(string text)
+    {
+        if (Environment.GetEnvironmentVariable("CTX_TESTS_LOG") is not { Length: > 0 } log) return;
+        lock (typeof(Query)) File.AppendAllText($"{log}.{Environment.ProcessId}", text);
+    }
+
     /// <summary>One question, asked of the command line. The check of the code against the last read is the tool's own.</summary>
     public static int Run(string command, List<string> args, TextWriter output, TextWriter error, object? stale = null)
     {
         var ran = Tool.Run([command, .. args]);
-        if (Environment.GetEnvironmentVariable("CTX_TESTS_LOG") is { Length: > 0 } log) lock (typeof(Query)) File.AppendAllText(log, $"\n##### {command} {string.Join(' ', args.Where(x => !x.StartsWith('/')))} -> {ran.Code}\n{ran.Out}{ran.Err}");
+        Log($"\n##### {command} {string.Join(' ', args.Where(x => !x.StartsWith('/')))} -> {ran.Code}\n{ran.Out}{ran.Err}");
         output.Write(ran.Out);
         error.Write(ran.Err);
         return ran.Code;

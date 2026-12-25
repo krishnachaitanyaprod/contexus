@@ -41,7 +41,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: answers-${{ matrix.os }}
-          path: ${{ runner.temp }}/answers.log
+          path: ${{ runner.temp }}/answers.log.*
           retention-days: 7
 
   # The core's tests run the .NET reader where a test needs both, so the reader is built first.

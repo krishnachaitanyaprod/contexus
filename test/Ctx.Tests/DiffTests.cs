@@ -87,7 +87,7 @@ public class DiffTests : IDisposable
     {
         await Task.CompletedTask;
         var ran = Tool.Run(["diff", .. args, "--in", _root]);
-        if (Environment.GetEnvironmentVariable("CTX_TESTS_LOG") is { Length: > 0 } log) File.AppendAllText(log, $"\n##### diff {string.Join(' ', args)} -> {ran.Code}\n{ran.Out}{ran.Err}");
+        Query.Log($"\n##### diff {string.Join(' ', args)} -> {ran.Code}\n{ran.Out}{ran.Err}");
         return (ran.Code, ran.Out, ran.Err);
     }
 
