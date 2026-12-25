@@ -8,6 +8,7 @@ import { Memories, Memory, Retriever } from './retrieve.js';
 import * as render from './render.js';
 import { Kept, Store, StoreError } from './store.js';
 import * as status from '../status.js';
+import * as fresh from '../fresh.js';
 import * as versions from '../versions/db.js';
 import * as history from '../versions/history.js';
 import * as cmp from '../versions/compare.js';
@@ -227,8 +228,7 @@ export function normalise(tool: Tool, given: Args): { args: Args; error?: string
       if (wrong.length > 0) return bad(`any of ${p.items!.enum!.join(', ')}`);
     }
   }
-  const budget = a.budget as number | undefined;
-  if (budget !== undefined && (budget < 100 || budget > render.MaxBudget)) return { args: a, error: `${tool.name}: budget is a number of tokens from 100 to ${render.MaxBudget}, and was given ${budget}. Leave it out for the default (${render.DefaultBudget}).` };
+  // A budget outside the range is brought into it, as it always was (the reply says the budget it kept to).
   // Several ids in place of one: the first stands for the required one.
   if (tool.name === 'evidence' && typeof a.id !== 'string' && a.ids !== undefined) a.id = list(a, 'ids')[0] ?? '';
   for (const k of tool.required) if (str(a, k).length === 0) return { args: a, error: `${tool.name} needs ${k}=….\n  ${usage(tool)}` };
@@ -323,6 +323,16 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
   if (only.length > 0) retriever.only = only as Memory[];
   if (args.include_unconfirmed === true || args.include_unconfirmed === 'true') retriever.includeUnconfirmed = true;
   if (synced) retriever.before.push(synced);
+  // The tools read nothing themselves: a reply about changed files says so and leaves their facts out. So that the next
+  // question has them, the code is read again in the background (as the questions `callers` and `flow` arrange it).
+  if (!store.kept && str(args, 'format') !== 'json') {
+    try {
+      if (store.revision().state === 'stale') {
+        const how = fresh.readInBackground(root);
+        if (how) retriever.before.push('The code is being read again in the background: ask again in a moment for the facts of the changed files.');
+      }
+    } catch { /* the reply says what changed all the same */ }
+  }
   try { return { text: from + tool.run(retriever, args), failed: false }; }
   catch (e) { return { text: `${tool.name} failed: ${(e as Error).message}`, failed: true }; }
   finally { store.close(); }

@@ -82,7 +82,7 @@ test('a tool gives the same reply over MCP and from the command line, and the se
   let got = mcp(d, { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } },
     { id: 2, method: 'tools/list' }, { id: 3, method: 'tools/call', params: { name: 'impact', arguments: { entity: 'price' } } },
     { id: 4, method: 'tools/call', params: { name: 'status', arguments: {} } });
-  assert.match(got[0].result.instructions, /Marks on a fact: observed/);
+  assert.match(got[0].result.instructions, /Marks: inferred \(worked out by a named rule/);
   const names = got[1].result.tools.map(t => t.name);
   assert.deepEqual(names, ['context', 'memory', 'resolve', 'neighbours', 'slice', 'impact', 'evidence', 'compare', 'status', 'revisions']);
   assert.equal(got[2].result.isError, true);

@@ -231,7 +231,7 @@ async function snapshot(args: string[]): Promise<number> {
  * `contexus retrieve <tool> key=value ...`: the tools of the MCP server from a terminal. A value with commas is a
  * list for list arguments. A first word that is not key=value is what the tool is about (the task, for context).
  */
-async function retrieve(args: string[]): Promise<number> {
+function retrieve(args: string[]): number {
   const [name, ...rest] = args;
   const all = () => `contexus retrieve <tool> key=value ...   (contexus retrieve <tool> --help for one tool)\n\n${tools.Tools.map(t => `  ${tools.usage(t)}\n    ${t.description.split('. ')[0]}.`).join('\n')}\n\nEvery tool also takes repo=<folder>; asked from a folder inside a repository, the store at its top answers.`;
   if (!name || name === '--help' || name === 'help') { say(all()); return name ? 0 : 1; }
@@ -252,9 +252,6 @@ async function retrieve(args: string[]): Promise<number> {
     if (tool.name === 'context') a[first] = bare.join(' ');
     else { a[first] = bare[0]; if (bare[1] !== undefined) { if (a.to !== undefined) { tell(`contexus: ${bare[1]} is not key=value.\n  ${tools.usage(tool)}`); return 1; } a.to = bare[1]; } }
   }
-  // As the questions do (callers, flow): code that changed since a quick read is read again first, so the answer is
-  // about the code as it is. Not for a question about a commit, which is answered from that commit's own files.
-  if (tool && !tool.raw && a.rev === undefined) await freshen(tools.locate(longPath(resolve(typeof a.repo === 'string' ? a.repo : '.'))).root, true);
   const r = tools.call(name, a, resolve('.'));
   // Asked for JSON, a reply that could not be made is JSON on the output too; the exit code is as it always was.
   (r.failed && !r.structured ? tell : say)(r.text);
