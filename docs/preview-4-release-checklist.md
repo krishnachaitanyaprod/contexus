@@ -127,8 +127,11 @@ accepted one for hours after the app was removed.
 
 Built from afa71b6, the commit with the four Windows fixes that CI passed on every job (the packages built from
 1506250 are superseded), and checked by `scripts/install-check.sh` on macOS; CI ran the same check on Linux and
-Windows from the same commit. `scripts/clean-machine-check.sh` and the runs by hand with `npx`, `dnx` and Claude
-Code were made on the packages before, and not again on these. They
+Windows from the same commit. On these same files (sums checked first), on 2026-12-24:
+`scripts/clean-machine-check.sh` passed on `node:24`, `node:22` and `sdk:10.0`, and `sdk:8.0` by hand as the image's
+own user; `init` and then the MCP server (10 tools, `status`, `impact`) ran with nothing installed through `npx` and
+through `dnx` (.NET SDK 10.0.401), from the package files. Claude Code 2.1.353 took both `mcp add` commands; a tool
+call from inside Claude Code was made on the packages before, and not again on these. They
 hold no documentation page, so later changes to `docs/` do not change them.
 
 | File | Size | SHA-256 |
