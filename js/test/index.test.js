@@ -660,7 +660,8 @@ test('a pull, a branch switch, and a read whose commit is gone', () => {
 
 test('one reading at a time: a question asked meanwhile answers from the last read', async () => {
   const dir = project('fresh-lock');
-  writeFileSync(join(dir, '.ctx', 'reading.lock'), '1');
+  // Held by a process that is running (this one): a lock that names a process that has ended is taken over.
+  writeFileSync(join(dir, '.ctx', 'reading.lock'), String(process.pid));
   appendFileSync(join(dir, 'lib', 'reviews.ts'), added);
   let r = run(dir, 'find', 'archiveReview');
   assert.match(r.stderr, /^Note: lib\/reviews\.ts/);
