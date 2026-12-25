@@ -2,7 +2,7 @@
 // git names the files that may have changed since the commit that was read, and only those are fingerprinted.
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileHash, plural } from './facts.js';
@@ -195,4 +195,25 @@ export function lock(root: string): (() => void) | null {
     }
   }
   return null;
+}
+
+/**
+ * The lock for a read a person asked for (`contexus index`): a read going on is waited for, then this one starts.
+ * A lock whose command is no longer running was left over, and is taken over at once.
+ */
+export async function lockWaiting(root: string, waiting: () => void): Promise<() => void> {
+  const file = join(root, '.ctx', 'reading.lock');
+  mkdirSync(join(root, '.ctx'), { recursive: true });
+  for (let said = false; ; ) {
+    const release = lock(root);
+    if (release !== null) return release;
+    let gone = false;
+    try {
+      const pid = Number(readFileSync(file, 'utf8'));
+      if (Number.isInteger(pid) && pid > 0 && pid !== process.pid) try { process.kill(pid, 0); } catch (e) { gone = (e as NodeJS.ErrnoException).code === 'ESRCH'; }
+    } catch { /* released meanwhile */ }
+    if (gone) { try { rmSync(file); } catch { /* taken over by another */ } continue; }
+    if (!said) { said = true; waiting(); }
+    await new Promise(done => setTimeout(done, 250));
+  }
 }

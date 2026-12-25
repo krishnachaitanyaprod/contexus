@@ -338,6 +338,14 @@ async function index(args: string[]): Promise<number> {
   if (unknown) { tell(`contexus: unknown option ${unknown}. ${help.hint('index')}`); return 1; }
   const root = longPath(args[0] ?? '.');
   if (!existsSync(root) || !statSync(root).isDirectory()) { tell(`contexus: ${root} is not a folder`); return 1; }
+  // One reading at a time in a folder: a read a question started is waited for, and a question asked during this one
+  // answers from the last read. Two readers at once write the same files, which Windows refuses.
+  const release = await fresh.lockWaiting(root, () => tell('contexus: the code here is being read by another command; waiting for it to finish.'));
+  try { return await read(root, { json, force, build, noRestore, typePages }); } finally { release(); }
+}
+
+async function read(root: string, o: { json: boolean; force: boolean; build: boolean; noRestore: boolean; typePages: boolean }): Promise<number> {
+  const { json, force, build, noRestore, typePages } = o;
   // Nothing changed since the last read: reading again would give the same context. Only the readers whose files changed read again.
   let only: string[] | undefined;
   let again: string | null = null;

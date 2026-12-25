@@ -58,6 +58,8 @@ before(async () => {
 });
 after(() => rmSync(dir, { recursive: true, force: true }));
 
+// The limits below are for the slowest machine these run on: a Windows runner starts a process and writes a file some
+// 25 times slower than Linux (70 s and 40 s here, where Linux takes 3 s and 1.5 s).
 /** Runs one sync in its own process; with `after` set, kills it that many milliseconds after it has opened the store. */
 function child(path, round, killAfter) {
   return new Promise((done) => {
@@ -85,7 +87,7 @@ function whole(db, where) {
   }
 }
 
-test('a sync killed at a random point, twenty times: the store is whole after each, and ends as one never stopped', { timeout: 120_000 }, async () => {
+test('a sync killed at a random point, twenty times: the store is whole after each, and ends as one never stopped', { timeout: 300_000 }, async () => {
   const path = join(dir, 'killed', 'knowledge.db');
   let killed = 0, finished = 0;
   for (let attempt = 1; killed < Rounds && attempt <= 100; attempt++) {
@@ -121,7 +123,7 @@ test('a sync killed at a random point, twenty times: the store is whole after ea
   }
 });
 
-test('questions asked of the store while a sync writes to it are answered, each from a whole state', { timeout: 60_000 }, async () => {
+test('questions asked of the store while a sync writes to it are answered, each from a whole state', { timeout: 180_000 }, async () => {
   const path = join(dir, 'busy', 'knowledge.db');
   const first = await child(path, 1);
   assert.equal(first.status, 0, first.err);

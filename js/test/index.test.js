@@ -667,8 +667,10 @@ test('one reading at a time: a question asked meanwhile answers from the last re
   rmSync(join(dir, '.ctx', 'reading.lock'));
   // Questions asked while the store is being written always get a whole store, old or new.
   const { spawn } = await import('node:child_process');
-  const indexing = spawn(process.execPath, [bin, 'index', '.'], { cwd: dir, stdio: 'ignore' });
-  const done = new Promise(res => indexing.on('exit', res));
+  const indexing = spawn(process.execPath, [bin, 'index', '.'], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
+  let said = '';
+  indexing.stderr.on('data', d => { said += d; });
+  const done = new Promise(res => indexing.on('close', res));
   let asked = 0, finished = false;
   done.then(() => { finished = true; });
   while (!finished || asked < 3) {
@@ -677,8 +679,34 @@ test('one reading at a time: a question asked meanwhile answers from the last re
     asked++;
     await new Promise(res => setTimeout(res, 20));
   }
-  assert.equal(await done, 0);
+  assert.equal(await done, 0, said);
+  assert.ok(!existsSync(join(dir, '.ctx', 'reading.lock')), 'the lock is given back');
   assert.ok(!readdirSync(join(dir, '.ctx')).some(f => f.startsWith('store.db.tmp')), 'no half-written store left behind');
+});
+
+test('index waits for a read that is going on, and takes over a lock whose command is gone', async () => {
+  const dir = project('index-lock');
+  const { spawn } = await import('node:child_process');
+  const lock = join(dir, '.ctx', 'reading.lock');
+  // Left over by a command that was stopped: no waiting.
+  const gone = spawnSync(process.execPath, ['-e', '']).pid;
+  writeFileSync(lock, String(gone));
+  let r = run(dir, 'index', '.', '--force');
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stderr, /waiting/);
+  assert.ok(!existsSync(lock));
+  // Held by a command that runs (this one): waited for, then read.
+  writeFileSync(lock, String(process.pid));
+  const indexing = spawn(process.execPath, [bin, 'index', '.', '--force'], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
+  let said = '', ended = false;
+  indexing.stderr.on('data', d => { said += d; });
+  const done = new Promise(res => indexing.on('close', c => { ended = true; res(c); }));
+  for (let i = 0; i < 300 && !/waiting/.test(said) && !ended; i++) await new Promise(res => setTimeout(res, 100));
+  assert.match(said, /being read by another command; waiting/);
+  assert.ok(!ended, 'index did not read while the lock was held');
+  rmSync(lock);
+  assert.equal(await done, 0, said);
+  assert.ok(!existsSync(lock));
 });
 
 test('a file left half way through a merge is read, and listed in the gaps', () => {

@@ -35,6 +35,12 @@ export function identityOf(tenant: string): string | null {
 }
 
 /**
+ * A folder by its real path. On Windows also by its long name: %TEMP% is often given by a short one
+ * (`C:\\Users\\RUNNER~1`), and two names of one folder must compare as one.
+ */
+const whole = (p: string) => process.platform === 'win32' ? realpathSync.native(p) : realpathSync(p);
+
+/**
  * Refuses a knowledge folder that is inside a git working tree, or inside the repository being answered: what is kept
  * there could be committed. Checked on the nearest folder that exists.
  */
@@ -43,10 +49,10 @@ export function checkOutsideRepositories(path: string, repo: string | null): voi
   // and a folder reached through a link (/var and /private/var on macOS) is compared as what it is.
   let d = resolve(path);
   while (!(existsSync(d) && statSync(d).isDirectory()) && dirname(d) !== d) d = dirname(d);
-  const real = realpathSync(d);
+  const real = whole(d);
   const p = join(real, relative(d, resolve(path)));
   if (repo !== null) {
-    const r = realpathSync(resolve(repo));
+    const r = whole(resolve(repo));
     if (p === r || p.startsWith(r + sep)) throw new HomeError(`the knowledge folder ${p} is inside the repository ${r}; set CONTEXUS_HOME to a folder outside it`);
   }
   let top = '';
