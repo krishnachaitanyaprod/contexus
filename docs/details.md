@@ -236,7 +236,58 @@ the code is and does: types, members, attributes, routes, tables, settings, regi
 commit messages and no author names. A member whose own code changed is listed, and `code <name> --at <commit>`
 prints what it was. `global.json` and `Directory.Packages.props` are compared too.
 
-Not yet: F#, an MCP server, the plugin. Checked with an answer key: see [bench/](../bench/).
+Not read: F#. Checked with an answer key: see [bench/](../bench/) and "Measured accuracy and tested limits" below.
+
+## Measured accuracy and tested limits
+
+Measured for 1.0.0-preview.7 (2026-12-25). The method, every number and what went wrong on the way are in
+[hardening-preview-6.md](hardening-preview-6.md); what is known not to be read is in [reader-gaps.md](reader-gaps.md).
+
+**How it was measured.** For 19 public repositories a key was written from the source alone, before the product
+was asked: every route with its file and line, and for each route the tables it reads and writes. Ten repositories
+were read first, and the defects they showed were corrected. Nine were read only afterwards (for two patterns of
+one of them a correction was then made; the numbers are after it). Tables are scored from what the `slice` tool
+answers for a route.
+
+| | The 10 used for corrections | The 9 read afterwards |
+|---|---|---|
+| Routes found | 182 of 227 (80%) | 209 of 229 (91%) |
+| Found routes with the right file and line | 179 of 182 | not counted apart |
+| Table reads found, per route | 145 of 215 (67%) | 168 of 186 (90%) |
+| Table writes found, per route | 91 of 143 (64%) | 97 of 102 (95%) |
+| Table claims that are in no key | 1 | 18: 16 are true and left out of the key by its rule, 2 are marked `possible` |
+| Callers of a named function (15 of the repositories) | 147 of 170 | 98 of 99 |
+
+What these numbers do not say:
+
+- They are a sample of small and middle-sized applications written with common frameworks (Express, NestJS, Remix
+  and React Router, Next.js, Prisma, Mongoose, TypeORM; ASP.NET Core minimal APIs and controllers, EF Core,
+  MediatR). Nothing was measured for Koa, Hono, Fastify, SvelteKit, Nuxt, Medusa, Sequelize, Drizzle, MikroORM,
+  Objection, Knex, Kysely, Dapper, EF6, WCF, Web Forms, gRPC or message buses in this round: they are read, and
+  tested by the suites on small projects, and how much of a real repository they give is not known.
+- Per repository the result runs from nothing to everything. Four of the first ten gave almost no tables: a shared
+  library that was a missing git submodule, routes registered from a table whose handler is not followed, and
+  `app.param`, Passport and `populate` in one. In three of the four the reply or a gap says the code was not
+  followed.
+- A missing fact is not always said. An answer lists under "unresolved" what the reader saw and could not work
+  out. What it does not follow at all leaves no line, so every `slice`, `impact` and `context` reply carries a
+  note that it is what the reader found and not everything the code does.
+- Messages, queues, HTTP calls between services, settings, checks and tests were not scored against a key here.
+
+**Tested limits.** Inside these the product was run and behaved as described; outside them it was not run.
+
+| | Tested |
+|---|---|
+| Systems | macOS 27 on Apple silicon, by hand; Linux and Windows in CI |
+| Node.js | 22.13 and later for the npm package (22 and 24 in CI); an older Node.js is refused with a sentence |
+| .NET | the SDK 8 or 10 for the installed tool; `dnx` needs the .NET 10 SDK |
+| Size of a repository | up to 45,547 files. Under about 10,000 source files a read takes minutes and a 16 GB machine is enough. Above that a read took 18 to 30 minutes, and the first question after it over a minute and up to 7.5 GB |
+| Memory | a read used up to 8.5 GB; a machine with 8 GB was not tried |
+| .NET repositories | restored (`dotnet restore`) before the read. Without it the packages do not resolve, the read says so, and what routes read is mostly missing |
+| Git submodules | present. A missing submodule that holds shared code leaves the routes without prefix and tables |
+| Documents | Jira and Confluence Cloud only, one site per repository; about 4,000 sections in one page; reading, renewal of the sign-in, history and answers checked on a real site, changes on the site (new, closed, deleted, permission removed) on a stand-in server only |
+| Several repositories | `link` between repositories on one machine |
+| Paths | Windows: a folder deeper than 260 characters is not read |
 
 ## Build and test
 

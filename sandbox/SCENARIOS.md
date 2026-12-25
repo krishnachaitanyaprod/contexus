@@ -420,3 +420,10 @@ the published packages still have the defect.
 | First question on a 2.6 GB store | answered in reasonable time | 173 s after the first round, 99 s after the second, same kept revision |
 | Jira and Confluence on the real test site, read-only | sign-in renewed, sync, history, evidence | ok (docs/hardening-preview-6.md) |
 | Mongoose `populate`, TypeORM eager relations, `req.user.save()`, `MapIdentityApi`, a prefix built by reflection | a table or route, or a gap | **not read**; said only for the prefix (docs/reader-gaps.md) |
+| An answer that lists nothing unresolved | still says it is not everything | **failed** (read as complete); fixed: `slice`, `impact`, `context`, `show` and `brief` say so |
+| Minimal APIs: a row changed and saved in one route, `Update` of the same table in another route of the file | a write of the first route | **failed** (no write, nothing said); fixed: each lambda by itself |
+| EF Core: a child collection changed through its parent, saved with `SaveChanges` alone | a write | **not read, not said** (docs/reader-gaps.md) |
+| React Router: `app/routes.ts` by hand with the route files outside `app/routes` | routes or a gap | **not read, not said** |
+| A `Map` of functions called by a name chosen at run time | possible calls or a gap | **not read, not said** (an object of functions is followed as possible) |
+| A name of 60,000 characters asked for | a sentence | ok; 200,000 cannot be passed as one argument on Linux or Windows at all |
+| The final preview.7 packages: install, upgrade from the published preview.6, clean machines, 18 security checks | pass | ok on macOS and Linux; Windows only in CI |

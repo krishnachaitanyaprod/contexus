@@ -59,6 +59,12 @@ const Callable = new Set(['function', 'method', 'constructor', 'module', 'view',
 const TestPath = /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright)\/|\.(test|spec|e2e)\.[a-z]+$|Tests?\.(cs|vb)$|(^|\/)[^/]*Tests?\//i;
 
 /** resolved: the compiler bound it. inferred: a rule worked it out (named). stated: a document says it. Any other value a store holds is shown as itself. */
+/**
+ * Said with every answer about what code does or what depends on it. The reader follows the patterns it knows; a
+ * pattern it does not know leaves no gap behind, so an answer with nothing unresolved is still not the whole of it.
+ */
+export const NotAll = 'This is what the reader found, not everything the code does: a read, write, call or route made in a way the reader does not follow can be missing with no "unresolved" line, also where none is listed. Read the code before relying on something not being listed.';
+
 export type Basis = 'resolved' | 'inferred' | 'unresolved' | 'stated' | (string & {});
 
 /** How a stored provenance is shown. `joined`: an address joined to a route by its end only, never resolved. */
@@ -1144,6 +1150,7 @@ export class Retriever {
       }
     }
     if (notThrough > 0) notes.push(`${notThrough} model ${notThrough === 1 ? 'hook' : 'hooks'} on tables written here ${notThrough === 1 ? 'is' : 'are'} not listed: no write here is made through the library ${notThrough === 1 ? 'it is' : 'they are'} written for. \`neighbours <table>\` gives ${notThrough === 1 ? 'it' : 'them'}.`);
+    notes.push(NotAll);
     return this.reply(`slice ${term}`, items, notes);
   }
 
@@ -1208,6 +1215,7 @@ export class Retriever {
     }
     if (history) this.lately(r.match.flatMap(e => this.isTrigger(e) ? this.store.to(e.id, Triggers).map(h => this.ent(h.src)).filter((x): x is Ent => x !== null) : [e]), items, notes);
     notes.push('Uses made through reflection, strings or code the store lists as unresolved are not here.');
+    notes.push(NotAll);
     for (const d of this.documentsAbout(items)) items.push(d);
     return this.reply(`impact ${term}`, items, notes);
   }
@@ -1509,6 +1517,7 @@ export class Retriever {
     }
     if (notFollowed > 0) notes.push(`${notFollowed} of the seeds are code tied to an issue only by a commit that names it: they are given, and their users, effects and tests are not. Ask \`impact\` or \`context\` with a seed's handle for those.`);
     if (seeds.size === 0 && candidates.length === 0) notes.push('No seed was found: give symbols, files, a diff, or other words for the task.');
+    if (seeds.size > 0) notes.push(NotAll);
     for (const d of this.documentsAbout(items)) items.push(d);
     return this.reply('context', items, [...new Set(notes)], { candidates: candidates.length > 0 ? candidates : undefined, not_found: missing.length > 0 ? missing : undefined });
   }

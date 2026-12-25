@@ -143,7 +143,7 @@ test('code of .NET code: the short name in the heading, the mark at the start of
 
 test('in a store with both, JavaScript code keeps its own answers and .NET code its own', () => {
   const js = run('show', 'load');
-  assert.match(js.stdout, /^function load \(web\/src\/orders\.ts:3\)\n\ncalls over HTTP \(1\):\n  POST \/orders  \(web\/src\/orders\.ts:4\)  \[POST \/orders\]\n$/);
+  assert.match(js.stdout, /^function load \(web\/src\/orders\.ts:3\)\n\ncalls over HTTP \(1\):\n  POST \/orders  \(web\/src\/orders\.ts:4\)  \[POST \/orders\]\n\n\(what the reader found, not everything the code does: [^\n]+\)\n$/);
   const calls = run('callers', 'load');
   assert.equal(calls.stdout, 'Nothing in the application calls load (web/src/orders.ts:3).\n');
   const found = run('find', 'place');

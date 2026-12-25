@@ -298,3 +298,9 @@ stand-in only.
 
 The recommendation stands: go for a controlled pilot on a release made from this branch, with these limits told
 to the pilot developers; no-go for preview.6 as published.
+
+## Release preparation (third round)
+
+The changes of both rounds were approved for 1.0.0-preview.7. What was done after that (the note every answer
+carries, one more correction, the limits page run again, the final packages installed, upgraded and attacked on
+macOS and Linux) and what is still to do before publication is in [preview-7-readiness.md](preview-7-readiness.md).

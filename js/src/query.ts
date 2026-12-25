@@ -28,6 +28,8 @@ const Words: Record<string, [string, string]> = {
   reads_config: ['reads the settings', 'read by'], sets: ['sets', 'set in'], consumes: ['consumes', 'consumed by'], publishes: ['publishes', 'published by'],
 };
 
+/** Said under what is shown of one thing: no gap listed is not the same as nothing missing. */
+const NotAllShort = '(what the reader found, not everything the code does: something made in a way the reader does not follow can be missing with no gap listed)';
 const CodeKinds = new Set(['function', 'method', 'constructor', 'static_block', 'class', 'object', 'interface', 'type', 'enum', 'property', 'variable', 'module']);
 const Callable = new Set(['function', 'method', 'constructor', 'module', 'class']);
 const Runnable = new Set(['function', 'method', 'constructor']);
@@ -742,6 +744,7 @@ function show(c: Ctx, target: Row, limit: number, only: string[] | null): number
     c.out(`gaps, where this may be incomplete (${gaps.length}):`);
     for (const g of gaps.slice(0, limit)) c.out(`  ${g.reason}${g.file ? `  (${g.file}:${g.line})` : ''}`);
   }
+  if (showGaps) { c.out(''); c.out(NotAllShort); }
   if (!only && keys.length > 6 && facts.length > 60) { c.out(''); c.out(`(for one part of this: contexus show ${short(target.name)} --only "called by")`); }
   return 0;
 }
@@ -907,6 +910,7 @@ function showDotnet(c: Ctx, target: Row, limit: number, only: string[] | null): 
     for (const x of gaps.filter(x => { const k = [x.reason, x.file, x.line].join('\u0000'); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, limit))
       c.out(`  ${x.reason}${x.file !== null ? `  (${x.file}:${x.line ?? ''})` : ''}`);
   }
+  if (!only) { c.out(''); c.out(NotAllShort); }
   // A long reply when one fact was wanted: how to ask for the one part.
   if (!only && groups.length > 6 && groups.reduce((n, g) => n + new Set(g.list.map(f => f.other)).size, 0) > 60) {
     c.out('');

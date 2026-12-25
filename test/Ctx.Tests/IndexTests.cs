@@ -2015,6 +2015,58 @@ public sealed partial class LinkTests : IDisposable
         Assert.Equal("health checks", Assert.Single(served, e => result.Facts.Entities[e.Dst].Name == "ANY /health").Attrs["via"]);
     }
 
+    // Release preparation for preview.7: in a Program.cs of minimal-API routes every route is in one method, and an
+    // Update of a table in one route hid the row changed and saved in another. Nothing said so.
+    [Fact]
+    public async Task A_row_changed_and_saved_in_one_route_is_a_write_whatever_another_route_of_the_same_file_does()
+    {
+        var dir = Path.Combine(_root, "saved-per-route");
+        Write(dir, "Api.csproj", WebProject);
+        Write(dir, "Stubs.cs", """
+            namespace Microsoft.EntityFrameworkCore
+            {
+                public class DbContext { public DbSet<T> Set<T>() where T : class => new(); public int SaveChanges() => 0; }
+                public class DbSet<T> : List<T> where T : class { public void Update(T row) { } }
+            }
+            """);
+        Write(dir, "Shop.cs", """
+            using Microsoft.EntityFrameworkCore;
+            namespace Shop;
+            public class Order { public int Id { get; set; } public string Name { get; set; } = ""; }
+            public class ShopContext : DbContext { public DbSet<Order> Orders => Set<Order>(); }
+            """);
+        Write(dir, "Program.cs", """
+            using Shop;
+            var app = WebApplication.CreateBuilder(args).Build();
+            app.MapPost("/rename/{id}", (int id, ShopContext db) => {
+                var o = db.Orders.First(x => x.Id == id);
+                o.Name = "n";
+                db.SaveChanges();
+            });
+            app.MapPut("/upd/{id}", (int id, ShopContext db) => {
+                var o = db.Orders.First(x => x.Id == id);
+                db.Orders.Update(o);
+                db.SaveChanges();
+            });
+            app.MapGet("/peek/{id}", (int id, ShopContext db) => {
+                var o = db.Orders.First(x => x.Id == id);
+                o.Name = "only here, never saved";
+                return o.Name;
+            });
+            app.Run();
+            """);
+
+        var result = (await Indexer.RunAsync(dir, restore: false, "test", _ => { }))!;
+        var writes = result.Facts.Edges.Values.Where(e => e.Rel == "writes_table" && e.Dst == "db:table:orders" && e.File!.EndsWith("Program.cs", StringComparison.Ordinal)).ToList();
+        // The route that changes and saves: one write, at its own line, by the rule.
+        var saved = Assert.Single(writes, e => e.Line is >= 3 and <= 7);
+        Assert.Equal("ef.changed-then-saved", saved.Attrs["rule"]);
+        // The route that calls Update: its own write, and not a second one for the same thing.
+        Assert.Single(writes, e => e.Line is >= 8 and <= 12);
+        // A row changed in a route that does not save is not a write, though other routes of the file save.
+        Assert.DoesNotContain(writes, e => e.Line is >= 13 and <= 17);
+    }
+
     [Fact]
     public async Task Reads_routing_attributes_of_the_application_and_actions_inherited_from_base_controllers()
     {

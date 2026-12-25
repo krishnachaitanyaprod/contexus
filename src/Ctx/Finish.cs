@@ -656,14 +656,35 @@ public sealed partial class CoreReader
         NamedAfterType(notes);
         // ---- a row that is loaded, changed and saved in one method is a write to its table, though no
         // call says "update": Entity Framework writes what changed when SaveChanges runs.
-        var saving = Of("saves").Select(x => Site(x.N.Owner, x.N.Location)?.Src).Where(x => x != null).ToHashSet(StringComparer.Ordinal);
-        var written = facts.Edges.Values.Where(e => e.Rel == "writes_table").Select(e => (e.Src, e.Dst)).ToHashSet();
+        // A lambda is taken by itself: in a Program.cs of minimal-API routes every route is in one method, and a save or
+        // an Update in one route says nothing about a row changed in another.
+        static (int From, int To)? LambdaOf(Location at)
+        {
+            if (at.SourceTree is not { } tree) return null;
+            var lambda = tree.GetRoot().FindNode(at.SourceSpan, getInnermostNodeForTie: true).AncestorsAndSelf()
+                .FirstOrDefault(x => x is Microsoft.CodeAnalysis.CSharp.Syntax.AnonymousFunctionExpressionSyntax or Microsoft.CodeAnalysis.CSharp.Syntax.LocalFunctionStatementSyntax);
+            if (lambda == null) return null;
+            var span = lambda.GetLocation().GetLineSpan();
+            return (span.StartLinePosition.Line + 1, span.EndLinePosition.Line + 1);
+        }
+        var saves = Of("saves").Select(x => Site(x.N.Owner, x.N.Location)).Where(x => x != null).Select(x => x!.Value).ToList();
+        var saving = saves.Select(x => x.Src).ToHashSet(StringComparer.Ordinal);
+        var writes = facts.Edges.Values.Where(e => e.Rel == "writes_table").Select(e => (e.Src, e.Dst, e.File, e.Line)).ToList();
+        var written = writes.Select(e => (e.Src, e.Dst)).ToHashSet();
+        var writtenIn = new HashSet<(string, string, string, int)>();
         foreach (var (n, test) in Of("row-change"))
         {
             if (Site(n.Owner, n.Location) is not var (file, line, src) || !saving.Contains(src)) continue;
             string? table = null;
             for (var b = (INamedTypeSymbol)n.A!.OriginalDefinition; b != null && table == null; b = b.BaseType) mapped.TryGetValue(IdOf(b.OriginalDefinition), out table);
-            if (table == null || !written.Add((src, table))) continue;
+            if (table == null) continue;
+            if (LambdaOf(n.Location) is var (from, to))
+            {
+                bool Inside(string? f, int? l) => f == file && l >= from && l <= to;
+                if (!saves.Any(x => x.Src == src && Inside(x.File, x.Line))) continue;
+                if (writes.Any(e => e.Src == src && e.Dst == table && Inside(e.File, e.Line)) || !writtenIn.Add((src, table, file, from))) continue;
+            }
+            else if (!written.Add((src, table))) continue;
             _inTests = test;
             var saved = facts.Edge(src, "writes_table", table, file, line, "inferred").Rule("ef.changed-then-saved");
             saved.Attrs["via"] = $"a row is changed here ({n.Extra}) and saved in the same method";

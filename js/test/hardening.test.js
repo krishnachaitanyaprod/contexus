@@ -145,8 +145,14 @@ test('a damaged history store and a store missing a table are said in a sentence
   assert.equal(r.status, 1);
   assert.match(r.stdout + r.stderr, /The store under \.ctx is damaged or incomplete .*contexus index --force/s);
 
-  const long = run(indexed('long', { 'package.json': express, 'app.js': 'function a() {}\n' }), 'retrieve', 'impact', `entity=${'A'.repeat(200000)}`);
-  assert.doesNotMatch(long.stdout + long.stderr, /LIKE or GLOB pattern too complex/);
+  // A name longer than SQLite takes in a pattern (50,000). Linux takes no argument over 128 KB and Windows no command
+  // line over 32,767 characters, so there this cannot be asked from the command line at all.
+  if (process.platform !== 'win32') {
+    const long = run(indexed('long', { 'package.json': express, 'app.js': 'function a() {}\n' }), 'retrieve', 'impact', `entity=${'A'.repeat(60000)}`);
+    assert.equal(typeof long.stdout, 'string', String(long.error));
+    assert.doesNotMatch(long.stdout + long.stderr, /LIKE or GLOB pattern too complex/);
+    assert.match(long.stdout + long.stderr, /too long to look up|not found|Nothing in the store/i);
+  }
 });
 
 test('a reply made from a store that another build wrote says so, as status does', () => {
@@ -357,4 +363,25 @@ test('an app handed over only to mount a router on, and a Mongoose model made by
   assert.deepEqual(tablesOf(d, 'POST /api/tutorials'), ['writes tutorials']);
   assert.deepEqual(tablesOf(d, 'GET /api/tutorials'), ['reads tutorials']);
   assert.deepEqual(tablesOf(d, 'DELETE /api/tutorials/{}'), ['writes tutorials']);
+});
+
+// Release preparation for preview.7: an answer with nothing unresolved read as "this is all of it". A pattern the
+// reader does not know leaves no gap, so the answer itself says it is not the whole.
+test('an answer about what code does says it is not everything, also when nothing unresolved is listed', () => {
+  const d = indexed('notall', {
+    'package.json': express,
+    'server.js': 'const express = require("express");\nconst app = express();\nfunction list(req, res) { res.send([]); }\napp.get("/items", list);\napp.listen(3000);\n',
+  });
+  const said = /what the reader found, not everything the code does/;
+  for (const tool of ['slice', 'impact']) {
+    const text = run(d, 'retrieve', tool, 'entity=GET /items');
+    assert.equal(text.status, 0, text.stderr);
+    assert.doesNotMatch(text.stdout, /^unresolved/m, tool);
+    assert.match(text.stdout, said, tool);
+    const json = JSON.parse(run(d, 'retrieve', tool, 'entity=GET /items', 'format=json').stdout);
+    assert.ok(json.notes.some(n => said.test(n)), `${tool} json`);
+  }
+  const ctx = run(d, 'retrieve', 'context', 'symbols=list');
+  assert.match(ctx.stdout, said);
+  assert.match(run(d, 'show', 'list').stdout, said);
 });
