@@ -1,6 +1,6 @@
 # Preview.4 plan: Git, Jira and Confluence in one store
 
-Status: proposal for review, 2026-12-23. Nothing is built. The branch `preview-4` was made from 04d223e (the head
+Status: proposal for review, 2026-12-23. Nothing is built. The branch `preview-4` was made from aa42e12 (the head
 of preview.3) and holds only this file, uncommitted.
 
 ## 1. Summary
@@ -258,7 +258,7 @@ Each tie is a separate fact with its own basis and rule; the document's statemen
 |---|---|---|
 | `git.issue-key` | an issue key of a configured project in a commit message or branch name (`git log` the core already reads in `history.ts`) → issue `changed_in` commit → the code facts of the files that commit changed | inferred, with the commit as evidence |
 | `code.issue-key`, `code.page-url` | a key or a Confluence URL of the configured site in a code comment or string | inferred, with file:line |
-| `doc.exact-route` | `GET /api/orders/{id}` written in a document, matched to a served route by the existing route matching (partial matches stay marked partial, as in 8b4d31c) | inferred |
+| `doc.exact-route` | `GET /api/orders/{id}` written in a document, matched to a served route by the existing route matching (partial matches stay marked partial, as in 5cda7f6) | inferred |
 | `doc.exact-symbol` | a qualified name (`OrderService.Place`), a file path, a table, a setting key or a message name found in the store | inferred; an unqualified name that fits several things gives candidates, not a tie |
 | `doc.code-block` | the same matches inside code blocks, which are weighed as more exact | inferred |
 | `atlassian.link` | an issue that links a page, a page that embeds an issue | stated |

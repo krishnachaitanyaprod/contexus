@@ -53,7 +53,7 @@ None of these is a known defect in the code. Each needs a person, an approval or
 
 | | Blocker | Who | Done when |
 |---|---|---|---|
-| B1 | ~~**Windows**~~ **Done (2026-12-24):** all four Windows jobs are green in CI run 51694093730 on commit afa71b6 (2026-12-24), after four fixes ([preview-4-validation.md](preview-4-validation.md), area 9). Not covered by CI there: BitLocker detection, the document tests through the installed programs. Before: nothing of preview.4 had run on Windows: 74 new tests, the token file, the store's deletion while a file is open, BitLocker detection | you approve the push; CI runs | the three CI jobs are green on Windows, or section 5 is run by hand on a Windows machine |
+| B1 | ~~**Windows**~~ **Done (2026-12-24):** all four Windows jobs are green in CI run 51694093730 on commit 61b2339 (2026-12-24), after four fixes ([preview-4-validation.md](preview-4-validation.md), area 9). Not covered by CI there: BitLocker detection, the document tests through the installed programs. Before: nothing of preview.4 had run on Windows: 74 new tests, the token file, the store's deletion while a file is open, BitLocker detection | you approve the push; CI runs | the three CI jobs are green on Windows, or section 5 is run by hand on a Windows machine |
 | B2 | ~~**Linux on x64, in CI**~~ **Done (2026-12-24):** all four Linux jobs are green in the same run, and were in the first one. Before: Linux was run locally in an arm64 container only, on Node.js 24 and not 22, and without the upgrade from preview.1 | the same push | the three CI jobs are green on Linux |
 | B3 | ~~**The Rovo credit meter**~~ **Passed (2026-12-24):** 0 of 50 credits used, confirmed by the site admin after all syncs and direct read calls. Since 2026-12-03 Atlassian bills credits past the allowance by default, so the reading is worth repeating before public distribution | you, as site admin | done |
 | B4 | ~~**Atlassian's terms**~~ **Accepted for the preview (2026-12-24), as documented uncertainties and not as confirmed compliance.** Atlassian's published terms and MCP pages were read against what is built ([preview-4-compliance-review.md](preview-4-compliance-review.md)): no text asks for written approval, a listing or a certification, and no release-blocking deficiency was found. Atlassian has not reviewed or approved Contexus, and no document may say it is approved, certified or compliant | you | accepted for a preview. **Still open before public distribution:** the six points of the review's section 4, listed below |
@@ -125,8 +125,8 @@ accepted one for hours after the app was removed.
 
 ## 4. The two packages to validate
 
-Built from afa71b6, the commit with the four Windows fixes that CI passed on every job (the packages built from
-1506250 are superseded), and checked by `scripts/install-check.sh` on macOS; CI ran the same check on Linux and
+Built from 61b2339, the commit with the four Windows fixes that CI passed on every job (the packages built from
+30e0a39 are superseded), and checked by `scripts/install-check.sh` on macOS; CI ran the same check on Linux and
 Windows from the same commit. On these same files (sums checked first), on 2026-12-24:
 `scripts/clean-machine-check.sh` passed on `node:24`, `node:22` and `sdk:10.0`, and `sdk:8.0` by hand as the image's
 own user; `init` and then the MCP server (10 tools, `status`, `impact`) ran with nothing installed through `npx` and
@@ -153,7 +153,7 @@ shows only once `preview-4` is merged there. The MCP server does not send an ico
 change and was not made.
 
 Both READMEs are inside the packages, so a pair with the icon is a different pair of files. It was built from the
-commit that added the icon (no code changed since afa71b6) and passed `scripts/install-check.sh` on macOS. Not run
+commit that added the icon (no code changed since 61b2339) and passed `scripts/install-check.sh` on macOS. Not run
 on it: CI, the clean-machine check, and the runs with `npx`, `dnx` and Claude Code.
 
 | File | Size | SHA-256 |
@@ -166,8 +166,8 @@ The pair above it is kept unchanged.
 ### The final pair (2026-12-24)
 
 The owner approved the packages with the icon, and asked for both READMEs to say what Contexus does before how to
-set it up. The READMEs are inside the packages, so the pair was built once more, from the content of b0292d5 (icon
-and the READMEs as they are now; no code changed since afa71b6). This is the pair to publish.
+set it up. The READMEs are inside the packages, so the pair was built once more, from the content of 38c78f3 (icon
+and the READMEs as they are now; no code changed since 61b2339). This is the pair to publish.
 
 | File | Size | SHA-256 |
 |---|---|---|
@@ -178,13 +178,13 @@ Checked on this pair: `scripts/install-check.sh` on macOS; the README in each pa
 repository; the NuGet icon is the same file as `assets/contexus-icon-128.png` and the package's metadata names it;
 both carry the version and the registry name; both icon addresses and the README's links answer on `main`. Not run
 again on this pair: the clean-machine check and the runs with `npx`, `dnx` and Claude Code, which were run on the
-afa71b6 pair; only README text and the icon differ.
+61b2339 pair; only README text and the icon differ.
 
-`preview-4` was merged into `main` by fast-forward and both were pushed. CI on b0292d5 (run 51698214194) passed
+`preview-4` was merged into `main` by fast-forward and both were pushed. CI on 38c78f3 (run 51698214194) passed
 seven jobs of eight; the .NET job on Windows failed one test, and a different one when run again, with the same
 error both times: the suite runs for .NET 8 and .NET 10 at once, both wrote the one log file that CI turns on, and
-Windows refused the second writer. d6521b6 gives each test process its own log file (test helper and workflow
-only; nothing inside the packages). CI on d6521b6 (run 51702172846) passed all eight jobs, Linux and Windows.
+Windows refused the second writer. 36d9436 gives each test process its own log file (test helper and workflow
+only; nothing inside the packages). CI on 36d9436 (run 51702172846) passed all eight jobs, Linux and Windows.
 
 ### Published (2026-12-24)
 
@@ -193,7 +193,7 @@ compliance. They stay open in [preview-4-compliance-review.md](preview-4-complia
 
 | Where | What | Checked afterwards |
 |---|---|---|
-| Git | tag `v1.0.0-preview.4` on 058db2f | the tag answers on GitHub |
+| Git | tag `v1.0.0-preview.4` on 4198542 | the tag answers on GitHub |
 | npm | `contexus@1.0.0-preview.4`, under the tag `next` (`latest` is still 1.0.0-preview.1, the owner's to move) | the published file has the SHA-256 above; `npx … init` and `npx … mcp` (10 tools) and `npm install` ran from the registry |
 | NuGet | `Contexus` 1.0.0-preview.4 | README and icon inside are the repository's; `dnx … init`, `dnx … mcp` (10 tools) and `dotnet tool install` ran from nuget.org. nuget.org signs the file, so its SHA-256 is `92a0cf54d681192f76724cce315bd01806e23e9db42cfa08022b79d1b88e7562`, not the one above |
 | MCP Registry | `io.github.krishnachaitanyaprod/contexus` 1.0.0-preview.4, with mcp-publisher 1.8.41 | the registry gives it back as active and latest, with both packages and both icons |

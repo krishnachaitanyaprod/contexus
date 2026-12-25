@@ -36,7 +36,7 @@ compiler, and the core with the TypeScript compiler). At 1.0.0-preview.3: npm 37
 ## macOS
 
 macOS is validated locally, not CI-validated: CI runs Linux and Windows only. For 1.0.0-preview.3 (the commit after
-8b4d31c, where only this file, `docs/details.md` and `ci.yml` changed) on one Mac (macOS 27.2, Apple silicon;
+5cda7f6, where only this file, `docs/details.md` and `ci.yml` changed) on one Mac (macOS 27.2, Apple silicon;
 Node.js 24.14, .NET SDK 10.0.401, whose runtime ran both the .NET 8 and the .NET 10 build), on 2026-12-23:
 
 | Check | Result |
@@ -48,7 +48,7 @@ Node.js 24.14, .NET SDK 10.0.401, whose runtime ran both the .NET 8 and the .NET
 | `scripts/clean-machine-check.sh …` (docker through Colima) | passed: Node.js without .NET, .NET without Node.js, no network after the install |
 | `npm publish --dry-run --tag next` | 57 files, 379.6 kB packed; nothing sent |
 
-For 1.0.0-preview.4 (branch `preview-4`; CI passed on all eight jobs, Linux and Windows, in run 51694093730 on afa71b6 and again in run 51702172846 on d6521b6, after the merge into `main`) on the same Mac, on 2026-12-24:
+For 1.0.0-preview.4 (branch `preview-4`; CI passed on all eight jobs, Linux and Windows, in run 51694093730 on 61b2339 and again in run 51702172846 on 36d9436, after the merge into `main`) on the same Mac, on 2026-12-24:
 
 | Check | Result |
 |---|---|
