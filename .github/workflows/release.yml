@@ -93,7 +93,7 @@ jobs:
         if: inputs.npm
         run: |
           npm install -g npm@latest   # Trusted Publishing needs npm 11.5.1 or later
-          npm publish "pkg/contexus-$VERSION.tgz" --tag "$NPM_TAG"
+          npm publish "./pkg/contexus-$VERSION.tgz" --tag "$NPM_TAG"
 
       # The entry is server.json as it is at the tag. The registry checks that both packages are public and carry the name.
       - uses: actions/checkout@v4
