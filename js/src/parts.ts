@@ -15,7 +15,7 @@ export const JsCovers: Covers = {
 /** What the .NET reader covers, for a store it wrote before it said so itself. */
 export const DotnetCovers: Covers = {
   source: '\\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$',
-  watched: '(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|packages\\.lock\\.json|\\.env(\\.[^/]+)?)$',
+  watched: '(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|packages\\.lock\\.json|appsettings[^/]*\\.json|local\\.settings\\.json|launchSettings\\.json|(web|app)(\\.[^/]+)?\\.config|[^/]+\\.sql|\\.env(\\.[^/]+)?)$',
   skip: ['bin', 'obj', 'node_modules', '.git', '.ctx'],
 };
 

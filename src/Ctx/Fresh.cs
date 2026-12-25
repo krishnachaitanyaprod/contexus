@@ -16,8 +16,9 @@ public static partial class Fresh
 
     [GeneratedRegex(@"\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$", RegexOptions.IgnoreCase)]
     private static partial Regex Source();
-    // Files that shape the facts without being read as code: projects, solutions, build settings.
-    [GeneratedRegex(@"(^|/)([^/]+\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\.json|nuget\.config|packages\.config|packages\.lock\.json)$", RegexOptions.IgnoreCase)]
+    // Files that shape the facts without being read as code: projects, solutions, build settings, and the settings and
+    // SQL files the reader takes facts from (a new appsettings.Development.json is a change, like a new source file).
+    [GeneratedRegex(@"(^|/)([^/]+\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\.json|nuget\.config|packages\.config|packages\.lock\.json|appsettings[^/]*\.json|local\.settings\.json|launchSettings\.json|(web|app)(\.[^/]+)?\.config|[^/]+\.sql)$", RegexOptions.IgnoreCase)]
     private static partial Regex Project();
     [GeneratedRegex(@"(^|/)\.env(\.[^/]+)?$")]
     private static partial Regex Env();
@@ -26,7 +27,7 @@ public static partial class Fresh
 
     /// <summary>What a file must look like to change this reader's facts, for the check before each answer, which is
     /// made from the store by code that knows no reader: the patterns above, as the store keeps them.</summary>
-    public const string Covers = """{"source":"\\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$","watched":"(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|packages\\.lock\\.json|\\.env(\\.[^/]+)?)$","skip":["bin","obj","node_modules",".git",".ctx"]}""";
+    public const string Covers = """{"source":"\\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$","watched":"(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|packages\\.lock\\.json|appsettings[^/]*\\.json|local\\.settings\\.json|launchSettings\\.json|(web|app)(\\.[^/]+)?\\.config|[^/]+\\.sql|\\.env(\\.[^/]+)?)$","skip":["bin","obj","node_modules",".git",".ctx"]}""";
 
     static bool Skipped(string p) => p.Split('/').Any(x => x is "bin" or "obj" or "node_modules" or ".git" or ".ctx");
 

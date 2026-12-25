@@ -151,6 +151,20 @@ export function maskCodeDotnet(line: string): string {
   return line.replace(/[A-Za-z_][A-Za-z0-9_]*\s*[=:]\s*"[^"]*"/g, m => text(m));
 }
 
+/**
+ * A name on one line. Text of the repository is printed inside replies and pages line by line: a route path or a
+ * string with line breaks in it could otherwise write lines that look like the tool's own (a heading, a note).
+ * A line break is shown as the two characters \\n, any other control character as a space.
+ */
+export function oneLine(s: string): string {
+  return /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(s) ? s.replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, '\\n').replace(/[\u0000-\u001f\u007f]/g, ' ') : s;
+}
+
+/** The same for a value kept beside a fact: line breaks become spaces. */
+function flat(s: string): string {
+  return /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(s) ? s.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, ' ') : s;
+}
+
 /** A card number wherever it stands: digits that pass the check every card number passes. */
 function cards(s: string): string {
   return /\d{4}/.test(s) ? s.replace(CardLike, m => (luhn(m) ? Mark : m)) : s;
@@ -178,7 +192,7 @@ export function apply(facts: Facts, root: string): number {
   // (/api/users/4111111111111111) would otherwise be kept as the name of the route.
   const renamed = new Map<string, string>();
   for (const e of [...facts.entities.values()]) {
-    const id = inName(e.id), name = inName(e.name);
+    const id = oneLine(inName(e.id)), name = oneLine(inName(e.name));
     if (id === e.id && name === e.name) continue;
     facts.entities.delete(e.id);
     e.name = name;
@@ -202,13 +216,13 @@ export function apply(facts: Facts, root: string): number {
     for (const key of Object.keys(attrs)) {
       const v = attrs[key];
       if (typeof v === 'string') {
-        const t = cards(text(v, root));
+        const t = flat(cards(text(v, root)));
         if (t !== v) attrs[key] = t;
         hit ||= t.includes(Mark);
       } else if (Array.isArray(v)) {
         for (let i = 0; i < v.length; i++) {
           if (typeof v[i] !== 'string') continue;
-          v[i] = cards(text(v[i] as string, root));
+          v[i] = flat(cards(text(v[i] as string, root)));
           hit ||= (v[i] as string).includes(Mark);
         }
       }

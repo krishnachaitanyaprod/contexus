@@ -22,7 +22,7 @@ export const IgnoreNeighbours = "# Written by `contexus link` from the other ser
 
 /** boundary: a hash of the doors as read, so a later reader can tell whether that side has changed since the link was made. */
 interface Service { name: string; source: string; at: string | null; doors: Door[]; problem: string | null; self: boolean; boundary?: string; folder?: boolean }
-interface Hit { from: Service; call: Door; to: Service; serve: Door; exact: boolean }
+interface Hit { from: Service; call: Door; to: Service; serve: Door; exact: boolean; /** The host the call goes to, when it names none of the services matched: the path alone agrees. */ otherHost?: string }
 
 export interface LinkResult { page: string; listed: number; read: number; outgoing: number; incoming: number; unmatched: number; problems: string[]; external: number }
 
@@ -346,7 +346,7 @@ function linksJson(services: Service[], hits: Hit[], unmatched: Door[]): string 
     const other = out ? h.to : h.from;
     // What the other side's code does with it, as its boundary file says: carried, not worked out here.
     const theirs = out ? h.serve : h.call;
-    links.push({ dir: out ? 'out' : 'in', kind: h.call.kind, exact: h.exact, here: side(out ? h.call : h.serve),
+    links.push({ dir: out ? 'out' : 'in', kind: h.call.kind, exact: h.exact, ...(h.otherHost ? { host_names_another: h.otherHost } : {}), here: side(out ? h.call : h.serve),
       there: { service: other.name, ...side(theirs), ...(theirs.does?.length ? { does: theirs.does, does_more: theirs.does_more } : {}),
         ...(theirs.reads_recorded ? { reads_recorded: true } : {}), ...(theirs.carries?.length ? { carries: theirs.carries, carries_more: theirs.carries_more } : {}),
         ...(theirs.handed_on?.length ? { handed_on: theirs.handed_on } : {}) },
@@ -389,12 +389,16 @@ function match(services: Service[]): { hits: Hit[]; unmatched: Door[] } {
       const candidates = servesByKind.get(call.kind) ?? [];
       let scored = candidates.map(x => ({ ...x, score: score(call, x.door) })).filter(x => x.score >= 0);
       if (scored.some(x => x.service === from)) continue;
-      const exact = scored.length > 0;
+      let exact = scored.length > 0;
       if (!exact) scored = candidates.filter(x => x.service !== from && possible(call, x.door)).map(x => ({ ...x, score: 0 }));
+      let otherHost: string | undefined;
       if (call.host !== null) {
         const host = letters(call.host);
         const named = scored.filter(x => { const n = letters(x.service.name); return n.length >= 3 && host.includes(n); });
         if (named.length > 0) scored = named;
+        // http://inventory.internal/items matched to a service that is not named inventory, because it too serves /items:
+        // the same path on another host is not the same route. Kept, and said to be only possible, with the host.
+        else if (scored.length > 0 && /[a-z]/i.test(call.host) && !/^(localhost|host\.docker\.internal|example\.(com|org|net))$|\{|\}|^\[|^\d+(\.\d+){3}$/i.test(call.host.replace(/:\d+$/, ''))) { exact = false; otherHost = call.host; }
       }
       const best: typeof scored = [];
       for (const s of new Set(scored.map(x => x.service))) {
@@ -402,7 +406,7 @@ function match(services: Service[]): { hits: Hit[]; unmatched: Door[] } {
         const max = Math.max(...g.map(y => y.score));
         best.push(...g.filter(y => y.score === max));
       }
-      for (const b of best) hits.push({ from, call, to: b.service, serve: b.door, exact });
+      for (const b of best) hits.push({ from, call, to: b.service, serve: b.door, exact, ...(otherHost ? { otherHost } : {}) });
       if (best.length === 0 && from.self) unmatched.push(call);
     }
   return { hits, unmatched };
@@ -431,6 +435,7 @@ function pageText(self: Service, services: Service[], hits: Hit[], unmatched: Do
     out.push(s.problem !== null ? `| ${s.name} | ${s.source} | **not read**: ${s.problem} | | |`
       : `| ${s.name}${s.self ? ' (this repository)' : ''} | ${s.source} | ${s.at ?? 'its own `.ctx/`'} | ${s.doors.filter(d => d.dir === 'serves').length} | ${s.doors.filter(d => d.dir === 'calls').length} |`);
   const sure = (h: Hit) => h.exact ? (h.serve.partial || h.serve.inferred ? ' (the served route was worked out, not written in full)' : '')
+    : h.otherHost ? ` (**possible**: the path agrees, but the call goes to ${h.otherHost}, a host that does not name this service)`
     : h.call.kind === 'message' ? ' (matched by the name of the message class: each service has its own copy of it)'
     : ' (**possible**: only the end of the path or the short name agrees)';
   const section = (title: string, intro: string, list: Hit[], other: (h: Hit) => Service, line: (h: Hit) => string) => {

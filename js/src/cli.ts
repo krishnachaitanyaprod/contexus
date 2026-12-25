@@ -231,7 +231,7 @@ async function snapshot(args: string[]): Promise<number> {
  * `contexus retrieve <tool> key=value ...`: the tools of the MCP server from a terminal. A value with commas is a
  * list for list arguments. A first word that is not key=value is what the tool is about (the task, for context).
  */
-function retrieve(args: string[]): number {
+async function retrieve(args: string[]): Promise<number> {
   const [name, ...rest] = args;
   const all = () => `contexus retrieve <tool> key=value ...   (contexus retrieve <tool> --help for one tool)\n\n${tools.Tools.map(t => `  ${tools.usage(t)}\n    ${t.description.split('. ')[0]}.`).join('\n')}\n\nEvery tool also takes repo=<folder>; asked from a folder inside a repository, the store at its top answers.`;
   if (!name || name === '--help' || name === 'help') { say(all()); return name ? 0 : 1; }
@@ -252,6 +252,9 @@ function retrieve(args: string[]): number {
     if (tool.name === 'context') a[first] = bare.join(' ');
     else { a[first] = bare[0]; if (bare[1] !== undefined) { if (a.to !== undefined) { tell(`contexus: ${bare[1]} is not key=value.\n  ${tools.usage(tool)}`); return 1; } a.to = bare[1]; } }
   }
+  // As the questions do (callers, flow): code that changed since a quick read is read again first, so the answer is
+  // about the code as it is. Not for a question about a commit, which is answered from that commit's own files.
+  if (tool && !tool.raw && a.rev === undefined) await freshen(tools.locate(longPath(resolve(typeof a.repo === 'string' ? a.repo : '.'))).root, true);
   const r = tools.call(name, a, resolve('.'));
   // Asked for JSON, a reply that could not be made is JSON on the output too; the exit code is as it always was.
   (r.failed && !r.structured ? tell : say)(r.text);
@@ -265,6 +268,17 @@ function retrieve(args: string[]): number {
 async function ask(command: string, args: string[]): Promise<number> {
   const at = args.indexOf('--in');
   const folder = resolve(at >= 0 && at + 1 < args.length ? args[at + 1] : '.');
+  const stale = await freshen(folder, false);
+  // brief is a rendering of the retrieval tools, which say themselves what changed since the read.
+  if (command === 'brief') return briefing.run(args, say, tell);
+  return query.run(command, args, say, tell, stale);
+}
+
+/**
+ * Before an answer: when files changed since the last read and that read was quick, the code is read again first.
+ * A longer read goes on in the background. What is still out of date is handed back, for the note on the answer.
+ */
+async function freshen(folder: string, quiet: boolean): Promise<fresh.Stale | null> {
   let stale: fresh.Stale | null = null;
   try { stale = fresh.check(folder, version()); } catch { /* a failed check never stops an answer */ }
   // A read with the build ran what the repository's project files define, because the person asked for it. It is
@@ -275,7 +289,7 @@ async function ask(command: string, args: string[]): Promise<number> {
     if (release !== null) {
       try {
         const what = stale.version !== null ? `the last read was made by Contexus ${stale.version}` : `${plural(stale.changed.length, 'file')} changed since the last read`;
-        tell(`contexus: ${what}; reading the code again first.`);
+        if (!quiet) tell(`contexus: ${what}; reading the code again first.`);
         if (await indexer.run(folder, version(), () => {}, { only: stale.engines }) !== null) stale = null;
       } catch { /* answered from the last read, with the note */ } finally {
         release();
@@ -284,9 +298,7 @@ async function ask(command: string, args: string[]): Promise<number> {
   }
   // A longer read is not waited for: it goes on in the background, and this answer comes from the last read.
   if (stale !== null && !built) stale.reading = fresh.readInBackground(folder) ?? undefined;
-  // brief is a rendering of the retrieval tools, which say themselves what changed since the read.
-  if (command === 'brief') return briefing.run(args, say, tell);
-  return query.run(command, args, say, tell, stale);
+  return stale;
 }
 
 /** The read lock for a read nobody asked for: when it cannot be had for any reason, the answer comes from the last read. */
@@ -455,7 +467,7 @@ async function read(root: string, o: { json: boolean; force: boolean; build: boo
     const ws = js.workspaces.map(w => `${w.tools.join(', ')}${w.packageManager ? ` with ${w.packageManager}` : ''}`);
     say(`${both ? 'JS/TS:    ' : 'Projects: '}${js.projects} package${js.projects === 1 ? '' : 's'}${ws.length > 0 ? ` (workspace: ${ws.join('; ')})` : ''}`);
   }
-  say(`Facts:    ${f.entities.size} entities, ${f.edges.size} edges, ${f.gaps.size} gaps, from ${f.files.size} files${js && js.skipped > 0 ? ` (${js.skipped} left out: bundled or minified, see .ctx/gaps.md)` : ''}`);
+  say(`Facts:    ${f.entities.size} entities, ${f.edges.size} edges, ${f.gaps.size} gaps, from ${f.files.size} files${js && js.skipped > 0 ? ` (${js.skipped} left out, each with its reason in .ctx/gaps.md)` : ''}`);
   say(`Wrote:    ${result.outDir} (${result.pages} Markdown pages and store.db) in ${seconds.toFixed(1)}s`);
   if (masked > 0) say(`Masked:   ${masked} values that looked like secrets or personal data were left out (listed in .ctx/gaps.md)`);
   for (const n of h.not_read) say(`Not read: ${n.engine === 'dotnet' ? 'the C# and Visual Basic code here' : `the ${n.engine} code here`}, because ${n.why}. What is in .ctx/ is the rest of the repository only.`);
@@ -514,6 +526,12 @@ async function link(args: string[]): Promise<number> {
       if (!asJson) say('No other services are listed in .ctx/services.txt yet.');
       openReport(folder, asJson);
       return outside.open(folder).length === 0 ? 0 : 1;
+    }
+    // Only what can be read is kept in the list: a folder that is here, or a git address over https or ssh.
+    const wrong = args.filter(a => linker.gitAddress(a) === null && !(existsSync(resolve(folder, a)) && statSync(resolve(folder, a)).isDirectory()));
+    if (wrong.length > 0) {
+      tell(`contexus: ${wrong.map(w => JSON.stringify(w)).join(', ')} ${wrong.length === 1 ? 'is' : 'are'} neither a folder on this machine nor an https or ssh git address. Nothing was added to .ctx/services.txt.`);
+      return 1;
     }
     const log = asJson ? tell : say;
     log(`Linking ${folder}`);

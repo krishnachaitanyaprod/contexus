@@ -244,7 +244,10 @@ function answer(command: string, args: string[], out: Out, err: Out): number {
       default: return sql(c, term, limit ?? 200);
     }
   } catch (e) {
-    err(`contexus: ${(e as Error).message}`);
+    const m = (e as Error).message;
+    // An empty or cut-off store file is not a question's fault: said as what it is, with what repairs it.
+    if (command !== 'sql' && /no such table|malformed|not a database/i.test(m)) { err(`contexus: the store under .ctx is damaged or incomplete (${m}). Run \`contexus index --force\` to read the code again.`); return 2; }
+    err(`contexus: ${m}`);
     if (command === 'sql')
       for (const t of ['entities', 'edges', 'gaps'])
         try { err(`  ${t}: ${(db.prepare(`SELECT group_concat(name, ', ') AS c FROM pragma_table_info('${t}')`).get() as { c: string }).c}`); } catch { /* ignore */ }

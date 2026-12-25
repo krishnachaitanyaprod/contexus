@@ -41,6 +41,7 @@ export interface Kept { row: versions.RevisionRow; commit: string; asked: string
 
 /** 3: as Milestone 1 wrote it. 4: edge ids hold no line. Both are read; only 4 can be kept as a revision. */
 export const SupportedSchema = ['3', '4', '5'];
+const EnvFile = /(^|\/)\.env(\.[^/]+)?$/;
 const CodeFile = /\.(cs|vb|cshtml|razor|ts|tsx|js|jsx|mjs|cjs|mts|cts|vue|svelte|sql|prisma)$/i;
 const sha1 = (b: Buffer) => createHash('sha1').update(b).digest('hex');
 const json = (s: string | null): Record<string, unknown> => { try { return s ? JSON.parse(s) as Record<string, unknown> : {}; } catch { return {}; } };
@@ -230,6 +231,8 @@ export class Store {
     const fresh: string[] = [];
     let whole = false;
     const split = (s: string) => s.split('\0').filter(x => x.length > 0);
+    let watch: Record<string, string> = {};
+    try { watch = JSON.parse(this.meta.watched ?? '{}') as Record<string, string>; } catch { /* an older store */ }
     const diff = commit ? this.git('diff', '--name-only', '-z', '--no-renames', '--relative', commit) : null;
     const untracked = diff !== null ? this.git('ls-files', '-z', '--others', '--exclude-standard') : null;
     if (diff !== null && untracked !== null) {
@@ -237,6 +240,8 @@ export class Store {
       for (const p of new Set([...split(diff), ...split(untracked), ...this.edited])) {
         if (p.startsWith('.ctx/')) continue;
         if (this.files.has(p)) { if (this.stateOf(p) === 'stale') changed.add(p); }
+        // A file the read took in without keeping it as a code file (a schema, a file left out as too large): changed only when it differs from then.
+        else if (p in watch) { if (!EnvFile.test(p) && watch[p] !== 'unreadable' && this.fingerprint(p) !== watch[p]) changed.add(p); }
         else if (CodeFile.test(p) && !/(^|\/)(node_modules|bin|obj|dist)\//.test(p) && existsSync(join(this.root, p))) fresh.push(p);
       }
     }
