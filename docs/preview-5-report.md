@@ -164,7 +164,7 @@ Windows and Linux: see section 7.
 
 ## 6. Release readiness
 
-See section 7 for the state after your approval. Publishing is held until you say so.
+Published on 2026-12-25: see section 8. Section 7 is what was done between the approval and the release.
 
 - `README.md`, `js/README.md` and `server.json` already name preview.5 on the branch; they are right only once the
   packages are published.
@@ -202,6 +202,41 @@ jobs: .NET, JS on Node 22 and 24, and the install check, each on Linux and on Wi
 
 **Not done:** the real-site check of the sign-in question (it needs you at the browser), and a real revocation of
 access. The agent comparison was not run again.
+
+## 8. Published (2026-12-25)
+
+The code released is commit 7ab5b06, tagged `v1.0.0-preview.5`: CI run 51728824609 passed all eight jobs on it
+(Linux and Windows), and the two files below were built from it and passed the install check with upgrades from
+preview.4 before they were sent.
+
+| Where | What | Checked afterwards |
+|---|---|---|
+| Git | `main` holds the release; tag `v1.0.0-preview.5` on 7ab5b06 | |
+| npm | `contexus@1.0.0-preview.5`, published by the owner; `latest` points to it | the file npm serves has the SHA-256 of the validated one, `804dd027…91544d44`; `npx -y contexus@1.0.0-preview.5` and `@latest` ran from the registry: version, `index`, and the MCP server (10 tools, `impact` answered) |
+| NuGet | `Contexus` 1.0.0-preview.5, sent by the release workflow (run 51732243260) with Trusted Publishing; no key is stored | `dotnet tool install` from nuget.org; version, `index`, and the MCP server (10 tools, `impact` answered). nuget.org signs the file, so its SHA-256 there is not the validated file's `483e6f61…555ac41e`; the workflow checked that sum before sending |
+| MCP Registry | `io.github.krishnachaitanyaprod/contexus` 1.0.0-preview.5, by the release workflow with the job's own identity (run 51733670479) | the registry gives it back as active and latest, with both packages |
+| GitHub | the release for the tag, as a pre-release, with both files and `SHA256SUMS` attached | |
+
+**Preview.4 marked as superseded**, each with the reason (a sync from a second repository on the same site deletes
+the first one's documents and history from the local store): its release notes in the repository, its GitHub
+release, the MCP Registry (status deprecated, run 51733835791) and nuget.org (deprecated; nuget.org says the mark
+can take some hours to show).
+
+**Publishing without stored keys.** `.github/workflows/release.yml` is started by a person for one tag. It builds
+nothing: it takes the files attached to the GitHub release, checks them against `SHA256SUMS`, and sends them.
+nuget.org trusts that file in this repository through a Trusted Publishing policy on the owner's account (new
+versions of `Contexus` only); the nuget.org user name is the repository variable `NUGET_USER`.
+
+**Not done, and why:**
+
+- npm Trusted Publishing is not set up. The workflow's npm step is written, but npmjs.com asks for the owner's
+  security key to open the package's settings. There: Settings, Trusted publishing, GitHub Actions; user
+  `krishnachaitanyaprod`, repository `contexus`, workflow file `release.yml`, no environment, `npm publish` and
+  `npm dist-tag` allowed. The npm documentation also asks that `package.json` name the repository; `js/package.json`
+  does not, so the next release needs that line before npm will accept the workflow. The step is untested until then.
+- npm still has `next` on preview.4, and preview.4 is not marked deprecated on npm: both commands ask for the
+  owner's one-time password.
+- The sign-in question was not tried against the real Atlassian site, nor a real revocation of access.
 
 ## Where things are
 
