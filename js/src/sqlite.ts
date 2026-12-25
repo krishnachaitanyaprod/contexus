@@ -6,11 +6,14 @@ process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
   return (emit as (...a: unknown[]) => void)(warning, ...rest);
 }) as typeof process.emitWarning;
 
+import * as place from './place.js';
+
 const sqlite = await import('node:sqlite');
 export const DatabaseSync = sqlite.DatabaseSync;
 export type Database = InstanceType<typeof sqlite.DatabaseSync>;
 
 export function openReadOnly(path: string): Database {
+  place.checkFile(path);
   return new DatabaseSync(path, { readOnly: true });
 }
 
@@ -19,6 +22,7 @@ export function openReadOnly(path: string): Database {
  * link to something the store does not hold, where a row-by-row check would only say that one failed.
  */
 export function openForWriting(path: string): Database {
+  place.checkFile(path);
   return new DatabaseSync(path, { enableForeignKeyConstraints: false });
 }
 

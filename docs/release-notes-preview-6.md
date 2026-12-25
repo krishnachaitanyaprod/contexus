@@ -32,7 +32,7 @@ language, integration or tool.
    left out with a gap and the rest is read. A file that cannot be opened is left out with a gap too.
 10. A `.ctx` folder that cannot be written made `init` wait for ever; an empty leftover `.ctx/reading.lock` made `index`
     wait for ever. The first is said at once. The second is taken over after three seconds. No wait for another read
-    is longer than 20 minutes (`CONTEXUS_LOCK_WAIT_SECONDS`).
+    is longer than 20 minutes (`CONTEXUS_LOCK_WAIT_SECONDS`); then the command stops and names the process.
 11. Stopping `contexus index` left its second process running. It ends with the first.
 12. `.ctx` as a file, a repository folder that cannot be written, and an empty `store.db` gave a stack trace or
     "no such table". Each gives a sentence that says what is wrong and what to do.
@@ -58,6 +58,17 @@ language, integration or tool.
 20. When the code changed, a tool's reply says so and the code is read again in the background for the next question.
     The tools themselves stay read-only: they never write while answering.
 
+## Links and locks
+
+27. **A link in place of `.ctx` made `index` write outside the repository** (git keeps links, so a repository can
+    carry one): pages were written over the files where the link pointed, and a link in place of `store.db` answered
+    from another repository's facts. Nothing is read or written through a link at `.ctx` or inside it; the command
+    says which link and stops. A services list that names `/` or `..` no longer opens every store under it: a listed
+    service is the one repository at that folder.
+28. **A read that took longer than ten minutes could have its lock taken by another command.** A lock whose process
+    is running is never taken over, however old. One whose process has ended is taken over at once, and commands that
+    find it together remove it one at a time, so the second cannot remove the lock the first has just taken.
+
 ## Smaller and cheaper
 
 21. The list of tools is 10.9 KB (was 22.8 KB): shared parameters are described once in the server's instructions, and
@@ -67,7 +78,7 @@ language, integration or tool.
 22. The NuGet package carries the shared core once (it was packed for each target framework) and SQLite for the
     platforms the .NET SDK is offered on: Linux x64, arm64, arm and musl x64 and arm64; macOS x64 and arm64; Windows x64,
     arm64 and x86. Its description says it needs Node.js 22.13 or newer.
-23. The npm package's built files carry no comments.
+23. The npm package's built files carry no comments, and its page on npm links to the repository and its README.
 
 ## Setup
 
@@ -98,5 +109,9 @@ language, integration or tool.
 
 ## Checks
 
-JavaScript: 274 tests of 274. .NET: 251 of 251 on .NET 8 and on .NET 10. Thirteen of the JavaScript tests and two of
+JavaScript: 276 tests of 276. .NET: 251 of 251 on .NET 8 and on .NET 10. Fifteen of the JavaScript tests and two of
 the .NET tests are new, from the break test (`js/test/break.test.js`, `test/Ctx.Tests/BreakTests.cs`).
+
+Documents on upgrade: the code that keeps Jira and Confluence documents is the same as in preview.5. A store written
+by the earlier versions (13 documents, 23 versions, 47 syncs) was opened and asked by this version, now and at a past
+time; every row of every table was the same afterwards.

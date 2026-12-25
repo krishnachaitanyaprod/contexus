@@ -9,6 +9,7 @@ import * as render from './render.js';
 import { Kept, Store, StoreError } from './store.js';
 import * as status from '../status.js';
 import * as fresh from '../fresh.js';
+import * as place from '../place.js';
 import * as versions from '../versions/db.js';
 import * as history from '../versions/history.js';
 import * as cmp from '../versions/compare.js';
@@ -276,7 +277,9 @@ function allowed(asked: string, defaultRoot: string): boolean {
     for (const l of readFileSync(join(base, '.ctx', 'services.txt'), 'utf8').split(/\r?\n/)) {
       const t = l.replace(/#.*$/, '').trim();
       if (t.length === 0 || /^[a-z][a-z0-9+.-]*:\/\/|^[\w.-]+@[\w.-]+:/i.test(t)) continue;
-      if (under(a, real(resolve(base, t)))) return true;
+      // A listed service is one repository: the store that would answer is the one at that folder, not anything under
+      // a folder the list names (a list that names / or .. does not open the machine).
+      if (real(locate(a).root) === real(resolve(base, t))) return true;
     }
   } catch { /* no list */ }
   return (process.env.CONTEXUS_ALLOW_REPOS ?? '').split(delimiter).filter(Boolean).some(d => under(a, real(d)));
@@ -293,6 +296,8 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
   if (confined && str(args, 'repo') && !allowed(asked, defaultRoot))
     return { text: `repo=${str(args, 'repo')} is outside the repository this server was started in. It answers for that repository, the folders inside it and the folders listed in its .ctx/services.txt; for another repository, list it there (\`contexus link <folder>\`) or start a server in it.`, failed: true, why: 'wrong_use' };
   const { root, searched } = locate(asked);
+  // A link in place of .ctx or of its store would answer from another repository's facts.
+  try { place.check(root, 'read'); } catch (e) { return { text: (e as Error).message, failed: true, why: 'failed' }; }
   // Asked from a folder inside the repository: paths given from there are the repository's paths with that folder in front.
   const inside = root === asked ? '' : relative(root, asked).replace(/\\/g, '/');
   if (inside) {

@@ -10,6 +10,7 @@ import { ordinal } from './facts.js';
 import * as routes from './routes.js';
 import * as outside from './outside.js';
 import * as gitSafe from './git.js';
+import * as place from './place.js';
 
 // `contexus link`: matches this repository's calls with the services listed in .ctx/services.txt.
 // Only each service's committed .ctx/boundary.json is fetched, never its code.
@@ -32,6 +33,7 @@ let readFolderCode: FolderReader | null = null;
 export function useFolderReader(reader: FolderReader): void { readFolderCode = reader; }
 
 export async function run(root: string, add: string[], log: (s: string) => void): Promise<LinkResult> {
+  place.check(root, 'write');
   root = resolve(root);
   const ctx = join(root, '.ctx');
   const own = join(ctx, BoundaryName);

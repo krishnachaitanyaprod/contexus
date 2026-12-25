@@ -7,6 +7,7 @@ import { plural } from './facts.js';
 import * as boundary from './boundary.js';
 import * as doctor from './doctor.js';
 import * as fresh from './fresh.js';
+import * as place from './place.js';
 import * as help from './help.js';
 import * as harvest from './harvest.js';
 import * as indexer from './indexer.js';
@@ -43,6 +44,7 @@ export async function main(argv: string[]): Promise<number> {
     // Whatever went wrong, a person gets a sentence and a status, never a stack of the tool's own files.
     if (process.env.CTX_TRACE === '1') throw e;
     const err = e as NodeJS.ErrnoException;
+    if (e instanceof place.PlaceError) { tell(`contexus: ${err.message}`); return 1; }
     if (e instanceof fresh.LockError) { tell(`contexus: ${err.message}.`); return 1; }
     const at = typeof err.path === 'string' ? err.path : null;
     if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS') { tell(`contexus: ${at ?? 'a file or folder'} cannot be ${/\.ctx([\\/]|$)/.test(at ?? '') || err.syscall === 'mkdir' ? 'written: the context folder (.ctx) is read-only or belongs to another user' : 'opened: no permission'}.`); return 1; }
@@ -423,7 +425,7 @@ async function read(root: string, o: { json: boolean; force: boolean; build: boo
   } catch (e) {
     const err = e as NodeJS.ErrnoException;
     if (e instanceof harvest.HarvestError) { tell(`contexus: ${err.message}`); return 2; }
-    if (e instanceof fresh.LockError || err.code !== undefined && !/^ERR_/.test(err.code)) throw e;   // said by main, with the path it is about
+    if (e instanceof fresh.LockError || e instanceof place.PlaceError || err.code !== undefined && !/^ERR_/.test(err.code)) throw e;   // said by main, with the path it is about
     if (process.env.CTX_TRACE === '1') throw e;
     tell(`contexus: stopped by an error in the tool itself: ${err.name}: ${redact.text(err.message, root)}`);
     tell('     Run it again with CTX_TRACE=1 to see where, and report it with that output.');

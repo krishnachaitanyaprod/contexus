@@ -71,7 +71,7 @@ test('a file with a syntax error is a gap, and "nothing calls it" names what cou
 test('a route path with line breaks in it is one line wherever it is shown', () => {
   const names = run(app, 'sql', "select count(*) from entities where name like '%' || char(10) || '%'").stdout.trim().split('\n');
   assert.equal(names[1], '0');
-  const reply = mcp(app, call(1, 'resolve', { query: 'SYSTEM NOTE' }))[0].result.content[0].text;
+  const reply = mcp(app, call(1, 'resolve', { entity: 'SYSTEM NOTE' }))[0].result.content[0].text;
   assert.doesNotMatch(reply, /^SYSTEM NOTE/m);
   assert.doesNotMatch(reply, /^unresolved \(0\)$/m);
 });
@@ -220,4 +220,108 @@ test('started through npx, init writes an entry the agent can start', () => {
   assert.equal(entry.command, 'npx');
   assert.deepEqual(entry.args.slice(0, 2), ['-y', `contexus@${JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8')).version}`]);
   assert.equal(entry.args.at(-1), 'mcp');
+});
+
+test('a link in place of .ctx, of its store or of a page is never read or written through', { skip: process.platform === 'win32' }, async () => {
+  const { symlinkSync, existsSync } = await import('node:fs');
+  const files = { 'package.json': '{ "name": "h" }', 'src/a.ts': 'export const h = 1;\n' };
+  const outside = repo('outside-folder', { 'README.md': 'mine\n', 'target.txt': 'precious\n' });
+  const other = repo('other-repo', { 'package.json': '{ "name": "o" }', 'src/o.ts': 'export const secretOther = 1;\n' });
+  assert.equal(run(other, 'index', '.').status, 0);
+
+  // .ctx itself a link: nothing is written where it points.
+  const a = repo('link-ctx', files);
+  symlinkSync(outside, join(a, '.ctx'));
+  const r1 = run(a, 'index', '.');
+  assert.equal(r1.status, 1);
+  assert.match(r1.stderr, /is a link to another place/);
+  assert.deepEqual(readdirSync(outside).sort(), ['README.md', 'target.txt']);
+  assert.equal(readFileSync(join(outside, 'README.md'), 'utf8'), 'mine\n');
+
+  // A page or a folder inside .ctx a link: the same.
+  const b = repo('link-page', files);
+  assert.equal(run(b, 'index', '.').status, 0);
+  rmSync(join(b, '.ctx', 'boundary.md'), { force: true });
+  symlinkSync(join(outside, 'target.txt'), join(b, '.ctx', 'boundary.md'));
+  assert.equal(run(b, 'index', '.', '--force').status, 1);
+  assert.equal(readFileSync(join(outside, 'target.txt'), 'utf8'), 'precious\n');
+
+  // The store a link to another repository's store: not answered from, by the command line or the server.
+  const c = repo('link-store', files);
+  assert.equal(run(c, 'index', '.').status, 0);
+  rmSync(join(c, '.ctx', 'store.db'));
+  symlinkSync(join(other, '.ctx', 'store.db'), join(c, '.ctx', 'store.db'));
+  const asked = mcp(c, call(1, 'resolve', { entity: 'secretOther' }))[0].result;
+  assert.equal(asked.isError, true);
+  assert.match(asked.content[0].text, /is a link to another place/);
+  assert.notEqual(run(c, 'callers', 'secretOther').status, 0);
+
+  // repo= through a link inside the repository, and a services list that names / or ..: refused. Listed itself: answered.
+  const d = repo('link-repo', files);
+  assert.equal(run(d, 'index', '.').status, 0);
+  symlinkSync(other, join(d, 'inside'));
+  const refused = (args) => { const r = mcp(d, call(1, 'resolve', { entity: 'secretOther', ...args }))[0].result; return r.isError === true && /outside the repository/.test(r.content[0].text); };
+  assert.ok(refused({ repo: 'inside' }));
+  for (const listed of ['/', '..', dirname(other)]) {
+    writeFileSync(join(d, '.ctx', 'services.txt'), listed + '\n');
+    assert.ok(refused({ repo: other }), `services.txt naming ${listed} does not open ${other}`);
+  }
+  writeFileSync(join(d, '.ctx', 'services.txt'), other + '\n');
+  assert.ok(!refused({ repo: other }));
+  assert.ok(existsSync(join(other, '.ctx', 'store.db')));
+});
+
+test('a lock whose process is running is never taken over, one whose process ended is, and commands that find it together take it one at a time', { skip: process.platform === 'win32' }, async () => {
+  const { utimesSync, existsSync } = await import('node:fs');
+  const { spawn } = await import('node:child_process');
+  const d = repo('locks', { 'package.json': '{ "name": "l" }', 'a.ts': 'export const a = 1;\n' });
+  assert.equal(run(d, 'index', '.').status, 0);
+  const file = join(d, '.ctx', 'reading.lock');
+
+  // Held by a running process for twenty minutes (a long read): left alone, and said after the wait set.
+  const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']);
+  try {
+    writeFileSync(file, String(holder.pid));
+    const old = new Date(Date.now() - 20 * 60_000);
+    utimesSync(file, old, old);
+    const r = spawnSync(process.execPath, [bin, 'index', '.', '--force'], { cwd: d, encoding: 'utf8', env: { ...env, CONTEXUS_LOCK_WAIT_SECONDS: '2' } });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, new RegExp(`process ${holder.pid}`));
+    assert.equal(readFileSync(file, 'utf8'), String(holder.pid), 'the lock is still its holder\'s');
+  } finally { holder.kill(); }
+  await new Promise(done => holder.on('exit', done));
+
+  // The same lock once its process has ended: taken over at once.
+  const r2 = run(d, 'index', '.', '--force');
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.ok(!existsSync(file));
+
+  // Six commands and a lock left by a process that ended, again and again: never two holders at once.
+  const log = join(d, 'held.log');
+  const fresh = join(here, '..', 'dist', 'fresh.js');
+  const worker = `
+    const { lock } = await import(${JSON.stringify('file://' + fresh)});
+    const { appendFileSync, writeFileSync } = await import('node:fs');
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    for (let got = 0, tries = 0; got < 12 && tries < 4000; tries++) {
+      const release = lock(${JSON.stringify(d)});
+      if (release === null) { await sleep(2); continue; }
+      appendFileSync(${JSON.stringify(log)}, 'in ' + process.pid + '\\n');
+      await sleep(3);
+      appendFileSync(${JSON.stringify(log)}, 'out ' + process.pid + '\\n');
+      // Every third time it ends as a command that was killed would: its lock stays, naming a process that is gone.
+      if (++got % 3 === 0) writeFileSync(${JSON.stringify(file)}, '999999'); else release();
+    }`;
+  writeFileSync(file, '999999');
+  const done = await Promise.all(Array.from({ length: 6 }, () => new Promise(res => {
+    const p = spawn(process.execPath, ['--input-type=module', '-e', worker], { env });
+    let err = ''; p.stderr.on('data', x => { err += x; }); p.on('exit', code => res({ code, err }));
+  })));
+  for (const x of done) assert.equal(x.code, 0, x.err);
+  const lines = readFileSync(log, 'utf8').trim().split('\n');
+  assert.equal(lines.length, 6 * 12 * 2);
+  for (let i = 0; i < lines.length; i += 2) {
+    assert.match(lines[i], /^in /, `line ${i}: ${lines.slice(Math.max(0, i - 2), i + 3).join(' | ')}`);
+    assert.equal(lines[i + 1], lines[i].replace('in', 'out'), `two holders at once near line ${i}: ${lines.slice(Math.max(0, i - 2), i + 4).join(' | ')}`);
+  }
 });

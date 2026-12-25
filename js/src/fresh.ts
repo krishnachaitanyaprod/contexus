@@ -11,6 +11,7 @@ import { SkipDirs, SourceExt, walk, Workspace } from './workspace.js';
 import { Meta, JsWatched, coveredBy, label, partsOf } from './parts.js';
 import { own as ownFingerprint, version as pkgVersion } from './fingerprint.js';
 import * as gitSafe from './git.js';
+import * as place from './place.js';
 
 /** A last read that took less than this is done again before answering; a longer one is only reported. */
 export const AutoSeconds = 5;
@@ -186,30 +187,67 @@ export function toJson(s: Stale, inAnswer: string[]): Record<string, unknown> {
  * A lock older than ten minutes is left over from a reading that was stopped, and is taken over.
  */
 export function lock(root: string): (() => void) | null {
+  place.check(root, 'write');
   const file = join(root, '.ctx', 'reading.lock');
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(file, 'wx');
       writeSync(fd, String(process.pid));
       closeSync(fd);
-      return () => { try { rmSync(file); } catch { /* already gone */ } };
+      return () => { try { if (owner(file) === process.pid) rmSync(file); } catch { /* already gone */ } };
     } catch (e) {
       // Not "it is there already": the folder cannot be written (read-only, no permission, a file where a folder should be).
       const code = (e as NodeJS.ErrnoException).code;
       if (code !== 'EEXIST' && code !== 'EISDIR') throw new LockError(code === 'ENOENT' || code === 'ENOTDIR'
         ? `${join(root, '.ctx')} is not a folder that can be written into`
         : `${join(root, '.ctx')} cannot be written into (${code ?? 'unknown error'}): it is read-only, or belongs to another user`);
-      try {
-        const st = statSync(file);
-        const age = Date.now() - st.mtimeMs;
-        // A lock that names no process (empty, a folder, not a number) is nobody's: the command that makes one writes its
-        // process id at once, so a moment is enough to know. One that names a process is left alone for ten minutes.
-        if (age > 600_000 || age > 3_000 && owner(file) === null) { rmSync(file, { recursive: true, force: true }); continue; }
-      } catch { continue; }
-      return null;
+      if (!recover(file)) return null;
     }
   }
   return null;
+}
+
+/** Whether the process is running. One of another user (EPERM) is. */
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code !== 'ESRCH'; }
+}
+
+/**
+ * Whether the lock is left behind: the process it names has ended, or it names none (empty, a folder, not a number)
+ * and is older than three seconds; the command that makes one writes its process id at once. A lock whose process is
+ * running is never left behind, however old: a long read is not taken over.
+ */
+function abandoned(file: string): boolean {
+  let age: number;
+  try { age = Date.now() - statSync(file).mtimeMs; } catch { return false; }
+  const pid = owner(file);
+  if (pid === null) return age > 3_000;
+  if (pid < 0) return false;
+  return pid !== process.pid && !alive(pid);
+}
+
+/**
+ * Removes a lock that is left behind. Two commands that both find it must not both remove "it": the second would
+ * remove the lock the first has just taken. So one at a time, under a lock of its own, and the lock is looked at
+ * again there before it is removed. Returns whether it is gone.
+ */
+function recover(file: string): boolean {
+  if (!abandoned(file)) return false;
+  const turn = `${file}.recover`;
+  let fd: number;
+  try { fd = openSync(turn, 'wx'); }
+  catch {
+    // Another command is removing it now; one that ended in the middle of that left its turn behind.
+    try { const pid = owner(turn); if (pid !== null && pid > 0 ? !alive(pid) : Date.now() - statSync(turn).mtimeMs > 30_000) rmSync(turn, { force: true }); } catch { /* gone */ }
+    return false;
+  }
+  try {
+    writeSync(fd, String(process.pid));
+    if (!abandoned(file)) return false;
+    rmSync(file, { recursive: true, force: true });
+    return true;
+  } catch { return false; }
+  finally { closeSync(fd); try { rmSync(turn, { force: true }); } catch { /* gone */ } }
 }
 
 /** The lock could not be taken for a reason waiting will not change. */
@@ -243,9 +281,6 @@ export async function lockWaiting(root: string, waiting: () => void): Promise<()
     const release = lock(root);
     if (release !== null) return release;
     const pid = owner(file);
-    let gone = false;
-    if (pid !== null && pid > 0 && pid !== process.pid) try { process.kill(pid, 0); } catch (e) { gone = (e as NodeJS.ErrnoException).code === 'ESRCH'; }
-    if (gone) { try { rmSync(file, { recursive: true, force: true }); } catch { /* taken over by another */ } continue; }
     if (Date.now() - started > MaxWaitMs)
       throw new LockError(`another command has been reading the code here for ${Math.round((Date.now() - started) / 60000)} minutes${pid !== null && pid > 0 ? ` (process ${pid})` : ''}. Stop it, or remove ${file} if it is left over, and run this again`);
     if (!said) { said = true; waiting(); }
