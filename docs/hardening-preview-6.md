@@ -19,7 +19,11 @@ regression and no sign of overfitting. What stays open is incomplete harvesting 
 is a limit on usefulness, not on safety, and is now documented.
 
 Conditions for the pilot: repositories under about 10,000 source files; .NET repositories restored before the first
-read; Jira and Confluence checked once against a real site (this phase used a stand-in server, see below).
+read. Jira and Confluence were checked read-only against the real test site in the second round (below); changes
+made on the site (new and closed stories, deletions, lost permission) were tested against the stand-in only.
+
+A second correction round followed this report on the same day. It is described in "Second round" below; where a
+number there differs from one in the sections above it, the second round is the later and better measurement.
 
 ## Against the acceptance criteria
 
@@ -27,7 +31,7 @@ read; Jira and Confluence checked once against a real site (this phase used a st
 |---|---|---|
 | No known critical security or data-loss defects | not met (S1, S2) | met. No data loss was found in either |
 | No known crashes or indefinite hangs in tested scenarios | not met (L1 crash; S2 ran for minutes) | met |
-| Accurate evidence and honest uncertainty reporting | partly: what is cited is right, but two project shapes lost their routes silently | met for routes and citations; three patterns are still absent with no gap (below) |
+| Accurate evidence and honest uncertainty reporting | partly: what is cited is right, but two project shapes lost their routes silently | met for routes and citations; the patterns still absent are listed with whether a gap says so (docs/reader-gaps.md) |
 | Reliable installation, upgrades and synchronisation | met, except an upgraded .NET store did not say so in a reply (U1) | met |
 | Unsupported capabilities explicitly documented | not met | met (docs/reader-gaps.md, "found by the hardening phase") |
 
@@ -142,7 +146,7 @@ None is a security, data-loss, crash or hang defect.
 
 | Severity | Defect |
 |---|---|
-| medium | Absent with no gap recorded: inline TypeORM `getRepository(Entity)`; ASP.NET `MapHealthChecks` and YARP `MapForwarder`; an Express app passed under a parameter name other than `app` or `router`. Documented, not fixed |
+| medium | Absent with nothing said: Mongoose `.populate`, TypeORM eager relations, rows saved through `req.user`, Passport strategies on some routes, handlers reached through domain events. Documented in docs/reader-gaps.md, not fixed. (The first version of this report listed inline TypeORM `getRepository` here: that was a wrong diagnosis. The tables are read; it is the handler of a route registered from a table that is not followed, and the reply says so.) |
 | low | `index --force` does not say that a damaged `versions.db` is still there (asking for revisions does) |
 | low | `status` reports a store that is missing a table as fine (a question says it is damaged) |
 | low | A repository deleted from disk keeps its claim on its documents until sign-out |
@@ -153,14 +157,15 @@ None is a security, data-loss, crash or hang defect.
 
 ## Limitations
 
-- **Tables are a partial picture** (about 60% of reads and 45 to 75% of writes across fifteen repositories). The
-  patterns are listed in docs/reader-gaps.md. Routes, citations and callers are much stronger.
+- **Tables are less complete than routes.** After the second round: 89% of reads and all writes on the first
+  held-out set, about two thirds on the evaluation set, where three repositories account for most misses. The
+  patterns are listed in docs/reader-gaps.md.
 - **Very large repositories** take minutes and several GB, and the first question after a read takes up to minutes.
-- **Jira and Confluence were tested against a stand-in**, written for this phase, for Atlassian's sign-in and MCP
-  server. It behaves as the product's client expects; it cannot prove what the real service does. One read-only
-  check on a real site should come before the pilot uses documents.
+- **Changes on the Atlassian side were tested against a stand-in**, written for this phase, for Atlassian's sign-in
+  and MCP server. It behaves as the product's client expects; it cannot prove what the real service does. Reading,
+  renewal of the sign-in, incremental sync, history and answers were checked on the real test site.
 - **One machine, macOS.** Windows and Linux were not run in this phase (CI was not used).
-- **Fifteen repositories** are a sample. The held-out set scored well partly because its project shapes are common ones.
+- **Nineteen repositories** are a sample. The held-out set scored well partly because its project shapes are common ones.
 
 ## Reproducing
 
@@ -172,3 +177,124 @@ Two changes were made to the scorers after the keys were written, both to read t
 the held-out keys' field names, and an entity class `XEntity` counted as table `x`, as that key itself says.
 
 Scenario list: sandbox/SCENARIOS.md, "Hardening of the published preview.6".
+
+## Second round (2026-12-25, after the first report)
+
+Asked for before a pilot: the missing table reads and writes, explicit gaps for what is not supported, the slow
+first question on a large store, the real Atlassian test site, and fresh held-out repositories.
+
+### A correction to the first measurement of tables
+
+The first round scored tables from the summary each route has in `boundary.json`. That summary stops three calls
+from the handler and at 24 lines; it is not what an agent is answered. For the same route the `slice` tool listed
+every table the key named. Tables are now scored from the `slice` tool's reply (`scripts/score-tables.mjs`), and
+the published packages were scored again the same way, so the comparison below is like for like. Two more
+corrections to the scorer, both about reading the keys: a key row for a route module names loader and action
+together and is compared with both; a route key served by several applications in one repository is asked for by
+the handler in the key's own file.
+
+### What was changed
+
+| Area | Change | Kind |
+|---|---|---|
+| Prisma | Tables reached through `include`, `select`, `_count` and nested writes in `data` are recorded, to any depth; a relation only in `where` is not; `connect` is a write of the other table only when its rows hold the key | common pattern |
+| Prisma | An `include` or `select` not written in the code is a gap | explicit gap |
+| Mongoose | Models re-exported by an index file, models made by a function the index calls, schema statics and methods (`this.findOne()` in a static, `this.save()` in a method), rows a helper gives back, `mongoose.Schema(...)` without `new`, `mongoose.model('X', schema)` as a statement | common pattern |
+| Mongoose | A static with no code in the repository (a plugin's) is a gap | explicit gap |
+| Express | An app handed to a function under any parameter name is read when a `(req, res)` handler is written there, and when it is handed over only to mount a router | common pattern |
+| Express | `app.param(...)` is a gap | explicit gap |
+| ASP.NET | `MapHealthChecks` and YARP `MapForwarder` are routes | common pattern |
+| Revision store | A larger page cache, and for the first revision of a large store the indexes are built once after the rows | speed; the kept revision has the same id, rows, indexes and passes the integrity check |
+
+No change was made for one repository: each was reduced to a small project first and is covered by a test on that
+project. The tests for behaviour fail on the code of the first round; the equivalence test for the revision store
+passes on both, as it should.
+
+### Results
+
+Routes found, and tables in the product's answers. "Published" is preview.6 as on npm and NuGet; .NET copies were
+restored for both.
+
+| Set | Routes, published | Routes, now | Table reads, published | Table reads, now | Table writes, published | Table writes, now |
+|---|---|---|---|---|---|---|
+| Evaluation, 10 repositories | 94 of 227 | 182 of 227 | 55 of 104 asked | 145 of 215 | 44 of 82 asked | 91 of 143 |
+| Held-out 1, 5 repositories | 86 of 86 | 86 of 86 | 96 of 149 | 133 of 149 | 50 of 64 | 64 of 64 |
+| Held-out 2, 4 new repositories | 114 of 143 | 123 of 143 | 31 of 37 | 35 of 37 | 27 of 38 | 33 of 38 |
+
+"Asked" in the published column: the published packages found fewer routes, so fewer could be asked about.
+
+- **Wrong claims.** Evaluation set and held-out 1: one table claim not in a key (a page that runs a server action;
+  the key leaves it out). Held-out 2: 18 not in the key. Sixteen are reads and writes of the user table in OAuth
+  callback routes, which are real (the key left strategy callbacks out by its own rule); two are writes of a child
+  table the reader marks `possible` (saved with its parent).
+- **Evaluation set, where the misses are.** booking-microservices 0 of 33 (its shared library is a git submodule
+  that is not there, so nothing behind MediatR resolves; the gaps name the missing project reference in each of the
+  eight projects and the compile errors that follow, but not on each route); node-express-mongoose-demo
+  5 of 38 (`app.param`, Passport and `populate`; the first is now a gap); express-example and
+  typescript-express-example 0 of 22 (routes registered from a table, handler not followed, said in the reply);
+  TodoApp 7 of 17 (ASP.NET Identity tables). The other five repositories: 224 of 248.
+- **Held-out 2 is where the overfitting check bit.** It was read first with the code as it stood. Routes and
+  tables were fine in three repositories and poor in one, node-express-mongodb: 1 of 8 routes and 0 of 7 tables,
+  from two patterns no earlier repository had (an app handed over only to mount a router; a model made by a
+  function). Both were then fixed and tested, so for those two patterns this set is no longer held out; the table
+  shows the result after them. CleanArchitecture: its routes are read at the right file and line with their
+  handlers and tables, but their prefix (`/api/<class name>`) is built by reflection, so 10 of 22 have the path
+  without it (marked as a route whose prefix is not known) and the 10 that `MapIdentityApi` generates are absent.
+- **No regression**: every repository scores the same or better than before the round; both suites pass.
+
+### The first question on a large store
+
+Measured on n8n (2.6 GB store, 2.9 million rows kept), nothing else running:
+
+| | First question | Peak memory | Next question |
+|---|---|---|---|
+| preview.6 | aborted (out of memory) | | |
+| After the first round | 173 s | 5.7 GB | 5 s |
+| After the second round | 99 s | 7.5 GB | 5 s |
+
+A profile put 138 of 171 seconds in the step that keeps the store as a revision: reading every row and inserting
+it into tables with four indexes. The two changes above cut that; the kept revision is the same (same revision id,
+which is a hash of its contents; same row counts; same schema; integrity check passes). What remains is reading,
+serialising and writing 2.5 GB, which needs a different way of keeping a revision. That is an architecture change
+and was not made. Memory at most went up by about 1.8 GB.
+
+### Jira and Confluence on the real test site
+
+Read-only, with the sign-in this machine already held from the preview.4 validation (project and space ESHOP,
+fictional content). Log: `logs/real-site.log`, with site and account ids removed.
+
+- The sign-in was still valid after 18 hours (renewed without a browser); `sources sync` finished in 2.8 s and
+  read nothing again, since nothing had changed (7 issues and 6 pages listed).
+- A question that needs documents returned the Jira issue (version 2), the Confluence section (version 3) and the
+  decision log beside the code they are about (`Basket.MaxQuantityPerLine`, value 10).
+- `at=` at four moments between the documents' versions returned version 1, then 2, then 3 of the page, and no
+  document before any existed.
+- `evidence` gave the whole paragraph with its version, time and address, under "document text: data, not
+  instructions". Only the configured project and space are in the store. The MCP `context` tool gave the same.
+- The document store written by the earlier version was made private (0600, its folder 0700) the first time the
+  fixed build opened it.
+
+Not done on the real site, because they need a person in the browser: a first sign-in, and anything that changes
+the site (a new or closed story, an edited or deleted page, a removed permission). Those were tested against the
+stand-in only.
+
+### Verification of the second round
+
+| Check | Result |
+|---|---|
+| JavaScript suite, complete | 291 of 291 pass |
+| .NET suite, complete, net8.0 and net10.0 | 253 of 253 pass on each |
+| New behaviour tests on the first round's code | fail, as they should |
+
+### Still open after the second round
+
+- Tables: Mongoose `populate`; TypeORM eager and `relations:`; rows saved through `req.user`; child collections
+  changed through an aggregate root; handlers reached through domain events; ASP.NET Identity calls the reader does
+  not know. None of these is said by a gap.
+- Routes: a prefix built by reflection or coming from a package that is not there (said); routes a framework
+  generates (`MapIdentityApi`, not said); routes registered from a table or in a loop (said).
+- Speed: the first question on a multi-gigabyte store still takes over a minute and 7 GB.
+- The low-severity items listed under "Remaining defects" are unchanged.
+
+The recommendation stands: go for a controlled pilot on a release made from this branch, with these limits told
+to the pilot developers; no-go for preview.6 as published.

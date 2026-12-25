@@ -125,6 +125,8 @@ const MongooseOps: Record<string, string> = {
   replaceOne: 'update', findOneAndReplace: 'update', deleteOne: 'delete', deleteMany: 'delete', findOneAndDelete: 'delete', findByIdAndDelete: 'delete',
   findOneAndRemove: 'delete', findByIdAndRemove: 'delete', remove: 'delete', bulkWrite: 'update',
 };
+/** Calls on a Mongoose model that read and change no documents. */
+const MongooseQuiet = /^(populate|hydrate|init|on|once|off|emit|watch|syncIndexes|createIndexes|ensureIndexes|createCollection|discriminator|startSession|validate|castObject|translateAliases|schema|db|collection|modelName|bind|call|apply|toString|then|catch)$/;
 // Bookshelf, with the statics many projects add to its base model (Ghost's findOne, findPage, add, edit, destroy).
 const BookshelfOps: Record<string, string> = {
   findOne: Read, findAll: Read, findPage: Read, fetch: Read, fetchAll: Read, fetchPage: Read, count: Read, getByEmail: Read,
@@ -208,7 +210,9 @@ export class Libraries {
   private readonly classes = new Map<ts.Node, Model>();     // an entity or model class
   private readonly vars = new Map<ts.Node, Model>();        // const User = model('User', s), const users = pgTable('users', ...)
   private readonly drizzleNames = new Map<string, Model>(); // db.query.users -> the table declared as users
-  private readonly schemas = new Map<ts.Node, { columns: string[]; refs: { property: string; target: string }[]; collection: string | null; hooks: { events: string[]; fn: ts.Node; file: string; line: number; name: string }[] }>();
+  private readonly schemas = new Map<ts.Node, { columns: string[]; refs: { property: string; target: string }[]; collection: string | null; hooks: { events: string[]; fn: ts.Node; file: string; line: number; name: string }[]; statics: Map<string, ts.Node>; methods: Map<string, ts.Node>; model?: Model }>();
+  /** A function written as a static or a method of a Mongoose schema: `this` in it is the model, or a row of it. */
+  private readonly schemaFns = new Map<ts.Node, { schema: ts.Node; row: boolean }>();
   private readonly pending: Pending[] = [];
   private readonly hooks: Hook[] = [];
   private readonly baseHooks = new Map<ts.Node, { fn: ts.Node; events: string[]; file: string; line: number }[]>();
@@ -257,6 +261,7 @@ export class Libraries {
       else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && /^(module\.)?exports$/.test(n.left.getText(sf)) && ts.isCallExpression(strip(n.right))) this.declared(sf, n, file);
       else if (ts.isExportAssignment(n) && ts.isCallExpression(strip(n.expression))) this.declared(sf, n, file);
       else if (ts.isCallExpression(n)) { this.declaringCall(sf, n, file); this.knexField(n); }
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) this.schemaAssign(n);
       ts.forEachChild(n, visit);
     };
     visit(sf);
@@ -393,7 +398,7 @@ export class Libraries {
       const fname = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
       const line = this.h.line(sf, d);
       // Mongoose
-      if (fname === 'model' && lit(c.arguments[0]) && c.arguments.length >= 2 && (this.spec(sf, 'mongoose') || this.spec(sf, 'model') === 'mongoose' || this.importsMongoose(sf))) {
+      if (fname === 'model' && lit(c.arguments[0]) && c.arguments.length >= 2 && (this.spec(sf, 'mongoose') || this.spec(sf, 'model') === 'mongoose' || this.importsMongoose(sf) || callee.getText(sf) === 'mongoose.model')) {
         const name = lit(c.arguments[0])!;
         const schema = c.arguments[1] && ts.isIdentifier(c.arguments[1]) ? this.h.declarations(c.arguments[1])[0] : undefined;
         const info = schema ? this.schemas.get(schema) : undefined;
@@ -402,6 +407,7 @@ export class Libraries {
         this.vars.set(d, m);
         this.table(m);
         if (info) {
+          info.model = m;
           this.columns(m, info.columns);
           for (const r of info.refs) this.pending.push({ child: m, target: r.target, property: r.property, onDelete: null, via: 'Mongoose', file, line });
           for (const k of info.hooks) this.hooks.push({ model: m, fn: k.fn, events: k.events, file: k.file, line: k.line, via: 'Mongoose middleware', name: k.name });
@@ -435,9 +441,11 @@ export class Libraries {
         return;
       }
       // new Schema({ ... }, { collection }) for a Mongoose model made later.
-      if (ts.isNewExpression(init) || fname === 'Schema') return;
+      if (ts.isNewExpression(init)) return;
+      // mongoose.Schema({ ... }) without `new` makes a schema all the same.
+      if (fname === 'Schema') break;
     }
-    if (ts.isNewExpression(init) && /(^|\.)Schema$/.test(init.expression.getText(sf)) && init.arguments?.[0] && ts.isObjectLiteralExpression(init.arguments[0])) {
+    if ((ts.isNewExpression(init) || ts.isCallExpression(init)) && /(^|\.)Schema$/.test(init.expression.getText(sf)) && init.arguments?.[0] && ts.isObjectLiteralExpression(init.arguments[0])) {
       const columns: string[] = [], refs: { property: string; target: string }[] = [];
       for (const p of init.arguments[0].properties) {
         const pn = nameOf(p.name);
@@ -449,7 +457,7 @@ export class Libraries {
         columns.push([pn, type.replace(/^(mongoose\.)?Schema\.Types\./, '').slice(0, 30), ts.isObjectLiteralExpression(v) && prop(v, 'unique')?.kind === ts.SyntaxKind.TrueKeyword ? 'unique' : ''].filter(Boolean).join(' '));
         if (ref) refs.push({ property: pn, target: ref });
       }
-      this.schemas.set(d, { columns, refs, collection: lit(prop(init.arguments[1], 'collection')), hooks: [] });
+      this.schemas.set(d, { columns, refs, collection: lit(prop(init.arguments[1], 'collection')), hooks: [], statics: new Map(), methods: new Map() });
     }
   }
 
@@ -529,6 +537,27 @@ export class Libraries {
       this.pending.push({ child: recv as unknown as Model, target: strip(c.arguments[0]), property: fk, onDelete: how, via: 'Sequelize', file, line: this.h.line(sf, c), reverse: method !== 'belongsTo' });
       return;
     }
+    // mongoose.model('Article', ArticleSchema); as a statement: the model is asked for by its name elsewhere.
+    if (method === 'model' && lit(c.arguments[0]) && c.arguments.length >= 2 && ts.isExpressionStatement(c.parent) && this.importsMongoose(sf)) {
+      const name = lit(c.arguments[0])!;
+      const schema = ts.isIdentifier(c.arguments[1]) ? this.h.declarations(c.arguments[1])[0] : undefined;
+      const info = schema ? this.schemas.get(schema) : undefined;
+      const m: Model = { table: lit(c.arguments[2]) ?? info?.collection ?? plural(name, true), via: 'Mongoose', file, line: this.h.line(sf, c), model: name, collection: true };
+      this.vars.set(c, m);
+      this.table(m);
+      if (info) {
+        info.model = m;
+        this.columns(m, info.columns);
+        for (const r of info.refs) this.pending.push({ child: m, target: r.target, property: r.property, onDelete: null, via: 'Mongoose', file, line: m.line });
+        for (const k of info.hooks) this.hooks.push({ model: m, fn: k.fn, events: k.events, file: k.file, line: k.line, via: 'Mongoose middleware', name: k.name });
+      }
+      return;
+    }
+    // userSchema.static('findByEmail', function () { ... }), userSchema.method('rename', function () { ... })
+    if ((method === 'static' || method === 'method') && ts.isIdentifier(recv) && lit(c.arguments[0]) && c.arguments[1]) {
+      const decl = this.h.declarations(recv)[0];
+      if (decl && this.schemas.has(decl)) this.schemaFn(decl, lit(c.arguments[0])!, strip(c.arguments[1]), method === 'method');
+    }
     // userSchema.pre('save', async function () { ... })
     if ((method === 'pre' || method === 'post') && ts.isIdentifier(recv) && lit(c.arguments[0])) {
       const fn = c.arguments.find(a => ts.isFunctionExpression(a) || ts.isArrowFunction(a));
@@ -539,6 +568,104 @@ export class Libraries {
       const named = fn && ts.isFunctionExpression(fn) && fn.name ? fn.name.text : null;
       if (fn && events && info) info.hooks.push({ events, fn, file, line: this.h.line(sf, c), name: named ?? `${recv.text}.${method}('${lit(c.arguments[0])}')` });
     }
+  }
+
+  private schemaFn(schema: ts.Node, name: string, fn: ts.Node, row: boolean): void {
+    if (!ts.isFunctionExpression(fn) && !ts.isArrowFunction(fn) && !ts.isMethodDeclaration(fn)) return;
+    const info = this.schemas.get(schema)!;
+    (row ? info.methods : info.statics).set(name, fn);
+    this.schemaFns.set(fn, { schema, row });
+  }
+
+  /** userSchema.statics.isEmailTaken = async function (email) { ... }, ArticleSchema.methods = { uploadAndSave() { ... } } */
+  private schemaAssign(n: ts.BinaryExpression): void {
+    const left = strip(n.left);
+    if (!ts.isPropertyAccessExpression(left)) return;
+    const whole = /^(statics|methods)$/.test(left.name.text) ? left : null;
+    const one = !whole && ts.isPropertyAccessExpression(strip(left.expression)) && /^(statics|methods)$/.test((strip(left.expression) as ts.PropertyAccessExpression).name.text) ? strip(left.expression) as ts.PropertyAccessExpression : null;
+    const holder = whole ?? one;
+    if (!holder) return;
+    const base = strip(holder.expression);
+    const decl = ts.isIdentifier(base) ? this.h.declarations(base)[0] : undefined;
+    if (!decl || !this.schemas.has(decl)) return;
+    const row = holder.name.text === 'methods';
+    const right = strip(n.right);
+    if (one) this.schemaFn(decl, left.name.text, right, row);
+    else if (ts.isObjectLiteralExpression(right)) for (const p of right.properties) {
+      const name = nameOf(p.name);
+      if (name && ts.isMethodDeclaration(p)) this.schemaFn(decl, name, p, row);
+      else if (name && ts.isPropertyAssignment(p)) this.schemaFn(decl, name, strip(p.initializer), row);
+    }
+  }
+
+  /** `this` in a static or a method of a Mongoose schema: the model, and whether `this` is a row of it. */
+  private schemaThis(x: ts.Node): { model: Model; row: boolean } | null {
+    for (let p: ts.Node | undefined = x.parent; p; p = p.parent) {
+      if (ts.isArrowFunction(p)) continue;   // an arrow keeps the `this` of what it is in
+      if (!ts.isFunctionExpression(p) && !ts.isMethodDeclaration(p) && !ts.isFunctionDeclaration(p)) continue;
+      const of = this.schemaFns.get(p);
+      const model = of ? this.schemas.get(of.schema)?.model : undefined;
+      return of && model ? { model, row: of.row } : null;
+    }
+    return null;
+  }
+
+  /** The schema of a Mongoose model, when it was written where the reader saw it. */
+  private schemaOf(m: Model) { for (const info of this.schemas.values()) if (info.model === m) return info; return null; }
+
+  /** The model a module of the repository gives: module.exports = mongoose.model(...), or the property asked for of
+   *  module.exports.User = require('./user.model') and module.exports = { User }. */
+  private exported(sf: ts.SourceFile, name: string | null, depth: number): Model | null {
+    for (const st of sf.statements) {
+      if (!ts.isExpressionStatement(st) || !ts.isBinaryExpression(st.expression) || st.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken) continue;
+      const left = st.expression.left.getText(sf), right = strip(st.expression.right);
+      if (/^(module\.)?exports$/.test(left)) {
+        if (name === null) return this.vars.get(st.expression) ?? this.modelOf(right, depth + 1);
+        const p = ts.isObjectLiteralExpression(right) ? right.properties.find(q => nameOf(q.name) === name) : undefined;
+        if (p && ts.isPropertyAssignment(p)) return this.modelOf(p.initializer, depth + 1);
+        if (p && ts.isShorthandPropertyAssignment(p)) return this.modelOf(p.name, depth + 1);
+      } else if (name !== null && new RegExp(`^(module\\.)?exports\\.${name}$`).test(left)) return this.modelOf(right, depth + 1);
+    }
+    return null;
+  }
+
+  /** What a function of the repository gives back, when that is a model or a row of one: getUserById = id => User.findById(id). */
+  private returned(callee: ts.Expression, depth: number): Model | null {
+    const key = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isIdentifier(callee) ? callee : null;
+    if (!key) return null;
+    for (const d of this.h.declarations(key)) {
+      const fn = ts.isFunctionDeclaration(d) || ts.isMethodDeclaration(d) ? d
+        : (ts.isVariableDeclaration(d) || ts.isPropertyAssignment(d)) && d.initializer && (ts.isArrowFunction(strip(d.initializer)) || ts.isFunctionExpression(strip(d.initializer))) ? strip(d.initializer) as ts.ArrowFunction : null;
+      if (!fn || !fn.body || fn.getSourceFile().isDeclarationFile) continue;
+      const given: ts.Expression[] = [];
+      if (!ts.isBlock(fn.body)) given.push(fn.body);
+      else { const visit = (x: ts.Node): void => { if (isFunctionLike(x)) return; if (ts.isReturnStatement(x) && x.expression) given.push(x.expression); ts.forEachChild(x, visit); }; ts.forEachChild(fn.body, visit); }
+      for (const g of given) { const m = this.modelOf(g, depth + 1); if (m) return m; }
+    }
+    return null;
+  }
+
+  /** The reads and changes a static or a method of a schema makes through `this`, laid on the function that calls it
+   *  when the function expression is not a thing of its own in the store. */
+  private throughSchemaFn(owner: string, m: Model, fn: ts.Node, depth = 0): void {
+    const id = this.h.idOf(fn);
+    const sf = fn.getSourceFile();
+    if (id && id !== owner) { this.h.facts.edge(owner, 'calls', id, this.h.rel(sf), this.h.line(sf, fn)); return; }
+    const info = this.schemaOf(m);
+    const visit = (x: ts.Node): void => {
+      if (x !== fn && isFunctionLike(x) && !ts.isArrowFunction(x)) return;
+      if (ts.isCallExpression(x)) {
+        const c = strip(x.expression);
+        if (ts.isPropertyAccessExpression(c) && strip(c.expression).kind === ts.SyntaxKind.ThisKeyword) {
+          const row = this.schemaFns.get(fn)?.row === true, name = c.name.text;
+          const op = row ? InstanceOps[name] : MongooseOps[name];
+          if (op && Object.hasOwn(row ? InstanceOps : MongooseOps, name)) this.use(owner, m, op, this.h.rel(sf), this.h.line(sf, x));
+          else { const next = (row ? info?.methods : info?.statics)?.get(name); if (next && next !== fn && depth < 3) this.throughSchemaFn(owner, m, next, depth + 1); }
+        }
+      }
+      ts.forEachChild(x, visit);
+    };
+    visit(fn);
   }
 
   // ------------------------------------------------------------------ calls
@@ -640,9 +767,11 @@ export class Libraries {
 
   private modelOf(e: ts.Expression, depth = 0): Model | null {
     const x = strip(e);
-    if (depth > 4) return null;
+    if (depth > 6) return null;
     // this.create(...) in a static method of a model, this.save() in one of its own methods.
     if (x.kind === ts.SyntaxKind.ThisKeyword) {
+      const own = this.schemaThis(x);
+      if (own) return own.model;
       for (let p: ts.Node | undefined = x.parent; p; p = p.parent) {
         if (ts.isFunctionExpression(p) || ts.isFunctionDeclaration(p)) return null;
         if (ts.isClassDeclaration(p) || ts.isClassExpression(p)) return this.classes.get(p) ?? null;
@@ -674,7 +803,24 @@ export class Libraries {
       if (ts.isPropertyAccessExpression(c) && /^(where|query)$/.test(c.name.text)) { const m = this.modelOf(c.expression, depth + 1); return m?.via === 'Bookshelf' ? m : null; }
       // bookshelf.model('Post', Post) registers a model and gives it back; bookshelf.model('Post') looks it up.
       if (ts.isPropertyAccessExpression(c) && c.name.text === 'model' && lit(x.arguments[0])) return x.arguments[1] ? this.modelOf(x.arguments[1], depth + 1) : this.byModelName(lit(x.arguments[0])!);
-      return null;
+      // require('./user.model'): the model that module is.
+      if (ts.isIdentifier(c) && c.text === 'require' && lit(x.arguments[0])) { const from = this.h.moduleOf(lit(x.arguments[0])!, x.getSourceFile()); return from ? this.exported(from, null, depth) : null; }
+      // require('./tutorial.model.js')(mongoose): the model the function that module exports gives back.
+      if (ts.isCallExpression(c) && ts.isIdentifier(c.expression) && c.expression.text === 'require' && lit(c.arguments[0])) {
+        const from = this.h.moduleOf(lit(c.arguments[0])!, x.getSourceFile());
+        for (const st of from?.statements ?? []) {
+          if (!ts.isExpressionStatement(st) || !ts.isBinaryExpression(st.expression) || !/^(module\.)?exports$/.test(st.expression.left.getText(from!))) continue;
+          const fn = strip(st.expression.right);
+          if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) continue;
+          const given: ts.Expression[] = [];
+          if (!ts.isBlock(fn.body)) given.push(fn.body);
+          else { const visit = (y: ts.Node): void => { if (isFunctionLike(y)) return; if (ts.isReturnStatement(y) && y.expression) given.push(y.expression); ts.forEachChild(y, visit); }; ts.forEachChild(fn.body, visit); }
+          for (const g of given) { const m = this.modelOf(g, depth + 1); if (m) return m; }
+        }
+        return null;
+      }
+      // getUserById(id), where that function gives back User.findById(id): a row of the model.
+      return depth < 3 ? this.returned(c, depth) : null;
     }
     if (!ts.isIdentifier(x) && !ts.isPropertyAccessExpression(x)) return null;
     // sequelize.models.User, this.sequelize!.models.event, or a name for them (const models = this.sequelize.models): a model by its name.
@@ -686,6 +832,18 @@ export class Libraries {
     for (const d of this.h.declarations(key)) {
       const m = this.classes.get(d) ?? this.vars.get(d);
       if (m) return m;
+      // module.exports.User = require('./user.model'), exports.User = User: what is assigned.
+      if (ts.isPropertyAccessExpression(d) && ts.isBinaryExpression(d.parent) && d.parent.left === d && depth < 6) { const held = this.modelOf(d.parent.right, depth + 1); if (held) return held; }
+      if (ts.isBinaryExpression(d) && d.operatorToken.kind === ts.SyntaxKind.EqualsToken && depth < 6) { const held = this.vars.get(d) ?? this.modelOf(d.right, depth + 1); if (held) return held; }
+      // const { User } = require('../models'): the property of that name the module gives.
+      if (ts.isBindingElement(d) && ts.isObjectBindingPattern(d.parent) && ts.isVariableDeclaration(d.parent.parent) && d.parent.parent.initializer && depth < 6) {
+        const init = strip(d.parent.parent.initializer);
+        if (ts.isCallExpression(init) && ts.isIdentifier(init.expression) && init.expression.text === 'require' && lit(init.arguments[0])) {
+          const from = this.h.moduleOf(lit(init.arguments[0])!, d.getSourceFile());
+          const held = from ? this.exported(from, (d.propertyName ?? d.name).getText(), depth) : null;
+          if (held) return held;
+        }
+      }
       // module.exports = { Post: ghostBookshelf.model('Post', Post) }, or { Post }: what the property holds.
       if (ts.isPropertyAssignment(d) && depth < 4) { const held = this.modelOf(d.initializer, depth + 1); if (held) return held; }
       if (ts.isShorthandPropertyAssignment(d) && depth < 4) { const held = this.modelOf(d.name, depth + 1); if (held) return held; }
@@ -959,9 +1117,27 @@ export class Libraries {
       this.use(owner, of, op, file, line, 'Medusa, a service method made from the model', method);
       return true;
     }
+    // this.save() in a method of a Mongoose schema: `this` is a row of the model.
+    const self = recv.kind === ts.SyntaxKind.ThisKeyword ? this.schemaThis(recv) : null;
+    if (self?.row) {
+      if (Object.hasOwn(InstanceOps, method)) { this.use(owner, self.model, InstanceOps[method], file, line); return true; }
+      const next = this.schemaOf(self.model)?.methods.get(method);
+      if (next) this.throughSchemaFn(owner, self.model, next);
+      return false;
+    }
     const m = this.modelOf(recv);
     if (m) {
       const ops = m.via === 'Sequelize' ? SequelizeOps : m.via === 'Mongoose' ? MongooseOps : m.via === 'Bookshelf' ? BookshelfOps : RepoOps;
+      // User.isEmailTaken(email), user.rename(name): a static or a method the schema was given, which runs through `this`.
+      if (m.via === 'Mongoose' && !Object.hasOwn(ops, method)) {
+        const info = this.schemaOf(m), row = !this.isModelName(recv) && this.isRow(recv);
+        const fn = (row ? info?.methods : info?.statics)?.get(method);
+        if (fn) { this.throughSchemaFn(owner, m, fn); return false; }
+        if (row && Object.hasOwn(InstanceOps, method)) { this.use(owner, m, InstanceOps[method], file, line); return true; }
+        // A static the reader has no code for (a plugin's: User.paginate(filter)): said, not guessed.
+        if (!row && this.isModelName(recv) && !MongooseQuiet.test(method))
+          this.h.facts.gap(`a call on a Mongoose model whose code the reader did not find (a plugin's method, or a static added where it does not look): what it reads or changes in ${m.table} is not known`, owner, file, line);
+      }
       if (Object.hasOwn(ops, method)) {
         this.use(owner, m, ops[method], file, line);
         // Post.destroy(options) where the model writes its own destroy (Bookshelf statics): that code runs too.
@@ -1037,6 +1213,12 @@ export class Libraries {
   }
 
   /** A value that holds a row rather than the model: const user = new User(...), a parameter typed User. */
+  /** The expression names the model itself (User, models.User), not something made from it. */
+  private isModelName(e: ts.Expression): boolean {
+    const x = strip(e);
+    return (ts.isIdentifier(x) || ts.isPropertyAccessExpression(x)) && /^[A-Z]/.test(ts.isIdentifier(x) ? x.text : x.name.text);
+  }
+
   private isRow(e: ts.Expression): boolean {
     const x = strip(e);
     const key = ts.isPropertyAccessExpression(x) ? x.name : ts.isIdentifier(x) ? x : null;

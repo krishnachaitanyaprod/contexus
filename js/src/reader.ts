@@ -93,12 +93,16 @@ interface Fields { names: Set<string>; open: boolean; seen: boolean }
 interface Shape { data?: boolean; json?: boolean; props?: Record<string, Shape>; chain?: RegExp }
 const BodyShape: Shape = { data: true };
 /** Whether a function body holds `<name>.get('/path', …)` (or another verb) with the path written out: the mark of a function that is handed an app to add routes to. */
-function registersRoutes(body: ts.Node, name: string): boolean {
+function registersRoutes(body: ts.Node, name: string, withHandler = false): boolean {
   let found = false;
   const walk = (x: ts.Node): void => {
     if (found) return;
     if (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && ts.isIdentifier(x.expression.expression) && x.expression.expression.text === name &&
-        Verbs.includes(x.expression.name.text) && x.arguments.length >= 2 && ts.isStringLiteralLike(x.arguments[0]) && x.arguments[0].text.startsWith('/')) { found = true; return; }
+        Verbs.includes(x.expression.name.text) && x.arguments.length >= 2 && ts.isStringLiteralLike(x.arguments[0]) && x.arguments[0].text.startsWith('/') &&
+        (!withHandler || x.arguments.slice(1).some(a => (ts.isArrowFunction(a) || ts.isFunctionExpression(a)) && a.parameters.length >= 2))) { found = true; return; }
+    // app.use('/api/tutorials', router): the function is handed the app to mount a router of its own on.
+    if (!withHandler && ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && ts.isIdentifier(x.expression.expression) && x.expression.expression.text === name &&
+        x.expression.name.text === 'use' && x.arguments.length >= 2 && ts.isStringLiteralLike(x.arguments[0]) && x.arguments[0].text.startsWith('/')) { found = true; return; }
     ts.forEachChild(x, walk);
   };
   walk(body);
@@ -263,6 +267,8 @@ export class Reader {
   private readonly adjusted = new Map<ts.Node, boolean>();
   private readonly handedOut = new Set<string>();                 // functions a function returns in an object: const { del } = useApi()
   private readonly prismaModels = new Map<string, { table: string; file: string; line: number }>(); // client name (websiteEvent) -> its table
+  /** The fields of a Prisma model that are other models: posts Post[] of User is posts -> post, a list. `owns`: the other model's rows hold the key. */
+  private readonly prismaLinks = new Map<string, Map<string, { to: string; list: boolean; owns: boolean }>>();
   private libs!: Libraries;
   private readonly unresolvedAliases = new Map<string, { prefix: string; file: string; line: number; example: string; count: number; project: string }>();
   private sqlTexts: { file: string; text: string }[] = [];
@@ -378,6 +384,7 @@ export class Reader {
     const aside = (f: string) => (/(^|\/)(examples?|samples?|tests?|__tests__|fixtures?|e2e|playground|demo)\//i.test(f) ? 1 : 0);
     const relations: { child: string; parent: string; field: string; onDelete: string | null; file: string; line: number }[] = [];
     const bodies = new Map<string, string>();
+    const everyBody: [string, string][] = [];   // a repository of several schemas can declare a model more than once
     // The database the schema is for: datasource db { provider = "postgresql" }, in any .prisma file of the folder.
     const engines = new Map<string, string>();
     for (const file of this.ws.others.filter(f => f.endsWith('.prisma'))) {
@@ -394,6 +401,7 @@ export class Reader {
         const map = /@@map\(\s*(?:name\s*:\s*)?"([^"]+)"/.exec(m[2]);
         const client = m[1][0].toLowerCase() + m[1].slice(1);
         const line = text.slice(0, m.index + m[0].indexOf('model')).split('\n').length;
+        everyBody.push([client, m[2]]);
         if (this.prismaModels.has(client)) continue;
         this.prismaModels.set(client, { table: map ? map[1] : m[1], file, line });
         bodies.set(client, m[2]);
@@ -431,6 +439,18 @@ export class Reader {
       return t.id;
     };
     for (const client of this.prismaModels.keys()) table(client);
+    // Links: the fields whose type is another model, on either side of a relation.
+    for (const [client, body] of everyBody) {
+      const links = this.prismaLinks.get(client) ?? new Map<string, { to: string; list: boolean; owns: boolean }>();
+      for (const l of body.split('\n')) {
+        const fm = /^\s*(\w+)\s+(\w+)(\[\])?\??(\s|$)/.exec(l);
+        if (!fm) continue;
+        const to = fm[2][0].toLowerCase() + fm[2].slice(1);
+        if (!this.prismaModels.has(to) || fm[2][0] !== fm[2][0].toUpperCase()) continue;
+        if (!links.has(fm[1])) links.set(fm[1], { to, list: !!fm[3], owns: relations.some(r => r.child === to && r.parent === client) });
+      }
+      if (links.size) this.prismaLinks.set(client, links);
+    }
     // Columns: the fields that are not links to another model.
     const models = new Set([...this.prismaModels.keys()].map(k => k.toLowerCase()));
     for (const [client, body] of bodies) {
@@ -499,7 +519,110 @@ export class Reader {
     e.attrs.op = callee.name.text;
     if (PrismaOps[callee.name.text] && inCatch(callee)) e.attrs.on_failure = true;
     if (PrismaOps[callee.name.text] && conditional(callee.parent)) e.attrs.cond = true;
+    const call = callee.parent;
+    if (ts.isCallExpression(call) && call.expression === callee && call.arguments[0]) this.prismaRelated(client, call.arguments[0], owner, 0);
     return true;
+  }
+
+  /** The object a query is given, when it is written there or is a constant of the code: { include: userInclude }. */
+  private prismaObject(e: ts.Expression | undefined): ts.ObjectLiteralExpression | null {
+    let x = e;
+    for (let i = 0; x && i < 3; i++) {
+      while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression(x) || ts.isNonNullExpression(x)) x = x.expression;
+      if (ts.isObjectLiteralExpression(x)) return x;
+      // Prisma.validator<Prisma.UserInclude>()({ ... }), satisfies helpers: the object handed in.
+      if (ts.isCallExpression(x) && x.arguments.length === 1 && ts.isObjectLiteralExpression(x.arguments[0])) return x.arguments[0];
+      if (!ts.isIdentifier(x)) return null;
+      const d = this.declarations(x).find((v): v is ts.VariableDeclaration => ts.isVariableDeclaration(v) && !!v.initializer);
+      x = d?.initializer;
+    }
+    return null;
+  }
+
+  /**
+   * The other tables one Prisma query reaches through the model's relations: include and select read them,
+   * and data writes them (posts: { create: [...] }, tags: { connectOrCreate: ... }). A relation named in where
+   * only narrows the rows and is not recorded. An include, select or data that is not written in the code is said.
+   */
+  private prismaRelated(client: string, arg: ts.Expression, owner: string, depth: number): void {
+    const links = this.prismaLinks.get(client);
+    const o = this.prismaObject(arg);
+    if (!o || depth > 5) return;
+    const sf = o.getSourceFile(), file = this.rel(sf);
+    const edge = (to: string, write: boolean, op: string, at: ts.Node, field: string) => {
+      const model = this.prismaModels.get(to)!;
+      const t = this.facts.entity(`db:table:${model.table.toLowerCase()}`, 'db_table', model.table, model.file, model.line);
+      const e = this.facts.edge(owner, write ? 'writes_table' : 'reads_table', t.id, file, this.line(sf, at));
+      e.attrs.via = 'Prisma';
+      e.attrs.op = op;
+      e.attrs.through = field;
+    };
+    const named = (q: ts.ObjectLiteralElementLike) => q.name && (ts.isIdentifier(q.name) || ts.isStringLiteral(q.name)) ? q.name.text : null;
+    for (const p of o.properties) {
+      const key = named(p);
+      if (!key || !ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) continue;
+      const value = ts.isPropertyAssignment(p) ? p.initializer : p.name;
+      if (key === 'include' || key === 'select') {
+        const shape = this.prismaObject(value);
+        if (!shape) {
+          if (links && value.kind !== ts.SyntaxKind.TrueKeyword && value.kind !== ts.SyntaxKind.NullKeyword && value.getText(sf) !== 'undefined')
+            this.facts.gap(`Prisma ${key} that is not written in the code (a value built elsewhere): the related tables this query reads are not known`, owner, file, this.line(sf, p), maskCode(value.getText(sf)).replace(/\s+/g, ' ').slice(0, 60));
+          continue;
+        }
+        for (const q of shape.properties) {
+          const field = named(q);
+          if (!field) continue;
+          const v = ts.isPropertyAssignment(q) ? q.initializer : null;
+          if (v && v.kind === ts.SyntaxKind.FalseKeyword) continue;
+          // _count: { select: { posts: true } } counts the rows of the related tables.
+          if (field === '_count' && v) { const inner = this.prismaObject(v); const sel = inner?.properties.find(r => named(r) === 'select'); const c = sel && ts.isPropertyAssignment(sel) ? this.prismaObject(sel.initializer) : null; for (const r of c?.properties ?? []) { const l = links?.get(named(r) ?? ''); if (l) edge(l.to, false, 'count', r, named(r)!); } continue; }
+          const link = links?.get(field);
+          if (!link) continue;
+          edge(link.to, false, key, q, field);
+          if (v && v.kind !== ts.SyntaxKind.TrueKeyword) this.prismaRelated(link.to, v, owner, depth + 1);
+        }
+      } else if (key === 'data' || key === 'create' || key === 'update') {
+        // data: { ... } of the call, create/update of an upsert; a createMany's data is a list of rows.
+        const rows = ts.isArrayLiteralExpression(value) ? value.elements.map(x => this.prismaObject(x)) : [this.prismaObject(value)];
+        for (const row of rows) if (row) this.prismaData(client, row, owner, depth);
+      }
+    }
+  }
+
+  private prismaData(client: string, row: ts.ObjectLiteralExpression, owner: string, depth: number): void {
+    const links = this.prismaLinks.get(client);
+    if (!links || depth > 5) return;
+    const sf = row.getSourceFile(), file = this.rel(sf);
+    const Nested: Record<string, string> = { create: 'create', createMany: 'createMany', connectOrCreate: 'connectOrCreate', update: 'update', updateMany: 'updateMany', upsert: 'upsert', delete: 'delete', deleteMany: 'deleteMany' };
+    for (const p of row.properties) {
+      const field = p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null;
+      const link = field ? links.get(field) : undefined;
+      if (!link || !ts.isPropertyAssignment(p)) continue;
+      const how = this.prismaObject(p.initializer);
+      if (!how) continue;
+      for (const q of how.properties) {
+        const op = q.name && ts.isIdentifier(q.name) ? q.name.text : null;
+        if (!op || !ts.isPropertyAssignment(q)) continue;
+        // connect, disconnect and set change the key that ties the rows: a change of the other table only when its rows hold that key.
+        const write = Object.hasOwn(Nested, op) || (/^(connect|disconnect|set)$/.test(op) && link.owns);
+        if (!write) continue;
+        const model = this.prismaModels.get(link.to)!;
+        const t = this.facts.entity(`db:table:${model.table.toLowerCase()}`, 'db_table', model.table, model.file, model.line);
+        const e = this.facts.edge(owner, 'writes_table', t.id, file, this.line(sf, q));
+        e.attrs.via = 'Prisma';
+        e.attrs.op = Nested[op] ?? 'update';
+        e.attrs.through = field;
+        if (inCatch(q)) e.attrs.on_failure = true;
+        // The rows made or changed there can reach further: posts: { create: { comments: { create: ... } } }.
+        const inner = ts.isArrayLiteralExpression(q.initializer) ? q.initializer.elements : [q.initializer];
+        for (const x of inner) {
+          const io = this.prismaObject(x);
+          if (!io) continue;
+          if (op === 'create') this.prismaData(link.to, io, owner, depth + 1);
+          else this.prismaRelated(link.to, io, owner, depth + 1);   // { where, data }, { create, update, where }
+        }
+      }
+    }
   }
 
   private projects(): void {
@@ -1263,8 +1386,10 @@ export class Reader {
       // module.exports = function (app, passport) { app.get('/login', …) } in JavaScript, where nothing says what
       // app is: in a project that uses Express, a parameter named app or router by convention, on which the function
       // registers a route with a path written out, is the app it is called with.
-      else if (ts.isParameter(n) && ts.isIdentifier(n.name) && !n.type && !n.initializer && /^(app|router)$/.test(n.name.text) && project.deps.some(d => d.name === 'express') &&
-               ts.isFunctionLike(n.parent) && (n.parent as ts.FunctionLikeDeclaration).body && registersRoutes((n.parent as ts.FunctionLikeDeclaration).body!, n.name.text))
+      // Under another name (server, api) the same holds when a handler of two or more parameters is written there:
+      // (req, res) => … is given to a route, never to a client that asks one.
+      else if (ts.isParameter(n) && ts.isIdentifier(n.name) && !n.type && !n.initializer && project.deps.some(d => d.name === 'express') &&
+               ts.isFunctionLike(n.parent) && (n.parent as ts.FunctionLikeDeclaration).body && registersRoutes((n.parent as ts.FunctionLikeDeclaration).body!, n.name.text, !/^(app|router)$/.test(n.name.text)))
         this.addRouter(sf, n, n.name.text, n.name.text === 'app' ? 'app' : 'router', own, project, true, true);
       // function init(app: Koa = new Koa()): a parameter that is a new app when none is given.
       else if (ts.isParameter(n) && ts.isIdentifier(n.name) && n.initializer) {
@@ -2814,7 +2939,7 @@ export class Reader {
     if (ts.isElementAccessExpression(callee)) { this.computedCall(sf, n, callee, owner, file, line, test); return; }
     if (ts.isPropertyAccessExpression(callee)) {
       const name = callee.name.text;
-      if (this.routers.size > 0 && (Verbs.includes(name) || ['use', 'route', 'register', 'on', 'del', 'openapi'].includes(name) || MountLike.test(name)) && this.express(sf, n, callee, name, owner, test)) return;
+      if (this.routers.size > 0 && (Verbs.includes(name) || ['use', 'route', 'register', 'on', 'del', 'openapi', 'param'].includes(name) || MountLike.test(name)) && this.express(sf, n, callee, name, owner, test)) return;
       if (name === 'forRoutes') this.nestApply(n, project);
       if (name === 'setGlobalPrefix') {
         const v = n.arguments[0] ? this.withDefaults(() => this.evalString(n.arguments[0])) : null;
@@ -4706,6 +4831,11 @@ export class Reader {
       if (!rest.some(a => this.routerOf(a))) return false;
       this.mount(router, rest, file, line, n);
       return true;
+    }
+    // app.param('id', load): Express runs it before every route whose path has :id. It is not laid on those routes, and that is said.
+    if (name === 'param' && n.arguments.length >= 2 && ts.isStringLiteralLike(n.arguments[0]) && router.via === 'express') {
+      this.facts.gap(`Express app.param('${n.arguments[0].text}', …): runs before every route with :${n.arguments[0].text} in its path; what it reads or checks is not added to those routes`, router.id, file, line);
+      return false;
     }
     if (name === 'use') {
       // routes.forEach(r => router.use(r.path, r.route)), routes a list written in the code: one mount for each item.

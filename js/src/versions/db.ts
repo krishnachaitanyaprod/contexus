@@ -87,7 +87,9 @@ export function open(root: string): Database {
   let db: Database, format: string | undefined;
   try {
     db = new DatabaseSync(path);
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 60000;');
+    // The page cache is room SQLite may use, not room it takes: with the default (2 MB) keeping a large store spent most of its
+    // time writing index pages out and reading them back (n8n, 2.9 million rows: 173 s). The rows kept are the same.
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 60000; PRAGMA cache_size = -400000; PRAGMA temp_store = MEMORY;');
     format = (db.prepare("SELECT value FROM info WHERE key = 'format'").get() as { value?: string } | undefined)?.value;
   } catch (e) { throw damaged(path, e); }
   if (format !== String(Format)) { db.close(); throw new VersionsError(`${path} has format ${format ?? 'unknown'} and this version keeps format ${Format}: it was left as it is. Move it away to start a new one.`); }
@@ -241,6 +243,12 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0)`)
           .run(idn.id, idn.engine, idn.pipeline, idn.reading, JSON.stringify(idn.environment), idn.tree, how, JSON.stringify(analysis), JSON.stringify(meta),
                Number(meta.read_seconds) || null, now(), now());
+        // The first revision of a large store: its rows go into empty tables, so the indexes are built once at the end
+        // and not page by page for each row. Inside the same transaction: the file holds the same rows and indexes after it.
+        const rowsToKeep = [...units.values()].reduce((n, u) => n + u.rows.length, 0);
+        const empty = rowsToKeep > 200_000 && !db.prepare('SELECT 1 FROM v_edges LIMIT 1').get() && !db.prepare('SELECT 1 FROM v_entities LIMIT 1').get() && !db.prepare('SELECT 1 FROM v_search LIMIT 1').get();
+        const indexes = empty ? db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('v_entities', 'v_edges', 'v_gaps', 'v_search') AND sql IS NOT NULL").all() as { name: string; sql: string }[] : [];
+        for (const i of indexes) db.exec(`DROP INDEX "${i.name}"`);
         for (const u of units.values()) {
           const { hash, body } = hashes.get(u)!;
           let id = (find.get(hash) as { id: number } | undefined)?.id;
@@ -255,6 +263,7 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
           }
           tie.run(idn.id, id);
         }
+        for (const i of indexes) db.exec(i.sql);
         db.prepare('UPDATE revisions SET facts = ?, complete = 1 WHERE id = ?').run(result.rows, idn.id);
       }
       db.prepare(`INSERT INTO revision_states(rev, commit_sha, dirty, uncommitted, branch, seen_at, as_commit) VALUES (?, ?, ?, ?, ?, ?, ?)

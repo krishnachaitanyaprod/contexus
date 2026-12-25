@@ -202,6 +202,16 @@ static class BodyDoors
             foreach (var verb in verbs) Add("serves_http", "http", "", $"{verb} {template}", "minimal API", partial: partial, handler: named, body: lines, handsTo: CoreReader.HandsTo(answer), version: version, handlerParam: handlerParam, checks: checks.Count > 0 ? checks : null, gives: answers);
             return;
         }
+        // ---- routes a library answers itself: MapHealthChecks("/health"), YARP's MapForwarder("/{**catch-all}", destination).
+        // No method of the application handles them, so the route is there with what answers it and no handler.
+        if (ns.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal) && name is "MapHealthChecks" or "MapForwarder")
+        {
+            if (Argument("pattern") is not { } libraryPattern || Eval.Plain(Eval.Text(libraryPattern)) is not { } libraryRoute) { Miss(NoPattern); return; }
+            var (libraryPrefix, libraryPartial) = Prefix(Receiver(i), 0);
+            var libraryTemplate = libraryPrefix.TrimEnd('/') + "/" + Redact.Value(libraryRoute).TrimStart('/');
+            Add("serves_http", "http", "", $"ANY {libraryTemplate}", name == "MapHealthChecks" ? "health checks" : "YARP forwarder", partial: libraryPartial);
+            return;
+        }
         // ---- FastEndpoints: Get("/orders/{id}") in an endpoint's Configure(); its HandleAsync answers the route.
         if (ns == "FastEndpoints" && name is "Get" or "Post" or "Put" or "Delete" or "Patch" or "Routes" &&
             owner is IMethodSymbol { Name: "Configure", ContainingType: { } endpoint })

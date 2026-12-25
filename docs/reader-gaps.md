@@ -295,39 +295,59 @@ Checked by `js/test/paths.test.js` on every system CI runs.
 
 ## Not read, found by the hardening phase (2026-12-25)
 
-Found by reading fifteen public repositories the readers had not seen, against answer keys written from the source
-alone (docs/hardening-preview-6.md). Each is absent from the store; where a gap is recorded it is said.
+Found by reading public repositories the readers had not seen, against answer keys written from the source alone
+(docs/hardening-preview-6.md). "Said" means a gap is recorded or the reply says it; "not said" means the fact is
+simply absent.
 
 Routes:
 
-- ASP.NET Core: `MapHealthChecks(...)` and YARP's `MapForwarder(...)` are not read as routes, and **no gap is
-  recorded** for them. `MapGet/MapPost/…`, `MapGroup` and controllers are read.
 - A route prefix that comes from a package that is not on the machine (a base class or extension method of a
-  submodule or an unrestored package) is read as `/{}`: the route is there with its file and line, its full path is not.
-- Express: routes registered in a loop over a table of names (`for (const [name, c] of Object.entries(routes))
-  app.get(`/api/${name}`, …)`) are read once with `{}` in place of the name, not once per name. A router handed to
-  `app.use()` as the result of a call the reader cannot follow is not mounted, and its routes keep the path they
-  were registered with. A route whose path is a regular expression is a gap, not a route.
-- Express: an app or router handed to a function as an untyped parameter is read when the parameter is named
-  `app` or `router` and the project depends on `express`. Under another name it is not, and no gap is recorded.
-- React Router: `app/routes.ts` that lists routes by hand (`route('about', './pages/about.tsx')`) is a gap ("routes
-  set in app/routes by code the reader does not follow"); the file-name conventions (flat routes, `@react-router/fs-routes`,
-  `remix-flat-routes`, and nested folders with `react-router-auto-routes`) are read. The root layout's `loader` is
-  not a route, and what it reads is not added to the routes under it.
+  submodule or an unrestored package) is read as `/{}`: the route is there with its file and line, its full path
+  is not. Said (the route is marked as having an unknown prefix).
+- Express: routes registered in a loop over a table of names (`app.get(`/api/${name}`, …)`) are read once with
+  `{}` in place of the name, not once per name. Routes registered from a table whose handler is a field
+  (`app[route.method](route.path, (req, res) => route.action(req, res))`) are read with their path; the handler is
+  not followed. Said: `flow` and `slice` say the handler could not be followed.
+- Express: a router handed to `app.use()` as the result of a call the reader cannot follow is not mounted, and its
+  routes keep the path they were registered with. Said ("router mounted nowhere the reader could see"). A route
+  whose path is a regular expression is a gap, not a route.
+- Express: an app handed to a function as an untyped parameter is read when the parameter is named `app` or
+  `router`, or under any name when a handler of two or more parameters is written there
+  (`server.get('/x', (req, res) => …)`). With handlers given only by name under another parameter name it is not
+  read. Not said.
+- Express `app.param('id', fn)`: what `fn` reads or checks is not added to the routes with `:id`. Said (a gap at
+  the call).
+- Passport: what a strategy's verify function reads or writes is laid on the callback route in one repository
+  tried and only on the function itself in another. Not said where it is missing.
+- Routes a framework generates from one call (`MapIdentityApi<TUser>()`) are absent. Not said. A prefix built by
+  reflection (`app.MapGroup($"/api/{type.Name}")` over the types of an assembly) is not known: the routes are read
+  without it and marked as having a prefix that is not known.
+- React Router: `app/routes.ts` that lists routes by hand is a gap; the file-name conventions (flat routes,
+  `@react-router/fs-routes`, `remix-flat-routes`, nested folders with `react-router-auto-routes`) are read. The root
+  layout's `loader` is not a route, and what it reads is not added to the routes under it.
 
 Tables:
 
-- Mongoose: a model looked up by name (`mongoose.model('Article')`, with the schema registered in another file) is
-  not tied to the calls made on it: the routes are read, their collections are not. A model imported as a value is read.
-- TypeORM: `getRepository(Entity)` / `dataSource.getRepository(Entity)` called inline is not read as a table, and
-  **no gap is recorded**. Repositories injected with `@InjectRepository` are read.
-- Tables reached only through a relation (`include`, `connect`, `with`, an EF navigation property loaded with
-  `Include`, an eager relation) are not recorded as read; the table the query starts from is.
+- Prisma: tables reached through `include`, `select` and nested writes in `data` are recorded. A relation named
+  only in `where` is not a read of the other table. `connect`, `disconnect` and `set` are a write of the other
+  table only when its rows hold the key. An `include` or `select` that is not written in the code is a gap. An
+  implicit many-to-many join table (`_RoleToUser`) is not a table in the store. Rows the database deletes by a
+  cascade are not writes of the route (the relation carries `on_delete`).
+- Mongoose: models re-exported by an index file, schema statics and methods, rows a helper gives back and models
+  asked for by name, and models made by a function the index file calls are read. A static with no code in the
+  repository (a plugin's, `User.paginate`) is a gap. `.populate('author')` is not a read of the other collection,
+  and a row that comes from the request (`req.user.save()`) is not tied to its model. Not said.
+- TypeORM: an eager relation, and relations loaded with `relations: [...]`, are not reads of the other table. Not said.
+- EF Core: `Include` and rows changed and saved in one method are recorded. A child collection changed through
+  the aggregate root (`user.Subscription.AddReminder(...)` then `SaveChanges`) is recorded as a write of the root's
+  table only. ASP.NET Identity's own tables are recorded for `UserManager` calls the reader knows; others are not.
 - MediatR: a handler reached through a notification or domain event published by another handler is not added to
-  what the route reads or writes; the handler the route sends to directly is.
+  what the route reads or writes.
 - .NET, a clone that was never restored: calls into packages (MediatR, EF Core) are unresolved, so what a route
-  reads may be missing. The read says so ("Packages: for N projects none of the packages could be found…") and a
+  reads may be missing. Said by the read ("Packages: for N projects none of the packages could be found…"); a
   `dotnet restore` made afterwards is seen as a change and read.
+- `boundary.json` holds a summary of what each route does, to three calls from the handler and at most 24 lines
+  (`does_more` counts the rest). The whole of it is what `slice` and `flow` answer.
 
 Callers:
 
@@ -339,5 +359,5 @@ Callers:
 Size:
 
 - The largest repository read was 31,302 files (n8n): the read took minutes and several GB of memory, and the first
-  question after it keeps the store as a revision, which takes minutes more (numbers in docs/details.md). Nothing
-  is printed while either runs.
+  question after it keeps the store as a revision, which takes over a minute more (numbers in docs/details.md).
+  Nothing is printed while either runs.

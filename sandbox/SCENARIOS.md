@@ -412,4 +412,11 @@ the published packages still have the defect.
 | Sign-in expired; automatic sync within and past its window; eight questions at once | signed out and deleted, said; one sync | ok |
 | Two repositories on one account with overlapping scopes | each answers its own scopes | ok; a deleted repository's claim on its documents stays until sign-out |
 | An issue moves project | old key not readable, new key read | ok |
-| MapHealthChecks, MapForwarder; inline TypeORM `getRepository`; Mongoose model by name | a route or table, or a gap | **not read, no gap** (docs/reader-gaps.md) |
+| MapHealthChecks, MapForwarder | a route | fixed in the second round (routes answered by a library) |
+| Prisma `include`, `select`, nested writes | the related tables | **failed** (only the first table); fixed; not written in the code → a gap |
+| Mongoose models through an index file or a factory, schema statics and methods, rows from a helper | the collection read or written | **failed** (1 of 16 reads in one repository); fixed; a plugin's static → a gap |
+| Express app handed over under another parameter name, or only to mount a router; `app.param` | routes with their prefix; a gap | **failed** (1 of 8 routes); fixed; `app.param` → a gap |
+| Tables scored from `boundary.json` | the same as the tools answer | the summary there stops at three calls and 24 lines: score from `slice` (scripts/score-tables.mjs) |
+| First question on a 2.6 GB store | answered in reasonable time | 173 s after the first round, 99 s after the second, same kept revision |
+| Jira and Confluence on the real test site, read-only | sign-in renewed, sync, history, evidence | ok (docs/hardening-preview-6.md) |
+| Mongoose `populate`, TypeORM eager relations, `req.user.save()`, `MapIdentityApi`, a prefix built by reflection | a table or route, or a gap | **not read**; said only for the prefix (docs/reader-gaps.md) |

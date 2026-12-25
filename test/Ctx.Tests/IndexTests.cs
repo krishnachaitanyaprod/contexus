@@ -1992,6 +1992,29 @@ public sealed partial class LinkTests : IDisposable
         Assert.DoesNotContain(served, e => result.Facts.Entities[e.Src].Name.StartsWith("Shop.RouteHelpers", StringComparison.Ordinal));
     }
 
+    // Hardening of preview.6: MapHealthChecks was not a route and nothing said so (TodoApp, 3 of 16 routes missing).
+    [Fact]
+    public async Task Serves_the_routes_a_library_answers_itself_under_the_prefix_of_their_group()
+    {
+        var dir = Path.Combine(_root, "library-routes");
+        Write(dir, "Api.csproj", WebProject);
+        Write(dir, "Program.cs", """
+            var builder = WebApplication.CreateBuilder(args);
+            builder.Services.AddHealthChecks();
+            var app = builder.Build();
+            app.MapHealthChecks("/health");
+            app.MapGroup("/internal").MapHealthChecks("/alive");
+            app.MapGet("/orders", () => "ok");
+            app.Run();
+            """);
+
+        var result = (await Indexer.RunAsync(dir, restore: false, "test", _ => { }))!;
+        var served = result.Facts.Edges.Values.Where(e => e.Rel == "serves_http").ToList();
+        var routes = served.Select(e => result.Facts.Entities[e.Dst].Name).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        Assert.Equal(["ANY /health", "ANY /internal/alive", "GET /orders"], routes);
+        Assert.Equal("health checks", Assert.Single(served, e => result.Facts.Entities[e.Dst].Name == "ANY /health").Attrs["via"]);
+    }
+
     [Fact]
     public async Task Reads_routing_attributes_of_the_application_and_actions_inherited_from_base_controllers()
     {

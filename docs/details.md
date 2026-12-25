@@ -165,11 +165,12 @@ same time (hardening phase, 2026-12-25; the times are upper bounds):
 | nopCommerce (.NET) | 5,063 | 1.6 min | 6.8 GB | 0.3 GB | 11 s, 3 s |
 | Orchard Core (.NET) | 10,417 | 3.9 min | 8.5 GB | 0.3 GB | 9 s, 0.6 s |
 | twenty (TypeScript) | 45,547 | 18 min | 6.3 GB | 1.1 GB | 33 s, 1.2 s |
-| n8n (TypeScript) | 31,302 | 30 min | 4.7 GB | 2.6 GB | 2.8 min, 23 s |
+| n8n (TypeScript) | 31,302 | 30 min | 4.7 GB | 2.6 GB | 1.7 min, 5 s (on the hardening branch; aborted in preview.6) |
 
 The first question after a read keeps the store as a revision, which is what takes the time. In preview.6 the first
 question about the n8n store was aborted for lack of memory every time; from the next version a question about a
-store over 512 MB runs with the memory a read is given. Nothing is printed while a long read or a first question runs.
+store over 512 MB runs with the memory a read is given (7.5 GB at most for n8n), and keeping the first revision of
+a large store builds its indexes once. Nothing is printed while a long read or a first question runs.
 
 These are one repository's numbers, not a promise for another. A read grows with the size of the repository;
 there is no read of only the changed files, and none is planned until one can be shown to equal a full read.

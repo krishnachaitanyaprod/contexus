@@ -203,3 +203,158 @@ test('a question about a very large store is given the memory a read is given', 
   // A store of ordinary size is answered in the one process, as before.
   assert.equal(heaps(repo('small-store', { '.ctx/store.db': 'x' })).length, 1);
 });
+
+// ---- second round (2026-12-25): table reads and writes that were missing, patterns that vanished without a gap,
+// and the time the first question about a very large store took.
+
+/** What the product answers for a route: the tables in the `slice` tool's reply, as "reads x" / "writes x". */
+const tablesOf = (d, route) => {
+  const r = run(d, 'retrieve', 'slice', `entity=${route}`, 'format=json', 'budget=100000');
+  const j = JSON.parse(r.stdout);
+  assert.equal(j.outcome, 'answered', r.stdout.slice(0, 300));
+  return [...new Set(j.items.filter(i => /^(reads|writes)_table$/.test(i.rel)).map(i => `${i.rel.split('_')[0]} ${i.dst}`))].sort();
+};
+const gapsOf = d => run(d, 'sql', 'select reason from gaps').stdout;
+
+test('Mongoose: models re-exported by an index file, schema statics and methods, and rows a helper gives back', () => {
+  const d = indexed('mongoose', {
+    'package.json': JSON.stringify({ name: 'm', version: '1.0.0', dependencies: { express: '^4', mongoose: '^8' } }),
+    'models/user.model.js': [
+      "const mongoose = require('mongoose');", 'const userSchema = mongoose.Schema({ name: String, email: String });',
+      'userSchema.statics.isEmailTaken = async function (email) { const user = await this.findOne({ email }); return !!user; };',
+      'userSchema.methods.rename = async function (name) { this.name = name; await this.save(); };',
+      "const User = mongoose.model('User', userSchema);", 'module.exports = User;', ''].join('\n'),
+    'models/article.js': [
+      "const mongoose = require('mongoose');", 'const ArticleSchema = new mongoose.Schema({ title: String });',
+      'ArticleSchema.statics = { load: function (_id) { return this.findOne({ _id }).exec(); } };',
+      'ArticleSchema.methods = { uploadAndSave: function (image) { return this.save(); } };',
+      "mongoose.model('Article', ArticleSchema);", ''].join('\n'),
+    'models/index.js': "module.exports.User = require('./user.model');\n",
+    'services/user.service.js': [
+      "const { User } = require('../models');",
+      "const createUser = async (body) => { if (await User.isEmailTaken(body.email)) throw new Error('taken'); return User.create(body); };",
+      'const getUserById = async (id) => User.findById(id);',
+      'const updateUserById = async (id, body) => { const user = await getUserById(id); Object.assign(user, body); await user.save(); return user; };',
+      'const renameUser = async (id, n) => { const user = await User.findById(id); await user.rename(n); };',
+      'const queryUsers = async (filter) => User.paginate(filter);',
+      'module.exports = { createUser, getUserById, updateUserById, renameUser, queryUsers };', ''].join('\n'),
+    'app.js': [
+      "const express = require('express');", "const mongoose = require('mongoose');", "require('./models/article');",
+      "const Article = mongoose.model('Article');", "const userService = require('./services/user.service');", 'const app = express();',
+      "app.post('/users', async (req, res) => { res.send(await userService.createUser(req.body)); });",
+      "app.get('/users/:id', async (req, res) => { res.send(await userService.getUserById(req.params.id)); });",
+      "app.patch('/users/:id', async (req, res) => { res.send(await userService.updateUserById(req.params.id, req.body)); });",
+      "app.put('/users/:id/name', async (req, res) => { res.send(await userService.renameUser(req.params.id, req.body.name)); });",
+      "app.get('/users', async (req, res) => { res.send(await userService.queryUsers({})); });",
+      "app.get('/articles/:id', async (req, res) => { res.send(await Article.load(req.params.id)); });",
+      "app.post('/articles', async (req, res) => { const a = new Article(req.body); await a.uploadAndSave(req.file); res.send(a); });",
+      'app.listen(3000);', ''].join('\n'),
+  });
+  assert.deepEqual(tablesOf(d, 'POST /users'), ['reads users', 'writes users']);
+  assert.deepEqual(tablesOf(d, 'GET /users/{}'), ['reads users']);
+  assert.deepEqual(tablesOf(d, 'PATCH /users/{}'), ['reads users', 'writes users']);
+  assert.deepEqual(tablesOf(d, 'PUT /users/{}/name'), ['reads users', 'writes users']);
+  assert.deepEqual(tablesOf(d, 'GET /articles/{}'), ['reads articles']);
+  assert.deepEqual(tablesOf(d, 'POST /articles'), ['writes articles']);
+  // A static no code was found for (a plugin's) is said, and nothing is guessed for it.
+  assert.deepEqual(tablesOf(d, 'GET /users'), []);
+  assert.match(gapsOf(d), /a call on a Mongoose model whose code the reader did not find/);
+});
+
+test('Prisma: the tables a query reaches through include, select and nested writes; one not written in the code is a gap', () => {
+  const d = indexed('prisma-relations', {
+    'package.json': JSON.stringify({ name: 'p', version: '1.0.0', dependencies: { express: '^4', '@prisma/client': '^5' } }),
+    'prisma/schema.prisma': [
+      'datasource db { provider = "sqlite" url = "file:dev.db" }', '',
+      'model User {', '  id Int @id', '  email String @unique', '  posts Post[]', '  profile Profile?', '}', '',
+      'model Profile {', '  id Int @id', '  bio String', '  user User @relation(fields: [userId], references: [id])', '  userId Int @unique', '}', '',
+      'model Post {', '  id Int @id', '  title String', '  author User @relation(fields: [authorId], references: [id])', '  authorId Int',
+      '  tags Tag[]', '  comments Comment[]', '}', '',
+      'model Comment {', '  id Int @id', '  body String', '  post Post @relation(fields: [postId], references: [id])', '  postId Int', '}', '',
+      'model Tag {', '  id Int @id', '  name String @unique', '  posts Post[]', '}', ''].join('\n'),
+    'app.ts': [
+      "import express from 'express';", "import { PrismaClient } from '@prisma/client';", 'const prisma = new PrismaClient();', 'const app = express();',
+      "app.get('/feed', async (req, res) => { res.json(await prisma.post.findMany({ where: { author: { email: 'a' } }, include: { author: { select: { profile: true } }, _count: { select: { comments: true } } } })); });",
+      "app.get('/plain', async (req, res) => { res.json(await prisma.post.findMany({ where: { author: { email: 'a' } } })); });",
+      "app.get('/titles', async (req, res) => { res.json(await prisma.user.findMany({ select: { email: true, posts: { select: { title: true, tags: true } } } })); });",
+      "app.post('/signup', async (req, res) => { res.json(await prisma.user.create({ data: { email: req.body.email, posts: { create: [{ title: 't', tags: { connectOrCreate: req.body.tags } }] }, profile: { create: { bio: '' } } } })); });",
+      "app.post('/post', async (req, res) => { res.json(await prisma.post.create({ data: { title: 't', author: { connect: { email: req.body.email } } } })); });",
+      "app.put('/adopt', async (req, res) => { res.json(await prisma.user.update({ where: { id: 1 }, data: { posts: { connect: { id: 2 } } } })); });",
+      "app.get('/built', async (req, res) => { res.json(await prisma.post.findMany({ include: shape(req) })); });",
+      'function shape(req: any) { return req.query.full ? { author: true } : {}; }',
+      'app.listen(3000);', ''].join('\n'),
+  });
+  assert.deepEqual(tablesOf(d, 'GET /feed'), ['reads Comment', 'reads Post', 'reads Profile', 'reads User']);
+  // A relation named only in where narrows the rows: it is not a read of the other table.
+  assert.deepEqual(tablesOf(d, 'GET /plain'), ['reads Post']);
+  assert.deepEqual(tablesOf(d, 'GET /titles'), ['reads Post', 'reads Tag', 'reads User']);
+  assert.deepEqual(tablesOf(d, 'POST /signup'), ['writes Post', 'writes Profile', 'writes Tag', 'writes User']);
+  // connect sets the key that ties the rows: on the row being made it changes no other table; on a list it changes the rows that hold the key.
+  assert.deepEqual(tablesOf(d, 'POST /post'), ['writes Post']);
+  assert.deepEqual(tablesOf(d, 'PUT /adopt'), ['writes Post', 'writes User']);
+  assert.deepEqual(tablesOf(d, 'GET /built'), ['reads Post']);
+  assert.match(gapsOf(d), /Prisma include that is not written in the code \(a value built elsewhere\): the related tables this query reads are not known/);
+});
+
+test('Express: an app handed over under any parameter name is read when a request handler is written there; app.param is said', () => {
+  const d = indexed('express-any-name', {
+    'package.json': JSON.stringify({ name: 'x', version: '1.0.0', dependencies: { express: '^4', axios: '^1' } }),
+    'routes.js': [
+      'module.exports = function (server) {', "  server.param('id', function (req, res, next, id) { req.item = id; next(); });",
+      "  server.get('/items/:id', (req, res) => { res.json(req.item); });", "  server.post('/items', function (req, res) { res.json(req.body); });", '};', ''].join('\n'),
+    // A client asked for a path takes no (req, res) function: it is not an app.
+    'client.js': "module.exports = function (api) { return api.get('/users', { timeout: 1 }); };\n",
+    'app.js': "const express = require('express'); const app = express(); require('./routes')(app); app.listen(3000);\n",
+  });
+  assert.deepEqual(routesOf(d).map(r => r.replace(/:\d+$/, '')), ['GET /items/{} routes.js', 'POST /items routes.js']);
+  assert.match(gapsOf(d), /Express app\.param\('id', …\): runs before every route with :id in its path/);
+});
+
+test('the first revision of a large store is kept with the same rows and indexes as a small one', () => {
+  const small = indexed('keep-small', { 'package.json': express, 'app.js': "const app = require('express')();\nfunction a(q, s) { s.send('a'); }\napp.get('/a', a);\n" });
+  const large = indexed('keep-large', { 'package.json': express, 'app.js': "const app = require('express')();\nfunction a(q, s) { s.send('a'); }\napp.get('/a', a);\n" });
+  // 210,000 more connections between things the store has, as a large repository would have: past the size from
+  // which the indexes of the revision store are built once after the rows are in.
+  const db = new DatabaseSync(join(large, '.ctx', 'store.db'));
+  const one = db.prepare('SELECT * FROM edges LIMIT 1').get();
+  db.exec('BEGIN');
+  const cols = Object.keys(one).filter(c => c !== 'id');
+  const add = db.prepare(`INSERT INTO edges(id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`);
+  for (let i = 0; i < 210000; i++) add.run(`bulk:${i}`, ...cols.map(c => c === 'disc' ? `d${i}` : one[c]));
+  db.exec('COMMIT');
+  db.close();
+  for (const d of [small, large]) assert.equal(run(d, 'retrieve', 'impact', 'entity=a').status, 0);
+  const schema = d => { const v = new DatabaseSync(join(d, '.ctx', 'versions.db')); try { return v.prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").all().map(r => `${r.name}: ${r.sql}`); } finally { v.close(); } };
+  assert.deepEqual(schema(large), schema(small));
+  const v = new DatabaseSync(join(large, '.ctx', 'versions.db'));
+  assert.equal(v.prepare('SELECT COUNT(*) AS n FROM v_edges').get().n, 210000 + new DatabaseSync(join(small, '.ctx', 'versions.db')).prepare('SELECT COUNT(*) AS n FROM v_edges').get().n);
+  assert.equal(v.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  assert.equal(v.prepare('SELECT complete FROM revisions').get().complete, 1);
+  // The index is there and used: a row is found by its id.
+  assert.equal(v.prepare("SELECT COUNT(*) AS n FROM v_edges WHERE id = 'bulk:12345'").get().n, 1);
+  v.close();
+});
+
+test('an app handed over only to mount a router on, and a Mongoose model made by a function the index file calls', () => {
+  const d = indexed('mount-and-factory', {
+    'package.json': JSON.stringify({ name: 'f', version: '1.0.0', dependencies: { express: '^4', mongoose: '^8' } }),
+    'app/models/tutorial.model.js': [
+      'module.exports = mongoose => {', '  var schema = mongoose.Schema({ title: String, published: Boolean }, { timestamps: true });',
+      '  const Tutorial = mongoose.model("tutorial", schema);', '  return Tutorial;', '};', ''].join('\n'),
+    'app/models/index.js': 'const mongoose = require("mongoose");\nconst db = {};\ndb.mongoose = mongoose;\ndb.tutorials = require("./tutorial.model.js")(mongoose);\nmodule.exports = db;\n',
+    'app/controllers/tutorial.controller.js': [
+      'const db = require("../models");', 'const Tutorial = db.tutorials;',
+      'exports.create = (req, res) => { const tutorial = new Tutorial({ title: req.body.title }); tutorial.save(tutorial).then(data => res.send(data)); };',
+      'exports.findAll = (req, res) => { Tutorial.find({}).then(data => res.send(data)); };',
+      'exports.delete = (req, res) => { Tutorial.findByIdAndRemove(req.params.id).then(() => res.send({})); };', ''].join('\n'),
+    'app/routes/tutorial.routes.js': [
+      'module.exports = app => {', '  const tutorials = require("../controllers/tutorial.controller.js");', '  var router = require("express").Router();',
+      '  router.post("/", tutorials.create);', '  router.get("/", tutorials.findAll);', '  router.delete("/:id", tutorials.delete);',
+      '  app.use("/api/tutorials", router);', '};', ''].join('\n'),
+    'server.js': 'const express = require("express");\nconst app = express();\nrequire("./app/routes/tutorial.routes")(app);\napp.listen(8080);\n',
+  });
+  assert.deepEqual(routesOf(d).map(r => r.replace(/ .*\//, ' ').replace(/:\d+$/, '')).sort(), ['DELETE tutorial.routes.js', 'GET tutorial.routes.js', 'POST tutorial.routes.js']);
+  assert.deepEqual(tablesOf(d, 'POST /api/tutorials'), ['writes tutorials']);
+  assert.deepEqual(tablesOf(d, 'GET /api/tutorials'), ['reads tutorials']);
+  assert.deepEqual(tablesOf(d, 'DELETE /api/tutorials/{}'), ['writes tutorials']);
+});
