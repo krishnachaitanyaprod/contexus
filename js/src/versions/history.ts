@@ -58,6 +58,8 @@ function snapshot(engines: string[], folder: string, out: string, commit: string
     throw new HistoryError(`Reading another commit needs the .NET reader as a program, and ${harvest.dotnetMissing()}.`);
   const h = harvest.program('js')!;
   const r = spawnSync(h.command, [...h.args, 'snapshot', folder, '--out', out, '--commit', commit], { encoding: 'utf8', timeout: 6 * 3_600_000, stdio: ['ignore', 'pipe', 'pipe'] });
+  // A commit with nothing a reader reads (documents only, or before the first code): said as that, without the folder it was laid out in.
+  if (r.status !== 0 && (r.stderr ?? '').trim().endsWith(`no code to read in ${resolve(folder)}`)) throw new HistoryError(`commit ${commit.slice(0, 10)} holds no code that Contexus reads (C#, Visual Basic, JavaScript, TypeScript): there are no facts of it to answer from or to compare`);
   if (r.status !== 0 || !existsSync(out)) throw new HistoryError(`the files of ${commit.slice(0, 10)} could not be read: ${(r.stderr || r.stdout || 'no output').trim().split('\n').slice(-2).join(' ')}`);
 }
 

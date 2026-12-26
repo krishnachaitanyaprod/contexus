@@ -9,6 +9,9 @@ const tokens = (s: string) => Math.ceil(s.length / 4);
 
 export function revision(r: Revision): string[] {
   const c = (s: string | null) => s ? s.slice(0, 10) : 'no commit';
+  if (r.code === 'unavailable')
+    return ['revision: none. CODE CONTEXT IS UNAVAILABLE: the code in this folder has not been read (.ctx/store.db is not there), so this reply is from documents alone.',
+      '! Nothing was looked for in code. A reply with no code fact says nothing about the code: not that nothing calls, reads or writes what you asked about. `contexus index` reads the code; the documents are then answered beside it, with nothing set up again.'];
   if (r.kept) {
     const k = r.kept;
     const out = [`revision: commit ${c(r.read_at_commit)}${k.asked && k.asked !== r.read_at_commit ? ` (asked as ${k.asked})` : ''}, a kept revision (${k.rev}) read by the ${r.engine} reader ${k.pipeline}` +

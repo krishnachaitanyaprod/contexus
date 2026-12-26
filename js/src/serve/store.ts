@@ -1,10 +1,12 @@
 // The retrieval layer reads what a harvester wrote and nothing else: .ctx/store.db (schema in docs/schema-v1.md),
-// .ctx/links.json, and the files of the working tree. It imports no reader code, so either harvester can feed it.
+// .ctx/links.json, and the files of the working tree. It imports no reader code, so either harvester can feed it
+// (from harvest.ts it takes the layout of the store only, to make an empty one where there are documents and no code).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { openReadOnly, Database } from '../sqlite.js';
+import { openReadOnly, Database, DatabaseSync } from '../sqlite.js';
+import { MergedSchema, Schema as CodeSchema } from '../harvest.js';
 import * as gitSafe from '../git.js';
 import * as versions from '../versions/db.js';
 import * as overlay from '../knowledge/overlay.js';
@@ -32,6 +34,9 @@ export interface Revision {
   /** False when git could not say which files changed: only the files a reply cites were compared. */
   whole_tree_checked: boolean;
   state: 'current' | 'stale';
+  /** Set when the folder has no code store and the reply is from documents alone: nothing was looked for in code, so a
+   *  reply without code facts says nothing about the code. Absent whenever a code store answered. */
+  code?: 'unavailable';
   /** Set when the facts come from a kept revision of a commit and not from the working folder as last read. */
   kept?: { rev: string; asked: string; how: string; pipeline: string; reading: string; installed: number; gaps: number; compile_errors: number; read_now: boolean; seconds: number };
 }
@@ -48,6 +53,17 @@ const json = (s: string | null): Record<string, unknown> => { try { return s ? J
 
 export class StoreError extends Error {}
 
+/**
+ * True when this folder has no code store at all and its .ctx/sources.json chooses documents: a question is then
+ * answered from the documents alone. False for a store that is there in any form (damaged, of another layout, a link,
+ * not readable): that is said as it always was. Whether the folder has code is not looked at.
+ */
+export function documentsOnly(root: string): boolean {
+  try { lstatSync(join(root, '.ctx', 'store.db')); return false; }
+  catch (e) { const c = (e as NodeJS.ErrnoException).code; if (c !== 'ENOENT' && c !== 'ENOTDIR') return false; }
+  try { return (overlay.config(root)?.scopes.length ?? 0) > 0; } catch { return false; }
+}
+
 export class Store {
   readonly root: string;
   readonly db: Database;
@@ -60,6 +76,8 @@ export class Store {
 
   /** Set when this reads a kept revision: every file is then the file as that commit has it, never the working folder's. */
   readonly kept: Kept | null;
+  /** Set when there is no code store and documents answer alone: the tables of a code store, empty and in memory. Nothing is written under .ctx. */
+  readonly codeless: boolean = false;
   /** Documents laid over the code's facts for this question (knowledge/overlay.ts), or null when none are configured. */
   readonly knowledge: overlay.Knowledge | null;
   private besideRels: string[] | null = null;
@@ -77,8 +95,15 @@ export class Store {
       this.db = db;
     } else {
       const path = join(this.root, '.ctx', 'store.db');
-      if (!existsSync(path)) throw new StoreError(`${path} is not there: run \`contexus index\` in ${this.root} first`);
-      this.db = openReadOnly(path);
+      if (documentsOnly(this.root)) {
+        this.codeless = true;
+        this.db = new DatabaseSync(':memory:');
+        this.db.exec(CodeSchema);
+        this.db.prepare('INSERT INTO meta(key, value) VALUES (?, ?)').run('schema_version', MergedSchema);
+      } else {
+        if (!existsSync(path)) throw new StoreError(`${path} is not there: run \`contexus index\` in ${this.root} first`);
+        this.db = openReadOnly(path);
+      }
     }
     this.meta = Object.fromEntries((this.db.prepare('SELECT key, value FROM meta').all() as { key: string; value: string }[]).map(r => [r.key, r.value]));
     if (!SupportedSchema.includes(this.meta.schema_version ?? ''))
@@ -87,6 +112,8 @@ export class Store {
     if (at === null && kept) { const t = this.git('log', '-1', '--format=%cI', kept.commit)?.trim(); if (t) { at = overlay.isoTime(t); by = 'commit date'; } }
     try { this.knowledge = overlay.attach(this.db, this.root, at, by, kept ? kept.commit : null); }
     catch (e) { this.db.close(); throw new StoreError((e as Error).message); }
+    // A code store is opened read-only, and the documents attached to it with it. The store in memory is not: from here on it only reads.
+    if (this.codeless) this.db.exec('PRAGMA query_only = ON');
     for (const r of this.db.prepare('SELECT path, hash FROM files').all() as { path: string; hash: string }[]) this.files.set(r.path, r.hash);
     let edited: string[] = [];
     try { edited = JSON.parse(this.meta.uncommitted ?? '[]') as string[]; } catch { /* none recorded */ }
@@ -225,6 +252,9 @@ export class Store {
           gaps: k.row.analysis.gaps, compile_errors: k.row.analysis.compile_errors, read_now: k.read_now, seconds: k.seconds },
       };
     }
+    if (this.codeless)
+      return this.rev = { engine: 'none', read_at_commit: null, read_at_branch: null, read_with_uncommitted: 0, head: this.git('rev-parse', 'HEAD')?.trim() || null, head_is_read_commit: null,
+        changed_since_read: [], new_since_read: [], whole_tree_checked: false, state: 'current', code: 'unavailable' };
     const commit = this.meta.snapshot && this.meta.snapshot.length > 0 ? this.meta.snapshot : null;
     const head = this.git('rev-parse', 'HEAD')?.trim() || null;
     const changed = new Set<string>();

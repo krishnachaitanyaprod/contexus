@@ -211,7 +211,8 @@ export async function run(root: string, out: string, partsDir: string, o: Option
 
 // ---- one store from the parts
 
-const Schema = `
+/** The tables of .ctx/store.db. Also made empty, in memory, when a folder has documents and no code store (serve/store.ts). */
+export const Schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE files (path TEXT PRIMARY KEY, hash TEXT NOT NULL, commit_sha TEXT NOT NULL, engine TEXT);
 CREATE TABLE entities (

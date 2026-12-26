@@ -1,6 +1,6 @@
 // `contexus status`: what the context of a repository is of, and whether the code moved since. It reads and writes
 // nothing: the store's own record, git, the files as they are, the kept revisions and the list of services.
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import * as fresh from './fresh.js';
 import * as harvest from './harvest.js';
@@ -8,14 +8,23 @@ import * as linker from './linker.js';
 import * as outside from './outside.js';
 import * as history from './versions/history.js';
 import * as versions from './versions/db.js';
+import * as overlay from './knowledge/overlay.js';
+import * as home from './knowledge/home.js';
+import { due, lastSyncs } from './knowledge/sync.js';
 
-export type Next = 'from the store' | 'reads again first' | 'from the store, with a note' | 'cannot answer';
+export type Next = 'from the store' | 'reads again first' | 'from the store, with a note' | 'from documents alone' | 'cannot answer';
 export interface Status {
   root: string;
   /** Null when nothing was read here yet. */
   store: { commit: string | null; branch: string | null; written_by: string; reading: string; read_seconds: number | null; megabytes: number;
            not_read: { engine: string; why: string }[] } | null;
   now: { commit: string | null; uncommitted: number | null };
+  /** The code store: read (store is set), not read (no .ctx/store.db), or there and not readable. */
+  code: 'read' | 'not read' | 'store not readable';
+  /** Only where .ctx/sources.json is there. answered: a question gets what they say. current: synced within the freshness set;
+   *  what a scope that is not current says is left out of replies unless asked for. */
+  documents?: { site: string | null; answered: boolean; problem: string | null; freshness_minutes: number | null;
+                scopes: { scope: string; synced_at: string | null; outcome: string | null; current: boolean }[] };
   /** Files that differ from the last read: changed, new or gone. */
   changed: { files: number; first: string[] };
   /** The tools on this machine are another build than the one that wrote the store: `contexus index` reads again. */
@@ -37,7 +46,7 @@ export function read(folder: string): Status {
   const edited = history.uncommitted(root);
   const listed = linker.listed(root);
   const linked = existsSync(join(root, '.ctx', linker.LinksName));
-  const s: Status = { root, store: null, now: { commit: head, uncommitted: edited === null ? null : edited.length }, changed: { files: 0, first: [] }, other_build: null,
+  const s: Status = { root, store: null, code: 'not read', now: { commit: head, uncommitted: edited === null ? null : edited.length }, changed: { files: 0, first: [] }, other_build: null,
     reading_now: lockHeld(root), next_answer: 'cannot answer', what_to_run: 'contexus init', revisions: null,
     services: { listed, linked, link_again: listed > 0 && outside.unmatched(root), not_read: unread(root) } };
   const db = versions.openForReading(root);
@@ -47,9 +56,16 @@ export function read(folder: string): Status {
       s.revisions = { kept, megabytes: Math.round(statSync(versions.pathOf(root)).size / 104_857.6) / 10, prune_keeps: keeps, over: keeps.keep_revisions === null ? 0 : Math.max(0, kept - keeps.keep_revisions) };
     } catch { /* a versioned store of another format: said by `contexus revisions` */ } finally { db.close(); }
   }
-  if (!existsSync(path)) return s;
+  const docs = documents(root);
+  if (docs) s.documents = docs;
+  if (!existsSync(path)) {
+    // The same test a question makes (serve/store.ts): no code store at all, and documents chosen and held.
+    if (docs?.answered && docs.scopes.length > 0 && missing(path)) s.next_answer = 'from documents alone';
+    return s;
+  }
   let meta: harvest.Meta;
-  try { meta = harvest.metaOf(path); } catch { s.what_to_run = 'contexus index --force'; return s; }
+  try { meta = harvest.metaOf(path); } catch { s.code = 'store not readable'; s.what_to_run = 'contexus index --force'; return s; }
+  s.code = 'read';
   s.store = { commit: meta.snapshot || null, branch: meta.branch || null, written_by: meta.pipeline_version ?? 'not recorded', reading: meta.reading ?? 'source',
     read_seconds: Number.isFinite(Number(meta.read_seconds)) ? Number(meta.read_seconds) : null, megabytes: Math.round(statSync(path).size / 104_857.6) / 10,
     not_read: parse<{ engine: string; why: string }[]>(meta.not_read, []) };
@@ -63,6 +79,39 @@ export function read(folder: string): Status {
   else if (!built && stale.readSeconds <= fresh.AutoSeconds) { s.next_answer = 'reads again first'; s.what_to_run = null; }
   else { s.next_answer = 'from the store, with a note'; s.what_to_run = built ? 'contexus index --build' : 'contexus index'; }
   return s;
+}
+
+const missing = (path: string): boolean => { try { lstatSync(path); return false; } catch (e) { return ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? ''); } };
+
+/** What .ctx/sources.json chooses and when each scope was last synced, from the records `contexus sources status` reads. Null when there is no such file. */
+function documents(root: string): Status['documents'] | null {
+  if (!existsSync(join(root, '.ctx', overlay.ConfigName))) return null;
+  const none = (problem: string, site: string | null = null, minutes: number | null = null, scopes: string[] = []) =>
+    ({ site, answered: false, problem, freshness_minutes: minutes, scopes: scopes.map(scope => ({ scope, synced_at: null, outcome: null, current: false })) });
+  let c: overlay.Config | null;
+  try { c = overlay.config(root); } catch (e) { return none((e as Error).message); }
+  if (!c) return none(`.ctx/${overlay.ConfigName} names no Atlassian site`);
+  const m = c.sync.freshness_minutes;
+  if (c.scopes.length === 0) return none(`.ctx/${overlay.ConfigName} chooses no project, issue, space or page`, c.site, m);
+  const identity = home.identityOf(c.tenant);
+  if (identity === null) return none(`no identity is signed in for ${c.tenant} on this machine (contexus sources sign-in)`, c.site, m, c.scopes);
+  if (!existsSync(home.storePath(c.tenant, identity))) return none(`nothing has been synced for ${c.tenant} by this identity yet (contexus sources sync)`, c.site, m, c.scopes);
+  try {
+    const old = new Set(due(root));
+    return { site: c.site, answered: true, problem: null, freshness_minutes: m,
+      scopes: (lastSyncs(root) ?? []).map(x => ({ scope: x.scope, synced_at: x.at, outcome: x.outcome, current: !old.has(x.scope) })) };
+  } catch (e) { return none(`the document store could not be read (${(e as Error).message})`, c.site, m, c.scopes); }
+}
+
+/** The lines about documents: whether a question gets them, and whether each scope is confirmed current. */
+function documentLines(s: Status, command: string): string[] {
+  const d = s.documents!;
+  if (!d.answered) return [`Documents: not answered: ${d.problem}.`];
+  const out = [`Documents: ${d.site}, ${plural(d.scopes.length, 'scope')} chosen in .ctx/${overlay.ConfigName}; a question gets what they say${s.code === 'read' ? ' beside the code' : ''}.`];
+  const old = d.scopes.filter(x => !x.current);
+  out.push(old.length === 0 ? `Freshness: every scope was synced within the ${d.freshness_minutes} minutes set.`
+    : `Freshness: ${old.length} of ${plural(d.scopes.length, 'scope')} not confirmed current (${old.slice(0, 5).map(x => `${x.scope.replace(/^[a-z]+:/, '')} ${x.synced_at ? `last synced ${x.synced_at}` : 'never synced'}`).join('; ')}${old.length > 5 ? '; …' : ''}): what they say is left out of a reply unless asked for. \`${command} sources sync\` reads them again.`);
+  return out;
 }
 
 function unread(root: string): { source: string; why: string }[] {
@@ -82,6 +131,12 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** For a person: a few lines, each one thing. `command` is the command this was run as. */
 export function text(s: Status, command = 'contexus'): string {
   const run = (c: string | null) => (c === null ? '' : c.replace(/^contexus\b/, command));
+  if (s.store === null && s.documents)
+    return [s.code === 'not read' ? `Code:      not read in ${s.root} (.ctx/store.db is not there): a reply holds no code facts. \`${run(s.what_to_run)}\` reads the code; the documents are then answered beside it.`
+        : `Code:      the store under .ctx could not be read: no question is answered until \`${run(s.what_to_run)}\` reads the code again.`,
+      ...documentLines(s, command),
+      `Next:      ${s.next_answer === 'from documents alone' ? 'a question is answered from the documents alone, and says the code was not read.' : 'a question cannot be answered.'}`,
+      ...(s.revisions ? [`Kept revisions: ${s.revisions.kept}, ${s.revisions.megabytes} MB.`] : [])].join('\n');
   if (s.store === null)
     return [`Nothing has been read in ${s.root} yet. Run \`${run(s.what_to_run)}\` here.`,
       ...(s.revisions ? [`Kept revisions: ${s.revisions.kept}, ${s.revisions.megabytes} MB.`] : [])].join('\n');
@@ -93,6 +148,7 @@ export function text(s: Status, command = 'contexus'): string {
   out.push(s.changed.files === 0 ? 'Changed:   no file the context depends on changed since the read.'
     : `Changed:   ${plural(s.changed.files, 'file')} since the read: ${s.changed.first.join(', ')}${s.changed.files > s.changed.first.length ? ` and ${s.changed.files - s.changed.first.length} more` : ''}.`);
   if (s.other_build !== null) out.push(`Tools:     the tools here are ${s.other_build}, not the build that wrote the context: \`${command} index\` reads again.`);
+  if (s.documents) out.push(...documentLines(s, command));
   if (s.reading_now) out.push('Reading:   a read of this folder is going on now.');
   out.push(`Next:      ${s.next_answer === 'from the store' ? 'a question is answered from the context as it is.'
     : s.next_answer === 'reads again first' ? `a question reads the code again first (the last read took ${st.read_seconds} s, under ${fresh.AutoSeconds} s).`

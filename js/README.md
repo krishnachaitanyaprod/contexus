@@ -125,6 +125,24 @@ and does not call them current unless a sync has just compared them with the sou
 exact names, paths, routes and issue keys.
 [How it works](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/knowledge-store.md) · [privacy, and how soon a removal of access is noticed](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/privacy.md)
 
+### Documents without code
+
+*Not in 1.0.0-preview.7: from the next release.* A folder that has `.ctx/sources.json` and no code that was read (a
+planning or architecture workspace, a repository before its first source file, one never indexed) is answered from
+its documents alone. Steps 1 to 3 above are all it takes: there is nothing to index and no other setting.
+
+- Every reply starts with `revision: none. CODE CONTEXT IS UNAVAILABLE` (in JSON, `revision.code` is
+  `"unavailable"`). It holds no code fact and no tie to code, and that says nothing about the code: it was not
+  looked at, even where the folder has some.
+- `CMD status` says, each on its own line, whether the code was read, whether the documents are answered, and which
+  choices are not confirmed current.
+- Scopes, the signed-in account, freshness, `at=` and evidence work as they do beside code. `rev=` answers only a
+  commit already read and kept; nothing is written under `.ctx`.
+- It finds what the synced documents say by their words, as last synced. It is not a live search of your site.
+- When there is code, `CMD index` reads it. From the next question the same documents are answered beside it and
+  tied to it; nothing is configured or synced again. A code store that is damaged or unreadable is an error as
+  before, never answered from documents alone.
+
 ## Install as a command instead
 
 ```sh
