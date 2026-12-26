@@ -160,6 +160,22 @@ export function oneLine(s: string): string {
   return /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(s) ? s.replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, '\\n').replace(/[\u0000-\u001f\u007f]/g, ' ') : s;
 }
 
+/**
+ * Text of a document (a Jira issue, a Confluence page) as a reply shows it. A document is written by anyone who can
+ * edit it, so what cannot be seen and can move, hide or reorder what is shown becomes a space: control characters
+ * other than the line break and the tab (a carriage return starts a line over, an escape drives a terminal), marks of
+ * direction, characters of no width, the line separators that are not a line break. The two joiners (U+200C, U+200D) stay:
+ * scripts and emoji are written with them, and they move nothing. Secrets are masked as in any
+ * other text. The text kept in the knowledge store, and its hash, are as they were read.
+ */
+export function ofDocument(s: string): string {
+  return text(s.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g, ' '));
+}
+/** A name a document gives (a title, a heading, a value of a field) on one line with single spaces: it cannot be set out like a line or a mark of the tool's own. */
+export function nameOfDocument(s: string): string {
+  return ofDocument(s).replace(/\s+/g, ' ').trim();
+}
+
 /** The same for a value kept beside a fact: line breaks become spaces. */
 function flat(s: string): string {
   return /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(s) ? s.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]+/g, ' ') : s;

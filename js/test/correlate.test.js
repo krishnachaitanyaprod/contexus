@@ -149,7 +149,7 @@ test('two documents about one thing are said not to be compared; a document olde
   assert.match(t, /note: Where several documents speak about one thing, what they say is not compared with each other or with the code\./);
   assert.equal(t.split('not compared with each other').length, 2, 'said once for the reply, not on every line');
   const older = said('context', 'symbols=cartTotal');
-  assert.match(older, /KAN-1: Description mentions cartTotal \([^)]*written 2026-03-01, before the code's last change of 2026-03-\d\d\)/);
+  assert.match(older, /"KAN-1: Description" mentions cartTotal \([^)]*written 2026-03-01, before the code's last change of 2026-03-\d\d\)/);
   assert.match(older, /note: A document version written before the code's last change may describe an earlier state of the code\./);
 });
 
@@ -195,9 +195,9 @@ test('a page with no headings is cut into parts: the part that holds a word is f
   assert.match(small.stdout, /Not shown, to stay within 300 tokens: .*stated in documents \d+/);
   // What a section says is given with its line while there is room, and never in place of a fact: within 300 tokens
   // the lines stand alone and the reply counts the sections whose words it left out.
-  assert.doesNotMatch(small.stdout, /says: /);
+  assert.doesNotMatch(small.stdout, /says:/);
   assert.match(small.stdout, /Not shown, to stay within 300 tokens: .*what sections say \(evidence gives it\) \d+/);
-  assert.match(big.stdout, /says: Paragraph \d+ of the shipping rules/);
+  assert.match(big.stdout, /says:\n +\| Paragraph \d+ of the shipping rules/);
   assert.match(big.stdout, /… \d+ more characters: evidence id=e:[0-9a-f]+/, 'a long section is started, and says how much follows and how to get it');
 });
 

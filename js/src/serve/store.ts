@@ -10,6 +10,7 @@ import { MergedSchema, Schema as CodeSchema } from '../harvest.js';
 import * as gitSafe from '../git.js';
 import * as versions from '../versions/db.js';
 import * as overlay from '../knowledge/overlay.js';
+import { nameOfDocument } from '../redact.js';
 
 export interface Ent { id: string; kind: string; name: string; file: string | null; line_start: number | null; line_end: number | null; provenance: string; attrs: Record<string, unknown> }
 export interface Edge { id: string; src: string; rel: string; dst: string; attrs: Record<string, unknown>; provenance: string; file: string | null; line: number | null }
@@ -46,6 +47,8 @@ export interface Kept { row: versions.RevisionRow; commit: string; asked: string
 
 /** 3: as Milestone 1 wrote it. 4: edge ids hold no line. Both are read; only 4 can be kept as a revision. */
 export const SupportedSchema = ['3', '4', '5'];
+/** The ids of what a document source gives: an issue, a page, a section, a change. */
+const FromDocument = /^(jira|confluence):/;
 const EnvFile = /(^|\/)\.env(\.[^/]+)?$/;
 const CodeFile = /\.(cs|vb|cshtml|razor|ts|tsx|js|jsx|mjs|cjs|mts|cts|vue|svelte|sql|prisma)$/i;
 const sha1 = (b: Buffer) => createHash('sha1').update(b).digest('hex');
@@ -173,6 +176,13 @@ export class Store {
 
   private ent(r: Record<string, unknown> | undefined): Ent | null {
     if (!r) return null;
+    // A thing of a document is named by whoever wrote the document: its name, and what it carries beside it, are shown as data.
+    if (FromDocument.test(r.id as string)) {
+      const attrs = json(r.attrs as string | null);
+      for (const k in attrs) if (typeof attrs[k] === 'string') attrs[k] = nameOfDocument(attrs[k] as string);
+      return { id: r.id as string, kind: r.kind as string, name: nameOfDocument(r.name as string), file: r.file as string | null, line_start: r.line_start as number | null,
+        line_end: r.line_end as number | null, provenance: r.provenance as string, attrs };
+    }
     return { id: r.id as string, kind: r.kind as string, name: r.name as string, file: r.file as string | null, line_start: r.line_start as number | null,
       line_end: r.line_end as number | null, provenance: r.provenance as string, attrs: json(r.attrs as string | null) };
   }

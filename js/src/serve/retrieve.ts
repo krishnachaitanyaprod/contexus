@@ -108,6 +108,8 @@ export interface Item {
   dst: string | null;
   dst_ref: string | null;
   dst_kind: string | null;
+  /** Which of src and dst is a name a document gives (a title, a heading), written by whoever wrote the document: data, and in text replies set in double quotes. */
+  document_names?: ('src' | 'dst')[];
   file: string | null;
   line: number | null;
   basis: Basis;
@@ -203,6 +205,8 @@ const Marks = ['decorators', 'server_action', 'wrapped_by'] as const;
 const DocTieSaid = new Set(['evidence', 'commit', 'commit_time', 'commits', 'shas', 'file', 'line', 'lines', 'possible', 'rule', 'how']);
 /** The most statements from documents given about one thing in the code, or from one document's part. */
 const MaxTiesOfOne = 150;
+/** The ids of what a document source gives: an issue, a page, a section, a change. */
+const FromDocument = /^(jira|confluence):/;
 const DocThingSaid = new Set(['evidence', 'anchor', 'key', 'project']);
 const ThingSaid = new Set(['signature', 'language', 'exported', 'modifiers', 'package', 'assembly', 'symbol_kind', 'accessibility', 'parameters', 'code_hash', 'returns', 'namespace', 'project', 'anonymous', 'folder', 'target_frameworks', 'sdk', 'load', 'top_level_statements', 'private', 'type']);
 const callName = (m: string) => m.replace(/\s*\(.*$/s, '');
@@ -280,6 +284,8 @@ export class Retriever {
       test: this.isTest(src, e) || undefined, state: this.store.stateOf(file), score, source: this.sourceOf(a), ...extra,
     };
     if (it.source === undefined) delete it.source;
+    const names = [src && FromDocument.test(src.id) ? 'src' as const : null, dst && FromDocument.test(dst.id) ? 'dst' as const : null].filter(x => x !== null);
+    if (names.length > 0) it.document_names = names;
     // What the fact says of itself is kept whatever the step it hangs under says: a call under a condition in code that always runs.
     if (a.cond === true) it.conditional = true;
     if (a.background !== undefined) it.background = true;
@@ -367,10 +373,10 @@ export class Retriever {
     const beside: string[] = [];
     let near = 0;
     for (const [doc, s] of docs) {
-      if (asked.size > 0 ? !asked.has(doc) : near++ >= 3) { beside.push(s.key ?? s.title ?? doc); continue; }
+      if (asked.size > 0 ? !asked.has(doc) : near++ >= 3) { beside.push(s.key ?? (s.title ? inQuotes(s.title) : doc)); continue; }
       if (n++ >= 6) { r.notes.push(`The versions and recorded changes are given for the first 6 of ${docs.size} documents found; ask about another by its key or title.`); break; }
       const e = this.ent(doc);
-      const label = s.key ?? s.title ?? doc;
+      const label = s.key ?? (s.title ? inQuotes(s.title) : doc);
       const versions = this.store.docVersions(doc);
       versions.slice(0, 12).forEach((v, k) => extra.push({
         section: 'versions of documents', id: `v:${doc}@${v.number}`, src: null, src_ref: null, rel: 'version', dst_kind: 'version', dst_ref: e ? this.store.ref(e.id) : null,
@@ -578,7 +584,7 @@ export class Retriever {
     if (!of || !of.anchor || (of.unconfirmed && !this.includeUnconfirmed)) return {};
     const held = this.store.section(of.doc, of.version, of.anchor);
     if (!held || !held.hash_ok) return {};
-    const all = held.text.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    const all = redact.ofDocument(held.text.replace(/\r\n/g, '\n')).replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
     if (all.length === 0) return {};
     if (all.length <= SaidChars) return { said: { text: all, more: 0 } };
     let cut = all.lastIndexOf('\n', SaidChars);
@@ -593,7 +599,7 @@ export class Retriever {
     const more = also(Object.fromEntries(Object.entries(e.attrs).filter(([k]) => !ThingSaid.has(k) && !(doc && DocThingSaid.has(k)))));
     const sig = [typeof e.attrs.signature === 'string' ? e.attrs.signature : null, ...more].filter(Boolean).join('; ') || undefined;
     return {
-      section, id: this.store.ref(e.id), src: null, src_ref: null, rel: e.kind, dst: e.name, dst_ref: this.store.ref(e.id), dst_kind: e.kind,
+      section, id: this.store.ref(e.id), src: null, src_ref: null, rel: e.kind, dst: e.name, dst_ref: this.store.ref(e.id), dst_kind: e.kind, ...(FromDocument.test(e.id) ? { document_names: ['dst' as const] } : {}),
       file: e.file, line: e.line_start, basis: basisOf(e.provenance), detail: sig,
       test: this.isTest(e) || undefined, state: e.file ? this.store.stateOf(e.file) : 'unknown', score, ...(this.sourceOf(e.attrs) ? { source: this.sourceOf(e.attrs) } : {}), ...(e.kind === 'doc:section' ? this.saidBy(e) : {}), ...extra,
     };
@@ -621,6 +627,8 @@ export class Retriever {
     notes.unshift(...this.before);
     if (this.after.length > 0) { notes.push(...new Set(this.after)); this.after = []; }
     if (!this.documents) items = items.filter(i => i.source === undefined);
+    // How a tie from a document was made may quote the document (a name, a link's words): on one line, as data.
+    for (const i of items) if (i.source) { if (i.how) i.how = redact.nameOfDocument(i.how); if (i.detail) i.detail = redact.nameOfDocument(i.detail); }
     if (!this.documents && this.store.codeless) notes.unshift('documents=false was given and the code in this folder has not been read: nothing was looked for, in documents or in code.');
     // The same fact reached two ways is given once.
     { const seen = new Set<string>(); items = items.filter(i => { const key = `${i.section}\n${i.id}`; if (seen.has(key)) return false; seen.add(key); return true; }); }
@@ -1400,7 +1408,8 @@ export class Retriever {
     const edge = /^f:/.test(id) ? this.store.edgeById(id.slice(2).split('~')[0]) : null;
     if (edge) {
       const it = this.fact(edge, '', 0);
-      statement = `${it.src} ${it.rel} ${it.dst}${it.detail ? ` (${it.detail})` : ''}`;
+      const q = quoted(it);
+      statement = `${q.src} ${q.rel} ${q.dst}${q.detail ? ` (${q.detail})` : ''}`;
       if (id.includes('~')) notes.push('The step asked about was worked out by the walk from this stored fact (walk.ts names the rule on the step): the fact is what was read.');
       file = it.file; from = to = it.line; basis = it.basis; how = it.how;
       said = { rule: it.rule, conditional: it.conditional, possible: it.possible, unreachable: it.unreachable, test: it.test };
@@ -1411,7 +1420,7 @@ export class Retriever {
     } else {
       const r = this.find(id);
       const e = r.match[0];
-      if (e) { statement = `${e.kind} ${e.name}`; file = e.file; from = e.line_start; to = Math.min(e.line_end ?? e.line_start ?? 0, (e.line_start ?? 0) + 60); basis = basisOf(e.provenance); doc = this.sourceOf(e.attrs); }
+      if (e) { statement = `${e.kind} ${FromDocument.test(e.id) ? inQuotes(e.name) : e.name}`; file = e.file; from = e.line_start; to = Math.min(e.line_end ?? e.line_start ?? 0, (e.line_start ?? 0) + 60); basis = basisOf(e.provenance); doc = this.sourceOf(e.attrs); }
       else if (r.candidates.length > 0) notes.push(`"${id}" fits ${r.candidates.length} things: ask \`resolve\` first.`);
     }
     if (statement.length === 0) { if (notes.length === 0) notes.push(`Nothing in the store has the id "${id}".`); return { revision: this.store.revision(), id, statement, basis, file, line: from, state: 'unknown', lines: [], notes }; }
@@ -1431,14 +1440,16 @@ export class Retriever {
           const t = all[n - 1];
           if (!part.full && used > 0 && used + t.length > EvidenceChars) break;
           if (!part.full && t.length > EvidenceChars) {
-            lines.push({ n, text: t.slice(0, EvidenceChars) });
+            lines.push({ n, text: redact.ofDocument(t.slice(0, EvidenceChars)) });
             notes.push(`Line ${n} is ${t.length} characters long: its first ${EvidenceChars} are shown. Ask \`evidence id=${id} from=${n} full=true\` for all of it.`);
             n++;
             break;
           }
-          lines.push({ n, text: t });
+          lines.push({ n, text: redact.ofDocument(t) });
           used += t.length + 1;
         }
+        const masked = lines.filter(l => l.text.includes(redact.Mark) && !all[l.n - 1].includes(redact.Mark)).length;
+        if (masked > 0) notes.push(`${masked === 1 ? '1 line holds' : `${masked} lines hold`} a value that looks like a secret or personal data: it is shown as ${redact.Mark}. The document itself has it.`);
         const total = held.text.length;
         if (first > 1 || n <= all.length) notes.push(`Lines ${first} to ${n - 1} of the section's ${all.length} are shown (the section is ${total} characters).${n <= all.length ? ` Ask \`evidence id=${id} from=${n}\` for what follows, or \`full=true\` for the whole section at once.` : ''}`);
       }
@@ -1742,8 +1753,16 @@ function also(a: Record<string, unknown>): string[] {
 /** A route key with its path in lower case; the verb stays as it is. */
 const lowerPath = (key: string): string => { const at = key.indexOf(' '); return at < 0 ? key.toLowerCase() : key.slice(0, at) + key.slice(at).toLowerCase(); };
 
+/** A name a document gives, set apart from the reply's own words. */
+export const inQuotes = (s: string) => `"${s.replace(/"/g, "'")}"`;
+/** The item as a text reply writes it: the names a document gives in double quotes. */
+export function quoted(i: Item): Item {
+  if (!i.document_names) return i;
+  return { ...i, src: i.src !== null && i.document_names.includes('src') ? inQuotes(i.src) : i.src, dst: i.dst !== null && i.document_names.includes('dst') ? inQuotes(i.dst) : i.dst };
+}
+
 export function short(name: string): string {
-  if (/[\s/]/.test(name)) return name;
+  if (/[\s/]/.test(name) || name[0] === '"') return name;
   const open = name.indexOf('(');
   const parts = (open >= 0 ? name.slice(0, open) : name).split('.');
   return parts.slice(-2).join('.');
