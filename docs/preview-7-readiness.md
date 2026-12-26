@@ -133,3 +133,24 @@ sign-out; no progress output; a line of a route's middleware can be listed twice
 4. The release workflow, as for preview.6 (`release-automation.md`): NuGet, npm, then the MCP Registry.
 5. After it: installs checked from the public feeds, preview.6 marked superseded. Changes on npm are typed by
    the owner.
+
+## Published on 2026-12-26
+
+- CI on the released source: run 51874208886 on `ff1c6f9`, all eight jobs green. The Linux install job passed on its
+  fourth attempt: three attempts stopped in the document tests run through the installed `contexus-dotnet`, each time
+  with "could not listen on localhost:<port>: address already in use". The tests take a port between 34000 and 36000
+  at random, which on Linux is inside the range the system gives to outgoing connections. A weakness of the test, on
+  Linux only; the code it tests is unchanged since the run that passed before it. Not corrected in this release.
+- `main` is the merge `47ce336`, whose tree is the tree of `ff1c6f9` (`c98a9756`); the tag `v1.0.0-preview.7` is on it.
+  The two files were packed from that commit, passed the install check with the upgrade of each package from
+  1.0.0-preview.6 and the security check (42 of 42) on macOS, and are attached to the GitHub release with `SHA256SUMS`:
+  npm `2542ae2e…512f03`, NuGet `047732c0…92540a`. The merge and the tag started no CI run.
+- Release workflow: run 51876803638 (nuget.org and npm, through Trusted Publishing, npm tag `latest`), run 51877621254
+  (MCP Registry: 1.0.0-preview.7 active and latest). The file npm serves has the SHA-256 written above; nuget.org
+  signs its file, so that one differs by the signature.
+- From the public registries, in an empty folder: `contexus@latest` is 1.0.0-preview.7 and `Contexus` 1.0.0-preview.7
+  installs as `contexus-dotnet`; each read a small repository and answered `initialize`, `tools/list`, `status` and
+  `impact` over MCP.
+- 1.0.0-preview.6 is marked: deprecated in the MCP Registry with the reasons (run 51877702409), its GitHub release
+  titled superseded with the reasons first, its release notes the same. Left for the owner: the deprecation on
+  nuget.org (in the browser) and on npm, and the npm tag `next`, which still names 1.0.0-preview.6.
