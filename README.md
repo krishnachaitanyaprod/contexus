@@ -28,7 +28,8 @@ It ships as two packages that hold the same server: **npm** (`contexus`) and **N
 - **Adds Jira and Confluence (optional).** What an issue asks for, what a page says and how both changed, tied to
   the code they name, each with its address and version.
 - **Says what it does not know.** Before every answer the code is checked against the last read. A stale answer, a
-  document not synced lately and anything that could not be worked out are said to be so, never passed off as fact.
+  document not synced lately and anything it saw and could not work out are said to be so, never passed off as fact.
+  It does not see everything: see "How complete it is" below.
 - **Stays on your machine.** No model, no Contexus account, no hosted service. Your program is never run.
 
 ### The tools your agent gets
@@ -52,8 +53,8 @@ Nothing has to be installed first. Pick the line for your repository:
 
 | Your repository holds | The command (`CMD` below) | Needs |
 |---|---|---|
-| JavaScript or TypeScript | `npx -y contexus@1.0.0-preview.6` | Node.js 22.13 or later |
-| C# or Visual Basic, with or without JavaScript | `dnx Contexus@1.0.0-preview.6 -y --` | the .NET 10 SDK, and Node.js 22.13 or later |
+| JavaScript or TypeScript | `npx -y contexus@1.0.0-preview.7` | Node.js 22.13 or later |
+| C# or Visual Basic, with or without JavaScript | `dnx Contexus@1.0.0-preview.7 -y --` | the .NET 10 SDK, and Node.js 22.13 or later |
 
 Then, in the repository:
 
@@ -66,18 +67,18 @@ codex mcp add contexus -- CMD mcp                     # Codex
 For example, for a TypeScript repository and Claude Code:
 
 ```sh
-npx -y contexus@1.0.0-preview.6 init
-claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.6 mcp
+npx -y contexus@1.0.0-preview.7 init
+claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.7 mcp
 ```
 
 Any other agent that takes MCP servers is given the same thing as an entry:
 
 ```json
-{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.6", "mcp"] } } }
+{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.7", "mcp"] } } }
 ```
 
 ```json
-{ "mcpServers": { "contexus": { "command": "dnx", "args": ["Contexus@1.0.0-preview.6", "-y", "--", "mcp"] } } }
+{ "mcpServers": { "contexus": { "command": "dnx", "args": ["Contexus@1.0.0-preview.7", "-y", "--", "mcp"] } } }
 ```
 
 The agent starts the server in the repository's folder and gets the ten tools above. Your program is never run, and
@@ -179,6 +180,26 @@ In JavaScript and TypeScript code:
 
 Both write the same `.ctx/`, so the .NET and JavaScript services of one system are connected with each other.
 
+## How complete it is
+
+Contexus reads the ways of writing code that it knows. Code written another way is missing from its answers, and
+not always with a gap that says so. An answer is what the reader found: it is not proof that nothing else reads a
+table or calls a function. Every answer about what code does says this.
+
+Measured in December 2026 against answer keys written from the source of 19 public repositories (10 used to find
+and correct defects, 9 read only afterwards):
+
+| | The 10 used for corrections | The 9 read afterwards |
+|---|---|---|
+| Routes found | 182 of 227 (80%) | 209 of 229 (91%) |
+| Table reads found, per route | 145 of 215 (67%) | 168 of 186 (90%) |
+| Table writes found, per route | 91 of 143 (64%) | 97 of 102 (95%) |
+
+A route that was found cited the right file and line in 179 of 182 cases. The numbers differ much between
+repositories: several are complete, and four of the first ten have almost no tables, because their handlers are
+reached in a way the reader does not follow. Nineteen repositories are a sample, not a promise for yours.
+[What is measured, the limits it was tested within, and what is not read](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/details.md#measured-accuracy-and-tested-limits).
+
 ## Safe by design
 
 Your program is never run, and reading code sends nothing over the network (the one thing that does use the
@@ -188,7 +209,7 @@ themselves are not changed). `.env` files give only the names of their settings.
 (`appsettings.json` and the like) a value is shown when it is not a secret, such as a retry count or a service address;
 passwords, keys, tokens and the secret part of a connection string are shown as `[masked]`. The .NET version reads project files as text by default; `contexus-dotnet index --build` loads them
 through MSBuild, as `dotnet build` and IDEs do, which runs the build steps they define and restores packages: use it
-only for a repository you trust. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
+only for a repository you trust. What it sees and cannot work out is listed in `.ctx/gaps.md`; what it does not follow at all is not listed there (see "How complete it is").
 
 More: [all commands and what it writes](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/details.md) ·
 [benchmarks](https://github.com/krishnachaitanyaprod/contexus/tree/main/bench)

@@ -24,7 +24,8 @@ on your machine; no model, account or hosted service is needed.
 - **Adds Jira and Confluence (optional).** What an issue asks for, what a page says and how both changed, tied to
   the code they name, each with its address and version.
 - **Says what it does not know.** Before every answer the code is checked against the last read. A stale answer, a
-  document not synced lately and anything that could not be worked out are said to be so, never passed off as fact.
+  document not synced lately and anything it saw and could not work out are said to be so, never passed off as fact.
+  It does not see everything: see "How complete it is" below.
 - **Stays on your machine.** No model, no Contexus account, no hosted service. Your program is never run.
 
 ### The tools your agent gets
@@ -47,15 +48,15 @@ on your machine; no model, account or hosted service is needed.
 Nothing has to be installed first; it needs Node.js 22.13 or later. In the repository:
 
 ```sh
-npx -y contexus@1.0.0-preview.6 init                                              # reads the code once and writes .ctx/
-claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.6 mcp    # Claude Code
-codex mcp add contexus -- npx -y contexus@1.0.0-preview.6 mcp                     # Codex
+npx -y contexus@1.0.0-preview.7 init                                              # reads the code once and writes .ctx/
+claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.7 mcp    # Claude Code
+codex mcp add contexus -- npx -y contexus@1.0.0-preview.7 mcp                     # Codex
 ```
 
 Any other agent that takes MCP servers is given the same thing as an entry:
 
 ```json
-{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.6", "mcp"] } } }
+{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.7", "mcp"] } } }
 ```
 
 In .NET code:
@@ -82,8 +83,8 @@ Both write the same `.ctx/`, so the .NET and JavaScript services of one system a
 ### A repository that also holds C# or Visual Basic
 
 This package reads JavaScript and TypeScript. .NET code is read by the NuGet package `Contexus`, which holds the same
-server and reads both in one run: with the .NET 10 SDK, use `dnx Contexus@1.0.0-preview.6 -y --` in place of
-`npx -y contexus@1.0.0-preview.6` above. Or install it (`dotnet tool install -g Contexus --prerelease`; its command is
+server and reads both in one run: with the .NET 10 SDK, use `dnx Contexus@1.0.0-preview.7 -y --` in place of
+`npx -y contexus@1.0.0-preview.7` above. Or install it (`dotnet tool install -g Contexus --prerelease`; its command is
 `contexus-dotnet`) and this package finds it and reads the C# through it; the two must be the same version. Without
 it, the .NET code is said to be not read. Contexus installs no runtime.
 
@@ -103,7 +104,7 @@ only; access is read-only and you approve it in your own browser.
 
    Every list is optional: a project, single issues, a JQL filter, a space, a page, a page with the pages under it.
 
-2. Sign in and read them, with the same command you set up with (`CMD` is `npx -y contexus@1.0.0-preview.6`, or `contexus` when installed):
+2. Sign in and read them, with the same command you set up with (`CMD` is `npx -y contexus@1.0.0-preview.7`, or `contexus` when installed):
 
    ```sh
    CMD sources sign-in      # opens your browser; approve read-only access. It then asks once whether
@@ -166,11 +167,31 @@ and says so.
 It writes the same `.ctx/` as the .NET version, so `contexus link` connects JavaScript and .NET services
 of one system.
 
+## How complete it is
+
+Contexus reads the ways of writing code that it knows. Code written another way is missing from its answers, and
+not always with a gap that says so. An answer is what the reader found: it is not proof that nothing else reads a
+table or calls a function. Every answer about what code does says this.
+
+Measured in December 2026 against answer keys written from the source of 19 public repositories (10 used to find
+and correct defects, 9 read only afterwards):
+
+| | The 10 used for corrections | The 9 read afterwards |
+|---|---|---|
+| Routes found | 182 of 227 (80%) | 209 of 229 (91%) |
+| Table reads found, per route | 145 of 215 (67%) | 168 of 186 (90%) |
+| Table writes found, per route | 91 of 143 (64%) | 97 of 102 (95%) |
+
+A route that was found cited the right file and line in 179 of 182 cases. The numbers differ much between
+repositories: several are complete, and four of the first ten have almost no tables, because their handlers are
+reached in a way the reader does not follow. Nineteen repositories are a sample, not a promise for yours.
+[What is measured, the limits it was tested within, and what is not read](https://github.com/krishnachaitanyaprod/contexus/blob/main/docs/details.md#measured-accuracy-and-tested-limits).
+
 ## Safe by design
 
 The code is read in memory and never run. Nothing is installed, no database is opened, and no data file is
 read. Reading code sends nothing over the network; only `sources`, when you set it up, reads from Atlassian. Secrets and personal data are masked, in the pages, in the store and in the lines of code an answer shows
-(the files themselves are not changed). `.env` files give only the names of their settings, never the values. What it cannot work out is listed in `.ctx/gaps.md`, so nobody has to guess.
+(the files themselves are not changed). `.env` files give only the names of their settings, never the values. What it sees and cannot work out is listed in `.ctx/gaps.md`; what it does not follow at all is not listed there (see "How complete it is").
 
 ## Licence
 

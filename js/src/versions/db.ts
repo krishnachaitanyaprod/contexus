@@ -84,9 +84,14 @@ export function open(root: string): Database {
     try { made.exec(Schema); made.prepare('INSERT INTO info(key, value) VALUES (?, ?)').run('format', String(Format)); } finally { made.close(); }
     if (!existsSync(path)) renameSync(tmp, path); else rmSync(tmp);
   }
-  const db = new DatabaseSync(path);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 60000;');
-  const format = (db.prepare("SELECT value FROM info WHERE key = 'format'").get() as { value?: string } | undefined)?.value;
+  let db: Database, format: string | undefined;
+  try {
+    db = new DatabaseSync(path);
+    // The page cache is room SQLite may use, not room it takes: with the default (2 MB) keeping a large store spent most of its
+    // time writing index pages out and reading them back (n8n, 2.9 million rows: 173 s). The rows kept are the same.
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 60000; PRAGMA cache_size = -400000; PRAGMA temp_store = MEMORY;');
+    format = (db.prepare("SELECT value FROM info WHERE key = 'format'").get() as { value?: string } | undefined)?.value;
+  } catch (e) { throw damaged(path, e); }
   if (format !== String(Format)) { db.close(); throw new VersionsError(`${path} has format ${format ?? 'unknown'} and this version keeps format ${Format}: it was left as it is. Move it away to start a new one.`); }
   // Made before a row said which reader it came from: the column is added, and the rows kept so far are their revision's one reader's.
   for (const t of ['v_entities', 'v_edges', 'v_gaps'])
@@ -97,9 +102,22 @@ export function open(root: string): Database {
 export function openForReading(root: string): Database | null {
   const path = pathOf(root);
   if (!existsSync(path)) return null;
-  const db = openReadOnly(path);
-  db.exec('PRAGMA busy_timeout = 60000;');
-  return db;
+  try {
+    const db = openReadOnly(path);
+    db.exec('PRAGMA busy_timeout = 60000;');
+    db.prepare("SELECT value FROM info WHERE key = 'format'").get();
+    return db;
+  } catch (e) { throw damaged(path, e); }
+}
+
+/**
+ * A file that is not a database, or one cut short: said as what it is and what to do, never as SQLite's words alone.
+ * It is not removed: it holds the revisions kept and pinned, which the person may want to look at first.
+ */
+function damaged(path: string, e: unknown): Error {
+  const m = (e as Error).message ?? String(e);
+  if (!/not a database|malformed|no such table|disk image/i.test(m)) return e as Error;
+  return new VersionsError(`${path} is damaged (${m}): the earlier states of the code kept in it cannot be read, and no new one is kept. The facts of the code as it is now are in store.db and are not affected. Move the file away or delete it, then run \`contexus index --force\`: revisions are kept again from then on.`);
 }
 
 // ---- which revision a store is
@@ -225,6 +243,12 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 0)`)
           .run(idn.id, idn.engine, idn.pipeline, idn.reading, JSON.stringify(idn.environment), idn.tree, how, JSON.stringify(analysis), JSON.stringify(meta),
                Number(meta.read_seconds) || null, now(), now());
+        // The first revision of a large store: its rows go into empty tables, so the indexes are built once at the end
+        // and not page by page for each row. Inside the same transaction: the file holds the same rows and indexes after it.
+        const rowsToKeep = [...units.values()].reduce((n, u) => n + u.rows.length, 0);
+        const empty = rowsToKeep > 200_000 && !db.prepare('SELECT 1 FROM v_edges LIMIT 1').get() && !db.prepare('SELECT 1 FROM v_entities LIMIT 1').get() && !db.prepare('SELECT 1 FROM v_search LIMIT 1').get();
+        const indexes = empty ? db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('v_entities', 'v_edges', 'v_gaps', 'v_search') AND sql IS NOT NULL").all() as { name: string; sql: string }[] : [];
+        for (const i of indexes) db.exec(`DROP INDEX "${i.name}"`);
         for (const u of units.values()) {
           const { hash, body } = hashes.get(u)!;
           let id = (find.get(hash) as { id: number } | undefined)?.id;
@@ -239,6 +263,7 @@ export function ingest(db: Database, snapshot: string, how: 'in place' | 'export
           }
           tie.run(idn.id, id);
         }
+        for (const i of indexes) db.exec(i.sql);
         db.prepare('UPDATE revisions SET facts = ?, complete = 1 WHERE id = ?').run(result.rows, idn.id);
       }
       db.prepare(`INSERT INTO revision_states(rev, commit_sha, dirty, uncommitted, branch, seen_at, as_commit) VALUES (?, ?, ?, ?, ?, ?, ?)

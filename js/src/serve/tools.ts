@@ -8,6 +8,7 @@ import { Memories, Memory, Retriever } from './retrieve.js';
 import * as render from './render.js';
 import { Kept, Store, StoreError } from './store.js';
 import * as status from '../status.js';
+import * as harvest from '../harvest.js';
 import * as fresh from '../fresh.js';
 import * as place from '../place.js';
 import * as versions from '../versions/db.js';
@@ -254,6 +255,26 @@ export function locate(start: string): { root: string; searched: string } {
 }
 
 /** Runs one tool on the store of a repository, opened for this call so the answer is about the store and files as they are now. */
+/** A sentence when the store was written by another build than the tools here, else null. Never fails a reply. */
+function otherBuild(root: string): string | null {
+  try {
+    const meta = harvest.metaOf(join(root, '.ctx', 'store.db'));
+    if (!meta.pipeline_version) return null;
+    const now = harvest.pipelineNow((meta.engine ?? '').split('+').filter(e => e.length > 0));
+    if (meta.pipeline_version === now || /@not installed/.test(now)) return null;
+    return `This context was written by another build (${meta.pipeline_version}) than the tools here (${now}): it holds what that build read. \`${process.env.CONTEXUS_COMMAND ?? 'contexus'} index\` reads the code again with this one.`;
+  } catch { return null; }
+}
+
+/** What a tool says when it could not answer: a damaged store in a sentence with what to do, anything else as it was said. */
+function failure(tool: string, how: string, e: unknown): string {
+  const m = (e as Error).message ?? String(e);
+  if (e instanceof versions.VersionsError) return m;
+  if (/no such table|no such column|malformed|not a database|disk image/i.test(m)) return `The store under .ctx is damaged or incomplete (${m}). Run \`contexus index --force\` to read the code again.`;
+  if (/LIKE or GLOB pattern too complex/i.test(m)) return `${tool}: the name asked for is too long to look up. Give a name, a route, file:line or a handle.`;
+  return `${tool} ${how}: ${m}`;
+}
+
 export function call(name: string, given: Args, defaultRoot: string, confined = false): { text: string; failed: boolean; structured?: boolean } {
   const r = answer(name, given, defaultRoot, confined);
   // Asked for JSON: a reply that could not be made is JSON too, and says which way it failed.
@@ -311,7 +332,7 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
     ? `There is no Contexus store in ${asked} or in any folder above it up to ${searched}. Run \`contexus index\` at the top of the repository first.` : m;
   if (tool.raw) {
     try { return { text: from + tool.raw(root, args), failed: false }; }
-    catch (e) { return { text: `${tool.name} could not be answered: ${(e as Error).message}`, failed: true }; }
+    catch (e) { return { text: failure(tool.name, 'could not be answered', e), failed: true }; }
   }
   let store: Store;
   const at = str(args, 'at');
@@ -328,6 +349,9 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
   if (only.length > 0) retriever.only = only as Memory[];
   if (args.include_unconfirmed === true || args.include_unconfirmed === 'true') retriever.includeUnconfirmed = true;
   if (synced) retriever.before.push(synced);
+  // After an upgrade the store is still what the earlier build read, until the code is read again: said in every
+  // reply made from it, as `status` says it, so that a fact an earlier build got wrong is not taken for this one's.
+  if (!store.kept) { const o = otherBuild(root); if (o) retriever.before.push(o); }
   // The tools read nothing themselves: a reply about changed files says so and leaves their facts out. So that the next
   // question has them, the code is read again in the background (as the questions `callers` and `flow` arrange it).
   if (!store.kept && str(args, 'format') !== 'json') {
@@ -339,7 +363,7 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
     } catch { /* the reply says what changed all the same */ }
   }
   try { return { text: from + tool.run(retriever, args), failed: false }; }
-  catch (e) { return { text: `${tool.name} failed: ${(e as Error).message}`, failed: true }; }
+  catch (e) { return { text: failure(tool.name, 'failed', e), failed: true }; }
   finally { store.close(); }
 }
 
@@ -381,7 +405,7 @@ export const Instructions = [
   'Contexus holds facts read from this repository\'s code by a compiler-based reader: routes, handlers, calls, tables, messages, settings, checks, and links to other repositories. It gives facts with file and line and does not reason or judge: read the cited lines (`evidence`) before relying on a fact.',
   'Use `context` before changing code (symbols, files or diff="working"), `impact` before changing something others may depend on, `slice` to see what a route or method does. Tools about one thing (resolve, neighbours, slice, impact) take entity=…. Ask narrowly: a narrower question is better than a larger budget.',
   'Every reply starts with the revision the facts are about. Facts from files that changed since the read are left out and counted: read those files, or run `contexus index`. A reply about code that calls other code starts with an outline of steps, each with a handle: `slice <handle>` gives one branch. Near facts carry their line of source after |.',
-  'Marks: inferred (worked out by a named rule, not resolved by the compiler), possible (one of several things that may run), STALE (its file changed since the read), does not run (unreachable by the reader\'s analysis). "unresolved" lists what the reader could not work out: where it names code near your question, the answer may be incomplete there, and "nothing calls it" is not established.',
+  'Marks: inferred (worked out by a named rule, not resolved by the compiler), possible (one of several things that may run), STALE (its file changed since the read), does not run (unreachable by the reader\'s analysis). "unresolved" lists what the reader could not work out: where it names code near your question, the answer may be incomplete there, and "nothing calls it" is not established. The reader follows the patterns it knows, and one it does not know leaves no such line: a reply with nothing unresolved is still not proof that nothing else is read, written or called.',
   'Shared parameters. repo: another repository\'s folder (inside this one, or one listed in .ctx/services.txt). rev: a commit, branch or tag; the reply is then about that commit, with its own files and lines, read once and kept. budget: leave out at first; the default reply holds what is nearest and counts the rest; raise it (at most ' + render.MaxBudget + ') only after a reply said something you need was left out. include_stale=true: also facts from changed files, marked STALE. format=json: the reply as JSON with `outcome` (answered, ambiguous, not_found, nothing_found; not_read, wrong_use or failed with `error`).',
   '`compare` gives what differs between two commits (or a commit and the working folder) as facts; `revisions` lists what is kept; `status` says what the context is of, without reading anything.',
   'Other repositories are named by what they are to this code: "called by" and "received by" depend on it; "answered by" and "sent by" do not.',

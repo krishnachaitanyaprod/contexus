@@ -374,3 +374,56 @@ site is available.
 | Rate limits, 5xx, a sync killed midway, clock skew at the source | not checked (connector phase) |
 | A deleted Atlassian account (personal data reporting) | not checked (connector phase) |
 | Two repositories configured for the same site share one store | not checked |
+
+## Hardening of the published preview.6 (2026-12-25)
+
+Run on the packages as published, in a home folder of their own, on fifteen repositories not used before, and
+against a stand-in for Atlassian's server. Method, evidence and numbers: docs/hardening-preview-6.md. "fixed" means
+fixed on the branch `hardening-p6` with a test in `js/test/hardening.test.js` or `test/Ctx.Tests/HardeningTests.cs`;
+the published packages still have the defect.
+
+| Scenario | What should happen | Result |
+|---|---|---|
+| A private key written over several lines in source | no line of it in any reply | **failed** in preview.6 (the lines between BEGIN and END were shown); fixed |
+| `services.txt` names `/`, `..`, the home folder or a folder that is no project | refused in a sentence, nothing walked | **failed** (the disk was walked for minutes); fixed |
+| First question about a store of 2.6 GB (31,302 files) | answered | **failed** (aborted, out of memory, every time); fixed: questions get the memory a read gets |
+| Express app handed to `module.exports = function (app)`, handlers exported through a wrapper | routes with their handlers | **failed** (0 of 26 routes); fixed (26 of 26) |
+| React Router with `react-router-auto-routes` (nested folders) | routes read, or a gap | **failed** (4 of 72, no gap); fixed (63 of 72, the rest listed in docs/reader-gaps.md) |
+| A handler the reader cannot follow | said, not replaced by the registering function | **failed**; fixed |
+| `dotnet restore` made after a read of a fresh clone | seen as a change and read again | **failed** (needed `--force`); fixed, and the read says when packages are missing |
+| A .NET store written by preview.5, asked by preview.6 | the reply says another build wrote it | **failed** (only `status` said so); fixed |
+| `versions.db` that is not a database; `store.db` missing a table | a sentence with what to do | **failed** (SQLite's own words); fixed |
+| An entity name of 2 MB over MCP | a sentence | **failed** (SQLite's own words); fixed |
+| Document store readable by other accounts of the machine | this user only | **failed** (0644/0755); fixed (0600/0700) |
+| Lock left by a dead process, a garbage lock, a lock that is a folder | taken over | ok (within 4 s) |
+| Lock held by a live unrelated process with a reused process id | waits, then says who holds it | ok; the wait cannot tell a reused id from the reader |
+| Store truncated, pages overwritten, random bytes | a sentence; `index` repairs | ok |
+| Read killed (-9, TERM, INT) early, midway and late, both packages | earlier store intact, next read works | ok |
+| Six reads and 24 questions at once; 200 MCP requests during a read | all answered the same, store sound | ok |
+| 45 malformed or hostile MCP requests | an error each, no crash | ok |
+| MCP `repo` outside the repository; git options in `rev` / `from` | refused, nothing created | ok |
+| 20 planted secrets, prompt-injection text in comments and documents, symlinks out of the repository | masked; quoted as data; not followed | ok (except the key above) |
+| Install: npm -g, dotnet tool, npx, dnx; no Node, Node 18, no .NET reader; wrong command, option, agent | works, or a sentence and a non-zero exit | ok |
+| Upgrade preview.4 → 6 and preview.5 → 6, both packages | said by `status` and `doctor`; `index` reads again | ok |
+| `global.json` pins an SDK that is not installed | the read works all the same | ok (`dotnet restore` itself fails there) |
+| Jira and Confluence against a stand-in: scope, new and closed stories, edits, `at=`, 250 issues paged | as the source has it, nothing outside the scope asked for | ok |
+| Page deleted, issue deleted, one page 403, space hidden, access back | removed whole; said; read again | ok |
+| Source answers 503, bad JQL, sync killed, second sync at once | nothing removed, said as partial; resumes; refused | ok |
+| Sign-in expired; automatic sync within and past its window; eight questions at once | signed out and deleted, said; one sync | ok |
+| Two repositories on one account with overlapping scopes | each answers its own scopes | ok; a deleted repository's claim on its documents stays until sign-out |
+| An issue moves project | old key not readable, new key read | ok |
+| MapHealthChecks, MapForwarder | a route | fixed in the second round (routes answered by a library) |
+| Prisma `include`, `select`, nested writes | the related tables | **failed** (only the first table); fixed; not written in the code → a gap |
+| Mongoose models through an index file or a factory, schema statics and methods, rows from a helper | the collection read or written | **failed** (1 of 16 reads in one repository); fixed; a plugin's static → a gap |
+| Express app handed over under another parameter name, or only to mount a router; `app.param` | routes with their prefix; a gap | **failed** (1 of 8 routes); fixed; `app.param` → a gap |
+| Tables scored from `boundary.json` | the same as the tools answer | the summary there stops at three calls and 24 lines: score from `slice` (scripts/score-tables.mjs) |
+| First question on a 2.6 GB store | answered in reasonable time | 173 s after the first round, 99 s after the second, same kept revision |
+| Jira and Confluence on the real test site, read-only | sign-in renewed, sync, history, evidence | ok (docs/hardening-preview-6.md) |
+| Mongoose `populate`, TypeORM eager relations, `req.user.save()`, `MapIdentityApi`, a prefix built by reflection | a table or route, or a gap | **not read**; said only for the prefix (docs/reader-gaps.md) |
+| An answer that lists nothing unresolved | still says it is not everything | **failed** (read as complete); fixed: `slice`, `impact`, `context`, `show` and `brief` say so |
+| Minimal APIs: a row changed and saved in one route, `Update` of the same table in another route of the file | a write of the first route | **failed** (no write, nothing said); fixed: each lambda by itself |
+| EF Core: a child collection changed through its parent, saved with `SaveChanges` alone | a write | **not read, not said** (docs/reader-gaps.md) |
+| React Router: `app/routes.ts` by hand with the route files outside `app/routes` | routes or a gap | **not read, not said** |
+| A `Map` of functions called by a name chosen at run time | possible calls or a gap | **not read, not said** (an object of functions is followed as possible) |
+| A name of 60,000 characters asked for | a sentence | ok; 200,000 cannot be passed as one argument on Linux or Windows at all |
+| The final preview.7 packages: install, upgrade from the published preview.6, clean machines, 18 security checks | pass | ok on macOS and Linux; Windows only in CI |

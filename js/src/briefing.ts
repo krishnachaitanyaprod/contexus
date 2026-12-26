@@ -5,6 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import * as tools from './serve/tools.js';
+import { NotAll } from './serve/retrieve.js';
 
 interface ReplyJson { items: { section: string; dst_ref: string | null; dst: string | null; dst_kind: string | null; fit?: string }[]; candidates?: unknown[]; not_found?: string[]; notes?: string[]; totals: Record<string, number> }
 
@@ -76,6 +77,8 @@ export function run(argv: string[], say: (s: string) => void, tell: (s: string) 
   }
   const a = parts(ask(tool, { entity: handle, budget }).text);
   const b = parts(ask('impact', { entity: handle, history, budget: Math.max(400, Math.floor(budget / 2)) }).text);
+  // The two replies end with the same sentence about what a reader does not see: once is enough, at the end.
+  if (b.body.includes(`note: ${NotAll}`)) { a.body = a.body.filter(l => l !== `note: ${NotAll}`); while (a.body.length > 0 && a.body[a.body.length - 1] === '') a.body.pop(); }
   say([`${match[0].dst_kind ?? ''} ${match[0].dst ?? term}`.trim(), ...partly.map(n => `PARTIAL MATCH: ${n}`), ...a.revision, '',
     tool === 'slice' ? `WHAT IT DOES  (contexus retrieve slice entity=${handle})` : `ONE STEP FROM IT  (contexus retrieve neighbours entity=${handle})`, ...a.body, '',
     `WHAT DEPENDS ON IT  (contexus retrieve impact entity=${handle})`, ...b.body, '', a.closing || b.closing].join('\n'));

@@ -1,5 +1,9 @@
 # Contexus 1.0.0-preview.6
 
+Superseded by 1.0.0-preview.7 ([release-notes-preview-7.md](release-notes-preview-7.md)) for its security defects: a
+private key written over several lines was shown in answers, `link` read any folder named in `.ctx/services.txt`,
+and the store of Jira and Confluence documents could be read by other accounts of the machine.
+
 Released on 2026-12-25. Both packages (`contexus` on npm, `Contexus` on NuGet)
 are 1.0.0-preview.6 and are released as a pair. It supersedes 1.0.0-preview.5.
 

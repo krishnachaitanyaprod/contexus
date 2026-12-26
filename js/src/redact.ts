@@ -185,6 +185,38 @@ export function shown(line: string, file: string | null): string {
   return cards(text(code));
 }
 
+const KeyBegin = /-----BEGIN [A-Z ]*PRIVATE KEY-----/, KeyEnd = /-----END [A-Z ]*PRIVATE KEY-----/;
+const keyLinesOf = new WeakMap<string[], Uint8Array>();
+/** Which lines of a file lie inside a private key written over several lines: 1 for a line of the key's body, 2 for its last line. */
+function keyLines(all: string[]): Uint8Array {
+  let k = keyLinesOf.get(all);
+  if (k) return k;
+  k = new Uint8Array(all.length);
+  for (let i = 0; i < all.length; i++) {
+    const b = KeyBegin.exec(all[i]);
+    if (!b || KeyEnd.test(all[i].slice(b.index + b[0].length))) continue;
+    // A key that never ends (a cut file) hides at most the 100 lines after its first: no real key is longer.
+    let j = i + 1;
+    for (; j < all.length && j <= i + 100; j++) { if (KeyEnd.test(all[j])) { k[j] = 2; break; } k[j] = 1; }
+    i = Math.min(j, all.length - 1);
+  }
+  keyLinesOf.set(all, k);
+  return k;
+}
+
+/**
+ * Line n (from 1) of a file whose lines are `all`, as it is shown. A line is masked by what it holds; a private key
+ * written over several lines is masked by where it stands, since its body is only letters and digits: every line
+ * between the BEGIN and END lines is left out whole, whichever of them are asked for.
+ */
+export function shownOf(all: string[], n: number, file: string | null): string {
+  const line = all[n - 1] ?? '';
+  const k = keyLines(all)[n - 1];
+  if (k === 1) return (/^\s*/.exec(line)?.[0] ?? '') + Mark;
+  if (k === 2) { const e = KeyEnd.exec(line)!; return (/^\s*/.exec(line)?.[0] ?? '') + Mark + shown(line.slice(e.index + e[0].length), file); }
+  return shown(line, file);
+}
+
 /** The last check before anything is written: each fact holding a masked value gets a line in the gaps. */
 export function apply(facts: Facts, root: string): number {
   let masked = 0;

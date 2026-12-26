@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { fileHash, plural } from './facts.js';
 import { openReadOnly } from './sqlite.js';
 import { SkipDirs, SourceExt, walk, Workspace } from './workspace.js';
-import { Meta, JsWatched, coveredBy, label, partsOf } from './parts.js';
+import { Meta, JsWatched, coveredBy, label, partsOf, RestoreOutput, Absent } from './parts.js';
 import { own as ownFingerprint, version as pkgVersion } from './fingerprint.js';
 import * as gitSafe from './git.js';
 import * as place from './place.js';
@@ -96,7 +96,9 @@ export function check(root: string, _version?: string): Stale | null {
   try { watch = JSON.parse(meta.watched ?? '{}') as Record<string, string>; } catch { /* an older store: code files only */ }
   const changed = new Set<string>();
   // A settings file is compared by the names in it, whatever the reader kept for it.
-  const differs = (p: string) => ((EnvFile.test(p) ? undefined : stored.get(p)) ?? watch[p] ?? null) !== fingerprint(root, p);
+  // A restore output that was not there at the read is kept as "absent": it differs once it is there.
+  const kept = (p: string) => { const v = (EnvFile.test(p) ? undefined : stored.get(p)) ?? watch[p] ?? null; return v === Absent && RestoreOutput.test(p) ? null : v; };
+  const differs = (p: string) => kept(p) !== fingerprint(root, p);
   for (const p of Object.keys(watch)) if (differs(p)) changed.add(p);
   for (const p of stored.keys()) if (!existsSync(join(root, p))) changed.add(p);
   let edited: string[] = [];

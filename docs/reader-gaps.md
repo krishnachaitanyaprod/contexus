@@ -1,8 +1,19 @@
 # What the readers do not read yet
 
-Known gaps of the two readers and of retrieval, as of Milestone 4. A gap here means the fact is absent from the store, not that it
-is wrong. Where a reader sees that something is there and cannot name it, it says so in the store (an `_open`
-flag, an `unresolved` gap, `possible`), and that is listed under "said as open" and is not a gap in this sense.
+Known gaps of the two readers and of retrieval, as of 1.0.0-preview.7 (2026-12-25). A gap here means the fact is
+absent from the store, not that it is wrong. Where a reader sees that something is there and cannot name it, it says
+so in the store (an `_open` flag, an `unresolved` gap, `possible`), and that is listed under "said as open" and is
+not a gap in this sense.
+
+This list is what is known, not all there is. The reader follows the ways of writing code that it knows; another
+way leaves no fact and often no gap. For that reason every `slice`, `impact` and `context` reply, and `show` on the
+command line, says that it is what the reader found and not everything the code does, also when it lists nothing
+unresolved. How much was found on real repositories is in "Measured accuracy and tested limits" in
+[details.md](details.md).
+
+For the release of preview.7 the lines of the sections "What a connection carries" (JavaScript), "One walk for every
+reply" and "Not read, found by the hardening phase" were each run again on a small project, and the lines that no
+longer held were corrected. The sections on tests, package versions, review and paths were not run again.
 
 ## How a fact says whether its code runs
 
@@ -47,7 +58,8 @@ Not read:
 - Bodies of jQuery `data`, RTK Query, generated OpenAPI clients, the repository's own client classes, HTML form sends, `formData()`.
 - Responses of Angular observables, Nuxt `useFetch`, undici `request`, oazapfts.
 - A body followed into other functions or into a schema (zod, a DTO class): recorded as `takes_open`.
-- A listener that switches on the event name; `publish(new OrderCreated(...))` (a class instance).
+- A listener that switches on the event name; the fields of `publish(new OrderCreated(...))` (a class instance: the
+  event is recorded, what it carries is not).
 - ts-rest answers; pages and loaders.
 - A worker's `takes` (`job.data.x`) is written on the `runs_job` edge. The boundary file has no way in for
   `runs_job` yet, so these fields are in the store and are not compared across repositories.
@@ -225,11 +237,18 @@ Left as they are, and known:
   called is a method somewhere in the repository.
 - JavaScript: `cond` is on calls, creations and writes; a table read, an HTTP call or a setting inside the same
   `if` is not marked.
-- JavaScript: prototype methods (`F.prototype.m =`), `F.call(this)`, `exports.a = helper`, computed keys,
-  ``test.each`…` ``, Prisma in the shape the audit tried, `axios.create({ baseURL })` tied to its setting.
-- Middleware at a mount (`app.use('/x', auth, router)`), Nest pipes and class interceptors, ASP.NET middleware
-  and endpoint filters are not steps of a route.
-- A hosted service is not a way in.
+- JavaScript: prototype methods (`F.prototype.m =`) and `F.call(this)` (the method is not a thing of its own; what
+  it calls is given to the file), ``test.each`…` ``, and `axios.create({ baseURL: process.env.X })` tied to its
+  setting (a `baseURL` written as text is tied). `exports.a = helper` is read, as a route's handler and as a called
+  function.
+- JavaScript: a call through an object of functions by a name chosen when the program runs (`table[name](x)`) is
+  followed to every member as `possible` (`call.member-by-name`). A `Map` of functions (`m.get(name)(x)`) is not
+  followed, and nothing says so.
+- Middleware at a mount (`app.use('/x', auth, router)`), Nest pipes and class interceptors, and ASP.NET middleware
+  (`app.Use`, `UseMiddleware<T>`) are not steps of a route. An ASP.NET endpoint filter is named on the route as a
+  check; what its code does is not a step.
+- A hosted service is not a way in: its registration is recorded, `impact` lists `ExecuteAsync` as a user of what it
+  calls, and it is not listed with the routes and jobs.
 - Packages: the version asked for is the one read (the version a restore names, or the one the project file
   declares; the lowest version of a range such as `[1.0.0, )`). With restore output whose folders are not on
   this machine, it is read from this machine's NuGet cache. Only when that version is not there, the nearest
@@ -292,3 +311,89 @@ Checked by `js/test/paths.test.js` on every system CI runs.
 - With git's `core.autocrlf` (the Windows default), a commit is read from its files as git keeps them, not converted
   to CR LF, so its facts match the lines read from git at that commit. The working folder is read as checked out:
   a revision read there and the export of the same commit can be two revisions when the line ends differ.
+
+## Not read, found by the hardening phase (2026-12-25)
+
+Found by reading public repositories the readers had not seen, against answer keys written from the source alone
+(docs/hardening-preview-6.md). "Said" means a gap is recorded or the reply says it; "not said" means the fact is
+simply absent.
+
+Routes:
+
+- A route prefix that comes from a package that is not on the machine (a base class or extension method of a
+  submodule or an unrestored package) is read as `/{}`: the route is there with its file and line, its full path
+  is not. Said (the route is marked as having an unknown prefix).
+- Express: routes registered in a loop over a table of names (`app.get(`/api/${name}`, …)`) are read once with
+  `{}` in place of the name, not once per name. Routes registered from a table whose handler is a field
+  (`app[route.method](route.path, (req, res) => route.action(req, res))`) are read with their path; the handler is
+  not followed. Said: `flow` and `slice` say the handler could not be followed.
+- Express: a router handed to `app.use()` as the result of a call the reader cannot follow is not mounted, and its
+  routes keep the path they were registered with. Said ("router mounted nowhere the reader could see"). A route
+  whose path is a regular expression is a gap, not a route.
+- Express: an app handed to a function as an untyped parameter is read when the parameter is named `app` or
+  `router`, or under any name when a handler of two or more parameters is written there
+  (`server.get('/x', (req, res) => …)`); under another name the routes are marked as maybe having a prefix. With
+  handlers given only by name under another parameter name it is not read. Not said.
+- Express `app.param('id', fn)`: what `fn` reads or checks is not added to the routes with `:id`. Said (a gap at
+  the call).
+- Passport: what a strategy's verify function reads or writes is laid on the callback route in one repository
+  tried and only on the function itself in another. Not said where it is missing.
+- Routes a framework generates from one call (`MapIdentityApi<TUser>()`) are absent. Not said.
+- ASP.NET: a prefix written as text with a value in it (`app.MapGroup($"/api/{type.Name}")`, `"/k/" + name`) is
+  kept, with `{}` for the value (`GET /api/{}/list`). A prefix that a method gives back, or a group handed to
+  another method that maps the routes (as when groups are made by reflection over the types of an assembly), is not
+  known: the routes are read without it and marked as having a prefix that is not known.
+- React Router: the file-name conventions (flat routes, `@react-router/fs-routes`, `remix-flat-routes`, nested
+  folders with `react-router-auto-routes`) are read. `app/routes.ts` that lists routes by hand is a gap when there is
+  an `app/routes` folder, whose files are then read by their names. With the route files elsewhere no route is read
+  and nothing says so. The root layout's `loader` is not a route, and what it reads is not added to the routes
+  under it.
+
+Tables:
+
+- Prisma: tables reached through `include`, `select` and nested writes in `data` are recorded. A relation named
+  only in `where` is not a read of the other table. `connect`, `disconnect` and `set` are a write of the other
+  table only when its rows hold the key. An `include` or `select` that is not written in the code is a gap. An
+  implicit many-to-many join table (`_RoleToUser`) is not a table in the store. Rows the database deletes by a
+  cascade are not writes of the route (the relation carries `on_delete`).
+- Mongoose: models re-exported by an index file, schema statics and methods, rows a helper gives back and models
+  asked for by name, and models made by a function the index file calls are read. A static with no code in the
+  repository (a plugin's, `User.paginate`) is a gap. `.populate('author')` is not a read of the other collection,
+  and a row that comes from the request (`req.user.save()`) is not tied to its model. Not said.
+- TypeORM: an eager relation, relations loaded with `relations: [...]`, and a join made with
+  `createQueryBuilder(...).leftJoinAndSelect(...)` are not reads of the other table. Not said.
+- EF Core: `Include` is a read of the other table. A row changed and saved in one method, or in one route's lambda,
+  is a write (`ef.changed-then-saved`). A child collection changed through its parent and saved with `SaveChanges`
+  alone (`order.AddLine(...)`, `order.Lines.Add(...)`, `user.Subscription.AddReminder(...)`) is a write of no table.
+  Not said. When the parent is written with `Update` or `Add`, the parent's table is a write and each child
+  collection's table a `possible` one (`ef.saved-with-parent`). ASP.NET Identity's own tables are recorded for the
+  `UserManager` calls the reader knows; others are not.
+- MediatR: a notification's handler is added to the route that publishes it, also through another handler
+  (`mediator.handler`, inferred). A domain event is tied to its handler where the event is created, whether or not
+  its publishing is found. Not followed: a handler found only at run time (a pipeline built by reflection), and
+  everything behind MediatR when its package did not resolve.
+- .NET, a clone that was never restored: when its packages are not in this machine's NuGet cache either, calls into
+  them (MediatR, EF Core) are unresolved and what a route reads may be missing. Said by the read ("Packages: for N
+  projects none of the packages could be found…"). When they are in the cache they are read from there, and a
+  version other than the one asked for is a gap. A `dotnet restore` made afterwards is seen as a change by the next
+  read.
+- A git submodule that is not there and holds shared code: the projects that reference it do not compile cleanly,
+  the gaps name the reference in each project, and routes lose their prefix and what they read. Not said on each
+  route.
+- `boundary.json` holds a summary of what each route does, to three calls from the handler and at most 24 lines
+  (`does_more` counts the rest). The whole of it is what `slice` and `flow` answer.
+
+Callers:
+
+- A function that is only handed on as a value (a callback) has no `calls`; the places are `references`, shown as
+  "hands it on" and counted in "N places call". A middleware named in a route is a caller of that route
+  (`express.route-middleware`); the same line is listed again for the file, as a reference.
+- Calls through an object of functions by a computed name are followed as `possible`; through a `Map` they are not
+  (see "One walk for every reply").
+- A listener (`bus.on('x', …)`) is tied to an event only when something in the repository emits `x`.
+
+Size:
+
+- The largest repository read was 31,302 files (n8n): the read took minutes and several GB of memory, and the first
+  question after it keeps the store as a revision, which takes over a minute more (numbers in docs/details.md).
+  Nothing is printed while either runs.

@@ -131,7 +131,7 @@ function keep(tenant: string, j: Record<string, unknown>, before: Tokens | null)
     expires_at: new Date(Date.now() + (typeof j.expires_in === 'number' ? j.expires_in : 3600) * 1000).toISOString(),
     scope: typeof j.scope === 'string' ? j.scope : null, obtained_at: new Date().toISOString(), identity,
   };
-  mkdirSync(join(home.tenantDir(tenant), home.folderName(identity)), { recursive: true });
+  home.privateDir(join(home.tenantDir(tenant), home.folderName(identity)));
   writePrivate(tokensPath(tenant, identity), t);
   return t;
 }

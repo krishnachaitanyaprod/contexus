@@ -92,13 +92,17 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/old"
-          curl -fsSL -o "$RUNNER_TEMP/old/Contexus.1.0.0-preview.1.nupkg" https://api.nuget.org/v3-flatcontainer/contexus/1.0.0-preview.1/contexus.1.0.0-preview.1.nupkg \
+          curl -fsSL -o "$RUNNER_TEMP/old/Contexus.1.0.0-preview.6.nupkg" https://api.nuget.org/v3-flatcontainer/contexus/1.0.0-preview.6/contexus.1.0.0-preview.6.nupkg \
             && echo "OLD_NUPKG=$RUNNER_TEMP/old" >> "$GITHUB_ENV" || echo "not fetched: the upgrade check is left out of this run"
       # OLD_NPM: the npm package before this one, fetched from the registry and upgraded in place.
       - run: bash scripts/install-check.sh "$RUNNER_TEMP/ic"
         shell: bash
         env:
-          OLD_NPM: 1.0.0-preview.1
+          OLD_NPM: 1.0.0-preview.6
+      # The security scenarios, asked of the two programs just installed: planted keys, text that reads as
+      # instructions, links out of the repository, and requests to the MCP server that are malformed or name other folders.
+      - run: bash scripts/security-check.sh "$RUNNER_TEMP/ic"
+        shell: bash
       # Machines with only one of the two runtimes, and no network after the install.
       - if: runner.os == 'Linux'
         run: bash scripts/clean-machine-check.sh "$RUNNER_TEMP/ic"

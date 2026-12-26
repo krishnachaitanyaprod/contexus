@@ -23,6 +23,7 @@ For 1.0.0-preview.4, what is verified, what must still be done and what ships as
 | .NET reader | `dotnet build src/Ctx -c Release && dotnet test test/Ctx.Tests` | the suite on .NET 8 and 10; keep the machine awake |
 | The two-reader tests | they run in the JavaScript suite when `src/Ctx/bin/Release` is built | build Release first, or they are skipped |
 | Packages as people get them | `OLD_NUPKG=<folder with the last package> OLD_NPM=<last npm version> scripts/install-check.sh <folder>` | contents, each alone, both, init, status, MCP, upgrade of each, both installed with `-g` under a home folder of its own and the reader found there by itself |
+| Security scenarios on the installed programs | `scripts/security-check.sh <the same folder>`, after the install check | a repository meant to do harm (planted keys, text that reads as instructions, a file name that is a command, links out of it), a services list that names the disk, a link in place of `.ctx`, and the MCP server with malformed requests and folders outside the repository: 21 checks for each of the two programs. CI runs it on Linux and Windows |
 | Paths as on Windows | `js/test/paths.test.js`, in the JavaScript suite | CR LF lines, folders deeper than 260 characters, no drive letter or backslash in the store, an import in another case |
 | Machines with one runtime | `scripts/clean-machine-check.sh <the same folder>` (needs docker) | Node.js without .NET, .NET without Node.js, no network after the install |
 | The builds in use | `contexus doctor --source .` | the installed builds are the checkout's |
@@ -33,7 +34,7 @@ For 1.0.0-preview.4, what is verified, what must still be done and what ships as
 
 `install-check.sh` fails when a package holds tests, evaluations, the sandbox, reader sources, debug symbols of
 the tool, or a file that names the folder it was built in; and when a licence, notice or entry file is missing.
-Sizes at 1.0.0-preview.6: npm 370 kB (72 files), NuGet 40.0 MB (the core is packed once, and SQLite for the common
+Sizes at 1.0.0-preview.7: npm 378 kB (72 files), NuGet 39.0 MB (323 files). Sizes at 1.0.0-preview.6: npm 370 kB (72 files), NuGet 40.0 MB (the core is packed once, and SQLite for the common
 platforms only). Sizes at 1.0.0-preview.4: npm 437 kB (71 files), NuGet 56.0 MB (519 files: two .NET builds, each with the
 compiler, and the core with the TypeScript compiler). At 1.0.0-preview.3: npm 370 KB (57 files), NuGet 54.6 MB (491 files).
 
@@ -64,6 +65,26 @@ For 1.0.0-preview.4 (branch `preview-4`; CI passed on all eight jobs, Linux and 
 | `scripts/clean-machine-check.sh …` | passed on `node:24` and `node:22`, `sdk:10.0`; `sdk:8.0` by hand as the image's own user (that SDK's first run fails for a user with no account in the image). A run started straight after another can find the shared folder empty in the container: run it again |
 | `npm publish --dry-run --tag next` | 71 files, 437 kB packed (the size of the file the install check packed; the dry run was made before the last README change); nothing sent |
 | `dotnet pack src/Ctx -c Release -o <folder>` | Contexus.1.0.0-preview.4.nupkg, 56.0 MB; not pushed |
+
+For 1.0.0-preview.7 (branch `hardening-p6`, not pushed when this was written, so CI had not run) on the same Mac, on 2026-12-25:
+
+| Check | Result |
+|---|---|
+| `cd js && npm test`, with the reader built | 292 of 292 |
+| `dotnet build src/Ctx -c Release && dotnet test test/Ctx.Tests` | 254 of 254 for the .NET 8 build, 254 of 254 for the .NET 10 build (both on the .NET 10 runtime) |
+| The same in a Linux arm64 container holding Node.js 24 and the .NET SDKs 8 and 10, from the tree that was packed | JavaScript 290 of 290 and 2 skipped by design; .NET 254 of 254 on each runtime, each on its own; install check passed without the upgrade step |
+| `OLD_NUPKG=<folder> OLD_NPM=1.0.0-preview.6 scripts/install-check.sh …` | passed: contents, each alone, both, the document tests through each installed program, upgrade of each from the published 1.0.0-preview.6, `-g` for both |
+| `scripts/clean-machine-check.sh …` | passed on `node:24` and `node:22`, `sdk:10.0`; `sdk:8.0` by hand as the image's own user |
+| `scripts/security-check.sh <folder>` (the scenarios of the hardening, now in the repository; first run from the sandbox as `scripts/security-p7.sh`, 18 of 18 for each) | 21 of 21 with the npm package, 21 of 21 with the NuGet package |
+| `npm audit --omit=dev`, `dotnet list src/Ctx package --vulnerable --include-transitive` | no known advisory |
+| `npm publish --dry-run --tag next` | 72 files, 378.0 kB packed; nothing sent |
+| The Windows document store (`js/test/hardening.test.js`, Windows only): the account's folder under a folder every account may read, the store, its journal during a write and the sign-in files | fails without the correction (run 51873746204), passes with it (run 51873745727): this user, the system and the administrators, nobody else |
+| CI on Linux and Windows (run 51871026001, commit 238476f; run again on the released commit) | green: .NET 254 of 254 on each runtime on both; JavaScript on Node.js 22 and 24, on Windows 286 pass and 6 skipped by design; install check with the upgrade of each package from 1.0.0-preview.6 on both; `security-check.sh` 21 of 21 for each program on both. The run before it (51869538745) failed on a test that left a store open and on the security script itself; neither was a fault of the product |
+
+Two things this round taught about the checks themselves: the Linux container needs the .NET 8 SDK and its reference
+packs, not only the .NET 8 runtime (two tests of the .NET 8 build fail without them); and the install check must be
+run from a folder whose name is not a common word (`/work` is found inside `/workflows` and reads as "a packaged
+file names the folder it was built in").
 
 An earlier version that was never published is checked from package files: build it from its branch in a worktree
 (`npm pack`, `dotnet pack`) and give the folder as `OLD_NUPKG` and the `.tgz` as `OLD_NPM`.

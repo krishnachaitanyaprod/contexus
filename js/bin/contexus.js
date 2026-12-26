@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import { totalmem } from 'node:os';
 import { getHeapStatistics } from 'node:v8';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +19,11 @@ if (major < 22 || (major === 22 && minor < 13)) {
 // is too small for a large monorepo. index and link run again with room up to three quarters of the memory.
 const want = Math.min(Math.floor((totalmem() / 1048576) * 0.75), 32768);
 const limit = getHeapStatistics().heap_size_limit / 1048576;
-if ((args[0] === 'index' || args[0] === 'link') && !process.env.CONTEXUS_HEAP && want > limit + 512) {
+const reads = args[0] === 'index' || args[0] === 'link';
+// A question about a very large store needs the room too: the first one keeps the store as a revision, which holds
+// its facts in memory (2.5 million connections did not fit in the default limit, and the question was aborted).
+const largeStore = () => { try { return statSync(join(process.cwd(), '.ctx', 'store.db')).size > 512 * 1048576; } catch { return false; } };
+if ((reads || largeStore()) && !process.env.CONTEXUS_HEAP && want > limit + 512) {
   // The second process is stopped when this one is: a signal is handed on, and it watches for this one going away.
   const child = spawn(process.execPath, [...process.execArgv, `--max-old-space-size=${want}`, fileURLToPath(import.meta.url), ...args],
     { stdio: 'inherit', env: { ...process.env, CONTEXUS_HEAP: String(want), CONTEXUS_PARENT: String(process.pid) } });
@@ -28,7 +34,9 @@ if ((args[0] === 'index' || args[0] === 'link') && !process.env.CONTEXUS_HEAP &&
     child.on('exit', (code, sig) => done([code, sig]));
   });
   if (signal === 'SIGABRT' || status === 134)
-    console.error(`contexus: the repository is too large to read in ${Math.round(want / 1024)} GB of memory. Index one part at a time: contexus index <folder>`);
+    console.error(reads
+      ? `contexus: the repository is too large to read in ${Math.round(want / 1024)} GB of memory. Index one part at a time: contexus index <folder>`
+      : `contexus: the context of this repository is too large to answer from in ${Math.round(want / 1024)} GB of memory. Index one part at a time: contexus index <folder>`);
   process.exit(status ?? (signal === 'SIGINT' ? 130 : 2));
 }
 
