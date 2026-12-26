@@ -102,9 +102,9 @@ export function correlate(db: Database, root: string, head: string | null, proje
           if (!dst) continue;
           const k = `${p.doc}\u0000${dst}`;
           const had = per.get(k);
-          if (had) { had.attrs.commits = (had.attrs.commits as number) + 1; continue; }
+          if (had) { had.attrs.commits = (had.attrs.commits as number) + 1; if ((had.attrs.shas as string[]).length < MaxShas) (had.attrs.shas as string[]).push(c.sha); continue; }
           per.set(k, { src: p.doc, rel: 'changed_in', dst, doc: p.doc, version: p.version, anchor: null, url: p.url,
-            attrs: { rule: 'git.issue-key', how: `commit ${c.sha.slice(0, 12)} of ${new Date(c.time * 1000).toISOString().slice(0, 10)} names ${key} and changed ${f}: "${c.subject}"`, commit: c.sha, commit_time: new Date(c.time * 1000).toISOString(), commits: 1, file: f } });
+            attrs: { rule: 'git.issue-key', how: `commit ${c.sha.slice(0, 12)} of ${new Date(c.time * 1000).toISOString().slice(0, 10)} names ${key} and changed ${f}: "${c.subject}"`, commit: c.sha, commit_time: new Date(c.time * 1000).toISOString(), commits: 1, shas: [c.sha], file: f } });
         }
       }
       ties.push(...per.values());
@@ -186,6 +186,8 @@ function find(db: Database, kind: string, ref: string): Code[] {
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export const MaxCommits = 2000;
+/** The most commits kept by name on one tie of an issue to a file: what says which things in the file they changed. */
+const MaxShas = 100;
 interface Commit { sha: string; time: number; subject: string; keys: string[]; files: string[] }
 const cache = new Map<string, { list: Commit[]; capped: boolean } | null>();
 

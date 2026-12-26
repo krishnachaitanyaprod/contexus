@@ -126,8 +126,10 @@ test('commits naming an issue key tie the issue to the files they changed; a lon
   const by = r.items.filter(i => i.rule === 'git.issue-key');
   assert.deepEqual([...new Set(by.map(i => i.source.key))], ['KAN-1'], JSON.stringify(by.map(i => [i.source.key, i.dst, i.how])));
   assert.match(by[0].how, /names KAN-1 and changed src\/cart\.ts/);
-  const svc = ask('impact', 'entity=OrderService').items.filter(i => i.rule === 'git.issue-key').map(i => i.source.key).sort();
-  assert.deepEqual([...new Set(svc)], ['KAN-1', 'KAN-2'], 'KAN-1 at the first commit, KAN-2 at the third; XKAN-2 and KAN-10 name neither');
+  const keys = (...q) => [...new Set(ask('impact', ...q).items.filter(i => i.rule === 'git.issue-key').map(i => i.source.key))].sort();
+  assert.deepEqual(keys('entity=src/orders/service.ts'), ['KAN-1', 'KAN-2'], 'KAN-1 at the first commit, KAN-2 at the third; XKAN-2 and KAN-10 name neither');
+  // The third commit put a line after the class: it changed the file, and nothing of OrderService.
+  assert.deepEqual(keys('entity=OrderService'), ['KAN-1']);
   // As of the first commit, only its own changes tie.
   const then = ask('impact', 'entity=OrderService', `rev=${first}`).items.filter(i => i.rule === 'git.issue-key').map(i => i.source.key);
   assert.deepEqual([...new Set(then)], ['KAN-1']);

@@ -200,7 +200,7 @@ const VersionKeys = new Set(['version', 'declared', 'declared_as', 'declared_in'
 const Marks = ['decorators', 'server_action', 'wrapped_by'] as const;
 /** What an entity's own line already says, or what is for the tools. */
 /** A document tie's attributes said elsewhere in its item (source, rule, how, possible). */
-const DocTieSaid = new Set(['evidence', 'commit', 'commit_time', 'commits', 'file', 'line', 'lines', 'possible', 'rule', 'how']);
+const DocTieSaid = new Set(['evidence', 'commit', 'commit_time', 'commits', 'shas', 'file', 'line', 'lines', 'possible', 'rule', 'how']);
 /** The most statements from documents given about one thing in the code, or from one document's part. */
 const MaxTiesOfOne = 150;
 const DocThingSaid = new Set(['evidence', 'anchor', 'key', 'project']);
@@ -446,12 +446,19 @@ export class Retriever {
     const ids = new Set<string>();
     for (const i of items) for (const r of [i.src_ref, i.dst_ref]) { const id = r ? this.store.fromRef(r) : null; if (id && !this.sourceOf(this.ent(id)?.attrs ?? {})) ids.add(id); }
     // A document about a file is about what is in it: the file's module is asked too.
+    const through = new Map<string, Ent[]>(), whole = new Set<string>();
     for (const id of [...ids]) {
       const f = this.ent(id)?.file;
       // Where the reader makes no entity for the file itself (C#), a tie to the file is held by the first thing in it.
       const here = f ? this.store.inFile(f) : [];
       const m = here.find(e => e.kind === 'module') ?? [...here].sort((a, b) => (a.line_start ?? 0) - (b.line_start ?? 0) || cmp(a.id, b.id))[0];
-      if (m) ids.add(m.id);
+      if (!m) continue;
+      ids.add(m.id);
+      // Asked about the file itself, everything tied to the file is about what was asked. Asked about a thing in it, a
+      // tie to the file is weighed against that thing.
+      const e = this.ent(id);
+      if (e && !(m.id === id && m.kind === 'module')) (through.get(m.id) ?? through.set(m.id, []).get(m.id)!).push(e);
+      else whole.add(m.id);
     }
     const out: Item[] = [], seen = new Set<string>();
     for (const id of ids) {
@@ -461,11 +468,30 @@ export class Retriever {
       if (all.length > MaxTiesOfOne) this.after.push(`${all.length} statements from documents are about ${this.ent(id)?.name ?? id}; ${MaxTiesOfOne} are given. Ask about a document by its key or title for the rest.`);
       for (const e of all.slice(0, MaxTiesOfOne)) {
         if (seen.has(e.id)) continue;
+        if (e.attrs.rule === 'git.issue-key' && !whole.has(id) && !this.changedThere(e, through.get(id) ?? [])) continue;
         seen.add(e.id);
         out.push(this.fact(e, Documents, 0.3));
       }
     }
     return this.cautions(out);
+  }
+
+  private changing = new Map<string, Set<string> | null>();
+  /**
+   * An issue is tied to a file by the commits that name it and changed the file. Beside a thing in that file it is
+   * given only when one of those commits changed that thing's own lines: a commit that changed one function says
+   * nothing about the function next to it. Where git cannot say, or the tie holds only some of its commits and none
+   * of those did, the tie is given as it was: not knowing is not a no.
+   */
+  private changedThere(tie: Edge, things: Ent[]): boolean {
+    const shas = tie.attrs.shas;
+    const ranges = things.filter(e => e.file !== null && e.line_start !== null).map(e => ({ file: e.file!, start: e.line_start!, end: Math.max(e.line_end ?? e.line_start!, e.line_start!), name: e.name }));
+    if (ranges.length === 0 || !Array.isArray(shas)) return true;
+    const key = ranges.map(r => `${r.file}:${r.start}-${r.end}`).join(' ');
+    if (!this.changing.has(key)) this.changing.set(key, past.changing(this.store.root, ranges, this.store.kept ? this.store.kept.commit : null));
+    const by = this.changing.get(key);
+    if (!by) return true;
+    return (shas as string[]).some(s => by.has(s)) || (typeof tie.attrs.commits === 'number' && tie.attrs.commits > shas.length);
   }
 
   /**

@@ -46,6 +46,27 @@ export function history(root: string, ranges: Range[], newest = 3): History | nu
   return { changes, uncommitted: dedupe(uncommitted) };
 }
 
+/**
+ * The commits whose changes fall in any of the ranges, through all of the history: one `git log -L` as above, with no
+ * limit. The lines are as they are now, or as commit `at` has them. Null where git cannot say.
+ */
+export function changing(root: string, ranges: Range[], at: string | null = null): Set<string> | null {
+  if (ranges.length === 0) return new Set();
+  const files = [...new Set(ranges.map(r => r.file))];
+  const tip = at ?? 'HEAD';
+  const inTip = new Set((git(root, ['ls-tree', '-r', '--name-only', tip, '--', ...files]) ?? '').split('\n').filter(x => x));
+  const now = at ? new Map<string, Hunk[]>() : hunks(git(root, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--relative', 'HEAD', '--', ...files]) ?? '');
+  const tracked = ranges.filter(r => inTip.has(r.file)).map(r => {
+    const hs = now.get(r.file) ?? [];
+    const start = back(r.start, hs);
+    return { ...r, start, end: Math.max(start, back(r.end, hs)) };
+  });
+  if (tracked.length === 0) return new Set();
+  const log = git(root, ['log', '--no-merges', '--no-patch', '--format=%x01%H', ...tracked.map(r => `-L${r.start},${r.end}:${r.file}`), tip], 8000);
+  if (log === null) return null;
+  return new Set(log.split('\n').filter(l => l.startsWith('\x01')).map(l => l.slice(1).trim()));
+}
+
 /** The ranges (as the lines are now) a commit's own changes fall in; the innermost when one holds another. */
 function changedBy(root: string, sha: string, ranges: Range[]): Place[] {
   const files = [...new Set(ranges.map(r => r.file))];
