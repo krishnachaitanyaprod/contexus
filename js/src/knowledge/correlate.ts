@@ -31,6 +31,9 @@ const Candidates = 5;
 /** The ties of the documents picked in temp.kpick to the code in `db` (main store, or the kept revision laid as views). */
 export function correlate(db: Database, root: string, head: string | null, projects: string[]): { ties: Tie[]; missing: Missing[]; notes: string[] } {
   const ties: Tie[] = [], missing: Missing[] = [], notes: string[] = [];
+  // Ties that rest on one bare name, and the files something else of each document points at.
+  const lone: { tie: Tie; file: string | null }[] = [], pointed = new Set<string>();
+  const at = (doc: string, file: string | null) => `${doc}\u0000${file ?? ''}`;
   const picked = db.prepare('SELECT p.doc, p.version, d.key, d.url FROM temp.kpick p JOIN k.documents d ON d.id = p.doc').all() as unknown as Picked[];
   if (picked.length === 0) return { ties, missing, notes };
   const byDoc = new Map(picked.map(p => [p.doc, p]));
@@ -71,7 +74,15 @@ export function correlate(db: Database, root: string, head: string | null, proje
       }
       const f = look(r.kind, r.ref);
       const rule = r.kind === 'path' ? 'doc.exact-path' : r.kind === 'route' ? 'doc.exact-route' : 'doc.exact-symbol';
-      if (f.length === 1) ties.push({ ...base, src, rel: 'mentions', dst: f[0].id, attrs: { rule, how: `the text names ${r.ref}` } });
+      if (f.length === 1) {
+        const tie: Tie = { ...base, src, rel: 'mentions', dst: f[0].id, attrs: { rule, how: `the text names ${r.ref}` } };
+        // A path, a route and a name written with its type say where; a bare name says only that the word is the same.
+        if (r.kind === 'name' && !r.ref.includes('.')) lone.push({ tie, file: f[0].file });
+        else if (f[0].file) pointed.add(at(r.doc, f[0].file));
+        // A route has no file of its own: it points at the files that declare and handle it.
+        else if (r.kind === 'route') for (const e of db.prepare('SELECT DISTINCT evidence_file AS file FROM edges WHERE (src = ? OR dst = ?) AND evidence_file IS NOT NULL').all(f[0].id, f[0].id) as { file: string }[]) pointed.add(at(r.doc, e.file));
+        ties.push(tie);
+      }
       else if (f.length > 1 && f.length <= Candidates) for (const c of f) ties.push({ ...base, src, rel: 'mentions', dst: c.id, attrs: { rule, possible: true, how: `the text names ${r.ref}, which ${f.length} things in the code have: one of them, or none` } });
       else if (f.length === 0 && (r.kind === 'path' && r.ref.includes('/') || r.kind === 'route')) {
         missing.push({ entity: src, doc: r.doc, version: r.version, anchor: r.anchor, reason: `the document names ${r.ref}, which the code read here does not have` });
@@ -129,7 +140,22 @@ export function correlate(db: Database, root: string, head: string | null, proje
     }
   }
   // A tie the document itself already holds is not made twice.
-  const held = new Set((db.prepare('SELECT x.src, x.rel, x.dst FROM k.k_edges x JOIN temp.kpick p ON p.doc = x.doc AND p.version = x.version').all() as { src: string; rel: string; dst: string }[]).map(e => `${e.src}\u0000${e.dst}`));
+  const own = db.prepare('SELECT x.doc, x.src, x.rel, x.dst FROM k.k_edges x JOIN temp.kpick p ON p.doc = x.doc AND p.version = x.version').all() as { doc: string; src: string; rel: string; dst: string }[];
+  const held = new Set(own.map(e => `${e.src}\u0000${e.dst}`));
+  // One bare name that one thing in the code has is the same word, and not yet the same thing: a page of another team
+  // can use the word for something of its own. The tie is certain only where the document points at that code another
+  // way too: a path or a route in the same file, a name written with its type there, a commit or a line of code that
+  // names the issue, a link the source itself holds. How the name is written (as code or as prose) says nothing of
+  // whose code it is, and is not counted. Without that the tie is possible: shown, never followed.
+  if (lone.length > 0) {
+    for (const t of ties) if (t.rel === 'changed_in' || t.rel === 'links_to_code') pointed.add(at(t.doc, String(t.attrs.file)));
+    const fileOf = db.prepare('SELECT file FROM entities WHERE id = ?');
+    for (const e of own) { const f = (fileOf.get(e.dst) as { file: string | null } | undefined)?.file; if (f) pointed.add(at(e.doc, f)); }
+    for (const l of lone) if (!l.file || !pointed.has(at(l.tie.doc, l.file))) {
+      l.tie.attrs.possible = true;
+      l.tie.attrs.how = `${String(l.tie.attrs.how)}; nothing else in the document points at that code, so it may be another thing of that name`;
+    }
+  }
   return { ties: ties.filter(t => !held.has(`${t.src}\u0000${t.dst}`)), missing, notes };
 }
 
