@@ -1,12 +1,18 @@
 # 1.0.0-preview.7: release readiness
 
-2026-12-25. Branch `hardening-p6`, local. Nothing is pushed, published or run in CI.
+2026-12-25, with the CI results added on 2026-12-26. Branch `hardening-p6`, pushed with the owner's approval; CI ran on
+Linux and Windows (run 51871026001, commit 238476f, all eight jobs green). Nothing is published.
 
 ## Verdict
 
-Ready for a controlled pilot, with one check outstanding: **Windows**. Everything that can be run on this machine
-passes on macOS and in a Linux container. Windows is covered only by CI, and CI runs only on a push, which needs
-approval. I recommend publishing after a green CI run on the commit to release, and not before.
+Ready for a controlled pilot. Every required check passes on macOS, on Linux and on Windows, the security scenarios
+included, with both installed packages on each. No defect of the product was found by CI. The first CI run
+(51869538745) failed on two faults of the checks themselves, which were corrected: a hardening test left a store
+open, which Windows does not delete, and the new security script ran out of stack building one request.
+
+Not checked on Windows, because the tests are written for POSIX and are skipped there: that the document store is for
+this user only, a folder that cannot be written, a lock taken over from an ended process, and the test of links inside
+`.ctx` (the security check does test a link in place of `.ctx` on Windows, and it is refused).
 
 ## What changed since preview.6
 
@@ -43,25 +49,28 @@ Round 3 in full:
 ## Validation of the final packages
 
 The tree was copied, packed from the copy, and the packed files were installed and used. Hashes of what was tested:
-npm `8b5108c4…101ba0`, NuGet `817c17ad…0329a1` (SHA-256). The release workflow builds its own files from the tag,
-so these are the same code, not the same bytes.
+npm `8b5108c4…101ba0`, NuGet `817c17ad…0329a1` (SHA-256). The files to publish are packed again from the
+commit that is tagged and checked the same way before they are attached to the release; the release workflow
+publishes those files and builds nothing.
 
 | Check | macOS 27, Apple silicon | Linux arm64 container | Windows |
 |---|---|---|---|
-| JavaScript suite | 292 of 292 | 290 pass, 2 skipped by design | CI only, not run |
-| .NET suite, .NET 8 build | 254 of 254 | 254 of 254 | CI only, not run |
-| .NET suite, .NET 10 build | 254 of 254 | 254 of 254 | CI only, not run |
-| Install check: contents, each package alone, both, documents through the installed programs, `-g` | passed | passed | CI only, not run |
-| Upgrade of each package from the published preview.6, a store written by it read again | passed | not run | not run |
+| JavaScript suite | 292 of 292 | 290 pass, 2 skipped by design (container); CI, Node.js 22 and 24: green | CI, Node.js 22 and 24: 286 pass, 6 skipped by design, 0 fail |
+| .NET suite, .NET 8 build | 254 of 254 | 254 of 254 (container and CI) | CI: 254 of 254 |
+| .NET suite, .NET 10 build | 254 of 254 | 254 of 254 (container and CI) | CI: 254 of 254 |
+| Install check: contents, each package alone, both, documents through the installed programs, `-g` | passed | passed (container and CI) | CI: passed (the document tests through the installed programs are not run on Windows) |
+| Upgrade of each package from the published preview.6, a store written by it read again | passed | CI: passed | CI: passed |
 | Clean machines: Node.js 24 and 22 without .NET; .NET SDK 10 and 8 without Node.js; network off after install | | passed (SDK 8 by hand) | |
-| Security scenarios, 18 checks, with the installed npm package and with the installed NuGet package | 18 of 18, twice | not run | not run |
+| Security scenarios with the installed npm package and with the installed NuGet package (`scripts/security-check.sh`, 21 checks each) | 21 of 21, twice | CI: 21 of 21, twice | CI: 21 of 21, twice |
 | Known advisories in dependencies | none | | |
 | `npm publish --dry-run` | 72 files, 378 kB; nothing sent | | |
 
-The security scenarios, each run with the installed programs: 15 planted secrets (keys, a private key over several
+The security scenarios were first run from the sandbox (18 checks) and are now `scripts/security-check.sh` in the
+repository, so that CI runs them on Linux and Windows; the script adds two planted values and three checks. Each
+is run with the installed programs: 17 planted values (keys, a private key over several
 lines, a card number, passwords, a `.env` file) are in no file under `.ctx` and in no reply; forged tool output and
 instructions written in code appear only as quoted data; a file name that is a shell command runs nothing; `link`
-refuses `/` and `..` at once; a link in place of `.ctx` is refused and nothing is written through it; 61 malformed
+refuses `/` and `..` at once; a link in place of `.ctx` is refused and nothing is written through it; 59 malformed
 or hostile MCP requests each get a JSON reply and the server ends by itself; a folder outside the repository is
 not opened.
 
@@ -107,8 +116,7 @@ sign-out; no progress output; a line of a route's middleware can be listed twice
 
 ## Before publication, in order
 
-1. Approval to push `hardening-p6`, which starts CI on Linux and Windows (paid minutes, Windows counts double).
-2. CI green on that commit. If Windows shows a failure, it is corrected and the local checks are run again.
+1. Done: `hardening-p6` pushed with approval. 2. Done: CI green on 238476f (run 51871026001).
 3. Merge to `main`; the release date goes into `release-notes-preview-7.md`.
 4. The release workflow, as for preview.6 (`release-automation.md`): NuGet, npm, then the MCP Registry.
 5. After it: installs checked from the public feeds, preview.6 marked superseded. Changes on npm are typed by
