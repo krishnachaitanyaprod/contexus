@@ -93,6 +93,15 @@ test('code that was not looked at is told apart from nothing found, in text and 
   assert.match(said('impact', 'entity=cartTotal'), Unavailable);
 });
 
+test('documents=false where the code was not read says nothing was looked for anywhere', () => {
+  const r = ask('memory', 'about=KAN-2', 'documents=false');
+  assert.equal(r.items.length, 0);
+  assert.equal(r.knowledge, undefined);
+  assert.match(r.notes[0], /^documents=false was given and the code in this folder has not been read: nothing was looked for/);
+  assert.match(said('memory', 'about=KAN-2', 'documents=false'), /note: documents=false was given/);
+  assert.deepEqual(under(), ['sources.json']);
+});
+
 test('evidence, history and freshness hold as with a code store', () => {
   const now = ask('context', 'task=central identity platform bearer tokens');
   const goal = now.items.find(i => /central identity platform/.test(JSON.stringify(i)));

@@ -84,8 +84,11 @@ export class Store {
   private prefix: string | null = null;
   private readonly text = new Map<string, Buffer | null>();
 
-  /** `at`: an ISO time to take documents at; without it, a kept revision takes them at its commit's date, else their latest version. */
-  constructor(root: string, kept: Kept | null = null, at: string | null = null) {
+  /**
+   * `at`: an ISO time to take documents at; without it, a kept revision takes them at its commit's date, else their latest version.
+   * `documents` false: the documents are not attached or tied to the code at all, for a question that asked for none.
+   */
+  constructor(root: string, kept: Kept | null = null, at: string | null = null, documents = true) {
     this.root = resolve(root);
     this.kept = kept;
     if (kept) {
@@ -110,7 +113,7 @@ export class Store {
       throw new StoreError(`the store has schema ${this.meta.schema_version ?? 'unknown'} and this version reads schema ${SupportedSchema.join(' and ')}: run \`contexus index\` again`);
     let by: overlay.Knowledge['by'] = at !== null ? 'date' : 'latest';
     if (at === null && kept) { const t = this.git('log', '-1', '--format=%cI', kept.commit)?.trim(); if (t) { at = overlay.isoTime(t); by = 'commit date'; } }
-    try { this.knowledge = overlay.attach(this.db, this.root, at, by, kept ? kept.commit : null); }
+    try { this.knowledge = documents ? overlay.attach(this.db, this.root, at, by, kept ? kept.commit : null) : null; }
     catch (e) { this.db.close(); throw new StoreError((e as Error).message); }
     // A code store is opened read-only, and the documents attached to it with it. The store in memory is not: from here on it only reads.
     if (this.codeless) this.db.exec('PRAGMA query_only = ON');

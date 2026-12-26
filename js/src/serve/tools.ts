@@ -355,11 +355,13 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
   const at = str(args, 'at');
   const when = at.length > 0 ? isoTime(at) : null;
   if (at.length > 0 && when === null) return { text: `at=${at} is not a time: give a date (2026-11-30) or a date and time (2026-11-30T14:00Z).`, failed: true, why: 'wrong_use' };
-  const synced = autoSync(root);
-  try { store = open(root, str(args, 'rev'), when); }
+  // documents=false: nothing of the documents is done for this question, neither bringing them up to date nor tying them to the code.
+  const documents = !(args.documents === false || args.documents === 'false');
+  const synced = documents ? autoSync(root) : null;
+  try { store = open(root, str(args, 'rev'), when, documents); }
   catch (e) { return { text: nowhere(e instanceof StoreError || e instanceof history.HistoryError || e instanceof versions.VersionsError ? e.message : /no such table|malformed|not a database/i.test((e as Error).message) ? `The store under .ctx is damaged or incomplete (${(e as Error).message}). Run \`contexus index --force\` to read the code again.` : `The store could not be opened: ${(e as Error).message}`), failed: true, why: 'not_read' }; }
   const retriever = new Retriever(store);
-  if (args.documents === false || args.documents === 'false') retriever.documents = false;
+  if (!documents) retriever.documents = false;
   const only = (Array.isArray(args.memory) ? args.memory.map(String) : str(args, 'memory').split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
   const wrong = only.filter(m => !(Memories as readonly string[]).includes(m));
   if (wrong.length > 0) return { text: `memory=${wrong.join(',')} is not a part of the memory: give intent, knowledge or history.`, failed: true, why: 'wrong_use' };
@@ -390,7 +392,7 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
  * checked out (a branch was switched) and the commit checked out is kept already, the kept revision answers and
  * nothing is read again.
  */
-function open(root: string, rev: string, at: string | null = null): Store {
+function open(root: string, rev: string, at: string | null = null, documents = true): Store {
   if (rev.length > 0 && rev !== 'working') {
     const commit = history.commitOf(root, rev);
     if (commit === null) throw new StoreError(`git knows no commit named "${rev}" here`);
@@ -408,10 +410,10 @@ function open(root: string, rev: string, at: string | null = null): Store {
       const got = history.ofCommit(root, db, commit, true);
       kept = { row: got.row, commit, asked: rev, read_now: got.harvested, seconds: got.seconds };
     } finally { db.close(); }
-    return new Store(root, kept, at);
+    return new Store(root, kept, at, documents);
   }
   history.keepCurrent(root);
-  const store = new Store(root, null, at);
+  const store = new Store(root, null, at, documents);
   try {
     const head = history.head(root);
     if (head !== null && store.meta.snapshot && store.meta.snapshot !== head) {
@@ -419,7 +421,7 @@ function open(root: string, rev: string, at: string | null = null): Store {
       if (db) {
         let found: ReturnType<typeof history.keptForNow>;
         try { found = history.keptForNow(root, db, store.meta.engine ?? ''); } finally { db.close(); }
-        if (found) { store.close(); return new Store(root, { row: found.row, commit: found.commit, asked: '', read_now: false, seconds: 0 }, at); }
+        if (found) { store.close(); return new Store(root, { row: found.row, commit: found.commit, asked: '', read_now: false, seconds: 0 }, at, documents); }
       }
     }
   } catch { /* the store as it is answers */ }

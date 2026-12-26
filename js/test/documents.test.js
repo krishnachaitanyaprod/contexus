@@ -142,6 +142,25 @@ test('documents=false leaves out every fact from documents', () => {
   assert.equal(run(dir, 'retrieve', 'impact', 'entity=addToCart', 'documents=false', 'format=json').stdout, baseline.get('impact entity=addToCart'));
 });
 
+test('documents=false does nothing with the documents: they are not attached, and not tied to the code', async () => {
+  const { Store } = await import('../dist/serve/store.js');
+  const attached = (s) => s.db.prepare('PRAGMA database_list').all().map(d => d.name);
+  const temp = (s) => s.db.prepare("SELECT count(*) AS n FROM sqlite_temp_master").get().n;
+  const without = new Store(dir, null, null, false);
+  try {
+    assert.equal(without.knowledge, null);
+    assert.ok(!attached(without).includes('k'), 'the knowledge store is not attached');
+    assert.equal(temp(without), 0, 'nothing is picked or tied');
+  } finally { without.close(); }
+  const withThem = new Store(dir);
+  try { assert.ok(attached(withThem).includes('k')); assert.ok(temp(withThem) > 0); } finally { withThem.close(); }
+  // The same holds for the other tools that take the switch, and a kept revision.
+  for (const q of Asked) assert.equal(run(dir, 'retrieve', ...q.split(' '), 'documents=false', 'format=json').stdout, baseline.get(q), q);
+  assert.ok(ask('impact', 'entity=addToCart', 'rev=HEAD', 'documents=false').items.every(i => i.source === undefined));
+  // What the documents are about is still found once they are asked for again.
+  assert.ok(ask('impact', 'entity=addToCart').items.some(i => i.source));
+});
+
 test('nothing imported or derived is written into the repository', () => {
   for (const q of Asked) run(dir, 'retrieve', ...q.split(' '));
   run(dir, 'brief', 'addToCart');

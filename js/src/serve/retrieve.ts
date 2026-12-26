@@ -595,6 +595,7 @@ export class Retriever {
     notes.unshift(...this.before);
     if (this.after.length > 0) { notes.push(...new Set(this.after)); this.after = []; }
     if (!this.documents) items = items.filter(i => i.source === undefined);
+    if (!this.documents && this.store.codeless) notes.unshift('documents=false was given and the code in this folder has not been read: nothing was looked for, in documents or in code.');
     // The same fact reached two ways is given once.
     { const seen = new Set<string>(); items = items.filter(i => { const key = `${i.section}\n${i.id}`; if (seen.has(key)) return false; seen.add(key); return true; }); }
     if (items.some(i => i.source && /documents speak about it/.test(i.detail ?? ''))) notes.push('Where several documents speak about one thing, what they say is not compared with each other or with the code.');
