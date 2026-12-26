@@ -10,9 +10,20 @@ included, with both installed packages on each. No defect of the product was fou
 (51869538745) failed on two faults of the checks themselves, which were corrected: a hardening test left a store
 open, which Windows does not delete, and the new security script ran out of stack building one request.
 
-Not checked on Windows, because the tests are written for POSIX and are skipped there: that the document store is for
-this user only, a folder that cannot be written, a lock taken over from an ended process, and the test of links inside
-`.ctx` (the security check does test a link in place of `.ctx` on Windows, and it is refused).
+**The final security check, the Windows document store, failed and is corrected.** On Windows the product set no
+access list: it relied on the user's profile, where the store is kept by default, being private. A store in a folder
+set with `CONTEXUS_HOME` outside the profile took that folder's list, and in a folder every account may read, other
+accounts could open the store (documents and their history), the journal SQLite writes beside it, and the sign-in
+files. The account's folder now gets a list of its own: this user, the system and the administrators, nothing taken
+from the folder above; every file in it takes that list. A new test, on Windows only, makes the folder under
+`C:\Users\Public` as an earlier version would have, opens the store, writes history inside a transaction so that
+the journal exists, and reads the access list of the folder and of each file. Without the correction it fails (run
+51873746204); with it, it passes (run 51873745727). What it checks is the list Windows keeps, by SID; no second
+account was signed in to try a read. The system and administrators cannot be kept out of a file on Windows.
+
+Still not checked on Windows, because the tests are written for POSIX and are skipped there: a folder that cannot be
+written, a lock taken over from an ended process, and the test of links inside `.ctx` (the security check does test
+a link in place of `.ctx` on Windows, and it is refused).
 
 ## What changed since preview.6
 
@@ -116,8 +127,9 @@ sign-out; no progress output; a line of a route's middleware can be listed twice
 
 ## Before publication, in order
 
-1. Done: `hardening-p6` pushed with approval. 2. Done: CI green on 238476f (run 51871026001).
-3. Merge to `main`; the release date goes into `release-notes-preview-7.md`.
+1. Done: `hardening-p6` pushed with approval. 2. Done: CI green on 238476f (run 51871026001), and again on the
+   commit with the Windows correction, which is the one released.
+3. Merge to `main` with the same tree, tag.
 4. The release workflow, as for preview.6 (`release-automation.md`): NuGet, npm, then the MCP Registry.
 5. After it: installs checked from the public feeds, preview.6 marked superseded. Changes on npm are typed by
    the owner.

@@ -62,13 +62,32 @@ export function checkOutsideRepositories(path: string, repo: string | null): voi
 }
 
 /**
- * The folder kept for one account, for this user of the machine only (0700): it holds the text of the documents and
- * the sign-in, and another account on the machine has no business reading either. A folder made by an earlier
- * version is set to the same. Where the system has no such modes (Windows) the user's own folder already is private.
+ * The folder kept for one account, for this user of the machine only (0700): it holds the text of the documents, their
+ * history and the sign-in, and another account on the machine has no business reading any of it. A folder made by an
+ * earlier version is set to the same. On Windows there are no such modes: the folder is given a list of its own with
+ * this user, the system and the administrators on it and nothing taken over from the folder above, so that a folder
+ * outside the user's profile (CONTEXUS_HOME) is as private as one inside it. Every file in it, also one SQLite makes
+ * beside the store while it writes, takes that list.
  */
 export function privateDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform === 'win32') { privateDirWindows(dir); return; }
   try { chmodSync(dir, 0o700); } catch { /* not ours to change, or no modes here */ }
+}
+
+let ownSid: string | null | undefined;
+function privateDirWindows(dir: string): void {
+  try {
+    const sys = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+    if (ownSid === undefined) {
+      const out = execFileSync(join(sys, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      ownSid = /"(S-1-[0-9-]+)"/.exec(out)?.[1] ?? null;
+    }
+    if (!ownSid) return;
+    // S-1-5-18 is the system, S-1-5-32-544 the administrators: neither can be kept out of a file on this machine anyway.
+    execFileSync(join(sys, 'icacls.exe'), [dir, '/inheritance:r', '/grant:r', `*${ownSid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F'],
+      { windowsHide: true, stdio: 'ignore' });
+  } catch { /* a disk that keeps no such lists, or a folder that is not ours to change */ }
 }
 
 /** The same for a file in it (0600). */

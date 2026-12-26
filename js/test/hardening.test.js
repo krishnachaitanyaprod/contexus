@@ -2,7 +2,7 @@
 // published packages on repositories and input they had not seen, reduced to the smallest code that showed it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import { getHeapStatistics } from 'node:v8';
 import { tmpdir } from 'node:os';
@@ -178,6 +178,47 @@ test('the folder and store kept for an account are for this user only', { skip: 
   k.open(path, 'example.atlassian.net', 'acct-1').close();
   assert.equal(statSync(dirname(path)).mode & 0o777, 0o700);
   assert.equal(statSync(path).mode & 0o777, 0o600);
+});
+
+// Windows has no modes: who may open a file is a list kept with it. The folder is made under C:\Users\Public, which
+// every account of the machine may read and write, as a CONTEXUS_HOME outside the user's profile would be.
+test('Windows: the folder kept for an account, its store with the history, the file SQLite writes beside it and the sign-in are for this user, the system and the administrators only', { skip: process.platform !== 'win32' }, async () => {
+  // Windows PowerShell with its own modules, whatever shell started this; the lists are read through .NET, which needs no module.
+  const ps = script => { const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', env: { ...process.env, PSModulePath: '' } }); assert.equal(r.status, 0, r.stderr + r.stdout); return r.stdout.trim(); };
+  const pub = mkdtempSync(join(process.env.PUBLIC ?? 'C:\\Users\\Public', 'contexus-store-check-'));
+  try {
+    const acct = join(pub, 'knowledge', 'example.atlassian.net', 'acct-w'), path = join(acct, 'knowledge.db');
+    // Who may open each path: the SIDs of every entry that allows something.
+    const allowed = p => ps(`[System.IO.${statSync(p).isDirectory() ? 'Directory' : 'File'}]::GetAccessControl('${p}').GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Value }`).split(/\r?\n/).filter(Boolean);
+    const me = ps('[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value');
+    const only = new Set([me, 'S-1-5-18', 'S-1-5-32-544']);
+    const others = p => allowed(p).filter(sid => !only.has(sid));
+    mkdirSync(acct, { recursive: true });                       // as an earlier version made it
+    writeFileSync(join(acct, 'tokens.json'), '{"earlier":true}'); // and a file it left
+    assert.notDeepEqual(others(acct), [], 'the check has something to find: a folder made here can be opened by other accounts before the store is opened');
+    const k = await import('../dist/knowledge/db.js');
+    process.env.CONTEXUS_HOME = pub;
+    k.open(path, 'example.atlassian.net', 'acct-w').close();
+    writeFileSync(join(acct, 'tokens.new.json'), '{"later":true}');   // a file written after, as a renewal writes one
+    // History is rows of the store; while they are written SQLite keeps a second file beside it.
+    const db = new DatabaseSync(path);
+    db.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE');
+    db.prepare("INSERT INTO versions(doc, number, source_time, observed_at, how, held, body_hash) VALUES ('doc-1', 1, '2026-01-01T00:00:00Z', NULL, 'history', 1, 'h')").run();
+    const beside = readdirSync(acct).filter(f => f.startsWith('knowledge.db-'));
+    try {
+      assert.ok(beside.length > 0, `SQLite wrote a file beside the store: ${readdirSync(acct).join(', ')}`);
+      for (const f of [acct, path, join(acct, 'tokens.json'), join(acct, 'tokens.new.json'), ...beside.map(f => join(acct, f))]) {
+        assert.ok(allowed(f).includes(me), `${f}: this user may open it`);
+        assert.deepEqual(others(f), [], `${f} can be opened by another account`);
+      }
+    } finally { db.exec('ROLLBACK'); db.close(); }
+    // The same asked of icacls, by name, for the groups every local account is in.
+    for (const f of [acct, ...readdirSync(acct).map(f => join(acct, f))]) {
+      const r = spawnSync('icacls.exe', [f], { encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      assert.doesNotMatch(r.stdout, /BUILTIN\\Users|Authenticated Users|Everyone|INTERACTIVE/i, `${f}: ${r.stdout}`);
+    }
+  } finally { delete process.env.CONTEXUS_HOME; rmSync(pub, { recursive: true, force: true }); }
 });
 
 test('a restore output that appears after the read is a change for the reader that reads it, and for no other', async () => {
