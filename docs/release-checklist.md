@@ -23,6 +23,7 @@ For 1.0.0-preview.4, what is verified, what must still be done and what ships as
 | .NET reader | `dotnet build src/Ctx -c Release && dotnet test test/Ctx.Tests` | the suite on .NET 8 and 10; keep the machine awake |
 | The two-reader tests | they run in the JavaScript suite when `src/Ctx/bin/Release` is built | build Release first, or they are skipped |
 | Packages as people get them | `OLD_NUPKG=<folder with the last package> OLD_NPM=<last npm version> scripts/install-check.sh <folder>` | contents, each alone, both, init, status, MCP, upgrade of each, both installed with `-g` under a home folder of its own and the reader found there by itself |
+| Security scenarios on the installed programs | `scripts/security-check.sh <the same folder>`, after the install check | a repository meant to do harm (planted keys, text that reads as instructions, a file name that is a command, links out of it), a services list that names the disk, a link in place of `.ctx`, and the MCP server with malformed requests and folders outside the repository: 21 checks for each of the two programs. CI runs it on Linux and Windows |
 | Paths as on Windows | `js/test/paths.test.js`, in the JavaScript suite | CR LF lines, folders deeper than 260 characters, no drive letter or backslash in the store, an import in another case |
 | Machines with one runtime | `scripts/clean-machine-check.sh <the same folder>` (needs docker) | Node.js without .NET, .NET without Node.js, no network after the install |
 | The builds in use | `contexus doctor --source .` | the installed builds are the checkout's |
@@ -74,7 +75,7 @@ For 1.0.0-preview.7 (branch `hardening-p6`, not pushed when this was written, so
 | The same in a Linux arm64 container holding Node.js 24 and the .NET SDKs 8 and 10, from the tree that was packed | JavaScript 290 of 290 and 2 skipped by design; .NET 254 of 254 on each runtime, each on its own; install check passed without the upgrade step |
 | `OLD_NUPKG=<folder> OLD_NPM=1.0.0-preview.6 scripts/install-check.sh …` | passed: contents, each alone, both, the document tests through each installed program, upgrade of each from the published 1.0.0-preview.6, `-g` for both |
 | `scripts/clean-machine-check.sh …` | passed on `node:24` and `node:22`, `sdk:10.0`; `sdk:8.0` by hand as the image's own user |
-| The security scenarios of the hardening with each installed package (sandbox `scripts/security-p7.sh`) | 18 of 18 with the npm package, 18 of 18 with the NuGet package |
+| `scripts/security-check.sh <folder>` (the scenarios of the hardening, now in the repository; first run from the sandbox as `scripts/security-p7.sh`, 18 of 18 for each) | 21 of 21 with the npm package, 21 of 21 with the NuGet package |
 | `npm audit --omit=dev`, `dotnet list src/Ctx package --vulnerable --include-transitive` | no known advisory |
 | `npm publish --dry-run --tag next` | 72 files, 378.0 kB packed; nothing sent |
 | CI on Linux and Windows | not run: the branch is not pushed. Windows is checked by nothing else |
