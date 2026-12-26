@@ -361,7 +361,8 @@ test('link reads a folder without .ctx from its code and leaves it untouched', (
   mkdirSync(dotnet);
   writeFileSync(join(dotnet, 'Billing.csproj'), '<Project Sdk="Microsoft.NET.Sdk.Web"></Project>\n');
 
-  const r = run(shop, 'link', '../payments', '../billing', '--no-ask');
+  // Whatever .NET reader this machine has installed is left out: the line asserted below is the one said without it.
+  const r = withReader(shop, 'none', 'link', '../payments', '../billing', '--no-ask');
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.ok(!existsSync(join(payments, '.ctx')), 'nothing is written into the other folder');
   const text = readFileSync(ctx('neighbours.md'), 'utf8');
