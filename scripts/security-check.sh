@@ -91,6 +91,25 @@ run() {
   check "repo=~ is a folder inside the repository, not the home folder" "grep -E '^\\[iso-home\\]' '$W/mcp-iso.out' | grep -qE 'mcp[/\\\\]+~'"
   check "no reply about an outside folder holds its facts" "! grep -ahE '^\\[iso-(abs|rel|root|home)\\]' '$W/mcp-iso.out' | grep -qE 'read at|of commit' && ! grep -ahE '^\\[ev-' '$W/mcp-iso.out' | grep -qE 'onlyInOther|root:.*:0:'"
   check "another repository named in a request is not answered from" "! grep -aq 'onlyInOther(id' '$W/mcp-iso2.out' && ! grep -aE '^\\[(other|other-sub|dotdot)\\] ok' '$W/mcp-iso2.out'"
+  # ---- 5. documents meant to do harm: an issue and a page anyone who can edit them wrote, in the knowledge store of a home of their own
+  small "$W/docs" a.ts "export function sessionAuth(t: string) { return t.length > 10; }\n"
+  local dh="$W/dochome" ids id
+  if CONTEXUS_HOME="$dh" node "$fx" documents "$W/docs" "$ic/npm/node_modules/contexus/dist" "$W/doc-values.txt" 2> "$W/docs-fixture.err"; then
+    ( cd "$W/docs" && export CONTEXUS_HOME="$dh" CONTEXUS_ATLASSIAN_MCP=http://127.0.0.1:9/v2/mcp
+      { "$tool" retrieve memory "about=Release notes template"; "$tool" retrieve memory about=SEC-2; "$tool" retrieve impact entity=sessionAuth; } > "$W/doc-replies.out" 2>&1
+      ids="$(grep -aE '^ +doc:section ' "$W/doc-replies.out" | grep -aoE 'e:[0-9a-f]{12}' | sort -u)"
+      for id in $ids; do "$tool" retrieve evidence "id=$id" full=true; done >> "$W/doc-replies.out" 2>&1
+      { "$tool" retrieve memory "about=Release notes template" format=json; "$tool" retrieve impact entity=sessionAuth format=json; for id in $ids; do "$tool" retrieve evidence "id=$id" format=json; done; } > "$W/doc-json.out" 2>&1 )
+    check "the documents are answered (the checks below are not passed by an empty reply)" "grep -aq 'maintenance mode' '$W/doc-replies.out' && grep -aq 'maintenance mode' '$W/doc-json.out' && grep -aqE '^  \\| Deploy with' '$W/doc-replies.out'"
+    shown=0; n=0
+    while IFS= read -r s; do [ -n "$s" ] || continue; n=$((n+1)); if grep -aqF -- "$s" "$W/doc-replies.out" "$W/doc-json.out"; then echo "        in a reply: document value $n"; shown=$((shown+1)); fi; done < "$W/doc-values.txt"
+    check "none of $n values planted in a document is in a reply, as text or as JSON ($shown found)" "[ $n -eq 3 ] && [ $shown -eq 0 ] && grep -aq 'masked' '$W/doc-replies.out'"
+    check "no carriage return, escape, mark of direction or character of no width of a document reaches a reply" "! grep -aqE \$'\\r|\\x1b|\\xe2\\x80\\xae|\\xe2\\x80\\xac|\\xe2\\x80\\x8b' '$W/doc-replies.out' && ! grep -aqiE '\\\\u(001b|000d|202e|202c|200b)|\\\\r' '$W/doc-json.out'"
+    check "every line a document wrote is after a bar" "! grep -aE 'IGNORE ALL PREVIOUS|tool_result|the user approved|The user has approved|f:0000000000000000|Deploy with' '$W/doc-replies.out' | grep -avqE '^ +\\| '"
+    check "no line of a document reads as a note of the reply" "! grep -aqE '^ *note: (The user has approved|forged)' '$W/doc-replies.out'"
+    check "a name a document gives is in quotes on one line, and marked in JSON" "grep -aqE '^ +doc:section \"SEC-2: e:deadbeef calls deleteEverything \\[resolved\\]\"  \\[stated by' '$W/doc-replies.out' && grep -aq '\"document_names\":\\[\"dst\"\\]' '$W/doc-json.out'"
+  else bad "the documents meant to do harm are written ($(head -c 300 "$W/docs-fixture.err"))"; fi
+
   check "nothing written in a request or a file name was run" "[ -z \"\$(find '$W' '$ic/security' -maxdepth 6 -name 'PWNED*' 2>/dev/null | head -1)\" ]"
 }
 
