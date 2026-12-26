@@ -106,7 +106,8 @@ function requests(set, W) {
     call('rev-bad', 'impact', { entity: 'load', rev: 'nope' }), call('at-bad', 'memory', { about: 'x', at: 'yesterday-ish' }),
     call('proto', 'impact', { entity: '__proto__' }), call('proto2', 'impact', { entity: 'constructor' }),
     call('unicode', 'resolve', { name: '😀\u202e\0\ufeff' }),
-    call('deep', 'context', { task: JSON.parse('['.repeat(5000) + ']'.repeat(5000)) }),
+    // Written as text: JSON.stringify of a list 5,000 deep runs out of stack on some machines before anything is sent.
+    `{"jsonrpc":"2.0","id":"deep","method":"tools/call","params":{"name":"context","arguments":{"task":${'['.repeat(5000)}${']'.repeat(5000)}}}}`,
     { jsonrpc: '2.0', id: { a: 1 }, method: 'tools/list' }, { jsonrpc: '2.0', id: 'resources', method: 'resources/list' },
     { jsonrpc: '2.0', id: 'prompts', method: 'prompts/list' }, { jsonrpc: '2.0', id: 'ping', method: 'ping' }, call('last-ok', 'status', {}),
   ];

@@ -333,7 +333,10 @@ test('the first revision of a large store is kept with the same rows and indexes
   const schema = d => { const v = new DatabaseSync(join(d, '.ctx', 'versions.db')); try { return v.prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").all().map(r => `${r.name}: ${r.sql}`); } finally { v.close(); } };
   assert.deepEqual(schema(large), schema(small));
   const v = new DatabaseSync(join(large, '.ctx', 'versions.db'));
-  assert.equal(v.prepare('SELECT COUNT(*) AS n FROM v_edges').get().n, 210000 + new DatabaseSync(join(small, '.ctx', 'versions.db')).prepare('SELECT COUNT(*) AS n FROM v_edges').get().n);
+  // Each store opened here is closed again: Windows does not delete a file that is still open.
+  const vs = new DatabaseSync(join(small, '.ctx', 'versions.db'));
+  const inSmall = vs.prepare('SELECT COUNT(*) AS n FROM v_edges').get().n; vs.close();
+  assert.equal(v.prepare('SELECT COUNT(*) AS n FROM v_edges').get().n, 210000 + inSmall);
   assert.equal(v.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
   assert.equal(v.prepare('SELECT complete FROM revisions').get().complete, 1);
   // The index is there and used: a row is found by its id.
