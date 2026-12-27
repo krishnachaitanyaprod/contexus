@@ -197,3 +197,47 @@ test('a commit the repository says to look past is not what changed a function',
   assert.doesNotMatch(last(c), /indent with four spaces/);
 });
 
+test('where git cannot say which lines a commit changed, the tie is given as possible, with why', { skip: process.platform === 'win32' }, () => {
+  // A git that fails whenever it is asked to follow lines (git log -L), and is git otherwise.
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const fake = mkdtempSync(join(tmpdir(), 'ctx-issue-scope-git-'));
+  others.push(fake);
+  writeFileSync(join(fake, 'git'), `#!/bin/sh\nfor a in "$@"; do case "$a" in -L*) exit 128;; esac; done\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const broken = { PATH: `${fake}:${process.env.PATH}` };
+  const got = ties(dir, broken, 'git.issue-key', 'entity=sessionAuth');
+  assert.deepEqual(keysOf(got), ['SHIP-1', 'SHIP-2', 'SHIP-3']);
+  for (const i of got) {
+    assert.equal(i.possible, true, i.source.key);
+    assert.match(i.detail, /git could not say which lines of the file the commit changed: whether it changed sessionAuth is not known/);
+  }
+  const text = runIn(dir, broken, 'retrieve', 'impact', 'entity=sessionAuth').stdout;
+  assert.match(text, /possible, inferred by git\.issue-key/);
+  assert.match(text, /whether it changed sessionAuth is not known/);
+  // Asked about the file, nothing is uncertain: the commits changed it.
+  const whole = ties(dir, broken, 'git.issue-key', 'entity=src/util.ts');
+  assert.deepEqual(keysOf(whole), ['SHIP-1', 'SHIP-2', 'SHIP-3']);
+  assert.ok(whole.every(i => i.possible !== true));
+  // A line of code that names an issue is as it was.
+  const named = ties(dir, broken, 'code.issue-key', 'entity=sessionAuth');
+  assert.deepEqual(keysOf(named), ['SHIP-4']);
+  assert.ok(named.every(i => i.possible !== true));
+  // With git as it is, the same question has no possible tie.
+  assert.deepEqual(ties(dir, {}, 'git.issue-key', 'entity=sessionAuth'), []);
+});
+
+test('an issue with more commits than are kept is possible beside a thing none of the kept ones changed', () => {
+  const c = cloneOf(0);
+  for (let n = 1; n <= 100; n++) {
+    writeFileSync(join(c, 'src/util.ts'), readFileSync(join(c, 'src/util.ts'), 'utf8').replace(/clear\(\): void \{.*\}/, `clear(): void { /* ${n} */ }`));
+    commitIn(c, `SHIP-2: clearing, again ${n}`);
+  }
+  read(c);
+  const beside = ties(c, {}, 'git.issue-key', 'entity=sessionAuth');
+  assert.deepEqual(keysOf(beside), ['SHIP-2']);
+  assert.equal(beside[0].possible, true);
+  assert.match(beside[0].detail, /101 commits name the issue and changed the file; the 100 compared did not change sessionAuth, and the other 1 were not compared/);
+  // Beside the method they did change, it is a plain tie.
+  const clear = ties(c, {}, 'git.issue-key', 'entity=Basket.clear');
+  assert.deepEqual(keysOf(clear), ['SHIP-2']);
+  assert.ok(clear.every(i => i.possible !== true));
+});

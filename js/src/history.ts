@@ -56,7 +56,9 @@ export function changing(root: string, ranges: Range[], at: string | null = null
   if (ranges.length === 0) return new Set();
   const files = [...new Set(ranges.map(r => r.file))];
   const tip = at ?? 'HEAD';
-  const inTip = new Set((git(root, ['ls-tree', '-r', '--name-only', tip, '--', ...files]) ?? '').split('\n').filter(x => x));
+  const listed = git(root, ['ls-tree', '-r', '--name-only', tip, '--', ...files]);
+  if (listed === null) return null;
+  const inTip = new Set(listed.split('\n').filter(x => x));
   const now = at ? new Map<string, Hunk[]>() : hunks(git(root, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--relative', 'HEAD', '--', ...files]) ?? '');
   const tracked = ranges.filter(r => inTip.has(r.file)).map(r => {
     const hs = now.get(r.file) ?? [];

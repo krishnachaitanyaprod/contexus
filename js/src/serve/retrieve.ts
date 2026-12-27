@@ -474,9 +474,13 @@ export class Retriever {
       if (all.length > MaxTiesOfOne) this.after.push(`${all.length} statements from documents are about ${this.ent(id)?.name ?? id}; ${MaxTiesOfOne} are given. Ask about a document by its key or title for the rest.`);
       for (const e of all.slice(0, MaxTiesOfOne)) {
         if (seen.has(e.id)) continue;
-        if (e.attrs.rule === 'git.issue-key' && !whole.has(id) && !this.changedThere(e, through.get(id) ?? [])) continue;
+        const there = e.attrs.rule === 'git.issue-key' && !whole.has(id) ? this.changedThere(e, through.get(id) ?? []) : true;
+        if (there === false) continue;
         seen.add(e.id);
-        out.push(this.fact(e, Documents, 0.3));
+        const it = this.fact(e, Documents, 0.3);
+        // Not known whether the commit changed this thing: given, as possible, with why.
+        if (typeof there === 'string') { it.possible = true; it.detail = [it.detail, there].filter(Boolean).join('; '); }
+        out.push(it);
       }
     }
     return this.cautions(out);
@@ -486,18 +490,23 @@ export class Retriever {
   /**
    * An issue is tied to a file by the commits that name it and changed the file. Beside a thing in that file it is
    * given only when one of those commits changed that thing's own lines: a commit that changed one function says
-   * nothing about the function next to it. Where git cannot say, or the tie holds only some of its commits and none
-   * of those did, the tie is given as it was: not knowing is not a no.
+   * nothing about the function next to it. True: one did. False: git answered and none did. A sentence: it is not
+   * known (git could not say, or the tie holds only some of its commits and none of those did), and the tie is given
+   * as possible with that sentence: not knowing is neither a yes nor a no.
    */
-  private changedThere(tie: Edge, things: Ent[]): boolean {
+  private changedThere(tie: Edge, things: Ent[]): boolean | string {
     const shas = tie.attrs.shas;
     const ranges = things.filter(e => e.file !== null && e.line_start !== null).map(e => ({ file: e.file!, start: e.line_start!, end: Math.max(e.line_end ?? e.line_start!, e.line_start!), name: e.name }));
     if (ranges.length === 0 || !Array.isArray(shas)) return true;
     const key = ranges.map(r => `${r.file}:${r.start}-${r.end}`).join(' ');
     if (!this.changing.has(key)) this.changing.set(key, past.changing(this.store.root, ranges, this.store.kept ? this.store.kept.commit : null));
     const by = this.changing.get(key);
-    if (!by) return true;
-    return (shas as string[]).some(s => by.has(s)) || (typeof tie.attrs.commits === 'number' && tie.attrs.commits > shas.length);
+    const names = ranges.map(r => r.name).join(', ');
+    if (!by) return `git could not say which lines of the file the commit changed: whether it changed ${names} is not known`;
+    if ((shas as string[]).some(s => by.has(s))) return true;
+    if (typeof tie.attrs.commits === 'number' && tie.attrs.commits > shas.length)
+      return `${tie.attrs.commits} commits name the issue and changed the file; the ${shas.length} compared did not change ${names}, and the other ${tie.attrs.commits - shas.length} were not compared`;
+    return false;
   }
 
   /**
