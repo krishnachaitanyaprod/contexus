@@ -60,6 +60,21 @@ public static partial class Routes
         return segments.Any(x => x != "{}") ? (host, "/" + string.Join('/', segments)) : (host, null);
     }
 
+    /// <summary>
+    /// The host of an address that is written out and has no path at all (http://localhost:3000, https://api.example.com/),
+    /// else null: not an address with a part only known when the program runs, and not a path without a host.
+    /// </summary>
+    public static string? RootHost(string raw)
+    {
+        if (raw.Contains("{}", StringComparison.Ordinal) || Absolute().Match(raw.Trim()) is not { Success: true } m) return null;
+        var host = m.Groups[1].Value;
+        host = host[(host.LastIndexOf('@') + 1)..];
+        var rest = m.Groups[2].Value;
+        var cut = rest.IndexOfAny(['?', '#']);
+        if (cut >= 0) rest = rest[..cut];
+        return host.Length > 0 && rest.Split('/', StringSplitOptions.RemoveEmptyEntries).Length == 0 ? host : null;
+    }
+
     static (string Verb, string[] Path) Split(string key)
     {
         var space = key.IndexOf(' ');

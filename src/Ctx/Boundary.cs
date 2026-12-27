@@ -23,6 +23,8 @@ sealed record Seen(ISymbol Owner, string Rel, string Kind, string Key, ITypeSymb
 static class BodyDoors
 {
     public const string NoAddress = "HTTP call whose address is not in the code";
+    /// <summary>An address that is written out and is a host with nothing after it: in the code, with no path a route could be matched by.</summary>
+    public const string RootCall = "HTTP call to the root of a host: it has no path to match a route by";
     public const string NoPattern = "HTTP route whose pattern is not in the code";
     public const string NoQueueName = "queue or topic whose name is not in the code";
     public const string NoMessageType = "message whose type is not in the code";
@@ -759,7 +761,12 @@ public sealed partial class CoreReader
     {
         raw = Redact.Value(raw);
         var (host, path) = Routes.CallPath(raw);
-        if (path == null) { facts.Gap(BodyDoors.NoAddress, src, file, line); return; }
+        if (path == null)
+        {
+            if (Routes.RootHost(raw) is { } root) facts.Gap(BodyDoors.RootCall, src, file, line, $"{via}, to {root}");
+            else facts.Gap(BodyDoors.NoAddress, src, file, line);
+            return;
+        }
         var edge = facts.Edge(src, "calls_http", RouteEntity($"{verb} {path}"), file, line);
         edge.Attrs["text"] = $"{verb} {raw}";
         Door(edge, via);

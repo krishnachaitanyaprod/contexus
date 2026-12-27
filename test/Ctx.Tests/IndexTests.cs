@@ -288,6 +288,8 @@ public sealed class SampleRepo : IAsyncLifetime
                 public Task Unknown(string url) => http.GetAsync(url);
 
                 public Task Ship() => http.SendAsync(new HttpRequestMessage(HttpMethod.Put, "https://shipping.internal/api/shipments/7"));
+
+                public Task Ping() => http.GetAsync("https://status.internal/");
             }
             """);
         Put("src/Api/Messages.cs", """
@@ -1444,6 +1446,22 @@ public partial class IndexTests(SampleRepo repo) : IClassFixture<SampleRepo>
         // Nothing of the address is in the code: a gap, not a guess.
         Assert.Empty(Doors("Api.PaymentClient.Unknown", "calls_http"));
         Assert.Contains(repo.Facts.Gaps.Values, g => g.Reason == "HTTP call whose address is not in the code" && g.File == "src/Api/Clients.cs");
+    }
+
+    [Fact]
+    public void A_call_to_the_root_of_a_host_is_said_with_its_host_and_not_as_an_address_that_is_not_in_the_code()
+    {
+        // https://status.internal/ is written out: a host and nothing after it. No route is made of it, so nothing is matched to it.
+        Assert.Empty(Doors("Api.PaymentClient.Ping", "calls_http"));
+        var ping = Assert.Single(repo.Facts.Gaps.Values, g => g.Entity != null && g.Entity.Contains("PaymentClient.Ping", StringComparison.Ordinal));
+        Assert.Equal("HTTP call to the root of a host: it has no path to match a route by", ping.Reason);
+        Assert.EndsWith(", to status.internal", (string)ping.Attrs["detail"]);
+        // The address a caller hands in is still not in the code, and is not said to be a root.
+        var unknown = Assert.Single(repo.Facts.Gaps.Values, g => g.Entity != null && g.Entity.Contains("PaymentClient.Unknown", StringComparison.Ordinal));
+        Assert.Equal("HTTP call whose address is not in the code", unknown.Reason);
+        Assert.Equal("status.internal", Routes.RootHost("https://user:pw@status.internal?x=1"));
+        Assert.Null(Routes.RootHost("https://status.internal/{}"));
+        Assert.Null(Routes.RootHost("/"));
     }
 
     [Fact]

@@ -955,7 +955,12 @@ public sealed partial class CoreReader
             (host, path) = Routes.CallPath(raw);
             via += ", base address from its registration";
         }
-        if (path == null) { facts.Gap(BodyDoors.NoAddress, src, file, line); return; }
+        if (path == null)
+        {
+            if (Routes.RootHost(raw) is { } root) facts.Gap(BodyDoors.RootCall, src, file, line, $"{via}, to {root}");
+            else facts.Gap(BodyDoors.NoAddress, src, file, line);
+            return;
+        }
         if (used.Count > 0) via += $", address from config ({string.Join(", ", used.Distinct())})";
         var edge = facts.Edge(src, "calls_http", RouteEntity($"{verb} {path}"), file, line, used.Count > 0 ? "inferred" : "parsed").Rule("http.address-from-config");
         edge.Attrs["text"] = $"{verb} {raw}";

@@ -4133,7 +4133,10 @@ export class Reader {
     const verb = (method ?? 'GET').toUpperCase();
     const where = full !== null ? routes.callPath(full) : { host: null, path: null };
     if (where.path === null) {
-      this.facts.gap('HTTP call whose address is not in the code', owner, file, line, through ? `${via} through ${through}` : via);
+      // http://localhost:3000 is an address the code has, of a host and nothing after it: said as that, not as an address that is not there.
+      const root = full !== null ? routes.rootHost(full) : null;
+      if (root !== null) this.facts.gap(routes.RootCall, owner, file, line, `${through ? `${via} through ${through}` : via}, to ${root}`);
+      else this.facts.gap('HTTP call whose address is not in the code', owner, file, line, through ? `${via} through ${through}` : via);
       return;
     }
     const keyVerb = /^[A-Z]+$/.test(verb) ? verb : 'ANY';

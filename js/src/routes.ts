@@ -72,6 +72,19 @@ export function callPath(raw: string): { host: string | null; path: string | nul
   return segments.some(x => x !== '{}') ? { host, path: '/' + segments.join('/') } : { host, path: null };
 }
 
+/** Said of a call whose address is written out and is the root of a host: the address is in the code, and it has no path a route could be matched by. */
+export const RootCall = 'HTTP call to the root of a host: it has no path to match a route by';
+
+/** The host of an address that is written out and has no path at all (http://localhost:3000, https://api.example.com/), else null:
+ * not an address with a part known only when the program runs, and not a path without a host. */
+export function rootHost(raw: string): string | null {
+  const m = Absolute.exec(raw.trim());
+  if (!m || raw.includes('{}')) return null;
+  const host = m[1].slice(m[1].lastIndexOf('@') + 1);
+  const rest = m[2].replace(/[?#].*$/s, '');
+  return host.length > 0 && rest.split('/').every(x => x.length === 0) ? host : null;
+}
+
 function split(k: string): { verb: string; path: string[] } {
   const space = k.indexOf(' ');
   return space < 0 ? { verb: 'ANY', path: [] } : { verb: k.slice(0, space), path: k.slice(space + 1).split('/').filter(x => x.length > 0) };
