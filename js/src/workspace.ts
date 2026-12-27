@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, posix, sep } from 'node:path';
 import * as gitSafe from './git.js';
+import { JsCovers, JsSkipDirs, covered } from './parts.js';
 
 // Files are the ones git would show (tracked, or new and not ignored), so build output and installed packages stay out.
 
@@ -46,8 +47,8 @@ export interface Workspace {
 }
 
 export const SourceExt = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte)$/i;
-export const SkipDirs = new Set(['node_modules', '.git', '.ctx', 'dist', 'build', 'out', '.next', '.nuxt', '.output', '.svelte-kit', 'coverage',
-  '.turbo', '.nx', '.cache', '.parcel-cache', 'bower_components', 'vendor', 'storybook-static', '.vercel', '.netlify', '.angular', 'tmp', '.yarn', '.pnpm-store']);
+/** The folders whose code is not the repository's own: one list, which the store also keeps (parts.ts JsCovers). */
+export const SkipDirs = new Set(JsSkipDirs);
 
 const Frameworks: [string, string][] = [
   ['express', 'express'], ['@nestjs/core', 'nestjs'], ['next', 'next.js'], ['@angular/core', 'angular'], ['react', 'react'],
@@ -157,8 +158,8 @@ export function read(root: string): Workspace {
       return statSync(real).isFile();
     } catch { return false; }
   });
-  const sources = exists.filter(f => SourceExt.test(f) && !/\.d\.(m|c)?ts$/i.test(f) && !/\.min\.js$/i.test(f) &&
-    !f.split('/').slice(0, -1).some(part => SkipDirs.has(part)));
+  // What counts as code is asked of the same rule the checks before an answer ask (parts.ts): they cannot disagree.
+  const sources = exists.filter(f => covered(JsCovers, f) === 'source');
 
   // Settings files beside the code, git-ignored or not: only the names in them are read, never the values.
   const envFiles: { file: string; ignored: boolean }[] = [];

@@ -1,0 +1,310 @@
+// What the read took in, what `status` calls changed and what the tools call changed are one thing. The read chooses
+// its files by a rule (parts.ts covered); the checks before an answer ask the same rule of the store. These tests hold
+// them to each other on a repository made of the shop fixture, in git and out of it: a folder that nobody edits is
+// never called changed, by anyone, however often it is asked; a file the readers leave out is neither changed nor new;
+// and every real change is named by status and by the tools alike, and is gone after one read.
+// Run with: npm test (builds first).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { covered, coveredBy, partsOf, JsCovers, DotnetCovers } from '../dist/parts.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const bin = join(here, '..', 'bin', 'contexus.js');
+const dotnetReader = ['Release', 'Debug'].flatMap(c => ['net10.0', 'net8.0'].map(f => join(here, '..', '..', 'src', 'Ctx', 'bin', c, f, 'Ctx.dll'))).find(existsSync);
+let work, home;
+const env = (more = {}) => ({ ...process.env, GIT_TERMINAL_PROMPT: '0', CONTEXUS_NO_BACKGROUND: '1', CONTEXUS_DOTNET: 'none', CONTEXUS_HOME: home, ...more });
+const run = (dir, args, more) => spawnSync(process.execPath, [bin, ...args], { cwd: dir, encoding: 'utf8', env: env(more) });
+const git = (dir, ...a) => { const r = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+const put = (dir, path, text = `export function f${path.replace(/\W/g, '_')}() { return 1; }\n`) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); };
+
+function index(dir, more) {
+  const r = run(dir, ['index', '.'], more);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  return r.stdout;
+}
+/** What the store holds of the read: the files it read as code, and the files it took in besides. */
+function taken(dir) {
+  const db = new DatabaseSync(join(dir, '.ctx', 'store.db'), { readOnly: true });
+  try {
+    const meta = Object.fromEntries(db.prepare('SELECT key, value FROM meta').all().map(r => [r.key, r.value]));
+    return { files: db.prepare('SELECT path FROM files ORDER BY path').all().map(r => r.path), watched: Object.keys(JSON.parse(meta.watched ?? '{}')).sort(), meta,
+      ok: db.prepare('PRAGMA integrity_check').get().integrity_check };
+  } finally { db.close(); }
+}
+/** What status says changed. */
+function status(dir, more) {
+  const r = run(dir, ['status', '--json'], more);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const s = JSON.parse(r.stdout);
+  return { changed: s.changed.first, count: s.changed.files, next: s.next_answer };
+}
+/** What a tool says changed. */
+function tool(dir, more, ...args) {
+  const r = run(dir, ['retrieve', 'context', 'task=checkout', 'format=json', ...args], more);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  return JSON.parse(r.stdout).revision;
+}
+/** Status and the tools say the same files, and they are these. */
+function same(dir, expected, more) {
+  const s = status(dir, more), t = tool(dir, more);
+  const said = [...t.changed_since_read, ...t.new_since_read].sort();
+  assert.deepEqual(s.changed, said, 'status and the tools name different files');
+  assert.deepEqual(said, [...expected].sort());
+  assert.equal(t.state, expected.length > 0 ? 'stale' : 'current');
+  assert.equal(s.next === 'from the store', expected.length === 0);
+}
+/** The shop fixture as a repository of its own, committed and read. */
+function shop(name, { inGit = true, more } = {}) {
+  const dir = join(work, name);
+  cpSync(join(here, 'fixtures', 'shop'), dir, { recursive: true });
+  if (inGit) { git(dir, 'init', '-q', '-b', 'main'); writeFileSync(join(dir, '.gitignore'), '.ctx/\nignored/\n'); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'start'); }
+  index(dir, more);
+  return dir;
+}
+/** Several tool calls to one MCP server, as an agent makes them: the text of each reply. */
+function mcp(dir, calls, more) {
+  const lines = [{ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } },
+    { jsonrpc: '2.0', method: 'notifications/initialized' },
+    ...calls.map(([name, args], i) => ({ jsonrpc: '2.0', id: i + 1, method: 'tools/call', params: { name, arguments: args } }))];
+  const r = spawnSync(process.execPath, [bin, 'mcp', '--in', dir], { input: lines.map(l => JSON.stringify(l)).join('\n') + '\n', encoding: 'utf8', env: more, maxBuffer: 1 << 28 });
+  const out = r.stdout.trim().split('\n').map(l => JSON.parse(l)).filter(o => o.id > 0);
+  assert.equal(out.length, calls.length, r.stderr);
+  return out.map(o => { assert.equal(o.result.isError, false, JSON.stringify(o).slice(0, 400)); return o.result.content[0].text; });
+}
+const identity = dir => { const s = statSync(join(dir, '.ctx', 'store.db')); return `${s.ino} ${s.mtimeMs} ${s.size}`; };
+
+// Folders the JavaScript reader leaves out, at the top and below a package, and files it leaves out by their name.
+const LeftOutDirs = ['vendor', 'dist', 'build', 'out', 'coverage', 'tmp', 'node_modules', '.next', '.nuxt', '.cache', '.turbo', '.yarn', 'bower_components', 'storybook-static'];
+const LeftOut = [...LeftOutDirs.flatMap(d => [`${d}/lib.js`, `apps/web/${d}/deep/lib.ts`]), 'apps/web/src/types.d.ts', 'apps/web/src/bundle.min.js', 'vendor/schema.md', 'docs/notes.txt'];
+// Files a reader takes in, in folders that only look like the ones above or that are hidden.
+const TakenIn = ['generated/client.ts', 'third_party/lib.js', '.hidden/tool.ts', 'apps/web/src/vendors/x.ts', 'apps/web/src/Vendor/y.ts', 'apps/web/src/extra.ts'];
+// Taken in without being code: a manifest or a schema, also below a folder whose code is left out.
+const Shaping = ['vendor/package.json', 'apps/web/build/schema.sql'];
+
+before(() => {
+  work = mkdtempSync(join(tmpdir(), 'contexus-fresh-'));
+  home = join(work, 'home');
+  mkdirSync(home);
+});
+after(() => rmSync(work, { recursive: true, force: true }));
+
+test('one rule says what a file is to a reader: code, a file that shapes the facts, or nothing', () => {
+  for (const p of LeftOut) assert.equal(covered(JsCovers, p), null, p);
+  for (const p of TakenIn) assert.equal(covered(JsCovers, p), 'source', p);
+  for (const p of Shaping) assert.equal(covered(JsCovers, p), 'watched', p);
+  // The .NET reader enters no bin, obj, packages, TestResults, .vs or .idea, in any case; vendor is code to it.
+  for (const p of ['bin/a.cs', 'src/App/obj/a.cs', 'packages/Lib/a.cs', 'TestResults/a.cs', '.vs/a.cs', '.idea/a.cs', 'Bin/a.cs', 'src/OBJ/a.cs', 'testresults/x.csproj', 'packages/Lib/Lib.props', 'node_modules/x/a.cs'])
+    assert.equal(covered(DotnetCovers, p), null, p);
+  for (const p of ['vendor/a.cs', 'src/App/a.cs', 'build/a.cs', 'src/binary/a.cs']) assert.equal(covered(DotnetCovers, p), 'source', p);
+  assert.equal(covered(DotnetCovers, 'src/App/App.csproj'), 'watched');
+  // A store of both readers: each file is covered by the reader that reads it, and a restore output by the one that says so.
+  const parts = partsOf({ parts: JSON.stringify({ js: { covers: JsCovers }, dotnet: { covers: { ...DotnetCovers, restore: true } } }) });
+  assert.deepEqual(coveredBy(parts, 'vendor/a.cs'), ['dotnet']);
+  assert.deepEqual(coveredBy(parts, 'vendor/a.ts'), []);
+  assert.deepEqual(coveredBy(parts, 'packages/web/a.ts'), ['js']);
+  assert.deepEqual(coveredBy(parts, 'src/App/obj/project.assets.json'), ['dotnet']);
+  assert.deepEqual(coveredBy(parts, 'src/App/obj/other.json'), []);
+});
+
+for (const how of ['not in git, there before the read', 'committed', 'not in git, new after the read']) {
+  test(`files the readers leave out are never read, changed or new (${how}); the others are read, and named when new`, () => {
+    const dir = join(work, `rules-${how.length}`);
+    cpSync(join(here, 'fixtures', 'shop'), dir, { recursive: true });
+    git(dir, 'init', '-q', '-b', 'main');
+    writeFileSync(join(dir, '.gitignore'), '.ctx/\nignored/\n');
+    const all = () => { for (const p of [...LeftOut, ...TakenIn]) put(dir, p); put(dir, Shaping[0], '{ "name": "vendored" }\n'); put(dir, Shaping[1], 'CREATE TABLE vendored (id INT);\n'); put(dir, 'ignored/gen.ts'); };
+    if (how !== 'not in git, new after the read') all();
+    // Committed with -f: a repository that keeps its vendored code and build output in git, node_modules too.
+    git(dir, 'add', '-A', ...(how === 'committed' ? ['-f', '--', '.', ':!ignored'] : ['--', 'package.json', 'turbo.json', 'apps', 'packages', '.gitignore', ...(how.startsWith('not in git, there') ? [':!apps/web'] : [])]));
+    if (how.startsWith('not in git, there')) git(dir, 'add', '--', ...['apps/web'].flatMap(() => git(dir, 'ls-files', '-o', '--exclude-standard', '--', 'apps/web').split('\n').filter(p => ![...LeftOut, ...TakenIn, ...Shaping].includes(p))));
+    git(dir, 'commit', '-q', '-m', 'start');
+    index(dir);
+    const before = taken(dir);
+    if (how === 'not in git, new after the read') {
+      all();
+      // New files the readers take in are named by both, in the same words; the ones left out and the ignored one are not.
+      same(dir, [...TakenIn, ...Shaping]);
+      index(dir);
+    }
+    const t = taken(dir);
+    // node_modules is left out whole, a manifest in it too.
+    for (const p of LeftOut) assert.ok(!t.files.includes(p) && !t.watched.includes(p), `${p} was taken in`);
+    for (const p of TakenIn) assert.ok(t.files.includes(p), `${p} was not read`);
+    for (const p of Shaping) assert.ok(t.files.includes(p) || t.watched.includes(p), `${p} was not taken in`);
+    assert.ok(!t.files.includes('ignored/gen.ts'));
+    assert.ok(before.files.length > 20);
+    // Read once: nothing is changed or new, for status, for the tools and for the read itself.
+    same(dir, []);
+    assert.match(index(dir), /Nothing changed since the last read/);
+    // A change in a file that was left out is no change; one in a file that was taken in is.
+    for (const p of LeftOut) put(dir, p, 'export const changed = 2;\n');
+    put(dir, 'ignored/gen.ts', 'export const changed = 2;\n');
+    same(dir, []);
+    put(dir, 'generated/client.ts', 'export const changed = 2;\n');
+    put(dir, 'vendor/package.json', '{ "name": "vendored", "version": "2.0.0" }\n');
+    same(dir, ['generated/client.ts', 'vendor/package.json']);
+  });
+}
+
+test('a repository nobody edits: 50 questions to the server start no read, with vendored and built files beside the code', async () => {
+  const dir = shop('unchanged');
+  for (const p of LeftOut) put(dir, p);
+  put(dir, 'ignored/gen.ts');
+  const was = identity(dir);
+  // The read in the background is on here, as it is for a person: CONTEXUS_NO_BACKGROUND is not set.
+  const live = env(); delete live.CONTEXUS_NO_BACKGROUND;
+  const Tools = [['context', { task: 'checkout' }], ['resolve', { entity: 'price' }], ['impact', { entity: 'price' }], ['slice', { entity: 'checkout' }], ['neighbours', { entity: 'price' }], ['status', {}], ['memory', { entity: 'price' }]];
+  const calls = Array.from({ length: 50 }, (_, i) => Tools[i % Tools.length]);
+  const replies = mcp(dir, calls, live);
+  for (const [i, text] of replies.entries()) {
+    assert.doesNotMatch(text, /read again in the background|CHANGED SINCE THE READ|new since the read/, `${calls[i][0]} (call ${i + 1}): ${text.slice(0, 300)}`);
+    if (calls[i][0] !== 'status') assert.match(text, /the files it read are unchanged/);
+  }
+  assert.equal(existsSync(join(dir, '.ctx', 'reading.lock')), false);
+  assert.equal(identity(dir), was, 'the store was written again');
+  // The same on the command line, where a quick read is done again before the answer: nothing is read.
+  for (let i = 0; i < 5; i++) {
+    const r = run(dir, ['find', 'price'], { CONTEXUS_NO_BACKGROUND: undefined });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /reading the code again|changed since the last read/);
+  }
+  assert.equal(identity(dir), was);
+  // The test can see a read: a new code file starts exactly that, the reply says so, and the store is written again.
+  put(dir, 'apps/web/src/brand-new.ts');
+  const [said] = mcp(dir, [['context', { task: 'checkout' }]], live);
+  assert.match(said, /new since the read and not in the store: apps\/web\/src\/brand-new\.ts/);
+  assert.match(said, /being read again in the background/);
+  for (let i = 0; i < 300 && (identity(dir) === was || existsSync(join(dir, '.ctx', 'reading.lock'))); i++) await new Promise(done => setTimeout(done, 100));
+  assert.notEqual(identity(dir), was, 'the read in the background did not write the store');
+  // And after that one read the folder is current again, for another 50 questions.
+  const now = identity(dir);
+  for (const text of mcp(dir, calls, live)) assert.doesNotMatch(text, /read again in the background|CHANGED SINCE THE READ|new since the read/);
+  assert.equal(identity(dir), now);
+  same(dir, []);
+});
+
+test('each change to the code is named by status and by the tools alike, and one read takes it in', () => {
+  const dir = shop('changes');
+  const a = 'apps/web/src/extra.ts', b = 'apps/web/src/moved.ts';
+  // A file is made.
+  put(dir, a);
+  same(dir, [a]);
+  index(dir); same(dir, []);
+  // It is changed, read while not committed, and changed back: the read was of the edited file.
+  put(dir, a, 'export const two = 2;\n');
+  same(dir, [a]);
+  index(dir); same(dir, []);
+  assert.equal(tool(dir).read_with_uncommitted, 1);
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'extra');
+  // Committed as it was read: nothing changed, though the commit is another.
+  same(dir, []);
+  assert.equal(tool(dir).head_is_read_commit, false);
+  index(dir); same(dir, []);
+  // An edit that is not committed, and the same edit undone.
+  put(dir, a, 'export const three = 3;\n');
+  same(dir, [a]);
+  git(dir, 'checkout', '-q', '--', a);
+  same(dir, []);
+  // Renamed: gone under one name, new under the other.
+  renameSync(join(dir, a), join(dir, b));
+  same(dir, [a, b]);
+  index(dir); same(dir, []);
+  // Removed.
+  rmSync(join(dir, b));
+  same(dir, [b]);
+  index(dir); same(dir, []);
+  assert.ok(!taken(dir).files.includes(b));
+  // A file that shapes the facts without being code.
+  put(dir, 'apps/web/schema.sql', 'CREATE TABLE extra (id INT);\n');
+  same(dir, ['apps/web/schema.sql']);
+  index(dir); same(dir, []);
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'schema');
+  index(dir);
+  // Another branch with other code: the files that differ are named; back on the first branch nothing is.
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  put(dir, a, 'export const onFeature = 1;\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'feature');
+  git(dir, 'checkout', '-q', 'main');
+  same(dir, []);
+  git(dir, 'checkout', '-q', 'feature');
+  same(dir, [a]);
+  index(dir); same(dir, []);
+  assert.equal(taken(dir).ok, 'ok');
+});
+
+test('out of git every file found is compared: the same files, the same agreement', () => {
+  const dir = shop('no-git', { inGit: false });
+  for (const p of LeftOut.filter(p => !p.includes('.'.concat('next')) && !/(^|\/)\.[a-z]/.test(p))) put(dir, p);
+  same(dir, []);
+  assert.match(index(dir), /Nothing changed since the last read/);
+  put(dir, 'apps/web/src/extra.ts');
+  put(dir, 'apps/web/src/cart.ts', 'export const rewritten = 1;\n');
+  same(dir, ['apps/web/src/cart.ts', 'apps/web/src/extra.ts']);
+  index(dir); same(dir, []);
+});
+
+test('questions and reads at the same time: one store, whole, and no read that nothing called for', async () => {
+  const dir = shop('together');
+  for (const p of LeftOut) put(dir, p);
+  const was = identity(dir);
+  const start = (args, more) => new Promise(done => {
+    const c = spawn(process.execPath, [bin, ...args], { cwd: dir, env: env(more), stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { err += d; });
+    c.on('close', code => done({ code, out, err }));
+  });
+  const live = { CONTEXUS_NO_BACKGROUND: undefined };
+  // Twelve questions at once on a folder nobody edits: all answered from the one store, which is not written.
+  const asked = await Promise.all(Array.from({ length: 12 }, (_, i) => start(['retrieve', i % 2 ? 'context' : 'impact', i % 2 ? 'task=checkout' : 'entity=price'], live)));
+  for (const r of asked) { assert.equal(r.code, 0, r.err); assert.match(r.out, /the files it read are unchanged/); }
+  assert.equal(identity(dir), was);
+  assert.equal(existsSync(join(dir, '.ctx', 'reading.lock')), false);
+  // Four reads asked for at once with questions among them: each read waits its turn and finds nothing to do.
+  const mixed = await Promise.all([...Array.from({ length: 4 }, () => start(['index', '.'])), ...Array.from({ length: 6 }, () => start(['retrieve', 'context', 'task=checkout', 'format=json']))]);
+  for (const r of mixed) assert.equal(r.code, 0, r.err);
+  for (const r of mixed.slice(0, 4)) assert.match(r.out, /Nothing changed since the last read/);
+  for (const r of mixed.slice(4)) assert.equal(JSON.parse(r.out).revision.state, 'current');
+  assert.equal(identity(dir), was);
+  // A real change, then reads and questions at once: every command ends well, the store is whole and holds the change once.
+  put(dir, 'apps/web/src/extra.ts');
+  const after = await Promise.all([...Array.from({ length: 3 }, () => start(['index', '.'])), ...Array.from({ length: 6 }, () => start(['retrieve', 'context', 'task=checkout', 'format=json']))]);
+  for (const r of after) assert.equal(r.code, 0, r.err);
+  assert.equal(after.slice(0, 3).filter(r => /Wrote:/.test(r.out)).length, 1, 'the change was read more than once, or not at all');
+  for (const r of after.slice(3)) assert.ok(['current', 'stale'].includes(JSON.parse(r.out).revision.state));
+  const t = taken(dir);
+  assert.equal(t.ok, 'ok');
+  assert.equal(t.files.filter(p => p === 'apps/web/src/extra.ts').length, 1);
+  same(dir, []);
+});
+
+test('a question about an earlier commit looks at that commit, not at the folder as it is now', () => {
+  const dir = shop('earlier');
+  const first = git(dir, 'rev-parse', 'HEAD');
+  put(dir, 'apps/web/src/extra.ts');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'extra');
+  index(dir);
+  // The folder is edited and has new files; the earlier commit is asked about.
+  put(dir, 'apps/web/src/unsaved.ts');
+  put(dir, 'apps/web/src/cart.ts', 'export const rewritten = 1;\n');
+  const was = identity(dir);
+  const live = env(); delete live.CONTEXUS_NO_BACKGROUND;
+  const r = tool(dir, undefined, `rev=${first}`);
+  assert.equal(r.state, 'current');
+  assert.equal(r.read_at_commit, first);
+  assert.deepEqual([r.changed_since_read, r.new_since_read], [[], []]);
+  for (const text of mcp(dir, Array.from({ length: 10 }, () => ['context', { task: 'checkout', rev: first }]), live)) {
+    assert.match(text, new RegExp(`^revision: .*${first.slice(0, 10)}`));
+    assert.doesNotMatch(text, /read again in the background|CHANGED SINCE THE READ|new since the read|unsaved\.ts/);
+  }
+  // Nothing of the folder as it is now was read: the store of the working folder is as it was, and no read is going on.
+  assert.equal(identity(dir), was);
+  assert.equal(existsSync(join(dir, '.ctx', 'reading.lock')), false);
+  // Asked about the folder itself, the same server says what changed.
+  same(dir, ['apps/web/src/cart.ts', 'apps/web/src/unsaved.ts']);
+});

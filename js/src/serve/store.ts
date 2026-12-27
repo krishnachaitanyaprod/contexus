@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { openReadOnly, Database, DatabaseSync } from '../sqlite.js';
 import { MergedSchema, Schema as CodeSchema } from '../harvest.js';
 import * as gitSafe from '../git.js';
+import { differences } from '../fresh.js';
 import * as versions from '../versions/db.js';
 import * as overlay from '../knowledge/overlay.js';
 import { nameOfDocument } from '../redact.js';
@@ -50,7 +51,6 @@ export const SupportedSchema = ['3', '4', '5'];
 /** The ids of what a document source gives: an issue, a page, a section, a change. */
 const FromDocument = /^(jira|confluence):/;
 const EnvFile = /(^|\/)\.env(\.[^/]+)?$/;
-const CodeFile = /\.(cs|vb|cshtml|razor|ts|tsx|js|jsx|mjs|cjs|mts|cts|vue|svelte|sql|prisma)$/i;
 const sha1 = (b: Buffer) => createHash('sha1').update(b).digest('hex');
 const json = (s: string | null): Record<string, unknown> => { try { return s ? JSON.parse(s) as Record<string, unknown> : {}; } catch { return {}; } };
 
@@ -270,29 +270,14 @@ export class Store {
         changed_since_read: [], new_since_read: [], whole_tree_checked: false, state: 'current', code: 'unavailable' };
     const commit = this.meta.snapshot && this.meta.snapshot.length > 0 ? this.meta.snapshot : null;
     const head = this.git('rev-parse', 'HEAD')?.trim() || null;
-    const changed = new Set<string>();
-    const fresh: string[] = [];
-    let whole = false;
-    const split = (s: string) => s.split('\0').filter(x => x.length > 0);
-    let watch: Record<string, string> = {};
-    try { watch = JSON.parse(this.meta.watched ?? '{}') as Record<string, string>; } catch { /* an older store */ }
-    const diff = commit ? this.git('diff', '--name-only', '-z', '--no-renames', '--relative', commit) : null;
-    const untracked = diff !== null ? this.git('ls-files', '-z', '--others', '--exclude-standard') : null;
-    if (diff !== null && untracked !== null) {
-      whole = true;
-      for (const p of new Set([...split(diff), ...split(untracked), ...this.edited])) {
-        if (p.startsWith('.ctx/')) continue;
-        if (this.files.has(p)) { if (this.stateOf(p) === 'stale') changed.add(p); }
-        // A file the read took in without keeping it as a code file (a schema, a file left out as too large): changed only when it differs from then.
-        else if (p in watch) { if (!EnvFile.test(p) && watch[p] !== 'unreadable' && this.fingerprint(p) !== watch[p]) changed.add(p); }
-        else if (CodeFile.test(p) && !/(^|\/)(node_modules|bin|obj|dist)\//.test(p) && existsSync(join(this.root, p))) fresh.push(p);
-      }
-    }
+    // The comparison `status` and a question on the command line make (fresh.ts), not one of its own: the tools then
+    // call a folder changed exactly when they do, and start a read in the background only for a file a reader takes in.
+    const d = differences(this.root, this.meta, this.files);
     this.rev = {
       engine: this.meta.engine ?? 'unknown', read_at_commit: commit, read_at_branch: this.meta.branch ?? null, read_with_uncommitted: this.edited.size,
       head, head_is_read_commit: head !== null && commit !== null ? head === commit : null,
-      changed_since_read: [...changed].sort(), new_since_read: fresh.sort(), whole_tree_checked: whole,
-      state: changed.size > 0 || fresh.length > 0 ? 'stale' : 'current',
+      changed_since_read: d.changed, new_since_read: d.added, whole_tree_checked: true,
+      state: d.changed.length > 0 || d.added.length > 0 ? 'stale' : 'current',
     };
     return this.rev;
   }

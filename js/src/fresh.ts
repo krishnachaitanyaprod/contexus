@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileHash, plural } from './facts.js';
 import { openReadOnly } from './sqlite.js';
-import { SkipDirs, SourceExt, walk, Workspace } from './workspace.js';
-import { Meta, JsWatched, coveredBy, label, partsOf, RestoreOutput, Absent } from './parts.js';
+import { walk, Workspace } from './workspace.js';
+import { Meta, JsCovers, covered, coveredBy, label, partsOf, RestoreOutput, Absent } from './parts.js';
 import { own as ownFingerprint, version as pkgVersion } from './fingerprint.js';
 import * as gitSafe from './git.js';
 import * as place from './place.js';
@@ -30,17 +30,10 @@ export interface Stale {
   noBuild?: boolean;
 }
 
-// Files that shape the facts without being read as code: packages, compiler settings, schemas, settings files.
-const Watched = new RegExp(JsWatched, 'i');
 const EnvFile = /(^|\/)\.env(\.[^/]+)?$/;
 
-/** For the JavaScript reader at the time it reads: what a file is to it. */
-function kind(path: string): 'source' | 'watched' | null {
-  const parts = path.split('/');
-  if (parts.some(p => p === 'node_modules' || p === '.ctx' || p === '.git')) return null;
-  if (SourceExt.test(path) && !/\.d\.(m|c)?ts$/i.test(path) && !/\.min\.js$/i.test(path) && !parts.slice(0, -1).some(p => SkipDirs.has(p))) return 'source';
-  return Watched.test(path) ? 'watched' : null;
-}
+/** For the JavaScript reader at the time it reads: what a file is to it. The rule the store keeps (parts.ts). */
+const kind = (path: string): 'source' | 'watched' | null => covered(JsCovers, path);
 
 /** A file's fingerprint, null when it is not there. For a settings file only the names in it count, never the values. */
 function fingerprint(root: string, path: string): string | null {
@@ -74,6 +67,44 @@ export function uncommitted(root: string, commit: string): string[] {
   return commit.length === 0 ? [] : candidates(root, commit).filter(p => kind(p) !== null).sort();
 }
 
+/** The files that differ from the last read: those it took in that are not as they were, and those that are new to it. */
+export interface Differences {
+  /** Files the read took in that changed or are gone. */
+  changed: string[];
+  /** Files that were not there for the read and that a reader of this store would take in. */
+  added: string[];
+}
+
+/**
+ * What differs from the last read, from the store alone: its meta and the fingerprints of the files it read. The one
+ * comparison behind `status`, a question on the command line and the tools: they give the same files for the same
+ * folder. A file counts when the read took it in, or when a reader of the store says it covers it (parts.ts): one in
+ * a folder the readers leave out (vendor, build output) is neither changed nor new, in git or not.
+ */
+export function differences(root: string, meta: Meta, stored: ReadonlyMap<string, string>): Differences {
+  const parts = partsOf(meta);
+  let watch: Record<string, string> = {};
+  try { watch = JSON.parse(meta.watched ?? '{}') as Record<string, string>; } catch { /* an older store: code files only */ }
+  const changed = new Set<string>(), added = new Set<string>();
+  const seen = new Map<string, string | null>();
+  const now = (p: string) => { if (!seen.has(p)) seen.set(p, fingerprint(root, p)); return seen.get(p)!; };
+  // A settings file is compared by the names in it, whatever the reader kept for it.
+  // A restore output that was not there at the read is kept as "absent": it differs once it is there.
+  const kept = (p: string) => { const v = (EnvFile.test(p) ? undefined : stored.get(p)) ?? watch[p] ?? null; return v === Absent && RestoreOutput.test(p) ? null : v; };
+  const differs = (p: string) => kept(p) !== now(p);
+  for (const p of Object.keys(watch)) if (differs(p)) changed.add(p);
+  for (const p of stored.keys()) if (!existsSync(join(root, p))) changed.add(p);
+  let edited: string[] = [];
+  try { edited = JSON.parse(meta.uncommitted ?? '[]') as string[]; } catch { /* none recorded */ }
+  for (const p of [...candidates(root, meta.snapshot ?? ''), ...edited]) {
+    if (changed.has(p) || added.has(p)) continue;
+    const known = stored.has(p) || p in watch;
+    if (!known && coveredBy(parts, p).length === 0) continue;
+    if (differs(p)) (known ? changed : added).add(p);
+  }
+  return { changed: [...changed].sort(), added: [...added].sort() };
+}
+
 /**
  * What changed since the last read of this folder, or null when nothing did. Asked of the store alone: each reader
  * said, when it wrote its part, which files shape its facts, so this is the same check for every language.
@@ -92,19 +123,8 @@ export function check(root: string, _version?: string): Stale | null {
     db.close();
   }
   const parts = partsOf(meta);
-  let watch: Record<string, string> = {};
-  try { watch = JSON.parse(meta.watched ?? '{}') as Record<string, string>; } catch { /* an older store: code files only */ }
-  const changed = new Set<string>();
-  // A settings file is compared by the names in it, whatever the reader kept for it.
-  // A restore output that was not there at the read is kept as "absent": it differs once it is there.
-  const kept = (p: string) => { const v = (EnvFile.test(p) ? undefined : stored.get(p)) ?? watch[p] ?? null; return v === Absent && RestoreOutput.test(p) ? null : v; };
-  const differs = (p: string) => kept(p) !== fingerprint(root, p);
-  for (const p of Object.keys(watch)) if (differs(p)) changed.add(p);
-  for (const p of stored.keys()) if (!existsSync(join(root, p))) changed.add(p);
-  let edited: string[] = [];
-  try { edited = JSON.parse(meta.uncommitted ?? '[]') as string[]; } catch { /* none recorded */ }
-  for (const p of [...candidates(root, meta.snapshot ?? ''), ...edited])
-    if (!changed.has(p) && (stored.has(p) || p in watch || coveredBy(parts, p).length > 0) && differs(p)) changed.add(p);
+  const d = differences(root, meta, stored);
+  const changed = new Set([...d.changed, ...d.added]);
   // The build of this package that wrote its part, when it is not this one. Another reader's build is asked of that reader by `contexus index` and `contexus doctor`.
   const now = label('js', pkgVersion(), ownFingerprint());
   const wrote = (meta.pipeline_version ?? '').split(', ');
