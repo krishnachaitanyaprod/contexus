@@ -2,6 +2,7 @@
 // way a commit is. The commit's files are written alone into a temporary folder and read there by the harvester that
 // reads this repository, run as a program of its own; the result is kept as a revision (docs/schema-v2.md).
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -151,6 +152,14 @@ export function ofWorking(root: string, db: Database): Got {
   if (edited === null) throw new HistoryError('git could not say which files are uncommitted');
   if (edited.length === 0) return ofCommit(root, db, at);
   const engine = readersOf(root);
+  // Read this way before, at this commit, with the same files uncommitted and each holding the same bytes (or gone,
+  // as then): that revision is the working folder as it is now, and nothing is read. Any file edited, added, taken
+  // away or renamed since, tracked or not, a commit or a checkout, gives another stamp; so does another build of
+  // the readers (usable). The stamp is kept beside the revisions, never in the repository.
+  const stamp = workingStamp(root, at, edited);
+  const last = (db.prepare("SELECT value FROM info WHERE key = 'kept_working'").get() as { value: string } | undefined)?.value ?? '';
+  const again = last.startsWith(stamp + ':') ? versions.revision(db, last.slice(stamp.length + 1)) : null;
+  if (again && usable(root, again, engine)) { versions.touch(db, again.id); return { rev: again.id, commit: at, harvested: false, seconds: (Date.now() - started) / 1000, row: again }; }
   const dir = exportTo(root, at);
   try {
     for (const p of edited) {
@@ -162,10 +171,23 @@ export function ofWorking(root: string, db: Database): Got {
     const out = join(dir, 'store.db');
     snapshot(toRead(root, engine), join(dir, 'tree'), out, at);
     const r = versions.ingest(db, out, 'export', null, edited);
+    // Only when nothing changed while it was read: a file edited meanwhile is in the stamp of the next question, not of this read.
+    if (workingStamp(root, head(root) ?? '', uncommitted(root) ?? []) === stamp)
+      db.prepare("INSERT INTO info(key, value) VALUES ('kept_working', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(`${stamp}:${r.rev}`);
     return { rev: r.rev, commit: at, harvested: true, seconds: (Date.now() - started) / 1000, row: versions.revision(db, r.rev)! };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** What the working folder is, for reading it the way a commit is: the commit checked out and every uncommitted file with its bytes. */
+function workingStamp(root: string, commit: string, edited: string[]): string {
+  const h = createHash('sha256').update(commit);
+  for (const p of edited) {
+    h.update('\0' + p + '\0');
+    try { const f = join(root, p); h.update(statSync(f).isFile() ? createHash('sha256').update(readFileSync(f)).digest('hex') : 'gone'); } catch { h.update('gone'); }
+  }
+  return h.digest('hex');
 }
 
 /**
