@@ -31,7 +31,21 @@ export const storePath = (tenant: string, identity: string) => join(tenantDir(te
 /** The identity signed in for a tenant on this machine, as written when it signed in: null when none is. */
 export function identityOf(tenant: string): string | null {
   const p = join(tenantDir(tenant), 'identity');
+  ownOnly(tenantDir(tenant), 0o700);
+  ownOnly(p, 0o600);
   try { const v = readFileSync(p, 'utf8').trim(); return v.length > 0 ? v : null; } catch { return null; }
+}
+
+/**
+ * A site's folder and the file that names its account are for this user of the machine only: the folder's listing and
+ * the file both give the account. Made by an earlier version they were open to read (0755, 0644): they are set right
+ * here, where every use of the knowledge begins, so an installation that is there already is corrected by its next
+ * question, status or sync. Only what Contexus made itself: never the folders above (CONTEXUS_HOME is the user's).
+ * Not on Windows, where there are no such modes and the account's folder has its own list (privateDir).
+ */
+function ownOnly(path: string, mode: number): void {
+  if (process.platform === 'win32') return;
+  try { if ((statSync(path).mode & 0o777 & ~mode) !== 0) chmodSync(path, mode); } catch { /* not there, or not ours to change */ }
 }
 
 /**

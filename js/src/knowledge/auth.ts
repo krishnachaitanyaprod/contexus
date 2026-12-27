@@ -189,7 +189,8 @@ export async function signIn(tenant: string, say: (s: string) => void, port = De
   const t = keep(tenant, j, null);
   const before = currentIdentity(tenant);
   const replaced = before && before !== t.identity ? before : null;
-  writeFileSync(pointer(tenant), `${t.identity}\n`);
+  writeFileSync(pointer(tenant), `${t.identity}\n`, { mode: 0o600 });
+  home.identityOf(tenant);
   rmSync(signedOutNote(tenant), { force: true });
   // Only one identity is answered for a site. One no longer answered would never be synced again, so a loss of its
   // access would never be seen: it is signed out, its access taken back and everything kept for it deleted.

@@ -159,6 +159,8 @@ test('sign-in registers a public client, uses PKCE, asks to read only, and keeps
   assert.ok(!readFileSync(join(t, 'client.json'), 'utf8').includes('SECRET'), 'a secret sent back is not kept');
   const tokens = join(t, identity, 'tokens.json');
   if (process.platform !== 'win32') assert.equal(statSync(tokens).mode & 0o777, 0o600);
+  // The site's folder and the file that names the account are for this user only from the sign-in on.
+  if (process.platform !== 'win32') { assert.equal(statSync(t).mode & 0o777, 0o700); assert.equal(statSync(join(t, 'identity')).mode & 0o777, 0o600); }
   assert.ok(!r.out.includes(JSON.parse(readFileSync(tokens, 'utf8')).access_token) && !r.err.includes('refresh_token'), 'no token is printed');
   assert.deepEqual(readdirSync(repo).sort(), ['.ctx', '.git']);
   assert.deepEqual(readdirSync(join(repo, '.ctx')), ['sources.json']);

@@ -180,6 +180,25 @@ test('the folder and store kept for an account are for this user only', { skip: 
   assert.equal(statSync(path).mode & 0o777, 0o600);
 });
 
+test('a site folder and identity file an earlier version left open to read are closed by the next command, and the folders above are left alone', { skip: process.platform === 'win32' }, () => {
+  const homeDir = join(work, 'khome-old'), site = join(homeDir, 'knowledge', 'old.atlassian.net');
+  // As preview.7 left them: every folder 0755, the file that names the account 0644.
+  mkdirSync(join(site, 'acct-1'), { recursive: true, mode: 0o755 });
+  writeFileSync(join(site, 'identity'), 'acct-1\n', { mode: 0o644 });
+  for (const p of [homeDir, join(homeDir, 'knowledge'), site]) assert.equal(statSync(p).mode & 0o777, 0o755);
+  const d = indexed('old-install', { 'package.json': '{"name":"x"}', 'a.js': 'export function a() { return 1; }\n' });
+  writeFileSync(join(d, '.ctx', 'sources.json'), JSON.stringify({ atlassian: { site: 'https://old.atlassian.net', jira: { projects: ['SHIP'] } } }));
+  const r = spawnSync(process.execPath, [bin, 'status'], { cwd: d, encoding: 'utf8', env: { ...env, CONTEXUS_HOME: homeDir } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(statSync(site).mode & 0o777, 0o700);
+  assert.equal(statSync(join(site, 'identity')).mode & 0o777, 0o600);
+  // The folder the user named and the one under it are not Contexus's to change.
+  assert.equal(statSync(homeDir).mode & 0o777, 0o755);
+  assert.equal(statSync(join(homeDir, 'knowledge')).mode & 0o777, 0o755);
+  // The account is still the one answered for.
+  assert.match(r.stdout, /old\.atlassian\.net/);
+});
+
 // Windows has no modes: who may open a file is a list kept with it. The folder is made under C:\Users\Public, which
 // every account of the machine may read and write, as a CONTEXUS_HOME outside the user's profile would be.
 test('Windows: the folder kept for an account, its store with the history, the file SQLite writes beside it and the sign-in are for this user, the system and the administrators only', { skip: process.platform !== 'win32' }, async () => {
