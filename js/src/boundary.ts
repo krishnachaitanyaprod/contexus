@@ -24,6 +24,8 @@ export interface Door {
   /** The members of the message (or of the data a route takes) in that repository's own copy of it. */
   carries?: string[];
   carries_more?: number;
+  /** The classes in `carries` whose own members are the fields that come in: the message or the body, and what it inherits. The other classes are those of their members, one level down or more. */
+  top?: string[];
   /** Where the whole object is given to code that was not followed. */
   handed_on?: { to: string; file?: string; line?: number }[];
   /** A member of what comes in whose name on the wire is written in the code: member -> wire name. */
@@ -96,19 +98,23 @@ function doesOf(facts: Facts, door: Edge, kind: string, from: Map<string, Edge[]
     const t = facts.entities.get(type);
     return !!t && t.file !== null && DataKinds.has(t.kind) && !(from.get(type) ?? []).some(m => m.rel === 'has_member' && facts.entities.get(m.dst)?.kind === 'method');
   };
-  const carried = new Set<string>();
-  const take = (type: string, level: number): void => {
+  const carried = new Set<string>(), tops = new Set<string>();
+  const take = (type: string, level: number, top: boolean): void => {
     const t = facts.entities.get(type);
-    if (level > 3 || !t || t.file === null || carried.has(type)) return;
+    if (level > 3 || !t || t.file === null) return;
+    if (top) tops.add(type);
+    if (carried.has(type)) return;
     carried.add(type);
     for (const x of from.get(type) ?? []) {
-      if (x.rel === 'inherits') take(x.dst, level + 1);
-      if (x.rel === 'has_member') for (const u of from.get(x.dst) ?? []) if (u.rel === 'uses_type' && data(u.dst)) take(u.dst, level + 1);
+      if (x.rel === 'inherits') take(x.dst, level + 1, top);
+      if (x.rel === 'has_member') for (const u of from.get(x.dst) ?? []) if (u.rel === 'uses_type' && data(u.dst)) take(u.dst, level + 1, false);
     }
   };
   if (reads) {
-    if (kind === 'message' || kind === 'queue') take(door.dst, 0);
-    else for (const u of from.get(start) ?? []) if (u.rel === 'uses_type' && data(u.dst) && inBody(u)) take(u.dst, 0);
+    if (kind === 'message' || kind === 'queue') take(door.dst, 0, true);
+    // A route: the class its reader says the body is read into. A class the handler only uses (the services it is handed,
+    // a command it makes from the request) is not what comes in, and where the reader does not say which class is, none is taken.
+    else if (typeof door.attrs.body_type === 'string') take(door.attrs.body_type, 0, true);
   }
   const short = (name: string) => name.split('.').slice(-2).join('.');
   const uses: Act[] = [], effects: Act[] = [];
@@ -143,6 +149,8 @@ function doesOf(facts: Facts, door: Edge, kind: string, from: Map<string, Edge[]
       if (m && typeof m.attrs.wire_name === 'string' && fieldName(m.attrs.wire_name) && members.slice(0, MostCarried).includes(short(m.name))) wire[short(m.name).split('.').pop()!] = m.attrs.wire_name;
   if (Object.keys(wire).length > 0) out.wire = Object.fromEntries(Object.entries(wire).sort((a, b) => ordinal(a[0], b[0])));
   if (members.length > 0) { out.carries = members.slice(0, MostCarried); if (members.length > MostCarried) out.carries_more = members.length - MostCarried; }
+  const top = [...tops].map(t => facts.entities.get(t)!.name.split('.').pop()!).sort(ordinal);
+  if (members.length > 0 && top.length > 0) out.top = [...new Set(top)];
   // Given whole to a call that the walk above did not enter (another package, or more than three calls away): unknown from here on.
   const walked = new Set(order);
   const handed: { to: string; file?: string; line?: number }[] = [];
@@ -240,6 +248,7 @@ export function json(doors: Door[]): string {
     if (d.inferred) o.inferred = true;
     if (d.reads_recorded) o.reads_recorded = true;
     if (d.carries && d.carries.length > 0) { o.carries = d.carries; if (d.carries_more) o.carries_more = d.carries_more; }
+    if (d.top && d.top.length > 0 && o.carries) o.top = d.top;
     if (d.handed_on && d.handed_on.length > 0) o.handed_on = d.handed_on;
     if (d.does && d.does.length > 0) { o.does = d.does; if (d.does_more) o.does_more = d.does_more; }
     for (const k of [...FieldLists, ...FieldFlags, ...FieldWords, ...FieldMaps]) if (d[k] !== undefined) o[k] = d[k];
@@ -341,6 +350,8 @@ export function parse(text: string): Door[] {
       if (Array.isArray(o.carries)) {
         const c = o.carries.filter((x): x is string => typeof x === 'string').map(x => clean(x, 120)).filter(x => x.length > 0).slice(0, 40);
         if (c.length > 0) { door.carries = c; if (typeof o.carries_more === 'number' && Number.isInteger(o.carries_more) && o.carries_more > 0) door.carries_more = o.carries_more; }
+        const top = Array.isArray(o.top) ? o.top.filter((x): x is string => typeof x === 'string').map(x => clean(x, 120)).filter(x => x.length > 0).slice(0, 10) : [];
+        if (c.length > 0 && top.length > 0) door.top = top;
       }
       if (Array.isArray(o.handed_on)) {
         const h = o.handed_on.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x))

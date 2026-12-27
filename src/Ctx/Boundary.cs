@@ -16,7 +16,7 @@ namespace Ctx;
 /// <summary>One way in or out of the repository, seen in a method body.</summary>
 sealed record Seen(ISymbol Owner, string Rel, string Kind, string Key, ITypeSymbol? Type, Location Location,
                    string Text, string Via, string? Host = null, bool Partial = false, ISymbol? Handler = null, string? Body = null, ISymbol? HandsTo = null, string? Version = null,
-                   int HandlerParam = -1, List<string>? Checks = null, Shape? Gives = null, Shape? Reads = null);
+                   int HandlerParam = -1, List<string>? Checks = null, Shape? Gives = null, Shape? Reads = null, IMethodSymbol? Lambda = null);
 
 /// <summary>Finds the ways in and out that are written as calls: `http.GetAsync("/orders")`, `app.MapGet(...)`,
 /// `bus.Publish(message)`. Runs inside the same pass over the code as the core reader.</summary>
@@ -71,8 +71,8 @@ static class BodyDoors
     {
         var loc = op.Syntax.GetLocation();
         void Miss(string reason) => missed.Add((loc, reason, owner));
-        void Add(string rel, string kind, string key, string text, string via, ITypeSymbol? type = null, string? host = null, bool partial = false, ISymbol? handler = null, string? body = null, ISymbol? handsTo = null, string? version = null, int handlerParam = -1, List<string>? checks = null, Shape? gives = null, Shape? reads = null) =>
-            seen.Add(new Seen(owner, rel, kind, key, type, loc, text, via, host, partial, handler, body, handsTo, version, handlerParam, checks, gives, reads));
+        void Add(string rel, string kind, string key, string text, string via, ITypeSymbol? type = null, string? host = null, bool partial = false, ISymbol? handler = null, string? body = null, ISymbol? handsTo = null, string? version = null, int handlerParam = -1, List<string>? checks = null, Shape? gives = null, Shape? reads = null, IMethodSymbol? lambda = null) =>
+            seen.Add(new Seen(owner, rel, kind, key, type, loc, text, via, host, partial, handler, body, handsTo, version, handlerParam, checks, gives, reads, lambda));
         void HttpCall(string verb, IOperation? address, string via, Shape? sends = null)
         {
             // Parts that come from configuration are filled in once every project has been read (CoreReader.Finish).
@@ -201,7 +201,9 @@ static class BodyDoors
                 checks.AddRange(lambda.GetAttributes().Where(a => a.AttributeClass is { } c && GuardAttribute(c)).Select(a => $"[{CoreReader.AttributeText(a)}]"));
             // What a lambda answers with is read here; what a named method answers with, once every project is read (see Finish).
             var answers = (answer is IDelegateCreationOperation { Target: IAnonymousFunctionOperation made } ? made : answer as IAnonymousFunctionOperation) is { } written ? ContractFields.Answers(written.Symbol, () => written) : null;
-            foreach (var verb in verbs) Add("serves_http", "http", "", $"{verb} {template}", "minimal API", partial: partial, handler: named, body: lines, handsTo: CoreReader.HandsTo(answer), version: version, handlerParam: handlerParam, checks: checks.Count > 0 ? checks : null, gives: answers);
+            foreach (var verb in verbs) Add("serves_http", "http", "", $"{verb} {template}", "minimal API", partial: partial, handler: named, body: lines, handsTo: CoreReader.HandsTo(answer), version: version, handlerParam: handlerParam, checks: checks.Count > 0 ? checks : null, gives: answers,
+                // A lambda's own parameters are what the request is read into, also when it only hands them to a method.
+                lambda: (answer is IDelegateCreationOperation { Target: IAnonymousFunctionOperation own } ? own : answer as IAnonymousFunctionOperation)?.Symbol);
             return;
         }
         // ---- routes a library answers itself: MapHealthChecks("/health"), YARP's MapForwarder("/{**catch-all}", destination).
@@ -734,7 +736,7 @@ public sealed partial class CoreReader
 
     string RouteEntity(string key) => facts.Entity($"http:route:{key}", "http_route", key).Id;
 
-    void Serve(string src, string verb, string template, string via, string? file, int? line, bool partial = false, bool inferred = false, string? mappedIn = null, string? body = null, string? handsTo = null, string? version = null, List<string>? checks = null, string? servedBy = null, Shape? answers = null)
+    void Serve(string src, string verb, string template, string via, string? file, int? line, bool partial = false, bool inferred = false, string? mappedIn = null, string? body = null, string? handsTo = null, string? version = null, List<string>? checks = null, string? servedBy = null, Shape? answers = null, string? takes = null)
     {
         template = Redact.Value(template);
         // api/v{version:apiVersion}/orders with one version known: the address it is served at (v1 for 1.0).
@@ -753,6 +755,8 @@ public sealed partial class CoreReader
             if (checks != null) edge.Attrs["checks"] = checks;
             // An action inherited from a base controller: the controller that serves it here.
             if (servedBy != null) edge.Attrs["controller"] = servedBy;
+            // The class the body of the request is read into, where the code says which parameter that is.
+            if (takes != null) edge.Attrs["body_type"] = takes;
             answers?.Put(edge, "answers");
         }
     }
@@ -772,6 +776,40 @@ public sealed partial class CoreReader
         Door(edge, via);
         if (host != null) edge.Attrs["host"] = host;
         sends?.Put(edge, "sends");
+    }
+
+    static readonly HashSet<string> BodySources = new(StringComparer.Ordinal) { "FromBody", "FromBodyAttribute" };
+
+    /// <summary>
+    /// The class of the repository that the body of a request is read into, or null when the code does not say which
+    /// parameter that is. It is the one parameter marked [FromBody]; or, when none is marked, the one parameter that has
+    /// no attribute at all and whose type is a class of the repository that only holds data. A parameter with any other
+    /// attribute ([FromServices], [AsParameters], [FromRoute], [FromHeader], [FromQuery], [FromForm]) is not the body; nor is
+    /// a class with methods of its own or one built on a class from outside (a service, a DbContext). Two that could be:
+    /// not told, and nothing is said.
+    /// </summary>
+    string? BodyType(ISymbol? handler)
+    {
+        if (handler is not IMethodSymbol m || !InRepo(m)) return null;
+        var marked = m.Parameters.Where(p => p.GetAttributes().Any(a => BodySources.Contains(a.AttributeClass?.Name ?? ""))).ToList();
+        if (marked.Count > 1) return null;
+        IParameterSymbol? body = marked.Count == 1 ? marked[0] : null;
+        if (body == null)
+        {
+            var open = m.Parameters.Where(p => p.GetAttributes().Length == 0 && OnlyData(p.Type)).ToList();
+            if (open.Count != 1) return null;
+            body = open[0];
+        }
+        return body.Type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } t && InRepo(t) ? DeclareSymbol(t.OriginalDefinition) : null;
+    }
+
+    /// <summary>A class or struct of the repository with no methods written in it, built on nothing from outside the repository.</summary>
+    bool OnlyData(ITypeSymbol type)
+    {
+        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false, IsStatic: false } t || !InRepo(t)) return false;
+        if (t.GetMembers().OfType<IMethodSymbol>().Any(x => x.MethodKind == MethodKind.Ordinary && !x.IsImplicitlyDeclared)) return false;
+        if (!t.GetMembers().Any(x => x is IPropertySymbol { IsImplicitlyDeclared: false } or IFieldSymbol { IsImplicitlyDeclared: false })) return false;
+        return t.BaseType is null or { SpecialType: SpecialType.System_Object or SpecialType.System_ValueType } || OnlyData(t.BaseType);
     }
 
     /// <summary>What a method of the repository answers a route with, when its code is there to read.</summary>
@@ -1078,7 +1116,7 @@ public sealed partial class CoreReader
             {
                 var v = verb ?? (controller.Style == "webapi" ? RefitAttributes.FirstOrDefault(p => m.Name.StartsWith(p.Key, StringComparison.OrdinalIgnoreCase)).Value ?? "POST" : "ANY");
                 foreach (var address in table.SelectMany(t => RouteTables.For(t, controller.Name, action, controller.Area).Select(path => (Path: path, Route: $" ({(t.Name != null ? $"route \"{t.Name}\": " : "")}{t.Text})"))).DistinctBy(x => x.Path))
-                    Serve(e.Id, v, address.Path, $"{(controller.Style == "webapi" ? "Web API" : "MVC")} controller, address from the route table{address.Route}", file, line, inferred: true, answers: answers.Value);
+                    Serve(e.Id, v, address.Path, $"{(controller.Style == "webapi" ? "Web API" : "MVC")} controller, address from the route table{address.Route}", file, line, inferred: true, answers: answers.Value, takes: BodyType(m));
                 return;
             }
             if (controller.Style == "webapi")
@@ -1086,7 +1124,7 @@ public sealed partial class CoreReader
                 // ASP.NET Web API: /api/{controller}/{id}, the verb taken from the start of the method name.
                 var v = verb ?? RefitAttributes.FirstOrDefault(p => m.Name.StartsWith(p.Key, StringComparison.OrdinalIgnoreCase)).Value ?? "POST";
                 var hasId = m.Parameters.Any(p => p.Name.Equals("id", StringComparison.OrdinalIgnoreCase));
-                Serve(e.Id, v, $"api/{controller.Name}{(hasId ? "/{id}" : "")}", "Web API controller, route by convention", file, line, inferred: true, answers: answers.Value);
+                Serve(e.Id, v, $"api/{controller.Name}{(hasId ? "/{id}" : "")}", "Web API controller, route by convention", file, line, inferred: true, answers: answers.Value, takes: BodyType(m));
             }
             else if (controller.Views)
             {
@@ -1128,7 +1166,7 @@ public sealed partial class CoreReader
                 var path = Combine(prefix, entry.Template);
                 var absolute = entry.Template is { } w && (w.StartsWith('/') || w.StartsWith("~/", StringComparison.Ordinal)) || prefix.StartsWith('/') || prefix.StartsWith("~/", StringComparison.Ordinal);
                 if (_routePrefix != null && controller.Style != "none" && !absolute) path = Combine(_routePrefix, path);
-                Serve(e.Id, entry.Verb, Fill(path), controller.Style == "none" ? "endpoint" : "controller", file, line, version: version, servedBy: servedBy, answers: answers.Value);
+                Serve(e.Id, entry.Verb, Fill(path), controller.Style == "none" ? "endpoint" : "controller", file, line, version: version, servedBy: servedBy, answers: answers.Value, takes: BodyType(m));
             }
         }
     }

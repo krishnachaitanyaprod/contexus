@@ -35,8 +35,16 @@ function side(names: string[] | undefined, named: string | undefined, wire: Reco
 function takes(serve: Door): { has: Side | null; used: Side | null } {
   if (serve.takes) { const s = side(serve.takes, 'wire', undefined, serve.takes_open === true); return { has: s, used: s }; }
   if (!serve.reads_recorded || !serve.carries) return { has: null, used: null };
-  const has = side(serve.carries, undefined, serve.wire, (serve.carries_more ?? 0) > 0);
-  const uses = (serve.does ?? []).filter(a => a.what === 'uses').map(a => a.name);
+  // Only the members of what comes in itself are fields of the body or message: a member of the class of one of them is a
+  // field one level down, which a caller's list does not hold. A message is its own class. A route whose door does not say
+  // which class the body is read into (one written before that was recorded) is not compared: the classes a handler uses
+  // are also the services it is handed and what it makes from the request.
+  const top = serve.top ?? (serve.kind === 'message' ? [last(serve.key)] : null);
+  if (!top) return { has: null, used: null };
+  const own = (n: string) => top.includes(last(n.slice(0, Math.max(0, n.lastIndexOf('.')))));
+  if (!serve.carries.some(own)) return { has: null, used: null };
+  const has = side(serve.carries.filter(own), undefined, serve.wire, (serve.carries_more ?? 0) > 0);
+  const uses = (serve.does ?? []).filter(a => a.what === 'uses' && own(a.name)).map(a => a.name);
   // A member read only by code the walk did not enter is not in the list: then the list is open.
   const used = side(uses, undefined, serve.wire, (serve.does_more ?? 0) > 0 || (serve.handed_on?.length ?? 0) > 0);
   return { has, used };

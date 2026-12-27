@@ -257,7 +257,7 @@ public sealed partial class CoreReader
                                 : methodArgs[(IdOf(c.N.A!), s.HandlerParam)].FirstOrDefault(m => m.N.Location.Equals(c.N.Location)).N?.B;
                             var inRepo = handler != null && InRepo(handler);
                             Serve(inRepo ? DeclareSymbol(handler!) : caller, s.Text[..space], Eval.Plain(path[..pStart] + c.N.Text + path[(pStart + pLength)..])!,
-                                  $"{s.Via}, mapped through {s.Owner.Name}", cFile, cLine, partial, mappedIn: inRepo ? facts.Entities[caller].Name : null, answers: Answers(handler));
+                                  $"{s.Via}, mapped through {s.Owner.Name}", cFile, cLine, partial, mappedIn: inRepo ? facts.Entities[caller].Name : null, answers: Answers(handler), takes: BodyType(handler));
                         }
                         break;
                     }
@@ -269,13 +269,13 @@ public sealed partial class CoreReader
                         foreach (var g in groups)
                             Serve(named ? DeclareSymbol(s.Handler!) : src, s.Text[..space], g.Prefix.TrimEnd('/') + "/" + path.TrimStart('/'), s.Via, file, line, g.Partial,
                                   mappedIn: named ? facts.Entities[src].Name : null, body: s.Body,
-                                  handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version ?? g.Version, checks: s.Checks, answers: answers);
+                                  handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version ?? g.Version, checks: s.Checks, answers: answers, takes: BodyType(s.Handler ?? s.Lambda ?? s.HandsTo));
                         break;
                     }
                     Serve(named ? DeclareSymbol(s.Handler!) : src, s.Text[..space], path, s.Via, file, line, partial,
                           mappedIn: named ? facts.Entities[src].Name : null, body: s.Body,
                           // A lambda that only hands the request over: the method it hands it to answers the route.
-                          handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version, checks: s.Checks, answers: answers);
+                          handsTo: s.HandsTo != null && InRepo(s.HandsTo) ? DeclareSymbol(s.HandsTo) : null, version: s.Version, checks: s.Checks, answers: answers, takes: BodyType(s.Handler ?? s.Lambda ?? s.HandsTo));
                     break;
                 case "http":
                     var holder = (s.Owner as INamedTypeSymbol ?? s.Owner.ContainingType)?.OriginalDefinition;

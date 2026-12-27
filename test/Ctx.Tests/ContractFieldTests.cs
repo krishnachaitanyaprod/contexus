@@ -264,4 +264,78 @@ public sealed partial class LinkTests
         Assert.Equal(["Id", "Status"], Names(Route("POST /items"), "answers"));
         Assert.Equal(["Id", "Name"], Names(Route("GET /typed"), "answers"));
     }
+
+    // Which class the body of a request is read into: said only where the code settles it. A handler also takes the
+    // services it is handed, values from the route and the header, and makes other classes from the request: none of
+    // those is the body, and where two parameters could be, nothing is said.
+    [Fact]
+    public async Task Says_which_class_the_body_is_read_into_only_when_the_code_settles_it()
+    {
+        var dir = Path.Combine(_root, "body");
+        var web = Path.Combine(dir, "Shop");
+        Write(web, "Shop.csproj", WebProject);
+        Write(web, "Program.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            using Shop;
+            var app = WebApplication.CreateBuilder(args).Build();
+            app.MapControllers();
+            app.MapPost("/orders", Api.Create);
+            app.MapPost("/drafts", Api.Draft);
+            app.MapPost("/merge", Api.Merge);
+            app.MapPost("/marked", Api.Marked);
+            app.MapPost("/stock", Api.Stock);
+            app.MapPut("/orders/{id}", (int id, CreateOrder order) => order.City);
+            app.MapDelete("/orders/{id}", (int id) => id);
+            app.Run();
+            """);
+        Write(web, "Api.cs", """
+            using Microsoft.AspNetCore.Mvc;
+            namespace Shop;
+            public interface ISender { Task Send(object command); }
+            public class Services(ISender sender, ILogger<Services> logger) { public ISender Sender { get; } = sender; public ILogger<Services> Logger { get; } = logger; }
+            public record Line(int ProductId, int Units);
+            public record CreateOrder(string UserId, string City, List<Line> Items);
+            public record PlaceOrder(string UserId, List<Line> OrderItems);
+            public class Stockroom { public int Count { get; set; } public void Take(int n) => Count -= n; }
+            public static class Api
+            {
+                public static async Task<bool> Create([FromHeader(Name = "x-requestid")] Guid requestId, CreateOrder request, [AsParameters] Services services)
+                {
+                    services.Logger.LogInformation("{User}", request.UserId);
+                    await services.Sender.Send(new PlaceOrder(request.UserId, request.Items));
+                    return true;
+                }
+                public static string Draft(CreateOrder request, [FromServices] ISender sender) => request.City;
+                public static string Merge(CreateOrder first, PlaceOrder second) => first.City + second.UserId;
+                public static string Marked([FromBody] PlaceOrder order, CreateOrder other) => order.UserId;
+                public static int Stock(Stockroom room) => room.Count;
+            }
+            [ApiController]
+            [Route("api/orders")]
+            public class OrdersController : ControllerBase
+            {
+                [HttpPost] public IActionResult Post(CreateOrder order, [FromServices] ISender sender) => Ok(order.City);
+                [HttpPut("{id}")] public IActionResult Put(int id, [FromBody] PlaceOrder order) => Ok(order.UserId);
+                [HttpGet("{id}")] public IActionResult Get(int id) => Ok(id);
+            }
+            """);
+        var result = (await Indexer.RunAsync(dir, restore: false, "test", _ => { }))!;
+        var facts = result.Facts;
+        Edge Route(string key) => Assert.Single(facts.Edges.Values, e => e.Rel == "serves_http" && facts.Entities[e.Dst].Name == key);
+        string? Body(string key) => Route(key).Attrs.GetValueOrDefault("body_type") is string id ? facts.Entities[id].Name : null;
+
+        // The one parameter with no attribute that is a class of data: not the header value, not the services marked [AsParameters].
+        Assert.Equal("Shop.CreateOrder", Body("POST /orders"));
+        Assert.Equal("Shop.CreateOrder", Body("POST /drafts"));
+        Assert.Equal("Shop.CreateOrder", Body("PUT /orders/{}"));
+        Assert.Equal("Shop.CreateOrder", Body("POST /api/orders"));
+        // [FromBody] says it, whatever else the handler takes.
+        Assert.Equal("Shop.PlaceOrder", Body("POST /marked"));
+        Assert.Equal("Shop.PlaceOrder", Body("PUT /api/orders/{}"));
+        // Two that could be; a class with methods of its own; nothing but a value from the route: nothing is said.
+        Assert.Null(Body("POST /merge"));
+        Assert.Null(Body("POST /stock"));
+        Assert.Null(Body("DELETE /orders/{}"));
+        Assert.Null(Body("GET /api/orders/{}"));
+    }
 }
