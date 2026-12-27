@@ -66,8 +66,10 @@ const TestPath = /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright)\/|\.(te
 /** A gap that is a call on a value of unknown type: what it runs may be something the file imports. */
 const UnknownTypeCall = /^calls on a value whose type the reader does not know/;
 const ImportsBesideFiles = 3;
+/** How many of a file's imports are given beside an unresolved call: the first of them by line, with how many there are and how to list all. */
+const ImportsBeside = 40;
 /** The headings under which imports of a file are given beside something else. Each says that they are facts about the file, not calls. */
-export const importsOf = (file: string) => `imports of ${file}, the file an unresolved call above is in (facts about the file, not calls: no call was resolved to them, and the unresolved call may run one)`;
+export const importsOf = (file: string, given = 0, all = 0) => `imports of ${file}, the file an unresolved call above is in (facts about the file, not calls: no call was resolved to them, and the unresolved call may run one${given < all ? `; the first ${given} of its ${all} are given, and \`neighbours entity=${file} relations=imports direction=out\` gives all` : ''})`;
 export const importersOf = (file: string) => `files that import ${file} (a fact about each file, not a use of a member: which member each uses is under direct users)`;
 export const NotAll = 'This is what the reader found, not everything the code does: a read, write, call or route made in a way the reader does not follow can be missing with no "unresolved" line, also where none is listed. Read the code before relying on something not being listed.';
 
@@ -863,7 +865,8 @@ export class Retriever {
    * Where code asked about makes a call the reader could not follow (a value whose type it does not know), what the
    * file of that code imports is given beside it, as what it is: facts about the file, each with its line. None of
    * them is a call: the reader resolved no call of that code to any of them, and says only that the unresolved call
-   * may run one. At most a few files, so one question does not list the imports of everything it reached.
+   * may run one. Of at most a few files, and the first of a long list with how to ask for all of it, so one question
+   * does not list the imports of everything it reached, nor a registry of hundreds each time its file is touched.
    */
   private importsBeside(of: Ent[], items: Item[], score: number): void {
     const done = new Set<string>();
@@ -873,7 +876,8 @@ export class Retriever {
       const m = this.moduleOf(e.file);
       if (!m || done.has(m.id)) continue;
       done.add(m.id);
-      for (const x of this.store.from(m.id, ['imports'])) items.push(this.fact(x, importsOf(m.name), score, { depth: 1 }));
+      const all = this.store.from(m.id, ['imports']).sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+      for (const x of all.slice(0, ImportsBeside)) items.push(this.fact(x, importsOf(m.name, Math.min(all.length, ImportsBeside), all.length), score, { depth: 1 }));
     }
   }
 

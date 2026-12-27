@@ -29,6 +29,9 @@ before(() => {
   for (const p of Plugins) put(`src/plugins/${p}.ts`, `import { log } from '../log';\nexport function start(): void { log('${p}'); }\n`);
   // runAll calls start() on a value of unknown type: the reader cannot say that it runs the plugins the file imports.
   put('src/host.ts', `${Plugins.map(p => `import * as ${p} from './plugins/${p}';`).join('\n')}\nimport { log } from './log';\n\nconst registry: any[] = [${Plugins.join(', ')}];\nexport function runAll(): void {\n  for (const p of registry) p.start();\n  log('done');\n}\nexport function plain(): void {\n  log('plain');\n}\n`);
+  // A registry of 45 modules, started the same way.
+  for (let k = 1; k <= 45; k++) put(`src/m/m${String(k).padStart(2, '0')}.ts`, `export function start(): void {}\n`);
+  put('src/big.ts', `${Array.from({ length: 45 }, (_, k) => `import * as m${k + 1} from './m/m${String(k + 1).padStart(2, '0')}';`).join('\n')}\nconst all: any[] = [${Array.from({ length: 45 }, (_, k) => `m${k + 1}`).join(', ')}];\nexport function startAll(): void {\n  for (const m of all) m.start();\n}\n`);
   put('src/two.ts', "import { log } from './log';\nconst sinks: any[] = [];\nexport function relay(): void {\n  for (const s of sinks) s.start();\n  log('sent');\n}\n");
   git('init', '-q'); git('add', '-A'); git('commit', '-q', '-m', 'start');
   const r = run(dir, 'index', '.');
@@ -59,6 +62,17 @@ test('code with no such call gets no imports beside it; a file with a few gets a
   assert.ok(!json('slice', 'entity=log').items.some(i => /^imports of /.test(i.section)));
   const t = text('slice', 'entity=relay');
   assert.match(t, /\nimports of src\/two\.ts, the file an unresolved call above is in \(facts about the file, not calls: no call was resolved to them, and the unresolved call may run one\) \(1\)\n  src\/two\.ts imports src\/log\.ts  src\/two\.ts:1 /);
+});
+
+test('a long list of imports beside an unresolved call: the first of them, how many there are, and how to list all', () => {
+  const r = json('slice', 'entity=startAll');
+  const beside = r.items.filter(i => /^imports of src\/big\.ts, /.test(i.section));
+  assert.equal(beside.length, 40);
+  assert.deepEqual(beside.map(i => i.line), Array.from({ length: 40 }, (_, k) => k + 1));
+  assert.ok(beside.every(i => i.section.endsWith('; the first 40 of its 45 are given, and `neighbours entity=src/big.ts relations=imports direction=out` gives all)')), beside[0].section);
+  // Asked for, all 45 are given.
+  assert.equal(json('neighbours', 'entity=src/big.ts', 'relations=imports', 'direction=out').items.length, 45);
+  assert.match(text('neighbours', 'entity=src/big.ts', 'relations=imports', 'direction=out'), /src\/big\.ts imports: 45 relationships to 45 distinct things \(45 files\)/);
 });
 
 test('a change to a file: the files that import it, apart from the uses of what is in it', () => {
