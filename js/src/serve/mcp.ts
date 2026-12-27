@@ -2,7 +2,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { DocumentParams, Instructions, Tools, call } from './tools.js';
+import { DocumentParams, instructions, Tools, call } from './tools.js';
 import * as session from './session.js';
 
 interface Request { jsonrpc?: string; id?: number | string | null; method?: string; params?: Record<string, unknown> }
@@ -16,7 +16,7 @@ export function handle(req: Request, root: string, version: string): object | nu
   switch (req.method) {
     case 'initialize': {
       const asked = typeof req.params?.protocolVersion === 'string' ? req.params.protocolVersion : '';
-      return ok({ protocolVersion: Protocols.includes(asked) ? asked : Protocols[0], capabilities: { tools: {} }, serverInfo: { name: 'contexus', version }, instructions: Instructions });
+      return ok({ protocolVersion: Protocols.includes(asked) ? asked : Protocols[0], capabilities: { tools: {} }, serverInfo: { name: 'contexus', version }, instructions: instructions(existsSync(join(root, '.ctx', 'sources.json'))) });
     }
     case 'ping': return ok({});
     case 'tools/list': {
