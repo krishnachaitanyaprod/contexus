@@ -138,7 +138,7 @@ public static partial class Redact
         if (string.IsNullOrEmpty(s)) return s ?? "";
         s = Text(s, root);
         s = Phone().Replace(s, Mark);
-        s = CardLike().Replace(s, m => Luhn(m.Value) ? Mark : m.Value);
+        s = CardLike().Replace(s, m => Luhn(m.Value) && !Stamp(m, s) ? Mark : m.Value);
         return LongToken().Replace(s, m => RandomLooking(m.Value) ? Mark : m.Value);
     }
 
@@ -198,6 +198,22 @@ public static partial class Redact
                v.StartsWith("__", StringComparison.Ordinal);            // a placeholder filled in when the app is deployed
     }
 
+    /// <summary>
+    /// The time a migration was made, at the front of its id: 14 digits that read as a date and a time (yyyyMMddHHmmss),
+    /// with `_` and the migration's name straight after them (20231026091055_Outbox). One in ten of these passes the
+    /// check card numbers pass. No card number is written this way: digits spaced or in groups, or with anything else
+    /// after them, are still masked.
+    /// </summary>
+    static bool Stamp(Match m, string all)
+    {
+        if (!MigrationStamp().IsMatch(m.Value)) return false;
+        var after = m.Index + m.Length;
+        return after + 1 < all.Length && all[after] == '_' && char.IsAsciiLetter(all[after + 1]);
+    }
+
+    [GeneratedRegex(@"^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])([01]\d|2[0-3])[0-5]\d[0-5]\d$")]
+    private static partial Regex MigrationStamp();
+
     static bool Luhn(string text)
     {
         var digits = text.Where(char.IsDigit).Select(c => c - '0').ToArray();
@@ -229,7 +245,7 @@ public static partial class Redact
     }
 
     /// <summary>A card number wherever it stands: digits that pass the check every card number passes.</summary>
-    static string Cards(string s) => s.Any(char.IsDigit) ? CardLike().Replace(s, m => Luhn(m.Value) ? Mark : m.Value) : s;
+    static string Cards(string s) => s.Any(char.IsDigit) ? CardLike().Replace(s, m => Luhn(m.Value) && !Stamp(m, s) ? Mark : m.Value) : s;
 
     /// <summary>For a name or an id: only what is a secret whatever stands around it (a token, a card or social
     /// security number, the address of a person).</summary>

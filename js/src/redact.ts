@@ -98,7 +98,7 @@ export function value(s: string | null | undefined, root?: string): string {
   if (!s) return s ?? '';
   s = text(s, root);
   s = s.replace(Phone, Mark);
-  s = s.replace(CardLike, m => (luhn(m) ? Mark : m));
+  s = s.replace(CardLike, (m, at: number, all: string) => (luhn(m) && !stamp(m, all, at) ? Mark : m));
   return s.replace(LongToken, m => (randomLooking(m) ? Mark : m));
 }
 
@@ -116,6 +116,17 @@ function plain(v: string): boolean {
   if (/^[A-Za-z][A-Za-z0-9+.\-]*:\/\//.test(v)) return true;
   if (v.includes('=') && v.length > 3) return true;
   return '<{%#'.includes(v[0]) || v.startsWith('$(') || v.startsWith('${') || v.startsWith('__');
+}
+
+/**
+ * The time a migration was made, at the front of its id: 14 digits that read as a date and a time (yyyyMMddHHmmss), with
+ * `_` and the migration's name straight after them (20231026091055_Outbox). One in ten of these passes the check card
+ * numbers pass. No card number is written this way: digits spaced or in groups, or with anything else after them, are
+ * still masked.
+ */
+function stamp(m: string, all: string, at: number): boolean {
+  if (!/^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])([01]\d|2[0-3])[0-5]\d[0-5]\d$/.test(m)) return false;
+  return all[at + m.length] === '_' && /[A-Za-z]/.test(all[at + m.length + 1] ?? '');
 }
 
 function luhn(t: string): boolean {
@@ -193,7 +204,7 @@ function flat(s: string): string {
 
 /** A card number wherever it stands: digits that pass the check every card number passes. */
 function cards(s: string): string {
-  return /\d{4}/.test(s) ? s.replace(CardLike, m => (luhn(m) ? Mark : m)) : s;
+  return /\d{4}/.test(s) ? s.replace(CardLike, (m, at: number, all: string) => (luhn(m) && !stamp(m, all, at) ? Mark : m)) : s;
 }
 
 /** For a name or an id: only what is a secret whatever stands around it (a token, a card or social security number, an address of a person). */

@@ -93,6 +93,16 @@ public partial class IndexTests
     [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U", true)]
     [InlineData("(555) 123-4567", true)]
     [InlineData("4111 1111 1111 1111", true)]
+    // The id of a migration starts with the time it was made; this one passes the check card numbers pass.
+    [InlineData("20231026091055_Outbox", false)]
+    [InlineData("Migrations/20231026091055_Outbox.Designer.cs", false)]
+    // The same digits where they are not the front of such an id, and a card number with a name after it, are still masked.
+    [InlineData("20231026091055", true)]
+    [InlineData("20231026091055-Outbox", true)]
+    [InlineData("20231026091055_7", true)]
+    [InlineData("2023 1026 0910 55_Outbox", true)]
+    [InlineData("4111111111111111_Visa", true)]
+    [InlineData("30569309025904_Diners", true)]
     [InlineData("3f2504e0-4f89-11d3-9a0c-0305e82c3301", false)]
     [InlineData("GetOrdersForCustomerByStatusAndDateRangeV2Async", false)]
     [InlineData("orders-service-dead-letter-queue-2024", false)]
