@@ -199,6 +199,10 @@ export function subjectOf(s: string): string {
   return s.length > 90 ? s.slice(0, 87).trimEnd() + '...' : s;
 }
 
+/** The day of a commit in UTC, as JSON has always given it in a commit's statement; `when` is the commit's own date with its offset. */
+export function day(time: number): string {
+  return new Date(time * 1000).toISOString().slice(0, 10);
+}
 
 function git(root: string, args: string[], timeout = 10_000): string | null {
   const r = spawnSync('git', gitSafe.args(root, ['-c', 'core.quotepath=off', ...args]), { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'], timeout });

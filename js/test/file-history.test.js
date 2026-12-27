@@ -15,6 +15,7 @@ const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', CONTEXUS_NO_BACKGROUND: 
 const run = (cwd, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env });
 const git = (when, ...a) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8', env: when ? { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } : process.env });
 const ask = (tool, ...args) => { const r = run(dir, 'retrieve', tool, ...args); return r.stdout + r.stderr; };
+const utcDay = when => new Date(when).toISOString().slice(0, 10);
 const json = (tool, ...args) => { const r = run(dir, 'retrieve', tool, 'format=json', ...args); assert.equal(r.status, 0, r.stderr + r.stdout); return JSON.parse(r.stdout); };
 const put = (file, body) => { mkdirSync(dirname(join(dir, file)), { recursive: true }); writeFileSync(join(dir, file), body); };
 /** The commits whose facts are kept: reading a commit keeps it, so a commit not here was not read. */
@@ -49,7 +50,10 @@ test('a file named whole: every commit that changed it, each with its own date a
   const r = json('context', 'files=src/app.ts', 'history=true');
   const commits = r.items.filter(i => i.section === 'changed lately' && i.rel === 'commit');
   // All five, not the newest three, newest first; the date is the commit's own, with its offset, not the day in UTC.
-  assert.deepEqual(commits.map(i => i.dst), [4, 3, 2, 1, 0].map(k => `${sha[k].slice(0, 7)} ${When[k]} "Change ${k + 1} of the sums"`));
+  // JSON: the statement has the day in UTC, as it had before the commit's own date was given; the date with its offset is a field of its own.
+  assert.deepEqual(commits.map(i => i.dst), [4, 3, 2, 1, 0].map(k => `${sha[k].slice(0, 7)} ${utcDay(When[k])} "Change ${k + 1} of the sums"`));
+  assert.deepEqual(commits.map(i => i.when), [4, 3, 2, 1, 0].map(k => When[k]));
+  assert.ok(commits.some(i => i.when.slice(0, 10) !== i.dst.slice(8, 18)), 'one commit at least is on another day in UTC than where it was made');
   assert.deepEqual(commits.map(i => i.detail), ['+2 -1 lines', '+2 -1 lines', '+2 -1 lines', '+2 -1 lines', '+2 -0 lines']);
   assert.ok(commits.every(i => i.file === 'src/app.ts' && i.id === `c:${sha.find(s => i.dst.startsWith(s.slice(0, 7))).slice(0, 12)}:src/app.ts`), JSON.stringify(commits));
   assert.ok(r.notes.includes('src/app.ts: all 5 commits that changed the file, from `git log --follow` (merges left out; no commit was read).'), JSON.stringify(r.notes));
@@ -64,11 +68,12 @@ test('a file named whole: every commit that changed it, each with its own date a
 test('a declaration asked by name: the commits that changed its own lines, as before, with the commit\'s own date', () => {
   const r = json('impact', 'entity=total', 'history=true').items.filter(i => i.section === 'changed lately');
   assert.equal(r.length, 3);
-  assert.equal(r[0].dst, `${sha[4].slice(0, 7)} ${When[4]} "Change 5 of the sums"`);
+  assert.equal(r[0].dst, `${sha[4].slice(0, 7)} ${utcDay(When[4])} "Change 5 of the sums"`);
+  assert.equal(r[0].when, When[4]);
   assert.equal(r[0].detail, 'changed total');
   // A file that one commit made and none changed since.
   const other = json('context', 'files=src/other.ts', 'history=true');
-  assert.deepEqual(other.items.filter(i => i.section === 'changed lately').map(i => i.dst), [`${sha[0].slice(0, 7)} ${When[0]} "Change 1 of the sums"`]);
+  assert.deepEqual(other.items.filter(i => i.section === 'changed lately').map(i => i.dst), [`${sha[0].slice(0, 7)} ${utcDay(When[0])} "Change 1 of the sums"`]);
 });
 
 test('uncommitted lines and a move of the file are in the list', () => {
@@ -80,7 +85,7 @@ test('uncommitted lines and a move of the file are in the list', () => {
   assert.equal(git('2026-04-01T10:00:00+02:00', 'commit', '-q', '-m', 'Move the other file').status, 0);
   assert.equal(run(dir, 'index', '.').status, 0);
   items = json('context', 'files=src/moved.ts', 'history=true').items.filter(i => i.section === 'changed lately');
-  assert.deepEqual(items.map(i => i.dst.replace(/^\S+ /, '')), ['2026-04-01T10:00:00+02:00 "Move the other file"', `${When[0]} "Change 1 of the sums"`]);
+  assert.deepEqual(items.map(i => [i.dst.replace(/^\S+ /, ''), i.when]), [['2026-04-01 "Move the other file"', '2026-04-01T10:00:00+02:00'], [`${utcDay(When[0])} "Change 1 of the sums"`, When[0]]]);
   put('src/fresh.ts', 'export const fresh = 1;\n');
   assert.equal(run(dir, 'index', '.').status, 0);
   items = json('context', 'files=src/fresh.ts', 'history=true').items.filter(i => i.section === 'changed lately');

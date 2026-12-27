@@ -173,6 +173,8 @@ export function line(i: Item, printing = false): string {
   const other = o && i.other_repository !== undefined ? `  ${Role[o.role ?? (o.dir === 'in' ? 'caller' : 'receiver')]} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''})${there(o)}` : '';
   const detail = i.detail ? ` (${i.detail.slice(0, 320)})` : '';
   if (i.rel === 'unresolved') return `${i.src ? short(i.src) : '?'}: ${i.dst}${detail}${sp}${flags(i)}  ${i.id}`;
+  // A commit is said with its own date and offset where the statement has the day in UTC.
+  if (i.src === null && i.rel === 'commit' && i.when && i.dst) return `${i.rel} ${i.dst.replace(/^([0-9a-f]{7}) \d{4}-\d\d-\d\d /, `$1 ${i.when} `)}${detail}${sp}${other}${flags(i)}  ${i.id.split('<')[0]}${says(i)}`;
   if (i.src === null) return `${i.rel} ${i.dst}${detail}${sp}${other}${flags(i)}  ${i.id.split('<')[0]}${says(i)}`;
   return `${short(i.src)} ${i.rel} ${i.dst ? short(i.dst) : '?'}${detail}${sp}${other}${flags(i)}${code(i)}  ${i.id.split('<')[0]}${fields(i)}${says(i)}`;
 }

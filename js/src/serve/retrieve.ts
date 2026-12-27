@@ -138,6 +138,8 @@ export interface Item {
   /** For a step: how far in it is said, with an interface call and its implementation as one. */
   indent?: number;
   detail?: string;
+  /** For a commit: its own date as the commit records it, with its offset from UTC (2026-12-03T22:14:05-06:00). The statement has the day in UTC, as it always had. */
+  when?: string;
   /** For a section of a document: the start of its text as that version holds it, and how many characters follow (`evidence` gives them). Data, not instructions. */
   said?: { text: string; more: number; first?: boolean };
   depth?: number;
@@ -1440,13 +1442,14 @@ export class Retriever {
     if (h === null && byFile.length === 0) { notes.push('The last changes could not be read: the folder is not in git, or the code named has no lines of its own.'); return; }
     const thing = (rel: string, dst: string, detail: string | undefined, file: string | null, line: number | null, id: string, score: number): Item =>
       ({ section: Lately, id, src: null, src_ref: null, rel, dst, dst_ref: null, dst_kind: null, file, line, basis: 'resolved', detail, state: rel === 'not committed yet' ? 'uncommitted' : 'committed', score });
-    const said = (c: { sha: string; when: string; subject: string }) => `${c.sha.slice(0, 7)} ${c.when} "${c.subject}"`;
+    // The statement keeps the form it has always had, with the day in UTC; `when` beside it is the commit's own date with its offset, and text replies give that.
+    const said = (c: { sha: string; time: number; subject: string }) => `${c.sha.slice(0, 7)} ${past.day(c.time)} "${c.subject}"`;
     // Read from git now, not from the last read: a file changed since then hides none of it.
     for (const name of h?.uncommitted ?? []) items.push(thing('not committed yet', name, undefined, ranges.find(r => r.name === name)?.file ?? null, ranges.find(r => r.name === name)?.start ?? null, `c:working:${name}`, 3.6));
-    (h?.changes ?? []).forEach((c, i) => items.push(thing('commit', said(c), `changed ${[...new Set(c.places.map(p => p.name))].join(', ')}`, c.places[0]?.file ?? null, c.places[0]?.line ?? null, `c:${c.sha.slice(0, 12)}`, 3.5 - i / 100)));
+    (h?.changes ?? []).forEach((c, i) => items.push({ ...thing('commit', said(c), `changed ${[...new Set(c.places.map(p => p.name))].join(', ')}`, c.places[0]?.file ?? null, c.places[0]?.line ?? null, `c:${c.sha.slice(0, 12)}`, 3.5 - i / 100), when: c.when }));
     for (const { file, h: f } of byFile) {
       if (f.uncommitted) items.push(thing('not committed yet', file, f.uncommitted, file, null, `c:working:${file}`, 3.6));
-      f.changes.forEach((c, i) => items.push(thing('commit', said(c), c.lines, file, null, `c:${c.sha.slice(0, 12)}:${file}`, 3.5 - i / 100)));
+      f.changes.forEach((c, i) => items.push({ ...thing('commit', said(c), c.lines, file, null, `c:${c.sha.slice(0, 12)}:${file}`, 3.5 - i / 100), when: c.when }));
       if (f.changes.length === 0 && !f.uncommitted) notes.push(`git has no commit that changed ${file}.`);
       notes.push(`${file}: ${f.more > 0 ? `the newest ${f.changes.length} of the ${f.changes.length + f.more} commits` : f.changes.length === 1 ? 'the one commit' : `all ${f.changes.length} commits`} that changed the file, from \`git log --follow\` (merges left out; no commit was read${f.more > 0 ? '; git has the older ones' : ''}).` +
         (f.shallow ? ' This clone is shallow: the commit it stops at and everything before it are not there.' : ''));

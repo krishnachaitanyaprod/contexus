@@ -1530,13 +1530,14 @@ test('brief says when the code it names last changed: the commit and its subject
     const r = run(d, 'brief', 'deleteReview', '--history', '--json');
     assert.equal(r.status, 0, r.stderr);
     const part = JSON.parse(r.stdout).depends_on_it;
-    return { out: r.stdout, notes: part.notes, items: part.items.filter(i => i.section === 'changed lately').map(i => [i.rel, i.dst, i.detail, i.file]) };
+    return { out: r.stdout, notes: part.notes, items: part.items.filter(i => i.section === 'changed lately').map(i => [i.rel, i.dst, i.detail, i.file, i.when]) };
   };
   let h = lately(dir);
   assert.equal(h.items.length, 3, JSON.stringify(h.items));
   assert.deepEqual([h.items[0][0], h.items[0][2], h.items[0][3]], ['commit', 'changed deleteReview', 'lib/reviews.ts']);
-  assert.match(h.items[0][1], new RegExp(`^${sha} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d "Keep votes for \\[masked\\], thanks @\\[masked\\]"$`));
-  assert.match(h.items[1][1], /^[0-9a-f]{7} \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d "Merge pull request #12"$/);
+  assert.match(h.items[0][1], new RegExp(`^${sha} \\d{4}-\\d\\d-\\d\\d "Keep votes for \\[masked\\], thanks @\\[masked\\]"$`));
+  assert.match(h.items[0][4], /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)$/, 'the commit\'s own date and offset, beside the statement');
+  assert.match(h.items[1][1], /^[0-9a-f]{7} \d{4}-\d\d-\d\d "Merge pull request #12"$/);
   assert.doesNotMatch(h.out, /planted|Planted/);
   const text = run(dir, 'brief', 'deleteReview', '--history').stdout;
   assert.match(text, new RegExp(`\\nchanged lately \\(3\\)\\n  commit ${sha} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d "Keep votes for \\[masked\\], thanks @\\[masked\\]" \\(changed deleteReview\\)  lib/reviews\\.ts:\\d+`), text);
@@ -1551,14 +1552,14 @@ test('brief says when the code it names last changed: the commit and its subject
   as('t', 't@example.com')('mv', 'lib/reviews.ts', 'lib/review-store.ts');
   as('t', 't@example.com')('commit', '-q', '-m', 'Move the review store');
   h = lately(dir);
-  assert.match(h.items[0][1], new RegExp(`^${dropped} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d "Drop the keep switch \\(REV-42\\)"$`), JSON.stringify(h.items));
+  assert.match(h.items[0][1], new RegExp(`^${dropped} \\d{4}-\\d\\d-\\d\\d "Drop the keep switch \\(REV-42\\)"$`), JSON.stringify(h.items));
   assert.ok(h.items.every(i => i[3] === 'lib/review-store.ts') && h.items.some(i => i[1].startsWith(sha)), JSON.stringify(h.items));
   const file2 = join(dir, 'lib', 'review-store.ts');
 
   // Not committed yet: said first, and nothing about the person.
   writeFileSync(file2, readFileSync(file2, 'utf8').replace('// votes go first', '// votes go first, always'));
   h = lately(dir);
-  assert.deepEqual(h.items[0], ['not committed yet', 'deleteReview', undefined, 'lib/review-store.ts'], JSON.stringify(h.items));
+  assert.deepEqual(h.items[0].slice(0, 4), ['not committed yet', 'deleteReview', undefined, 'lib/review-store.ts'], JSON.stringify(h.items));
   assert.doesNotMatch(h.out, /planted|Planted/);
 
   // A clone with one commit has no history to read: no commit is given, and that is said.
