@@ -317,7 +317,13 @@ async function background(folder: string): Promise<number> {
   if (release === null) return 0;
   try {
     let only: string[] | undefined;
-    try { only = fresh.check(root)?.engines; } catch { /* read everything */ }
+    try {
+      const stale = fresh.check(root);
+      // A read with the build is never put aside for one without it, and the build is never run unasked: whoever
+      // started this (a question, a tool) is held to that here, the one place a read in the background is made.
+      if (stale?.noBuild === false) return 0;
+      only = stale?.engines;
+    } catch { /* read everything */ }
     await indexer.run(root, version(), () => {}, { only });
   } catch { /* the next question says the context is out of date */ } finally { release(); }
   return 0;

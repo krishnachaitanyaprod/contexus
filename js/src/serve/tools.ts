@@ -376,8 +376,9 @@ function answer(name: string, given: Args, defaultRoot: string, confined = false
   if (!store.kept && str(args, 'format') !== 'json') {
     try {
       if (store.revision().state === 'stale') {
-        const how = fresh.readInBackground(root);
-        if (how) retriever.before.push('The code is being read again in the background: ask again in a moment for the facts of the changed files.');
+        // A read with the build is not replaced by one without it, and the build is not run unasked (as before an answer on the command line).
+        if (store.meta.reading === 'build') retriever.before.push('The last read used the build, which is never run by itself: run `contexus index --build` to read the code again.');
+        else if (fresh.readInBackground(root)) retriever.before.push('The code is being read again in the background: ask again in a moment for the facts of the changed files.');
       }
     } catch { /* the reply says what changed all the same */ }
   }

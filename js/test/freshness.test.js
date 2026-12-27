@@ -341,3 +341,37 @@ test('.NET: files in the folders its reader never enters are not new after the r
   index(dir, more);
   same(dir, [], more);
 });
+
+test('.NET: a store read with the build is not replaced by a read in the background, and no build is run', { skip: dotnetReader ? false : 'the .NET reader is not built here' }, () => {
+  const dir = join(work, 'built');
+  put(dir, 'App/App.csproj', '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>\n');
+  put(dir, 'App/A.cs', 'namespace App; public class A { public int One() => 1; } public static class P { public static void Main() { new A().One(); } }\n');
+  put(dir, '.gitignore', 'bin/\nobj/\n.ctx/\n');
+  git(dir, 'init', '-q', '-b', 'main'); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'start');
+  const more = { CONTEXUS_DOTNET: dotnetReader };
+  const r = run(dir, ['index', '.', '--build'], more);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.equal(taken(dir).meta.reading, 'build');
+  put(dir, 'App/B.cs', 'namespace App; public class B { public int Two() => 2; }\n');
+  const was = identity(dir);
+  // The read a question or a tool starts, run here to its end: it leaves the store as it is.
+  const bg = run(dir, ['index', '.', '--background'], { ...more, CONTEXUS_NO_BACKGROUND: '' });
+  assert.equal(bg.status, 0, bg.stderr);
+  assert.equal(identity(dir), was);
+  assert.equal(taken(dir).meta.reading, 'build');
+  // The tools start none, and say what to run; so does a question on the command line.
+  const t = run(dir, ['retrieve', 'resolve', 'entity=A'], { ...more, CONTEXUS_NO_BACKGROUND: '' });
+  assert.equal(t.status, 0, t.stderr);
+  assert.match(t.stdout, /THE CODE CHANGED SINCE THE READ/);
+  assert.match(t.stdout, /The last read used the build, which is never run by itself: run `contexus index --build`/);
+  assert.doesNotMatch(t.stdout, /being read again in the background/);
+  assert.ok(!existsSync(join(dir, '.ctx', 'reading.lock')));
+  const q = run(dir, ['find', 'One'], { ...more, CONTEXUS_NO_BACKGROUND: '' });
+  assert.match(q.stdout + q.stderr, /never run by itself/);
+  assert.equal(identity(dir), was);
+  // Asked for, the build reads the new file.
+  assert.equal(run(dir, ['index', '.', '--build'], more).status, 0);
+  assert.equal(taken(dir).meta.reading, 'build');
+  assert.ok(taken(dir).files.includes('App/B.cs'));
+  same(dir, [], more);
+});
