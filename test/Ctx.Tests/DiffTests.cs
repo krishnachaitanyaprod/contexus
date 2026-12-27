@@ -303,10 +303,10 @@ public class DiffTests : IDisposable
             return o.ToString();
         }
         var text = Brief("PatientExport.Write");
-        Assert.Matches($@"changed lately \(\d\)\s+commit {sha} \d{{4}}-\d\d-\d\d ""Mask first for \[masked\], thanks @\[masked\]"" \(changed PatientExport\.Write\)  Patient\.cs:\d+", text);
+        Assert.Matches($@"changed lately \(\d\)\s+commit {sha} \d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d) ""Mask first for \[masked\], thanks @\[masked\]"" \(changed PatientExport\.Write\)  Patient\.cs:\d+", text);
         // The history is of the code asked about: a commit that changed another member is under that member, its branch owner left out.
         Assert.DoesNotContain("Merge pull request #12", text);
-        Assert.Matches(@"commit [0-9a-f]{7} \d{4}-\d\d-\d\d ""Merge pull request #12"" \(changed Legacy\.Stamp\)", Brief("Clinic.Legacy.Stamp"));
+        Assert.Matches(@"commit [0-9a-f]{7} \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d) ""Merge pull request #12"" \(changed Legacy\.Stamp\)", Brief("Clinic.Legacy.Stamp"));
         Assert.DoesNotContain("planted", Brief("Clinic.Legacy.Stamp"), StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("planted", text, StringComparison.OrdinalIgnoreCase);
         // History is given when asked for, and only then.
