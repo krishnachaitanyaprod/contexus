@@ -444,6 +444,16 @@ function pickDotnet(c: Ctx, term: string, kind: string | null, command: string):
     const byId = c.rows("id = ? OR id LIKE ? ESCAPE '\\'", asId, esc(asId) + '(%');
     if (byId.length === 1) return byId[0];
   }
+  // A route asked by its verb and path is the route of exactly that key, however its slashes, capitals and variable
+  // parts were typed, before any route whose name only holds what was typed (POST /api/orders/ is in POST /api/orders/draft).
+  const asRoute = taking === null && (kind === null || kind === 'http_route') ? /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|ANY|ALL)\s+(\/\S*)$/i.exec(term.trim()) : null;
+  if (asRoute) {
+    const verb = asRoute[1].toUpperCase() === 'ALL' ? 'ANY' : asRoute[1].toUpperCase();
+    for (const key of routes.serveKeys(verb, asRoute[2].replace(/[?#].*$/, ''))) {
+      const r = c.row(`http:route:${key}`);
+      if (r && served(r.id) && c.within(r)) return r;
+    }
+  }
   let rows = matches(c, term, kind).filter(r => c.within(r));
   if (taking !== null) rows = rows.filter(r => (r.kind === 'method' || r.kind === 'constructor') && names.open(r.id) > 0 && names.params(r.id.slice(names.open(r.id))) === taking);
   // With --project, what is in that project comes before what is in no project at all (a route, a table).
