@@ -33,6 +33,12 @@ export interface Status {
   next_answer: Next;
   what_to_run: string | null;
   revisions: { kept: number; megabytes: number; prune_keeps: versions.Settings; over: number } | null;
+  /**
+   * Set when the tools (MCP, `contexus retrieve`) do not answer from the store described above: it is of another commit,
+   * the commit checked out now was read before and kept, and nothing is uncommitted. They answer from that kept revision
+   * and read nothing; `changed` and `next_answer` are about the store, which a question on the command line uses.
+   */
+  tools_answer_from?: { revision: string; commit: string };
   /** not_read: the services listed that the last `link` could not read, each with why. */
   services: { listed: number; linked: boolean; link_again: boolean; not_read: { source: string; why: string }[] };
 }
@@ -74,6 +80,13 @@ export function read(folder: string): Status {
   const now = harvest.pipelineNow((meta.engine ?? '').split('+').filter(e => e.length > 0));
   if (meta.pipeline_version && meta.pipeline_version !== now) s.other_build = now;
   if (stale !== null) s.changed = { files: stale.changed.length, first: stale.changed.slice(0, 10) };
+  // The same test the tools make before an answer (serve/tools.ts open).
+  if (head !== null && meta.snapshot && meta.snapshot !== head) {
+    try {
+      const vdb = versions.openForReading(root);
+      if (vdb) try { const k = history.keptForNow(root, vdb, meta.engine ?? ''); if (k) s.tools_answer_from = { revision: k.row.id, commit: k.commit }; } finally { vdb.close(); }
+    } catch { /* said by `contexus revisions` */ }
+  }
   const built = meta.reading === 'build';
   if (stale === null) { s.next_answer = 'from the store'; s.what_to_run = s.other_build !== null ? 'contexus index' : null; }
   else if (!built && stale.readSeconds <= fresh.AutoSeconds) { s.next_answer = 'reads again first'; s.what_to_run = null; }
@@ -153,6 +166,7 @@ export function text(s: Status, command = 'contexus'): string {
   out.push(`Next:      ${s.next_answer === 'from the store' ? 'a question is answered from the context as it is.'
     : s.next_answer === 'reads again first' ? `a question reads the code again first (the last read took ${st.read_seconds} s, under ${fresh.AutoSeconds} s).`
     : `a question is answered from the last read, with a note naming what changed, and facts from changed files marked stale. To read again: \`${run(s.what_to_run)}\`.`}`);
+  if (s.tools_answer_from) out.push(`Tools:     the tools (MCP, \`${command} retrieve\`) answer from the revision kept for commit ${short(s.tools_answer_from.commit)}, the commit checked out now with nothing uncommitted: their facts are current and they read nothing again. The lines above are about the context in .ctx/store.db, which a question on the command line uses.`);
   if (s.revisions) out.push(`Revisions: ${s.revisions.kept} kept, ${s.revisions.megabytes} MB. Nothing is dropped by itself${s.revisions.over > 0 ? `; ${s.revisions.over} more than the ${s.revisions.prune_keeps.keep_revisions} that prune keeps: \`${command} revisions prune\` lists them, \`--apply\` drops them` : ''}.`);
   else out.push('Revisions: none kept yet.');
   const missed = s.services.not_read.length > 0 ? ` Not read at the last link: ${s.services.not_read.map(n => `${n.source} (${n.why})`).join('; ')}.` : '';

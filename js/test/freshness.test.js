@@ -411,3 +411,39 @@ test('code whose reader is not on this machine is not a reason to read again, un
   assert.match(index(dir, more), /Nothing changed since the last read/);
   same(dir, [], more);
 });
+
+test('back on a branch that was read before: status says the tools answer from the revision kept for it', () => {
+  const dir = shop('kept');
+  const main = git(dir, 'rev-parse', 'HEAD');
+  tool(dir);   // a question keeps the read of main as a revision
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  put(dir, 'src/feature.ts');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'feature');
+  index(dir);
+  tool(dir);
+  git(dir, 'checkout', '-q', 'main');
+  const was = identity(dir);
+  const full = () => JSON.parse(run(dir, ['status', '--json']).stdout);
+  // The store is of the other branch, and status says so as before; the tools answer from the kept revision.
+  const s = full();
+  assert.deepEqual(s.changed.first, ['src/feature.ts']);
+  assert.equal(s.next_answer, 'reads again first');
+  assert.equal(s.tools_answer_from.commit, main);
+  const text = run(dir, ['status']).stdout;
+  assert.match(text, new RegExp(`Tools: +the tools \\(MCP, \`contexus retrieve\`\\) answer from the revision kept for commit ${main.slice(0, 10)}`));
+  const r = tool(dir);
+  assert.equal(r.state, 'current');
+  assert.equal(r.kept.rev, s.tools_answer_from.revision);
+  assert.equal(r.read_at_commit, main);
+  assert.equal(identity(dir), was, 'status or the tools read the code again');
+  // With an edit not committed the kept revision is not the folder as it is: the tools use the store, and status says no such thing.
+  put(dir, 'src/edit.ts');
+  assert.equal(full().tools_answer_from, undefined);
+  assert.doesNotMatch(run(dir, ['status']).stdout, /answer from the revision kept/);
+  assert.equal(tool(dir).kept, undefined);
+  rmSync(join(dir, 'src/edit.ts'));
+  // Where the store is of the commit checked out, there is nothing to say.
+  index(dir);
+  assert.equal(full().tools_answer_from, undefined);
+  same(dir, []);
+});
