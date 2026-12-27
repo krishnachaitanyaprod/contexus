@@ -17,7 +17,7 @@
 import { spawnSync } from 'node:child_process';
 import type { Database } from '../sqlite.js';
 import * as gitSafe from '../git.js';
-import { subjectOf } from '../history.js';
+import { shallowBoundary, subjectOf } from '../history.js';
 
 interface Picked { doc: string; version: number; key: string | null; url: string | null }
 interface Code { id: string; kind: string; name: string; file: string | null }
@@ -105,9 +105,13 @@ export function correlate(db: Database, root: string, head: string | null, proje
         return moduleOf.get(file)!;
       };
       const per = new Map<string, Tie>();
+      // The commit a shallow clone stops at has no commit before it here: git lists every file as changed by it. What
+      // it changed is not known, so it ties its issues to nothing, and the reply says so.
+      const edge = new Set(shallowBoundary(root)), unknown = new Set<string>();
       for (const c of log.list) for (const key of c.keys) {
         const p = issues.get(key);
         if (!p) continue;
+        if (edge.has(c.sha)) { unknown.add(`${key} (commit ${c.sha.slice(0, 12)})`); continue; }
         for (const f of c.files) {
           const dst = target(f);
           if (!dst) continue;
@@ -119,6 +123,7 @@ export function correlate(db: Database, root: string, head: string | null, proje
         }
       }
       ties.push(...per.values());
+      if (unknown.size > 0) notes.push(`This clone is shallow: the history stops at a commit that names ${[...unknown].sort().slice(0, 10).join(', ')}${unknown.size > 10 ? ` and ${unknown.size - 10} more` : ''}. Which files that commit changed is not known here, so it ties ${unknown.size === 1 ? 'the issue' : 'them'} to no code; older commits are not in the clone either. git fetch --unshallow gives the rest.`);
       // Lines of tracked files that name an issue: one tie per issue and file, the first line as the evidence.
       const named = mentions(root, head, projects);
       if (named === null) notes.push('Files were not read for issue keys: git could not be read here.');

@@ -48,7 +48,9 @@ export function history(root: string, ranges: Range[], newest = 3): History | nu
 
 /**
  * The commits whose changes fall in any of the ranges, through all of the history: one `git log -L` as above, with no
- * limit. The lines are as they are now, or as commit `at` has them. Null where git cannot say.
+ * limit. The lines are as they are now, or as commit `at` has them. Left out, as history() leaves them out: the commit
+ * a shallow clone stops at (git takes it for the change that made every line) and the commits the repository says to
+ * look past. Null where git cannot say.
  */
 export function changing(root: string, ranges: Range[], at: string | null = null): Set<string> | null {
   if (ranges.length === 0) return new Set();
@@ -64,7 +66,8 @@ export function changing(root: string, ranges: Range[], at: string | null = null
   if (tracked.length === 0) return new Set();
   const log = git(root, ['log', '--no-merges', '--no-patch', '--format=%x01%H', ...tracked.map(r => `-L${r.start},${r.end}:${r.file}`), tip], 8000);
   if (log === null) return null;
-  return new Set(log.split('\n').filter(l => l.startsWith('\x01')).map(l => l.slice(1).trim()));
+  const skip = new Set([...shallowBoundary(root), ...ignoredRevs(root)]);
+  return new Set(log.split('\n').filter(l => l.startsWith('\x01')).map(l => l.slice(1).trim()).filter(s => !skip.has(s)));
 }
 
 /** The ranges (as the lines are now) a commit's own changes fall in; the innermost when one holds another. */
@@ -144,7 +147,7 @@ function hunks(diff: string): Map<string, Hunk[]> {
 }
 
 /** The commits a shallow clone stops at: git log would take them for the change that made every line. */
-function shallowBoundary(root: string): string[] {
+export function shallowBoundary(root: string): string[] {
   const path = git(root, ['rev-parse', '--git-path', 'shallow'])?.trim();
   const file = path ? resolve(root, path) : null;
   return file && existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(x => /^[0-9a-f]{40}$/.test(x)) : [];

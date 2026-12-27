@@ -127,3 +127,73 @@ test('lines edited and not committed do not move the answer', () => {
     assert.deepEqual(byCommit('entity=Basket.clear'), ['SHIP-2']);
   } finally { writeFileSync(file('src/util.ts'), was); assert.equal(run('index', '.').status, 0); }
 });
+
+// ---- where git cannot say: a clone that stops short, commits to look past, a git that fails, more commits than are kept
+
+const others = [];
+after(() => { for (const d of others) rmSync(d, { recursive: true, force: true }); });
+/** A clone of the fixture (whole, or of its newest `depth` commits), read, with the same issues asked for. */
+const cloneOf = (depth) => {
+  const to = mkdtempSync(join(tmpdir(), 'ctx-issue-scope-clone-'));
+  others.push(to);
+  const r = spawnSync('git', ['clone', '-q', ...(depth ? ['--depth', String(depth)] : []), `file://${dir}`, to], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return to;
+};
+const runIn = (cwd, more, ...args) => spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...env(), ...more } });
+const read = (cwd) => {
+  assert.equal(runIn(cwd, {}, 'index', '.').status, 0);
+  writeFileSync(join(cwd, '.ctx/sources.json'), JSON.stringify({ atlassian: { site: Site, jira: { projects: ['SHIP'] } } }));
+};
+const askIn = (cwd, more, tool, ...args) => { const r = runIn(cwd, more, 'retrieve', tool, 'format=json', ...args); assert.equal(r.status, 0, r.stderr + r.stdout); return JSON.parse(r.stdout); };
+const ties = (cwd, more, rule, ...q) => askIn(cwd, more, 'impact', ...q).items.filter(i => i.rule === rule);
+const keysOf = (items) => [...new Set(items.map(i => i.source.key))].sort();
+const gitIn = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+const commitIn = (cwd, msg) => { gitIn(cwd, 'add', '-A'); gitIn(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg); return gitIn(cwd, 'rev-parse', 'HEAD'); };
+
+test('the commit a shallow clone stops at ties its issue to no code, and the reply says why', () => {
+  const one = cloneOf(1);
+  read(one);
+  // git shows that commit as the one that made every file and every line: nothing is concluded from it.
+  for (const e of ['validatePostalCode', 'sessionAuth', 'Sep', 'Basket.clear', 'src/util.ts'])
+    assert.deepEqual(keysOf(ties(one, {}, 'git.issue-key', `entity=${e}`)), [], e);
+  const r = runIn(one, {}, 'retrieve', 'impact', 'entity=sessionAuth');
+  assert.match(r.stdout, /This clone is shallow: the history stops at a commit that names SHIP-3 \(commit [0-9a-f]{12}\)\. Which files that commit changed is not known here/);
+  // A line of code that names an issue needs no history.
+  assert.deepEqual(keysOf(ties(one, {}, 'code.issue-key', 'entity=formatMoney')), ['SHIP-4']);
+  assert.ok(askIn(one, {}, 'memory', 'about=SHIP-4').items.some(i => i.rule === 'code.issue-key' && i.dst === 'src/util.ts'));
+
+  // With one more commit in the clone, the commit that is whole is tied as in the full repository.
+  const two = cloneOf(2);
+  read(two);
+  const sep = ties(two, {}, 'git.issue-key', 'entity=Sep');
+  assert.deepEqual(keysOf(sep), ['SHIP-3']);
+  assert.ok(sep.every(i => i.possible !== true));
+  assert.deepEqual(keysOf(ties(two, {}, 'git.issue-key', 'entity=sessionAuth')), []);
+  assert.deepEqual(keysOf(ties(two, {}, 'git.issue-key', 'entity=Basket.clear')), []);
+  assert.deepEqual(keysOf(ties(two, {}, 'git.issue-key', 'entity=src/util.ts')), ['SHIP-3']);
+});
+
+test('a commit the repository says to look past is not what changed a function', () => {
+  const c = cloneOf(0);
+  writeFileSync(join(c, 'src/util.ts'), readFileSync(join(c, 'src/util.ts'), 'utf8').split('\n').map(l => l.replace(/^  /, '    ')).join('\n'));
+  const reformat = commitIn(c, 'SHIP-2: indent with four spaces');
+  read(c);
+  // Until the repository says so, it is a commit like any other: it changed these lines.
+  assert.deepEqual(keysOf(ties(c, {}, 'git.issue-key', 'entity=sessionAuth')), ['SHIP-2']);
+  writeFileSync(join(c, '.git-blame-ignore-revs'), `# reformatting\n${reformat}\n`);
+  commitIn(c, 'Commits to look past');
+  read(c);
+  assert.deepEqual(keysOf(ties(c, {}, 'git.issue-key', 'entity=sessionAuth')), []);
+  assert.deepEqual(keysOf(ties(c, {}, 'git.issue-key', 'entity=validatePostalCode')), ['SHIP-1']);
+  // The commit that did change the method still ties it, and the file is still the issue's.
+  const clear = ties(c, {}, 'git.issue-key', 'entity=Basket.clear');
+  assert.deepEqual(keysOf(clear), ['SHIP-2']);
+  assert.ok(clear.every(i => i.possible !== true));
+  assert.deepEqual(keysOf(ties(c, {}, 'git.issue-key', 'entity=src/util.ts')), ['SHIP-1', 'SHIP-2', 'SHIP-3']);
+  // The last changes of the function leave it out the same way.
+  const last = (cwd) => runIn(cwd, {}, 'retrieve', 'impact', 'entity=sessionAuth', 'history=true').stdout;
+  assert.match(last(c), /"Initial service" \(changed sessionAuth\)/);
+  assert.doesNotMatch(last(c), /indent with four spaces/);
+});
+
