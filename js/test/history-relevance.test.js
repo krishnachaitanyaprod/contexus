@@ -42,7 +42,7 @@ test('no history unless asked for or the task is about change over time', () => 
   const impact = ask('impact', 'entity=total');
   assert.doesNotMatch(impact, /changed lately|Double the total/);
   const asked = ask('context', 'symbols=total', 'history=true');
-  assert.match(asked, new RegExp(`changed lately \\(2\\)\\n  commit ${second.slice(0, 7)} \\d{4}-\\d\\d-\\d\\d "Double the total for \\[masked\\]" \\(changed total\\)  src/app.ts:3`));
+  assert.match(asked, new RegExp(`changed lately \\(2\\)\\n  commit ${second.slice(0, 7)} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d "Double the total for \\[masked\\]" \\(changed total\\)  src/app.ts:3`));
   assert.match(asked, new RegExp(`commit ${first.slice(0, 7)} `));
   assert.doesNotMatch(asked, /planted/i);
   const byWords = ask('context', 'task=total is wrong since the last release', 'symbols=total');

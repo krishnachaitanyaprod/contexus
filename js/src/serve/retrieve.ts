@@ -229,7 +229,9 @@ export const EvidenceChars = 8000;
 /** A line of code longer than this (generated or minified) is cut, and said to be. */
 const CodeLineChars = 400;
 /** How many lines of a declaration `evidence` gives at once, and with full=true. What follows is asked for with from=. */
-const EvidenceLines = 60, EvidenceLinesFull = 400;
+export const EvidenceLines = 60, EvidenceLinesFull = 400;
+/** A file asked about as a file: how many of its commits are listed, and of how many files in one reply. */
+const HistoryCommits = 20, HistoryFiles = 3;
 
 export class Retriever {
   private readonly ents = new Map<string, Ent | null>();
@@ -1375,31 +1377,46 @@ export class Retriever {
   }
 
   /**
-   * The last commits that changed the lines of this code, read from git now: the commit, its day and its subject with
-   * people masked, never who made it. For the newest of them, what it changed in routes, messages and members comes
-   * first, when that commit and the one before it are both kept: a question reads no commit.
+   * The last commits that changed the lines of this code, read from git now: the commit, its date as the commit
+   * records it and its subject with people masked, never who made it. A file asked about as a file (a module, or a
+   * file named whole) is answered by the commits that changed the file, each with the lines it added and took out:
+   * one `git log`, where following every line of the file back would take as long as the file is. For the newest
+   * commit, what it changed in routes, messages and members comes first, when that commit and the one before it are
+   * both kept: a question reads no commit.
    */
-  private lately(of: Ent[], items: Item[], notes: string[]): void {
+  private lately(of: Ent[], items: Item[], notes: string[], whole: string[] = []): void {
     if (this.store.kept) { notes.push('The last changes are those of the working folder\'s history: for a kept revision, `compare` gives what differs between two commits.'); return; }
-    const ranges = of.filter(e => e.file !== null && e.line_start !== null).slice(0, 12).map(e => ({ file: e.file!, start: e.line_start!, end: Math.max(e.line_end ?? e.line_start!, e.line_start!), name: short(e.name) }));
+    const named = [...new Set([...whole, ...of.filter(e => e.kind === 'module' && e.file !== null).map(e => e.file!)])];
+    const files = named.slice(0, HistoryFiles), asFile = new Set(files);
+    const ranges = of.filter(e => e.kind !== 'module' && e.file !== null && e.line_start !== null && !asFile.has(e.file)).slice(0, 12).map(e => ({ file: e.file!, start: e.line_start!, end: Math.max(e.line_end ?? e.line_start!, e.line_start!), name: short(e.name) }));
     const h = ranges.length > 0 ? past.history(this.store.root, ranges, 3) : null;
-    if (h === null) { notes.push('The last changes could not be read: the folder is not in git, or the code named has no lines of its own.'); return; }
+    const byFile = files.map(f => ({ file: f, h: past.ofFile(this.store.root, f, HistoryCommits) })).filter((x): x is { file: string; h: past.FileHistory } => x.h !== null);
+    if (h === null && byFile.length === 0) { notes.push('The last changes could not be read: the folder is not in git, or the code named has no lines of its own.'); return; }
     const thing = (rel: string, dst: string, detail: string | undefined, file: string | null, line: number | null, id: string, score: number): Item =>
       ({ section: Lately, id, src: null, src_ref: null, rel, dst, dst_ref: null, dst_kind: null, file, line, basis: 'resolved', detail, state: rel === 'not committed yet' ? 'uncommitted' : 'committed', score });
+    const said = (c: { sha: string; when: string; subject: string }) => `${c.sha.slice(0, 7)} ${c.when} "${c.subject}"`;
     // Read from git now, not from the last read: a file changed since then hides none of it.
-    for (const name of h.uncommitted) items.push(thing('not committed yet', name, undefined, ranges.find(r => r.name === name)?.file ?? null, ranges.find(r => r.name === name)?.start ?? null, `c:working:${name}`, 3.6));
-    h.changes.forEach((c, i) => items.push(thing('commit', `${c.sha.slice(0, 7)} ${past.day(c.time)} "${c.subject}"`, `changed ${[...new Set(c.places.map(p => p.name))].join(', ')}`, c.places[0]?.file ?? null, c.places[0]?.line ?? null, `c:${c.sha.slice(0, 12)}`, 3.5 - i / 100)));
-    if (h.changes.length === 0 && h.uncommitted.length === 0) notes.push('git has no commit that changed these lines.');
-    const newest = h.changes[0];
+    for (const name of h?.uncommitted ?? []) items.push(thing('not committed yet', name, undefined, ranges.find(r => r.name === name)?.file ?? null, ranges.find(r => r.name === name)?.start ?? null, `c:working:${name}`, 3.6));
+    (h?.changes ?? []).forEach((c, i) => items.push(thing('commit', said(c), `changed ${[...new Set(c.places.map(p => p.name))].join(', ')}`, c.places[0]?.file ?? null, c.places[0]?.line ?? null, `c:${c.sha.slice(0, 12)}`, 3.5 - i / 100)));
+    for (const { file, h: f } of byFile) {
+      if (f.uncommitted) items.push(thing('not committed yet', file, f.uncommitted, file, null, `c:working:${file}`, 3.6));
+      f.changes.forEach((c, i) => items.push(thing('commit', said(c), c.lines, file, null, `c:${c.sha.slice(0, 12)}:${file}`, 3.5 - i / 100)));
+      if (f.changes.length === 0 && !f.uncommitted) notes.push(`git has no commit that changed ${file}.`);
+      notes.push(`${file}: ${f.more > 0 ? `the newest ${f.changes.length} of the ${f.changes.length + f.more} commits` : f.changes.length === 1 ? 'the one commit' : `all ${f.changes.length} commits`} that changed the file, from \`git log --follow\` (merges left out; no commit was read${f.more > 0 ? '; git has the older ones' : ''}).` +
+        (f.shallow ? ' This clone is shallow: the commit it stops at and everything before it are not there.' : ''));
+    }
+    if (named.length > files.length) notes.push(`The history of ${files.length} of the ${named.length} files named is given: ask about the others one at a time.`);
+    if (byFile.length === 0 && h !== null && h.changes.length === 0 && h.uncommitted.length === 0) notes.push('git has no commit that changed these lines.');
+    const newest = [...(h?.changes ?? []), ...byFile.flatMap(x => x.h.changes)].sort((a, b) => b.time - a.time)[0];
     if (!newest) return;
     const parent = this.store.git('rev-parse', '--verify', '--quiet', `${newest.sha}^`)?.trim() ?? null;
     const db = versions.openForReading(this.store.root);
     try {
       const a = parent && db ? versions.ofCommit(db, parent)[0] : undefined, b = db ? versions.ofCommit(db, newest.sha)[0] : undefined;
       if (!db || !a || !b) { notes.push(`What ${newest.sha.slice(0, 7)} changed in routes, messages and members, as facts: \`contexus diff ${newest.sha.slice(0, 7)}^ ${newest.sha.slice(0, 7)}\` (it reads the two commits once; they are not both kept, and a question reads none).`); return; }
-      const files = new Set(ranges.map(r => r.file));
+      const inFiles = new Set([...ranges.map(r => r.file), ...files]);
       const c = compared.compare(this.store.root, db, { row: a, commit: parent!, info: compared.sideInfo(a, parent!, false, false, 0) }, { row: b, commit: newest.sha, info: compared.sideInfo(b, newest.sha, false, false, 0) });
-      const mine = c.changes.filter(x => x.group === 'contracts' && !x.minor && (files.has(x.after?.file ?? '') || files.has(x.before?.file ?? '')));
+      const mine = c.changes.filter(x => x.group === 'contracts' && !x.minor && (inFiles.has(x.after?.file ?? '') || inFiles.has(x.before?.file ?? '')));
       mine.slice(0, 12).forEach((x, i) => items.push({ ...thing(x.change, x.statement, [x.detail, x.unsure ? `may be the reading: ${x.unsure}` : null].filter(Boolean).join('; ') || undefined, (x.after ?? x.before)?.file ?? null, (x.after ?? x.before)?.line ?? null, `c:${newest.sha.slice(0, 12)}:${i}`, 3.7 - i / 100), section: ContractsThen, basis: x.basis === 'unresolved' ? 'unresolved' : x.basis }));
       if (mine.length === 0) notes.push(`${newest.sha.slice(0, 7)} changed no recorded route, message or member signature in these files (compared with the commit before it, both kept).`);
     } catch { /* the kept revisions could not be compared: the commits are still listed */ }
@@ -1528,6 +1545,8 @@ export class Retriever {
     const candidates: { asked: string; of: Item[] }[] = [];
     const missing: string[] = [];
     const seed = (id: string, w: number) => { if ((seeds.get(id) ?? 0) < w) seeds.set(id, w); };
+    /** Files named whole (no line): their history is the file's. */
+    const whole: string[] = [];
 
     for (const s of a.symbols ?? []) {
       const r = this.find(s);
@@ -1541,6 +1560,7 @@ export class Retriever {
       const here = this.store.inFile(file);
       if (here.length === 0) { missing.push(f); continue; }
       const picked = m ? innermost(here, [[Number(m[2]), Number(m[3] ?? m[2])]]) : here.filter(e => Callable.has(e.kind) || e.kind === 'class').slice(0, 40);
+      if (!m) whole.push(file);
       for (const e of picked) seed(e.id, m ? 1 : 0.7);
     }
     if (a.diff !== undefined) this.diffSeeds(a.diff, seed, notes);
@@ -1588,7 +1608,7 @@ export class Retriever {
     const byWords = a.history === undefined && typeof a.task === 'string' && AsksAboutTime.test(a.task);
     if (a.history === true || byWords) {
       const named = [...seeds].filter(([, w]) => w >= 0.5).map(([id]) => this.ent(id)).filter((e): e is Ent => e !== null && e.file !== null && !this.sourceOf(e.attrs));
-      this.lately(named.length > 0 ? named : [...seeds.keys()].slice(0, 3).map(id => this.ent(id)).filter((e): e is Ent => e !== null), items, notes);
+      this.lately(named.length > 0 ? named : [...seeds.keys()].slice(0, 3).map(id => this.ent(id)).filter((e): e is Ent => e !== null), items, notes, whole);
       if (byWords) notes.push('The last changes are given because the task\'s words are about change over time: history=false leaves them out.');
     }
     if (notFollowed > 0) notes.push(`${notFollowed} of the seeds are code tied to an issue only by a commit that names it: they are given, and their users, effects and tests are not. Ask \`impact\` or \`context\` with a seed's handle for those.`);

@@ -140,6 +140,15 @@ export function ofCommit(root: string, db: Database, commit: string, inPlace = f
   }
 }
 
+/** Whether a question about this commit is answered from a revision kept already, with nothing read. */
+export function isKept(root: string, commit: string): boolean {
+  const db = versions.openForReading(root);
+  if (!db) return false;
+  try { const engine = readersOf(root); return versions.ofCommit(db, commit).some(r => usable(root, r, engine)); }
+  catch { return false; }
+  finally { db.close(); }
+}
+
 /**
  * The working folder as it is now, read the way a commit is (its files alone, nothing installed beside them), so
  * it can be compared with a commit like with like. With nothing uncommitted this is the revision of HEAD.

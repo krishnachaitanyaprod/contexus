@@ -1535,11 +1535,11 @@ test('brief says when the code it names last changed: the commit and its subject
   let h = lately(dir);
   assert.equal(h.items.length, 3, JSON.stringify(h.items));
   assert.deepEqual([h.items[0][0], h.items[0][2], h.items[0][3]], ['commit', 'changed deleteReview', 'lib/reviews.ts']);
-  assert.match(h.items[0][1], new RegExp(`^${sha} \\d{4}-\\d\\d-\\d\\d "Keep votes for \\[masked\\], thanks @\\[masked\\]"$`));
-  assert.match(h.items[1][1], /^[0-9a-f]{7} \d{4}-\d\d-\d\d "Merge pull request #12"$/);
+  assert.match(h.items[0][1], new RegExp(`^${sha} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d "Keep votes for \\[masked\\], thanks @\\[masked\\]"$`));
+  assert.match(h.items[1][1], /^[0-9a-f]{7} \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d "Merge pull request #12"$/);
   assert.doesNotMatch(h.out, /planted|Planted/);
   const text = run(dir, 'brief', 'deleteReview', '--history').stdout;
-  assert.match(text, new RegExp(`\\nchanged lately \\(3\\)\\n  commit ${sha} \\d{4}-\\d\\d-\\d\\d "Keep votes for \\[masked\\], thanks @\\[masked\\]" \\(changed deleteReview\\)  lib/reviews\\.ts:\\d+`), text);
+  assert.match(text, new RegExp(`\\nchanged lately \\(3\\)\\n  commit ${sha} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d "Keep votes for \\[masked\\], thanks @\\[masked\\]" \\(changed deleteReview\\)  lib/reviews\\.ts:\\d+`), text);
   assert.doesNotMatch(text, /planted|Planted/);
   // Not asked for: not given.
   assert.ok(!JSON.parse(run(dir, 'brief', 'deleteReview', '--json').stdout).depends_on_it.items.some(i => i.section === 'changed lately'));
@@ -1551,7 +1551,7 @@ test('brief says when the code it names last changed: the commit and its subject
   as('t', 't@example.com')('mv', 'lib/reviews.ts', 'lib/review-store.ts');
   as('t', 't@example.com')('commit', '-q', '-m', 'Move the review store');
   h = lately(dir);
-  assert.match(h.items[0][1], new RegExp(`^${dropped} \\d{4}-\\d\\d-\\d\\d "Drop the keep switch \\(REV-42\\)"$`), JSON.stringify(h.items));
+  assert.match(h.items[0][1], new RegExp(`^${dropped} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d "Drop the keep switch \\(REV-42\\)"$`), JSON.stringify(h.items));
   assert.ok(h.items.every(i => i[3] === 'lib/review-store.ts') && h.items.some(i => i[1].startsWith(sha)), JSON.stringify(h.items));
   const file2 = join(dir, 'lib', 'review-store.ts');
 

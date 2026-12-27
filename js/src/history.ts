@@ -10,7 +10,8 @@ import * as gitSafe from './git.js';
 export interface Range { file: string; start: number; end: number; name: string }
 /** Where a commit changed a range: the first changed line in it as the lines are now, and the range's name. */
 export interface Place { file: string; line: number; name: string }
-export interface Change { sha: string; time: number; subject: string; places: Place[] }
+/** `when` is the commit's own date as the commit records it, with its offset from UTC (2026-12-03T22:14:05-06:00): the day there, not the day in UTC. */
+export interface Change { sha: string; time: number; when: string; subject: string; places: Place[] }
 export interface History { changes: Change[]; uncommitted: string[] }
 
 interface Hunk { oldStart: number; oldCount: number; newStart: number; newCount: number }
@@ -34,14 +35,14 @@ export function history(root: string, ranges: Range[], newest = 3): History | nu
   });
   if (tracked.length === 0) return { changes: [], uncommitted: dedupe(uncommitted) };
   const skip = new Set([...shallowBoundary(root), ...ignoredRevs(root)]);
-  const log = git(root, ['log', '-n', String(newest + Math.min(skip.size, 20)), '--no-merges', '--no-patch', '--format=%x01%H %ct %s',
+  const log = git(root, ['log', '-n', String(newest + Math.min(skip.size, 20)), '--no-merges', '--no-patch', '--format=%x01%H %ct %cI %s',
     ...tracked.map(r => `-L${r.start},${r.end}:${r.file}`)], 8000);
   if (log === null) return null;
   const changes: Change[] = [];
   for (const l of log.split('\n')) {
-    const m = /^\x01([0-9a-f]{40}) (\d+) (.*)$/.exec(l);
+    const m = /^\x01([0-9a-f]{40}) (\d+) (\S+) (.*)$/.exec(l);
     if (!m || skip.has(m[1]) || changes.length >= newest) continue;
-    changes.push({ sha: m[1], time: Number(m[2]), subject: subjectOf(m[3]), places: changedBy(root, m[1], ranges) });
+    changes.push({ sha: m[1], time: Number(m[2]), when: m[3], subject: subjectOf(m[4]), places: changedBy(root, m[1], ranges) });
   }
   return { changes, uncommitted: dedupe(uncommitted) };
 }
@@ -161,6 +162,34 @@ function ignoredRevs(root: string): string[] {
   return existsSync(file) ? readFileSync(file, 'utf8').split('\n').map(x => x.trim()).filter(x => /^[0-9a-f]{40}$/.test(x)) : [];
 }
 
+export interface FileChange { sha: string; time: number; when: string; subject: string; lines: string }
+export interface FileHistory { changes: FileChange[]; more: number; uncommitted: string | null; shallow: boolean }
+
+/**
+ * The commits that changed one file, newest first, each with the lines it added and took out: one `git log` that
+ * follows the file through moves. No commit is read for it and no range of lines is followed, so it costs the same
+ * for a file of ten lines and of ten thousand. Merges are left out, as above; so is the commit a shallow clone stops
+ * at, and `shallow` says that it was. Null where git cannot say.
+ */
+export function ofFile(root: string, file: string, newest = 20): FileHistory | null {
+  if (git(root, ['rev-parse', '--is-inside-work-tree'])?.trim() !== 'true') return null;
+  const log = git(root, ['log', '--no-merges', '--follow', '--numstat', '--relative', '--format=%x01%H %ct %cI %s', '--', file]);
+  if (log === null) return null;
+  const lines = (rows: string[]) => { const m = rows.map(l => /^(\d+|-)\t(\d+|-)\t/.exec(l)).find(x => x); return !m ? 'changed' : m[1] === '-' ? 'not text' : `+${m[1]} -${m[2]} lines`; };
+  const boundary = new Set(shallowBoundary(root));
+  let shallow = false;
+  const all: FileChange[] = [];
+  for (const block of log.split('\x01').slice(1)) {
+    const rows = block.split('\n'), m = /^([0-9a-f]{40}) (\d+) (\S+) (.*)$/.exec(rows[0]);
+    if (!m) continue;
+    if (boundary.has(m[1])) { shallow = true; continue; }
+    all.push({ sha: m[1], time: Number(m[2]), when: m[3], subject: subjectOf(m[4]), lines: lines(rows.slice(1)) });
+  }
+  const tracked = (git(root, ['ls-files', '--', file]) ?? '').trim().length > 0;
+  const now = (git(root, ['diff', '--numstat', '--relative', 'HEAD', '--', file]) ?? '').split('\n').filter(l => l.trim().length > 0);
+  return { changes: all.slice(0, newest), more: Math.max(0, all.length - newest), uncommitted: !tracked ? 'not in git yet' : now.length > 0 ? lines(now) : null, shallow };
+}
+
 const dedupe = (xs: string[]) => [...new Set(xs)];
 
 /** A subject without the people it names that can be found: a pull request's branch owner, @names, addresses, numbers and keys. */
@@ -170,9 +199,6 @@ export function subjectOf(s: string): string {
   return s.length > 90 ? s.slice(0, 87).trimEnd() + '...' : s;
 }
 
-export function day(time: number): string {
-  return new Date(time * 1000).toISOString().slice(0, 10);
-}
 
 function git(root: string, args: string[], timeout = 10_000): string | null {
   const r = spawnSync('git', gitSafe.args(root, ['-c', 'core.quotepath=off', ...args]), { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'], timeout });
