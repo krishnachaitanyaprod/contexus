@@ -1044,6 +1044,9 @@ static partial class BodyNotes
             Add("config-read", text: variable.Replace("__", ":"), extra: "environment variable");
 
         // ---- database
+        // modelBuilder.HasDefaultSchema("ordering") in a context's own code: the schema of its tables that name none.
+        if (name == "HasDefaultSchema" && Derives(owner.ContainingType, "DbContext", "IdentityDbContext") && Eval.Constant(i.Arguments.FirstOrDefault(a => a.Parameter?.Type.SpecialType == SpecialType.System_String)?.Value ?? Arg(i, "schema")) is { Length: > 0 } defaultSchema)
+            Add("default-schema", owner.ContainingType, text: defaultSchema);
         if (name == "ToTable" && (ns.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) || ns.StartsWith("System.Data.Entity", StringComparison.Ordinal)))
         {
             var builder = Receiver(i)?.Type as INamedTypeSymbol;
@@ -1131,7 +1134,11 @@ static partial class BodyNotes
             if (owner.Name == "Down") { }
             else if (name == "Sql" && Arg(i, "sql") is { } raw) SqlText(raw, "migration", owner, loc, notes, missed);
             else if (MigrationOps.TryGetValue(name, out var what) && Eval.Constant(Arg(i, name is "CreateTable" or "DropTable" or "RenameTable" ? "name" : "table")) is { } table)
+            {
+                // CreateIndex(name: ..., schema: "ordering", table: "buyers"): the table is the one of that schema.
+                if (!table.Contains('.') && Eval.Constant(Arg(i, "schema")) is { Length: > 0 } inSchema) table = $"{inSchema}.{table}";
                 notes.Add(new Note("migration", owner, loc, Text: table, Extra: what, More: MigrationDetail(i, name, types)));
+            }
         }
 
         // ---- views, hubs, the app model

@@ -335,9 +335,12 @@ public sealed partial class CoreReader
         var namedAt = new Dictionary<string, (string File, int Line)>(StringComparer.Ordinal); // where ToTable gives the name
         foreach (var (n, _) in Of("to-table"))
             if (toTable.TryAdd(IdOf(n.A!), (n.Text!, n.Extra)) && Site(n.Owner, n.Location) is var (toFile, toLine, _)) namedAt[IdOf(n.A!)] = (toFile, toLine);
+        // The schema a context gives the tables that name none (HasDefaultSchema), when its code names one and only one.
+        var defaultSchemas = Of("default-schema").Where(x => x.N.A != null).GroupBy(x => IdOf(x.N.A!.OriginalDefinition), StringComparer.Ordinal)
+            .Where(g => g.Select(x => x.N.Text).Distinct(StringComparer.Ordinal).Count() == 1).ToDictionary(g => g.Key, g => g.First().N.Text!, StringComparer.Ordinal);
         var mapped = new Dictionary<string, string>(StringComparer.Ordinal); // row type id -> table id
         var rows = new List<INamedTypeSymbol>();
-        void Map(INamedTypeSymbol row, string fallback, string? file, int? line, string? context, string? property)
+        void Map(INamedTypeSymbol row, string fallback, string? file, int? line, string? context, string? property, string? defaultSchema = null)
         {
             row = row.OriginalDefinition;
             var id = IdOf(row);
@@ -347,6 +350,7 @@ public sealed partial class CoreReader
                 : attr != null && AttrArg(attr) is { } named ? (named, attr.NamedArguments.FirstOrDefault(x => x.Key == "Schema").Value.Value as string)
                 : (fallback, null);
             name = BodyNotes.Table(name);
+            if (schema == null && !name.Contains('.')) schema = defaultSchema;
             var table = Table(name, schema);
             mapped[id] = table.Id;
             rows.Add(row);
@@ -366,7 +370,7 @@ public sealed partial class CoreReader
         foreach (var (context, set, row) in _dbSets.OrderBy(d => IdOf(d.Set), StringComparer.Ordinal))
         {
             var at = RepoLocation(set)?.GetLineSpan();
-            Map(row, set.Name, RepoPath(at?.Path), at?.StartLinePosition.Line + 1, context.Name, set.Name);
+            Map(row, set.Name, RepoPath(at?.Path), at?.StartLinePosition.Line + 1, context.Name, set.Name, defaultSchemas.GetValueOrDefault(IdOf(context.OriginalDefinition)));
         }
         foreach (var (n, _) in Of("to-table"))
             if (n.A is INamedTypeSymbol configured && Site(n.Owner, n.Location) is var (file, line, _)) Map(configured, configured.Name, file, line, null, null);

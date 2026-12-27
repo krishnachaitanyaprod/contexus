@@ -338,4 +338,73 @@ public sealed partial class LinkTests
         Assert.Null(Body("DELETE /orders/{}"));
         Assert.Null(Body("GET /api/orders/{}"));
     }
+
+    // The schema of a table: from the schema a migration's operation names, and from the default schema its context
+    // sets, not only from SQL that happens to write it. A context that names no default gives none.
+    [Fact]
+    public async Task A_table_has_the_schema_its_migration_or_its_context_gives_it()
+    {
+        var dir = Path.Combine(_root, "schemas");
+        var web = Path.Combine(dir, "Shop");
+        Write(web, "Shop.csproj", WebProject);
+        Write(web, "Program.cs", "var app = WebApplication.CreateBuilder(args).Build();\napp.Run();\n");
+        Write(web, "Ef.cs", """
+            namespace Microsoft.EntityFrameworkCore
+            {
+                public class DbSet<T> where T : class { }
+                public class ModelBuilder { public ModelBuilder HasDefaultSchema(string schema) => this; }
+                public class DbContext { protected virtual void OnModelCreating(ModelBuilder modelBuilder) { } }
+            }
+            namespace Microsoft.EntityFrameworkCore.Migrations
+            {
+                public class MigrationBuilder
+                {
+                    public void CreateIndex(string name, string table, string column, string? schema = null) { }
+                    public void AddColumn<T>(string name, string table, string? schema = null) { }
+                }
+                public abstract class Migration { protected abstract void Up(MigrationBuilder migrationBuilder); }
+            }
+            """);
+        Write(web, "Model.cs", """
+            using Microsoft.EntityFrameworkCore;
+            using Microsoft.EntityFrameworkCore.Migrations;
+            namespace Shop;
+            public class Order { public int Id { get; set; } }
+            public class Buyer { public int Id { get; set; } }
+            public class Note { public int Id { get; set; } }
+            public class Audit { public int Id { get; set; } }
+            public class OrderingContext : DbContext
+            {
+                public DbSet<Order> Orders { get; set; } = null!;
+                public DbSet<Buyer> Buyers { get; set; } = null!;
+                protected override void OnModelCreating(ModelBuilder modelBuilder) { modelBuilder.HasDefaultSchema("ordering"); }
+            }
+            public class PlainContext : DbContext
+            {
+                public DbSet<Note> Notes { get; set; } = null!;
+                public DbSet<Audit> Audits { get; set; } = null!;
+            }
+            public class AddThings : Migration
+            {
+                protected override void Up(MigrationBuilder migrationBuilder)
+                {
+                    migrationBuilder.CreateIndex(name: "IX_Audits_Id", schema: "logs", table: "Audits", column: "Id");
+                    migrationBuilder.AddColumn<int>(name: "Size", table: "Notes");
+                    migrationBuilder.AddColumn<int>(name: "Size", table: "Orders", schema: "dbo");
+                }
+            }
+            """);
+        var facts = (await Indexer.RunAsync(dir, restore: false, "test", _ => { }))!.Facts;
+        string? Schema(string table) => facts.Entities[$"db:table:{table}"].Attrs.GetValueOrDefault("schema") as string;
+        // The context's default schema, for the tables of its own sets.
+        Assert.Equal("ordering", Schema("orders"));
+        Assert.Equal("ordering", Schema("buyers"));
+        // The schema a migration's operation names, for a table whose context names none.
+        Assert.Equal("logs", Schema("audits"));
+        // No schema anywhere: none is said. One name, one table: no table is made twice.
+        Assert.Null(Schema("notes"));
+        Assert.Equal(4, facts.Entities.Values.Count(e => e.Kind == "db_table"));
+        Assert.Contains(facts.Edges.Values, e => e.Rel == "migrates" && e.Dst == "db:table:audits");
+        Assert.Contains(facts.Edges.Values, e => e.Rel == "migrates" && e.Dst == "db:table:notes");
+    }
 }
