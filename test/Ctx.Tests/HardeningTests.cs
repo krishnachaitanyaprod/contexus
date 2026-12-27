@@ -41,4 +41,31 @@ public class HardeningTests : IDisposable
         Assert.DoesNotContain(Fresh.Watched(_root, read).Keys, k => k.Contains("obj/Debug"));
         Assert.Contains("\"restore\":true", Fresh.Covers);
     }
+
+    /// <summary>The check before an answer is made from what the store says this reader covers. It said bin, obj and
+    /// node_modules, while the reader also never enters packages, TestResults, .vs and .idea: a file there was new
+    /// after every read. What is said is now the reader's own list, and nothing under those folders is watched.</summary>
+    [Fact]
+    public void What_the_store_says_the_reader_skips_is_what_the_reader_skips()
+    {
+        var covers = System.Text.Json.JsonDocument.Parse(Fresh.Covers).RootElement;
+        var skip = covers.GetProperty("skip").EnumerateArray().Select(x => x.GetString()!).ToList();
+        Assert.Equal(Loader.SkippedFolders, skip);
+        Assert.True(covers.GetProperty("any_case").GetBoolean());
+        foreach (var folder in skip)
+        {
+            Assert.True(Loader.IsIgnoredPath($"src/{folder}/a.cs"), folder);
+            Assert.True(Loader.IsIgnoredPath($"{folder.ToUpperInvariant()}/a.cs"), folder);
+        }
+        Assert.False(Loader.IsIgnoredPath("vendor/a.cs"));
+
+        Put("src/Api/Api.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        Put("packages/Lib/Lib.props", "<Project />");
+        Put("TestResults/appsettings.json", "{}");
+        Put("vendor/Lib/Lib.props", "<Project />");
+        var watched = Fresh.Watched(_root, new Dictionary<string, string>());
+        Assert.DoesNotContain("packages/Lib/Lib.props", watched.Keys);
+        Assert.DoesNotContain("TestResults/appsettings.json", watched.Keys);
+        Assert.Contains("vendor/Lib/Lib.props", watched.Keys);
+    }
 }

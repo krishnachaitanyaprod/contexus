@@ -308,3 +308,36 @@ test('a question about an earlier commit looks at that commit, not at the folder
   // Asked about the folder itself, the same server says what changed.
   same(dir, ['apps/web/src/cart.ts', 'apps/web/src/unsaved.ts']);
 });
+
+test('.NET: files in the folders its reader never enters are not new after the read, for status, the tools or the read', { skip: dotnetReader ? false : 'the .NET reader is not built here' }, () => {
+  const dir = join(work, 'net');
+  put(dir, 'App/App.csproj', '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>\n');
+  put(dir, 'App/A.cs', 'namespace App; public class A { public int One() => 1; } public static class P { public static void Main() { new A().One(); } }\n');
+  put(dir, '.gitignore', 'bin/\nobj/\n.ctx/\n');
+  git(dir, 'init', '-q', '-b', 'main'); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'start');
+  const cs = p => put(dir, p, `namespace V; public class C${p.replace(/\W/g, '_')} { }\n`);
+  const never = ['packages/Lib/x.cs', 'App/packages/y.cs', 'TestResults/x.cs', 'App/TestResults/y.cs', '.vs/x.cs', '.idea/x.cs', 'node_modules/x/x.cs'];
+  const read = ['vendor/x.cs', 'App/generated/y.cs', 'loose/x.cs'];
+  for (const p of [...never, ...read]) cs(p);
+  put(dir, 'packages/Lib/Lib.props', '<Project></Project>\n');
+  put(dir, 'TestResults/appsettings.json', '{}\n');
+  const more = { CONTEXUS_DOTNET: dotnetReader };
+  index(dir, more);
+  const t = taken(dir);
+  for (const p of [...never, 'packages/Lib/Lib.props', 'TestResults/appsettings.json']) assert.ok(!t.files.includes(p) && !t.watched.includes(p), `${p} was taken in`);
+  for (const p of read) assert.ok(t.files.includes(p), `${p} was not read`);
+  // The store says of its reader the folders that reader skips, so the check asks the same thing.
+  assert.deepEqual(partsOf(t.meta).dotnet.covers.skip, DotnetCovers.skip);
+  assert.equal(partsOf(t.meta).dotnet.covers.any_case, true);
+  same(dir, [], more);
+  assert.match(index(dir, more), /Nothing changed since the last read/);
+  // A question on the command line does not read the code again first.
+  const q = run(dir, ['find', 'One'], more);
+  assert.equal(q.status, 0, q.stderr);
+  assert.doesNotMatch(q.stderr, /reading the code again|changed since the last read/);
+  // New files: only the ones the reader takes in are named.
+  for (const p of ['packages/Lib/new.cs', 'TestResults/new.cs', 'App/New.cs', 'vendor/new.cs']) cs(p);
+  same(dir, ['App/New.cs', 'vendor/new.cs'], more);
+  index(dir, more);
+  same(dir, [], more);
+});

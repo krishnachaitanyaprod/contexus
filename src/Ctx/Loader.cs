@@ -52,6 +52,9 @@ public static class Loader
     static readonly HashSet<string> SkipDirs = new(StringComparer.OrdinalIgnoreCase)
         { "bin", "obj", ".git", ".ctx", ".vs", ".idea", "node_modules", "packages", "TestResults" };
 
+    /// <summary>The folders never entered, in a fixed order: what the store says of this reader (Fresh.Covers).</summary>
+    public static IReadOnlyList<string> SkippedFolders => SkipDirs.Order(StringComparer.Ordinal).ToList();
+
     /// <summary>True when the path has a build-output or tooling folder in it: never part of the source.</summary>
     public static bool IsIgnoredPath(string relative) =>
         relative.Split('/', '\\').Any(SkipDirs.Contains);

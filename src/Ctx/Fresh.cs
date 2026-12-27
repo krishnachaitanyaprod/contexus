@@ -29,9 +29,13 @@ public static partial class Fresh
 
     /// <summary>What a file must look like to change this reader's facts, for the check before each answer, which is
     /// made from the store by code that knows no reader: the patterns above, as the store keeps them.</summary>
-    public const string Covers = """{"source":"\\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$","watched":"(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|packages\\.lock\\.json|appsettings[^/]*\\.json|local\\.settings\\.json|launchSettings\\.json|(web|app)(\\.[^/]+)?\\.config|[^/]+\\.sql|\\.env(\\.[^/]+)?)$","skip":["bin","obj","node_modules",".git",".ctx"],"restore":true}""";
+    public static readonly string Covers =
+        """{"source":"\\.(cs|vb|cshtml|razor|aspx|ascx|master|asmx|svc)$","watched":"(^|/)([^/]+\\.(csproj|vbproj|fsproj|sln|slnx|props|targets)|global\\.json|nuget\\.config|packages\\.config|packages\\.lock\\.json|appsettings[^/]*\\.json|local\\.settings\\.json|launchSettings\\.json|(web|app)(\\.[^/]+)?\\.config|[^/]+\\.sql|\\.env(\\.[^/]+)?)$","skip":"""
+        + JsonSerializer.Serialize(Loader.SkippedFolders) + ""","any_case":true,"restore":true}""";
 
-    static bool Skipped(string p) => p.Split('/').Any(x => x is "bin" or "obj" or "node_modules" or ".git" or ".ctx");
+    // The folders the reader never enters (Loader), and no others: a file in one of them is not read, so it is neither
+    // watched nor new. With a list of its own here, a file under packages or TestResults was new after every read.
+    static bool Skipped(string p) => Loader.IsIgnoredPath(p);
 
     /// <summary>A file the last read did not see that would change the facts if it were read.</summary>
     static bool Counts(string p) => !Skipped(p) && (Source().IsMatch(p) || Project().IsMatch(p) || Env().IsMatch(p));
