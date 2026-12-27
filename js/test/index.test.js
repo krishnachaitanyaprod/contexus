@@ -1154,8 +1154,8 @@ function casesDir() {
 test('a home folder is masked, a route that starts the same way is not', async () => {
   const { text } = await import('../dist/redact.js');
   for (const [input, expected] of [
-    ['built in /Users/jane/src/app and /home/ci/work', 'built in ~/src/app and ~/work'],
-    ['C:\\Users\\jane\\src', '~\\src'],
+    ['built in /Users/jane/src/app and /home/ci/work', 'built in [home folder]/src/app and [home folder]/work'],
+    ['C:\\Users\\jane\\src', '[home folder]\\src'],
     ['route    POST /Users/Password', 'route    POST /Users/Password'],
     ['GET /home/index and https://media.example/Users/Login', 'GET /home/index and https://media.example/Users/Login'],
     ['the routes /Users/{}/Items and /Users/{userId}', 'the routes /Users/{}/Items and /Users/{userId}'],

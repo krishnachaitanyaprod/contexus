@@ -15,6 +15,8 @@ namespace Ctx;
 public static partial class Redact
 {
     public const string Mark = "[masked]";
+    /// <summary>What stands where a path named a person's home folder. In brackets like Mark, so that it is not read as text of the code: a path that starts with ~ in a reply is one the code itself writes that way.</summary>
+    public const string Home = "[home folder]";
     public const string Reason = "value left out: it looked like a secret or personal data";
 
     // ---------------------------------------------------------------- names
@@ -125,8 +127,8 @@ public static partial class Redact
         s = AuthHeader().Replace(s, m => m.Groups[1].Value + " " + Mark);
         if (s.Contains('@')) s = Email().Replace(s, Mark);
         if (s.Contains('-')) s = Ssn().Replace(s, Mark);
-        if (OwnHome != null && s.Contains(OwnHome, StringComparison.Ordinal)) s = s.Replace(OwnHome, "~");
-        if (s.Contains("Users", StringComparison.Ordinal) || s.Contains("/home/", StringComparison.Ordinal)) s = HomeDir().Replace(s, "~");
+        if (OwnHome != null && s.Contains(OwnHome, StringComparison.Ordinal)) s = s.Replace(OwnHome, Home);
+        if (s.Contains("Users", StringComparison.Ordinal) || s.Contains("/home/", StringComparison.Ordinal)) s = HomeDir().Replace(s, Home);
         return s;
     }
 

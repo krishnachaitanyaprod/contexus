@@ -73,8 +73,8 @@ public partial class IndexTests
     [InlineData("System.Web, Version=4.0.0.0, PublicKeyToken=b03f5f7f11d50a3a", "System.Web, Version=4.0.0.0, PublicKeyToken=b03f5f7f11d50a3a")]
     [InlineData("GET /api/orders/{id}", "GET /api/orders/{id}")]
     // A home folder says whose machine; a route that starts the same way does not.
-    [InlineData("built in /Users/jane/src/app and /home/ci/work", "built in ~/src/app and ~/work")]
-    [InlineData("C:\\Users\\jane\\src", "~\\src")]
+    [InlineData("built in /Users/jane/src/app and /home/ci/work", "built in [home folder]/src/app and [home folder]/work")]
+    [InlineData("C:\\Users\\jane\\src", "[home folder]\\src")]
     [InlineData("route    POST /Users/Password", "route    POST /Users/Password")]
     [InlineData("GET /home/index and https://media.example/Users/Login", "GET /home/index and https://media.example/Users/Login")]
     [InlineData("the routes /Users/{}/Items and /Users/{userId}", "the routes /Users/{}/Items and /Users/{userId}")]

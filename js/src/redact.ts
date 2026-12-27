@@ -5,6 +5,16 @@ import { sha } from './facts.js';
 // Keeps secrets and personal data out of .ctx: what looks like a credential or identifies a person becomes [masked]
 // and is listed in gaps.md. The same rules as the .NET version.
 export const Mark = '[masked]';
+/** What stands where a path named a person's home folder (/Users/jane, /home/jane, C:\Users\jane). In brackets like Mark, so that it is not read as text of the code: a path that starts with ~ in a reply is one the code itself writes that way. */
+export const Home = '[home folder]';
+
+/** The note for lines shown otherwise than the file has them: says each mark that is in them, and that the mark is not the code's. */
+export function hiddenNote(count: number, shown: string[], what: 'file' | 'document'): string {
+  const home = shown.some(t => t.includes(Home)), mark = shown.some(t => t.includes(Mark));
+  const as = home && !mark ? `a person's home folder in a path: it is shown as ${Home}`
+    : `a value that looks like a secret or personal data: it is shown as ${Mark}${home ? `, and a person's home folder in a path as ${Home}` : ''}`;
+  return `${count === 1 ? '1 line holds' : `${count} lines hold`} ${as}. The ${what} itself has it${home ? `, written out: ${Home} is not text of the ${what}, and does not stand for a ~ in it` : ''}.`;
+}
 export const Reason = 'value left out: it looked like a secret or personal data';
 
 const SecretWords = [
@@ -78,8 +88,8 @@ export function text(s: string | null | undefined, root?: string): string {
   s = s.replace(AuthHeader, (_m, scheme: string) => scheme + ' ' + Mark);
   if (s.includes('@')) s = s.replace(Email, Mark);
   if (s.includes('-')) s = s.replace(Ssn, Mark);
-  if (OwnHome && s.includes(OwnHome)) s = s.split(OwnHome).join('~');
-  if (s.includes('Users') || s.includes('/home/')) s = s.replace(HomeDir, '~');
+  if (OwnHome && s.includes(OwnHome)) s = s.split(OwnHome).join(Home);
+  if (s.includes('Users') || s.includes('/home/')) s = s.replace(HomeDir, Home);
   return s;
 }
 

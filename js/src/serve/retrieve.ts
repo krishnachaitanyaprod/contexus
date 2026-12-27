@@ -1576,13 +1576,14 @@ export class Retriever {
       notes.push(text ? 'This file changed after it was read: the fact may no longer hold, and the lines below are the file as it is now, so the line number may be off.' : 'This file is gone since it was read.');
     }
     let hidden = 0;
+    const changed: string[] = [];
     if (text && from !== null) for (let n = Math.max(1, from - around); n <= Math.min(text.length, (to ?? from) + around); n++) {
       // What looks like a secret or personal data is left out of the lines shown, as it is left out of the store.
       const t = redact.shownOf(text, n, file);
-      if (t !== text[n - 1]) hidden++;
+      if (t !== text[n - 1]) { hidden++; changed.push(t); }
       lines.push({ n, text: part.full || t.length <= CodeLineChars ? t : `${t.slice(0, CodeLineChars)} … [line cut: ${CodeLineChars} of ${t.length} characters shown; full=true gives it whole]` });
     }
-    if (hidden > 0) notes.push(`${hidden === 1 ? '1 line holds' : `${hidden} lines hold`} a value that looks like a secret or personal data: it is shown as ${redact.Mark}. The file itself has it.`);
+    if (hidden > 0) notes.push(redact.hiddenNote(hidden, changed, 'file'));
     if (!file) notes.push('The store holds no file and line for this.');
     return { revision: this.store.revision(), id, statement, basis, how, ...said, file, line: from, state, lines, notes };
   }
