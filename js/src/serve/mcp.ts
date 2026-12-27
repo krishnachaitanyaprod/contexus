@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DocumentParams, Instructions, Tools, call } from './tools.js';
+import * as session from './session.js';
 
 interface Request { jsonrpc?: string; id?: number | string | null; method?: string; params?: Record<string, unknown> }
 const Protocols = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -57,10 +58,13 @@ export function answerLine(line: string, root: string, version: string): object 
 }
 
 export function serve(root: string, version: string): Promise<number> {
+  session.begin();
   return new Promise(done => {
     const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
     rl.on('line', line => {
       if (line.trim().length === 0) return;
+      // A client that initializes again starts a session that has been told nothing.
+      if (/"method"\s*:\s*"initialize"/.test(line)) session.begin();
       const answer = answerLine(line, root, version);
       if (answer) process.stdout.write(JSON.stringify(answer) + '\n');
     });

@@ -104,7 +104,7 @@ export const Tools: Tool[] = [
       const all = ids.map(id => r.evidence(id, num(a, 'around'), { from: num(a, 'from'), full: flag(a, 'full') }));
       if (str(a, 'format') === 'json') return JSON.stringify(all.length === 1 ? all[0] : all);
       // The revision and the documents' state are the same for each: said once, at the top.
-      return all.map((e, k) => (k === 0 ? render.evidenceText(e) : render.evidenceText(e).split('\n').slice(render.evidenceHead(e)).join('\n'))).join('\n\n');
+      return all.map((e, k) => render.evidenceText(e, k === 0)).join('\n\n');
     },
   },
   {
