@@ -228,6 +228,8 @@ const SaidChars = 700;
 export const EvidenceChars = 8000;
 /** A line of code longer than this (generated or minified) is cut, and said to be. */
 const CodeLineChars = 400;
+/** How many lines of a declaration `evidence` gives at once, and with full=true. What follows is asked for with from=. */
+const EvidenceLines = 60, EvidenceLinesFull = 400;
 
 export class Retriever {
   private readonly ents = new Map<string, Ent | null>();
@@ -1427,10 +1429,37 @@ export class Retriever {
       const g = this.store.db.prepare('SELECT * FROM gaps WHERE id = ?').get(id.slice(2)) as Record<string, unknown> | undefined;
       if (g) { statement = `unresolved: ${g.reason as string}`; file = g.file as string | null; from = to = g.line as number | null; basis = 'unresolved'; }
     } else {
-      const r = this.find(id);
+      // A place in a file (path:line, path:from-to) is what encloses its first line, shown at the lines asked for.
+      const at = /^(.+?):(\d+)(?:-(\d+))?$/.exec(id);
+      const r = this.find(at?.[3] && existsSync(join(this.store.root, at[1])) ? `${at[1]}:${at[2]}` : id);
       const e = r.match[0];
-      if (e) { statement = `${e.kind} ${FromDocument.test(e.id) ? inQuotes(e.name) : e.name}`; file = e.file; from = e.line_start; to = Math.min(e.line_end ?? e.line_start ?? 0, (e.line_start ?? 0) + 60); basis = basisOf(e.provenance); doc = this.sourceOf(e.attrs); }
+      if (e) {
+        statement = `${e.kind} ${FromDocument.test(e.id) ? inQuotes(e.name) : e.name}`; file = e.file; basis = basisOf(e.provenance); doc = this.sourceOf(e.attrs);
+        const start = e.line_start, end = e.line_end ?? e.line_start;
+        const page = part.full ? EvidenceLinesFull : EvidenceLines;
+        const asked = at && !doc && start !== null && end !== null && e.file === at[1] && Number(at[2]) >= start && Number(at[2]) <= end ? Number(at[2]) : null;
+        if (asked !== null && start !== null && end !== null) {
+          // Asked by its line: that line (or those lines) and not the top of what it is in, which is named with its own lines.
+          const last = at![3] ? Math.max(asked, Number(at![3])) : asked;
+          from = asked; to = Math.min(last, asked + page);
+          if (e.kind !== 'module') statement += `, whose lines are ${start} to ${end}`;
+          if (to < last) notes.push(`Lines ${from} to ${to} of the ${from} to ${last} asked for are shown. \`evidence id=${at![1]}:${to + 1}-${last}\` gives what follows.`);
+        } else {
+          from = start; to = Math.min(end ?? 0, (start ?? 0) + page);
+          if (!doc && start !== null && end !== null) {
+            // What follows the part shown is asked for with from=, as for a long section of a document.
+            const first = part.from !== undefined && part.from > start && part.from <= end ? part.from : start;
+            from = first; to = Math.min(end, first + page);
+            if (to < end || first > start) notes.push(`${e.kind} ${e.name} is lines ${start} to ${end}: lines ${from} to ${to} are shown.${to < end ? ` \`evidence id=${id} from=${to + 1}\` gives what follows${part.full ? '' : `, and full=true up to ${EvidenceLinesFull} lines at once`}.` : ''}`);
+          }
+        }
+      }
       else if (r.candidates.length > 0) notes.push(`"${id}" fits ${r.candidates.length} things: ask \`resolve\` first.`);
+      else if (at && this.store.inFile(at[1]).length > 0) {
+        const all = this.store.lines(at[1]);
+        const n = all ? all.length - (all[all.length - 1] === '' ? 1 : 0) : 0;
+        notes.push(`${at[1]} has no line ${at[2]}${n > 0 ? `: it has ${n} lines` : ''}.`);
+      }
     }
     if (statement.length === 0) { if (notes.length === 0) notes.push(`Nothing in the store has the id "${id}".`); return { revision: this.store.revision(), id, statement, basis, file, line: from, state: 'unknown', lines: [], notes }; }
     if (doc) {
