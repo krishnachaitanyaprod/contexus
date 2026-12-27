@@ -184,14 +184,17 @@ function grouped(mine: Item[], out: string[]): void {
 
 /** More facts of one relation in one section than this are given as names with their lines. */
 const FanMin = 12;
-/** The sections where one thing has many facts of one relation: what `neighbours` gives. */
-const fanSection = (s: string) => /^(out|in): /.test(s);
+/** The imports of a file given beside something else: always as names with their lines, since they are about the file and not what was asked. */
+const besideSection = (s: string) => s.startsWith('imports of ') || s.startsWith('files that import ');
+const FanMinBeside = 3;
+/** The sections where one thing has many facts of one relation: what `neighbours` gives, and a file's imports given beside. */
+const fanSection = (s: string) => /^(out|in): /.test(s) || besideSection(s);
 /** The groups of the reply being written that are given so: section and relation. Set by text(), empty for JSON. */
 let fanKeys = new Set<string>();
 const fanKey = (i: Item) => `${i.section}\n${i.rel}`;
 const isFan = (i: Item) => fanKeys.has(fanKey(i));
 /** Facts into the thing asked about: the end that differs from one to the next is where each comes from. */
-const inward = (i: Item) => i.section.startsWith('in: ');
+const inward = (i: Item) => i.section.startsWith('in: ') || i.section.startsWith('files that import ');
 const fanEnd = (i: Item) => (inward(i) ? i.src : i.dst) ?? '?';
 const isPath = (name: string) => name.includes('/') && /\.[a-z0-9]+$/i.test(name);
 const isPackage = (i: Item) => !inward(i) && (i.dst_kind === 'package' || i.dst_kind === 'external');
@@ -307,7 +310,9 @@ function staleNote(hidden: Item[]): string {
 
 /** The sections of a reply, in their order, each with its count and what the budget left out of it. */
 function sectionsOf(shown: Item[], left: Record<string, number>, out: string[]): void {
-  const sections = [...new Set(shown.map(i => i.section))].sort((a, b) => (Order.indexOf(a) + 1 || 99) - (Order.indexOf(b) + 1 || 99) || (a < b ? -1 : 1));
+  // The files that import the file asked about come after its direct users; a section not in the order comes last.
+  const rank = (s: string) => s.startsWith('files that import ') ? Order.indexOf('direct users') + 1.5 : Order.indexOf(s) + 1 || 99;
+  const sections = [...new Set(shown.map(i => i.section))].sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1));
   for (const s of sections) {
     const mine = shown.filter(i => i.section === s);
     out.push(`${s === 'steps' ? 'steps (calls on the way down, in the order of the code; a line that starts with : is in the file named above it; `slice <handle>` gives one branch)' : s} (${mine.length}${left[s] ? ` of ${mine.length + left[s]}` : ''})`);
@@ -371,7 +376,7 @@ export function text(r: Reply, budget = DefaultBudget, withStale = false): strin
   fanKeys = new Set();
   const many = new Map<string, number>();
   for (const i of r.items) if (fanSection(i.section) && i.rel !== 'unresolved' && !i.other_repository && !i.source && !i.said && !i.fields) many.set(fanKey(i), (many.get(fanKey(i)) ?? 0) + 1);
-  for (const [k, n] of many) if (n > FanMin) fanKeys.add(k);
+  for (const [k, n] of many) if (n > (besideSection(k) ? FanMinBeside : FanMin)) fanKeys.add(k);
   const out = [...revision(r.revision), ...knowledge(r.knowledge), ''];
   for (const n of r.not_found ?? []) out.push(`not found: ${n}`);
   for (const c of r.candidates ?? []) { out.push(`"${c.asked}" fits several things; nothing was guessed:`); for (const i of c.of.slice(0, 12)) out.push('  ' + line(i)); }

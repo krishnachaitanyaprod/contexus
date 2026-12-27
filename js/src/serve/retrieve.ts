@@ -63,6 +63,12 @@ const TestPath = /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright)\/|\.(te
  * Said with every answer about what code does or what depends on it. The reader follows the patterns it knows; a
  * pattern it does not know leaves no gap behind, so an answer with nothing unresolved is still not the whole of it.
  */
+/** A gap that is a call on a value of unknown type: what it runs may be something the file imports. */
+const UnknownTypeCall = /^calls on a value whose type the reader does not know/;
+const ImportsBesideFiles = 3;
+/** The headings under which imports of a file are given beside something else. Each says that they are facts about the file, not calls. */
+export const importsOf = (file: string) => `imports of ${file}, the file an unresolved call above is in (facts about the file, not calls: no call was resolved to them, and the unresolved call may run one)`;
+export const importersOf = (file: string) => `files that import ${file} (a fact about each file, not a use of a member: which member each uses is under direct users)`;
 export const NotAll = 'This is what the reader found, not everything the code does: a read, write, call or route made in a way the reader does not follow can be missing with no "unresolved" line, also where none is listed. Read the code before relying on something not being listed.';
 
 export type Basis = 'resolved' | 'inferred' | 'unresolved' | 'stated' | (string & {});
@@ -846,6 +852,31 @@ export class Retriever {
     return (Walk as readonly string[]).includes(x.rel) && this.isTest(this.ent(x.src), x) ? { relationship: 'direct' } : {};
   }
 
+  /** The file itself as the store has it: what `imports` facts are of. */
+  private moduleOf(file: string | null): Ent | null {
+    if (!file) return null;
+    const r = this.store.db.prepare("SELECT id FROM entities WHERE kind = 'module' AND file = ? LIMIT 1").get(file) as { id: string } | undefined;
+    return r ? this.ent(r.id) : null;
+  }
+
+  /**
+   * Where code asked about makes a call the reader could not follow (a value whose type it does not know), what the
+   * file of that code imports is given beside it, as what it is: facts about the file, each with its line. None of
+   * them is a call: the reader resolved no call of that code to any of them, and says only that the unresolved call
+   * may run one. At most a few files, so one question does not list the imports of everything it reached.
+   */
+  private importsBeside(of: Ent[], items: Item[], score: number): void {
+    const done = new Set<string>();
+    for (const e of of) {
+      if (done.size >= ImportsBesideFiles) break;
+      if (!e.file || this.sourceOf(e.attrs) || !this.store.gapsOf(e.kind === 'module' ? [e.id] : [e.id, ...this.members(e)]).some(g => UnknownTypeCall.test(g.reason))) continue;
+      const m = this.moduleOf(e.file);
+      if (!m || done.has(m.id)) continue;
+      done.add(m.id);
+      for (const x of this.store.from(m.id, ['imports'])) items.push(this.fact(x, importsOf(m.name), score, { depth: 1 }));
+    }
+  }
+
   private unknown(query: string, term: string, candidates: Ent[], note?: string): Reply {
     if (candidates.length === 0) return this.reply(query, [], [], { not_found: [term] });
     return this.reply(query, [], [note ?? `"${term}" fits ${candidates.length} things. Ask again with one of the handles.`],
@@ -1165,6 +1196,7 @@ export class Retriever {
     }
     if (starts.length === 0) notes.push('The store holds no code that answers this.');
     this.effectsOf([...new Set(starts)], depth, 'effects', 1, items, notes, r.match.length === 1 ? bounds : {});
+    this.importsBeside(r.match, items, 0.9);
     // What the database is told to do with the rows that belong to a deleted row: the relations into each table
     // rows are deleted from here that say it, and, where they say cascade, the relations into those tables too.
     const seen = new Set<string>(), queue: [string, string | null][] = [];
@@ -1262,6 +1294,16 @@ export class Retriever {
         items.push(this.thing(e, 'tests', 1.2 * Math.pow(0.85, s.depth), { depth: s.depth + 1, through: this.path(seen, id).reverse() }));
     }
     if (history) this.lately(r.match.flatMap(e => this.isTrigger(e) ? this.store.to(e.id, Triggers).map(h => this.ent(h.src)).filter((x): x is Ent => x !== null) : [e]), items, notes);
+    // Who imports the file. Asked about the file: each importing file, as a fact about that file. Asked about something
+    // in it: how many there are and how to list them, since an import of the file is not a use of that thing.
+    for (const e of r.match) {
+      if (this.sourceOf(e.attrs)) continue;
+      const m = e.kind === 'module' ? e : this.moduleOf(e.file);
+      const by = m ? this.store.to(m.id, ['imports']) : [];
+      if (!m || by.length === 0) continue;
+      if (e.kind === 'module') for (const x of by) items.push(this.fact(x, importersOf(m.name), 1.3, { depth: 1 }));
+      else notes.push(`${by.length} ${by.length === 1 ? 'file imports' : 'files import'} ${m.name}, the file ${short(e.name)} is in. That is a fact about those files, not a use of ${short(e.name)}: its uses are the direct users above. \`neighbours entity=${m.name} relations=imports direction=in\` lists them.`);
+    }
     notes.push('Uses made through reflection, strings or code the store lists as unresolved are not here.');
     notes.push(NotAll);
     for (const d of this.documentsAbout(items)) items.push(d);
@@ -1604,6 +1646,7 @@ export class Retriever {
       const above = this.waysIn(own, depth + 3, 2.2 * w, items, notes);
       if (this.derivedTests && e.kind !== 'project') this.testsFor(new Set([id, ...own]), above, 0, 1.4 * w, items, notes);
     }
+    this.importsBeside([...seeds].sort((x, y) => y[1] - x[1]).map(([id]) => this.ent(id)).filter((e): e is Ent => e !== null), items, 0.9);
     // History is part of the reply when it was asked for, or when the task's own words are about change over time; never otherwise.
     const byWords = a.history === undefined && typeof a.task === 'string' && AsksAboutTime.test(a.task);
     if (a.history === true || byWords) {
