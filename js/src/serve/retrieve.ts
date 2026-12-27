@@ -1815,7 +1815,7 @@ const cmp = (a: string | null, b: string | null) => (a ?? '') < (b ?? '') ? -1 :
 /** Class.member of a dotted name; routes, tables and paths are left whole. */
 /** Said elsewhere on the line (or ids and line ranges, which are for the tools): not repeated in the detail. */
 const SaidElsewhere = new Set(['relationship', 'certainty', 'unreachable', 'op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
-  'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'to', 'handed_on_in', 'constructors', 'handler',
+  'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'body_type', 'to', 'handed_on_in', 'constructors', 'handler',
   // What a member is called on, for the walk (walk.ts): it shows in which code the walk says runs. `self` stays in words, as it always was.
   'receivers', 'other_receivers', 'unkeyed_too']);
 const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v, service_keys: v => `asked of the container with the key ${v}`, key: v => `registered with the key ${v}`, case_by: v => `taken for a test by ${v}`, setup: v => `in ${v}`, degraded: v => `degraded: resolved through ${v}` };
