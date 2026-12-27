@@ -3,6 +3,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { createServer as createTcp } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, statSync, existsSync, readdirSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -140,10 +141,30 @@ before(async () => {
 });
 after(() => { srv?.close(); rmSync(homeDir, { recursive: true, force: true }); rmSync(repo, { recursive: true, force: true }); });
 
-const port = () => 34000 + Math.floor(Math.random() * 2000);
+// A port for one sign-in to listen on. The operating system hands the ports of one range to connections going out,
+// and this file makes hundreds of them to the stand-in: a port taken from that range may be one of theirs, and then
+// the sign-in cannot listen (Linux gives out 32768 to 60999). A port is taken from just below the range, where
+// nothing is handed out, after this process has listened on it itself on both loopback addresses, and none is
+// given twice. Two runs at once start at different places.
+const handedOutFrom = () => { try { return Number(readFileSync('/proc/sys/net/ipv4/ip_local_port_range', 'utf8').trim().split(/\s+/)[0]) || 49152; } catch { return 49152; } };
+const listens = (n, host) => new Promise((done) => {
+  const s = createTcp();
+  s.once('error', e => done(e.code === 'EADDRNOTAVAIL' || e.code === 'EAFNOSUPPORT'));   // no such loopback here: nothing holds the port on it
+  s.listen({ port: n, host, exclusive: true }, () => s.close(() => done(true)));
+});
+const Band = 4000;
+let given = 0;
+async function port() {
+  const top = Math.min(handedOutFrom(), 49152);
+  for (; given < Band; ) {
+    const n = top - Band + (process.pid * 61 + given++) % Band;
+    if (await listens(n, '127.0.0.1') && await listens(n, '::1')) return n;
+  }
+  throw new Error(`no port between ${top - Band} and ${top - 1} is free to listen on`);
+}
 
 test('sign-in registers a public client, uses PKCE, asks to read only, and keeps no secret, no name and nothing in the repository', async () => {
-  const r = await signIn(port());
+  const r = await signIn(await port());
   assert.equal(r.status, 0, r.err + r.out);
   const reg = fake.registrations.at(-1);
   assert.equal(reg.token_endpoint_auth_method, 'none');
@@ -213,7 +234,7 @@ test('the MCP client calls only read tools, renews once on 401, waits out 429, a
 test('more than reading granted: refused, and nothing kept', async () => {
   fake.grantScope = 'read:jira:agent-interface write:jira:agent-interface offline_access';
   const was = auth.currentIdentity(Tenant);
-  const r = await signIn(port());
+  const r = await signIn(await port());
   fake.grantScope = null;
   assert.notEqual(r.status, 0);
   assert.match(r.err, /more than reading: write:jira:agent-interface/);
@@ -236,7 +257,7 @@ test('renewal refused by Atlassian signs the identity out at once and deletes ev
   assert.equal(s.identity_signed_in, false);
   assert.match(s.signed_out, /refused to renew.*deleted/);
   assert.equal(run('sources', 'sync').status, 3);
-  const r = await signIn(port());
+  const r = await signIn(await port());
   assert.equal(r.status, 0, r.err);
   assert.equal(auth.currentIdentity(Tenant), identity, 'the same account signs in again');
   assert.ok(!existsSync(home.storePath(Tenant, identity)), 'and starts from nothing');
@@ -259,7 +280,7 @@ test('access removed while its token still works: the next sync renews first, is
   assert.equal(auth.currentIdentity(Tenant), null);
   assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)), 'the tokens and the store are deleted');
   assert.match(JSON.parse(run('sources', 'status', '--json').stdout).signed_out, /invalid_request/);
-  assert.equal((await signIn(port())).status, 0, 'signs in again');
+  assert.equal((await signIn(await port())).status, 0, 'signs in again');
 });
 
 test('access removed, automatic sync on: the first question past the freshness limit signs out, deletes everything and answers no document, by the command line and by MCP', async () => {
@@ -329,7 +350,7 @@ test('access removed, automatic sync on: the first question past the freshness l
     assert.equal(docs(await ask('include_unconfirmed=true')).length, 0, 'asked for, there is nothing left to give');
 
     // The same through the server a coding agent starts.
-    assert.equal((await signIn(port())).status, 0, 'signs in again');
+    assert.equal((await signIn(await port())).status, 0, 'signs in again');
     identity = held();
     fake.refreshError = 'invalid_request';
     let m;
@@ -340,7 +361,7 @@ test('access removed, automatic sync on: the first question past the freshness l
     assert.equal(auth.currentIdentity(Tenant), null);
     assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)));
   } finally { fake.refreshError = null; rmSync(code, { recursive: true, force: true }); }
-  assert.equal((await signIn(port())).status, 0, 'signs in again');
+  assert.equal((await signIn(await port())).status, 0, 'signs in again');
 });
 
 test('automatic sync is the person\'s to say at sign-in: only a typed yes turns it on, Enter alone does not, the answer is written, and a file that states it is never asked or changed', async () => {
@@ -353,14 +374,14 @@ test('automatic sync is the person\'s to say at sign-in: only a typed yes turns 
     // A file written for an earlier version says nothing of it: off, as it was, and a sign-in where nobody can be asked changes nothing.
     let text = put(bare);
     assert.match(run('sources', 'status').stdout, /Sync: by hand only/);
-    let r = await signIn(port());
+    let r = await signIn(await port());
     assert.equal(r.status, 0, r.err);
     assert.match(r.out, /Automatic sync is off: nobody could be asked here/);
     assert.equal(readFileSync(cfg, 'utf8'), text, 'the file is as it was');
     assert.match(run('sources', 'status').stdout, /Sync: by hand only/);
     // Asked, and Enter alone, or the input ending: that is not a yes. Nothing is turned on and nothing is written.
     for (const typed of ['\n', '   \n', '']) {
-      r = await signIn(port(), [], typed, typed === '');
+      r = await signIn(await port(), [], typed, typed === '');
       assert.equal(r.status, 0, r.err);
       assert.match(r.err, /Sync these documents by themselves before a question/);
       assert.match(r.out, /Automatic sync is off: the question was not answered with yes or no, and nothing was written/);
@@ -369,7 +390,7 @@ test('automatic sync is the person\'s to say at sign-in: only a typed yes turns 
       assert.match(run('sources', 'status').stdout, /Sync: by hand only/);
     }
     // Asked, and yes typed: on, with every other setting kept.
-    r = await signIn(port(), [], 'y\n');
+    r = await signIn(await port(), [], 'y\n');
     assert.equal(r.status, 0, r.err);
     assert.match(r.err, /Sync these documents by themselves before a question, when they were last read more than 45 minutes ago\?.*Type y for yes or n for no/);
     assert.match(r.out, /Automatic sync is on/);
@@ -377,24 +398,24 @@ test('automatic sync is the person\'s to say at sign-in: only a typed yes turns 
     assert.match(run('sources', 'status').stdout, /Sync: automatic before a question, when a scope is older than 45 minutes/);
     // Asked, something else typed, then no: off, and written, so that it is not asked again.
     put(bare);
-    r = await signIn(port(), [], 'perhaps\nn\n');
+    r = await signIn(await port(), [], 'perhaps\nn\n');
     assert.match(r.out, /Automatic sync is off: run contexus sources sync by hand/);
     assert.equal(now().atlassian.sync.auto, false);
     text = readFileSync(cfg, 'utf8');
-    r = await signIn(port(), [], 'y\n');
+    r = await signIn(await port(), [], 'y\n');
     assert.doesNotMatch(r.err + r.out, /Sync these documents|Automatic sync/, 'a stated choice is not asked about');
     assert.equal(readFileSync(cfg, 'utf8'), text, 'nor changed');
     // The same for one that says on, written by hand in any layout.
     text = `{ "atlassian": { "site": "${Site}",\n   "jira": { "projects": ["SHOP"] },   "sync": { "auto": true } } }\n`;
     writeFileSync(cfg, text);
-    r = await signIn(port(), [], 'n\n');
+    r = await signIn(await port(), [], 'n\n');
     assert.equal(readFileSync(cfg, 'utf8'), text);
     // Said with the command, where nobody can be asked: written as said; both at once is refused before anything is opened.
     put(bare);
-    r = await signIn(port(), ['--auto-sync']);
+    r = await signIn(await port(), ['--auto-sync']);
     assert.equal(now().atlassian.sync.auto, true);
     assert.match(r.out, /Automatic sync is on/);
-    r = await signIn(port(), ['--no-auto-sync']);
+    r = await signIn(await port(), ['--no-auto-sync']);
     assert.equal(now().atlassian.sync.auto, false, 'the person changes their mind with the other flag');
     const n = fake.authorizations.length;
     const both = run('sources', 'sign-in', '--auto-sync', '--no-auto-sync');
@@ -589,14 +610,14 @@ test('a renewal for another account is not kept, and the identity is signed out'
   fake.sub = Account;
   assert.equal(auth.currentIdentity(Tenant), null);
   assert.ok(!existsSync(join(home.tenantDir(Tenant), identity)));
-  const r = await signIn(port());
+  const r = await signIn(await port());
   assert.equal(r.status, 0, r.err);
 });
 
 test('a sign-in that Atlassian grants less than was asked for says what is missing and what will not work, and status keeps saying it', async () => {
   // What happened on the test site: the person left one box unticked, and preview.4 said only "Signed in".
   fake.grantScope = 'read:jira:agent-interface read:confluence:agent-interface offline_access';
-  const r = await signIn(port());
+  const r = await signIn(await port());
   fake.grantScope = null;
   assert.equal(r.status, 1, 'not reported as a plain success');
   assert.match(r.err, /Atlassian granted less than was asked for/);
@@ -609,7 +630,7 @@ test('a sign-in that Atlassian grants less than was asked for says what is missi
   const j = JSON.parse(run('sources', 'status', '--json').stdout);
   assert.deepEqual(j.not_granted.map(m => m.scope), ['search:jira:agent-interface', 'search:confluence:agent-interface']);
   // Signed in again with everything: nothing is said to be missing.
-  const again = await signIn(port());
+  const again = await signIn(await port());
   assert.equal(again.status, 0, again.err);
   assert.doesNotMatch(run('sources', 'status').stdout, /NOT GRANTED/);
   assert.deepEqual(JSON.parse(run('sources', 'status', '--json').stdout).not_granted, []);
@@ -617,11 +638,11 @@ test('a sign-in that Atlassian grants less than was asked for says what is missi
 
 test('sign-in warns when the disk is not encrypted, and says when it cannot tell', async () => {
   diskEncryption = 'off';
-  const off = await signIn(port());
+  const off = await signIn(await port());
   diskEncryption = 'unknown';
-  const unknown = await signIn(port());
+  const unknown = await signIn(await port());
   diskEncryption = 'on';
-  const on = await signIn(port());
+  const on = await signIn(await port());
   assert.equal(off.status, 0, off.err);
   assert.match(off.err, /Warning: this disk is not encrypted/);
   assert.match(unknown.err, /could not tell whether this disk is encrypted/);
@@ -634,7 +655,7 @@ test('sign-in warns when the disk is not encrypted, and says when it cannot tell
 test('another account signing in signs the earlier one out; signing out takes the access back and deletes everything kept for it', async () => {
   const first = auth.currentIdentity(Tenant);
   fake.sub = '712020:someone-else';
-  const r = await signIn(port());
+  const r = await signIn(await port());
   fake.sub = Account;
   assert.equal(r.status, 0, r.err);
   const second = auth.currentIdentity(Tenant);
