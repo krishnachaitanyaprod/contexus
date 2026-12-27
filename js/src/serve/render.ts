@@ -180,7 +180,68 @@ function grouped(mine: Item[], out: string[]): void {
   }
 }
 
-const cost = (i: Item) => Grouped.has(i.section) ? ((i.depth ?? 0) <= NearDepth ? tokens(under(i)) + 2 : tokens(brief(i)) + 1) : i.section === 'steps' ? tokens(step(i)) + 1 : tokens(line(i.said && !i.said.first ? { ...i, said: undefined } : i)) + 2;
+// ---- many facts of one relation at one thing: names with their lines, by folder, in place of a line each
+
+/** More facts of one relation in one section than this are given as names with their lines. */
+const FanMin = 12;
+/** The sections where one thing has many facts of one relation: what `neighbours` gives. */
+const fanSection = (s: string) => /^(out|in): /.test(s);
+/** The groups of the reply being written that are given so: section and relation. Set by text(), empty for JSON. */
+let fanKeys = new Set<string>();
+const fanKey = (i: Item) => `${i.section}\n${i.rel}`;
+const isFan = (i: Item) => fanKeys.has(fanKey(i));
+/** Facts into the thing asked about: the end that differs from one to the next is where each comes from. */
+const inward = (i: Item) => i.section.startsWith('in: ');
+const fanEnd = (i: Item) => (inward(i) ? i.src : i.dst) ?? '?';
+const isPath = (name: string) => name.includes('/') && /\.[a-z0-9]+$/i.test(name);
+const isPackage = (i: Item) => !inward(i) && (i.dst_kind === 'package' || i.dst_kind === 'external');
+const fanParts = (name: string): [string, string] => { const cut = name.lastIndexOf('/'); return isPath(name) ? [name.slice(0, cut + 1), name.slice(cut + 1)] : ['', short(name)]; };
+const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * One relation with many facts. What is counted is said by its name, since the numbers differ and none stands for
+ * another: relationships (stored facts), the distinct things at their other end by kind (files, packages, symbols),
+ * and the lines and files they are stated at. None of them is the number of statements, calls or entries of a list
+ * in the code. Each name keeps its line, so one fact is asked for whole with `evidence`.
+ */
+function fanOut(list: Item[], out: string[], left = 0): void {
+  const mk = (i: Item) => marks(i, false).join('; ');
+  const count = new Map<string, number>();
+  for (const i of list) count.set(mk(i), (count.get(mk(i)) ?? 0) + 1);
+  const common = [...count].sort((a, b) => b[1] - a[1])[0][0];
+  const into = inward(list[0]), fixed = (into ? list[0].dst : list[0].src) ?? '?';
+  const oneFile = list.every(i => i.file !== null && i.file === list[0].file);
+  // Two things of one name in two files are two: told apart by their handles.
+  const one = (i: Item) => (into ? i.src_ref : i.dst_ref) ?? fanEnd(i);
+  const ends = new Set(list.map(one));
+  const packages = new Set(list.filter(isPackage).map(one)), files = new Set(list.filter(i => !isPackage(i) && isPath(fanEnd(i))).map(one));
+  const symbols = ends.size - packages.size - files.size;
+  const kinds = [files.size > 0 ? plural(files.size, 'file') : '', packages.size > 0 ? plural(packages.size, 'package') : '', symbols > 0 ? plural(symbols, 'symbol') : ''].filter(Boolean).join(', ');
+  const places = new Set(list.map(i => `${i.file}:${i.line}`)).size, inFiles = new Set(list.map(i => i.file)).size;
+  out.push(`  ${into ? `${list[0].rel} ${short(fixed)}` : `${short(fixed)} ${list[0].rel}`}: ${left > 0 ? `${list.length} of ${list.length + left} relationships are given here (the budget left out the rest; what follows counts those given),` : plural(list.length, 'relationship')} ${into ? 'from' : 'to'} ${ends.size} distinct ${ends.size === 1 ? 'thing' : 'things'} (${kinds}), stated at ${plural(places, 'line')} of ${oneFile ? list[0].file : plural(inFiles, 'file')}${common ? `; each [${common}] unless marked` : ''}.`);
+  out.push('  These counts are of different things. A relationship is one stored fact: something named on several lines can be one relationship, given at the first of them. None of them counts the statements, calls or entries of a list in the code: count those in the file.');
+  out.push(`  Each name is followed by the line it is stated at${oneFile ? '' : ', in the file named with it or above it'}. One fact whole, with its source: \`evidence id=<file>:<line>\`. A name's handle: \`resolve\`. Every fact on a line of its own, with its id: format=json.`);
+  const groups = new Map<string, string[]>();
+  for (const i of [...list].sort((a, b) => (oneFile ? (a.line ?? 0) - (b.line ?? 0) : 0) || (fanEnd(a) < fanEnd(b) ? -1 : fanEnd(a) > fanEnd(b) ? 1 : 0))) {
+    const name = fanEnd(i), [dir, base] = fanParts(name);
+    // A file loaded by import() where the code runs is not one named at the top of the file: said where the line read shows it.
+    const lazy = i.rel === 'imports' && /\bimport\s*\(/.test(i.code ?? '') ? 'loaded by import() when the code runs, ' : '';
+    // A symbol is given under the file its fact is stated in; a file or a package under its folder or as a package.
+    const symbol = !isPackage(i) && !isPath(name);
+    const label = lazy + (isPackage(i) ? 'packages' : isPath(name) ? dir : oneFile ? 'symbols' : `in ${i.file ?? 'no file'}`);
+    const at = oneFile || symbol || i.file === name ? `:${i.line ?? '?'}` : `${i.file ?? 'no file'}:${i.line ?? '?'}`;
+    const mark = mk(i) !== common ? ` [${mk(i) || 'not marked'}]` : '';
+    const said = groups.get(label) ?? groups.set(label, []).get(label)!, last = said.length - 1;
+    // The same name on several lines: once, with each line.
+    if (symbol && mark === '' && last >= 0 && said[last].startsWith(base + ' :') && !said[last].endsWith(']')) said[last] += ` ${at}`;
+    else said.push(`${base} ${at}${mark}`);
+  }
+  for (const [label, names] of groups) out.push(`    ${label}: ${names.join(', ')}`);
+}
+
+/** What the three lines above the names of one such relation take. */
+const FanHead = 170;
+const cost = (i: Item) => isFan(i) ? tokens(fanParts(fanEnd(i))[1]) + (isPath(fanEnd(i)) && i.file && i.file !== fanEnd(i) && inward(i) ? 3 + tokens(i.file) : 3) : Grouped.has(i.section) ? ((i.depth ?? 0) <= NearDepth ? tokens(under(i)) + 2 : tokens(brief(i)) + 1) : i.section === 'steps' ? tokens(step(i)) + 1 : tokens(line(i.said && !i.said.first ? { ...i, said: undefined } : i)) + 2;
 /** Said first and whole: what was asked about and the outline that says where everything else is. */
 const First = new Set(['match', 'seeds', 'changed', 'start', 'what that changed in routes, messages and members', 'changed lately', 'handlers', 'runs before the handler, found by the name the route gives', 'written on the handler or its type', 'rules written for a type the handler uses', 'steps']);
 /** The thing asked about is named even when its file changed; its facts are not. */
@@ -220,14 +281,14 @@ function pick(r: Reply, budget: number, withStale: boolean, say = true): { shown
   const shown = new Set<Item>(), left: Record<string, number> = {}, branches = new Map<string, { name: string; ref: string; n: number }>(), headed = new Set<string>();
   for (const i of dropped) left[i.section] = (left[i.section] ?? 0) + 1;
   for (const i of order) {
-    const head = Grouped.has(i.section) && !headed.has(groupKey(i)) ? tokens(heading(i)) + 1 : 0;
+    const head = Grouped.has(i.section) && !headed.has(groupKey(i)) ? tokens(heading(i)) + 1 : isFan(i) && !headed.has(fanKey(i)) ? FanHead : 0;
     if (used + cost(i) + head > budget) {
       left[i.section] = (left[i.section] ?? 0) + 1;
       if (i.under) { const b = branches.get(i.under.ref) ?? branches.set(i.under.ref, { ...i.under, n: 0 }).get(i.under.ref)!; b.n++; }
       continue;
     }
     used += cost(i) + head;
-    if (head > 0) headed.add(groupKey(i));
+    if (head > 0) headed.add(isFan(i) ? fanKey(i) : groupKey(i));
     shown.add(i);
   }
   // What a section says is given while there is room, after every fact that fits: the words never push a fact out.
@@ -252,7 +313,12 @@ function sectionsOf(shown: Item[], left: Record<string, number>, out: string[]):
     out.push(`${s === 'steps' ? 'steps (calls on the way down, in the order of the code; a line that starts with : is in the file named above it; `slice <handle>` gives one branch)' : s} (${mine.length}${left[s] ? ` of ${mine.length + left[s]}` : ''})`);
     if (s === 'steps') mine.forEach((i, k) => out.push('  ' + step(i, k > 0 && mine[k - 1].file === i.file)));
     else if (Grouped.has(s)) grouped(mine, out);
-    else for (const i of mine) out.push('  ' + line(i, true));
+    else {
+      const fans = new Map<string, Item[]>();
+      for (const i of mine.filter(isFan)) (fans.get(fanKey(i)) ?? fans.set(fanKey(i), []).get(fanKey(i))!).push(i);
+      for (const list of fans.values()) fanOut(list, out, left[s] ?? 0);
+      for (const i of mine) if (!isFan(i)) out.push('  ' + line(i, true));
+    }
   }
 }
 
@@ -301,6 +367,11 @@ export function text(r: Reply, budget = DefaultBudget, withStale = false): strin
   // A name a document gives is written in double quotes: it cannot be read as words of this reply.
   r = { ...r, items: r.items.map(quoted), ...(r.candidates ? { candidates: r.candidates.map(c => ({ ...c, of: c.of.map(quoted) })) } : {}) };
   budget = Math.min(Math.max(budget, 200), MaxBudget);
+  // Which relations have so many facts at one thing that they are given as names with their lines.
+  fanKeys = new Set();
+  const many = new Map<string, number>();
+  for (const i of r.items) if (fanSection(i.section) && i.rel !== 'unresolved' && !i.other_repository && !i.source && !i.said && !i.fields) many.set(fanKey(i), (many.get(fanKey(i)) ?? 0) + 1);
+  for (const [k, n] of many) if (n > FanMin) fanKeys.add(k);
   const out = [...revision(r.revision), ...knowledge(r.knowledge), ''];
   for (const n of r.not_found ?? []) out.push(`not found: ${n}`);
   for (const c of r.candidates ?? []) { out.push(`"${c.asked}" fits several things; nothing was guessed:`); for (const i of c.of.slice(0, 12)) out.push('  ' + line(i)); }
@@ -344,6 +415,7 @@ export function outcome(r: Reply): Outcome {
 }
 
 export function json(r: Reply, budget = DefaultBudget, withStale = false): string {
+  fanKeys = new Set();
   const { shown, left, branches, hidden } = chosen(r, Math.min(Math.max(budget, 200), MaxBudget), withStale);
   return JSON.stringify({ query: r.query, outcome: outcome(r), revision: r.revision, ...(r.knowledge ? { knowledge: r.knowledge } : {}), not_found: r.not_found, candidates: r.candidates, items: shown, totals: r.totals, not_shown: left,
     memory: Object.fromEntries(Memories.map(m => [m, r.items.filter(i => i.memory?.includes(m)).length])), not_shown_below: branches.size > 0 ? [...branches.values()] : undefined, stale_left_out: hidden.length > 0 ? { facts: hidden.length, files: [...new Set(hidden.map(i => i.file))] } : undefined, unconfirmed_left_out: r.unconfirmed_left_out, notes: r.notes });
