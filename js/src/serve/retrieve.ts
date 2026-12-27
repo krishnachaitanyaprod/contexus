@@ -234,7 +234,7 @@ const SaidChars = 700;
 export const EvidenceChars = 8000;
 /** A line of code longer than this (generated or minified) is cut, and said to be. */
 const CodeLineChars = 400;
-/** How many lines of a declaration `evidence` gives at once, and with full=true. What follows is asked for with from=. */
+/** How many lines of a declaration `evidence` gives at once (what follows is asked for with from=), and the most lines of a place asked for by its lines (file:from-to), or of a file at a commit with full=true. */
 export const EvidenceLines = 60, EvidenceLinesFull = 400;
 /** A file asked about as a file: how many of its commits are listed, and of how many files in one reply. */
 const HistoryCommits = 20, HistoryFiles = 3;
@@ -1495,21 +1495,22 @@ export class Retriever {
       if (e) {
         statement = `${e.kind} ${FromDocument.test(e.id) ? inQuotes(e.name) : e.name}`; file = e.file; basis = basisOf(e.provenance); doc = this.sourceOf(e.attrs);
         const start = e.line_start, end = e.line_end ?? e.line_start;
-        const page = part.full ? EvidenceLinesFull : EvidenceLines;
         const asked = at && !doc && start !== null && end !== null && e.file === at[1] && Number(at[2]) >= start && Number(at[2]) <= end ? Number(at[2]) : null;
         if (asked !== null && start !== null && end !== null) {
           // Asked by its line: that line (or those lines) and not the top of what it is in, which is named with its own lines.
-          const last = at![3] ? Math.max(asked, Number(at![3])) : asked;
-          from = asked; to = Math.min(last, asked + page);
+          // No further than the file goes.
+          const all = at![3] ? this.store.lines(at![1]) : null, fileEnd = all ? all.length - (all[all.length - 1] === '' ? 1 : 0) : Infinity;
+          const last = at![3] ? Math.max(asked, Math.min(Number(at![3]), fileEnd)) : asked;
+          from = asked; to = Math.min(last, asked + EvidenceLinesFull);
           if (e.kind !== 'module') statement += `, whose lines are ${start} to ${end}`;
           if (to < last) notes.push(`Lines ${from} to ${to} of the ${from} to ${last} asked for are shown. \`evidence id=${at![1]}:${to + 1}-${last}\` gives what follows.`);
         } else {
-          from = start; to = Math.min(end ?? 0, (start ?? 0) + page);
+          from = start; to = Math.min(end ?? 0, (start ?? 0) + EvidenceLines);
           if (!doc && start !== null && end !== null) {
             // What follows the part shown is asked for with from=, as for a long section of a document.
             const first = part.from !== undefined && part.from > start && part.from <= end ? part.from : start;
-            from = first; to = Math.min(end, first + page);
-            if (to < end || first > start) notes.push(`${e.kind} ${e.name} is lines ${start} to ${end}: lines ${from} to ${to} are shown.${to < end ? ` \`evidence id=${id} from=${to + 1}\` gives what follows${part.full ? '' : `, and full=true up to ${EvidenceLinesFull} lines at once`}.` : ''}`);
+            from = first; to = Math.min(end, first + EvidenceLines);
+            if (to < end || first > start) notes.push(`${e.kind} ${e.name} is lines ${start} to ${end}: lines ${from} to ${to} are shown.${to < end ? ` \`evidence id=${id} from=${to + 1}\` gives what follows.` : ''}`);
           }
         }
       }
