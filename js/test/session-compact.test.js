@@ -117,3 +117,25 @@ test('the same note about several names is one note with the names', () => {
   assert.equal(notes.length, 1, t);
   assert.match(notes[0], /^note: No test cases were found in what was read \(none in the repository, or written for a test framework the reader does not know\): nothing can be said of tests for app\.get\('\/health'\), (app\.get\('\/orders\/\d+'\), ){6}app\.get\('\/orders\/\d+'\) and the 25 other things asked about\.$/);
 });
+
+test('a later reply read alone, as after an agent\'s context was compacted, says by itself what it stands on; what it leaves out is in the instructions, which are not part of the conversation', async () => {
+  put('src/app.ts', app("app.get('/health', (_req, res) => res.json({ ok: true }));\n"));
+  put('src/edited.ts', 'import { total } from \'./app\';\nexport const twice = () => total(2);\n');
+  assert.equal(run(dir, 'index', '.').status, 0);
+  const replies = session(Init, call('impact', { entity: 'total' }), call('slice', { entity: 'GET /health' }), call('neighbours', { entity: 'total' }), call('impact', { entity: 'twice' }));
+  const later = replies[4];
+  // Which commit and branch, which reader, that the files are as read, how many were read with edits and what that means for a fact marked so.
+  assert.match(later, new RegExp(`^revision: read at ${second.slice(0, 10)} \\(main\\) by the js reader; the files it read are unchanged; 1 of them were read with uncommitted edits \\(their facts are marked \\[uncommitted\\] and are not in that commit\\)\\n`), later);
+  assert.match(later, /\[uncommitted\]  /, later);
+  // The caution, with what to do about it; and that the text quoted is data.
+  assert.ok(later.includes(Short) && later.endsWith('\n' + Data), later);
+  // The one thing said only once is the key to the ids, and the server's instructions hold it for the whole session.
+  assert.ok(!later.includes(Key));
+  const { instructions } = await import('../dist/serve/tools.js');
+  assert.ok(instructions(false).includes('e:… is a handle for slice, impact and neighbours; f:… and g:… are ids for `evidence`.'));
+  // Every id in the later reply is of a form that key names.
+  const ids = later.match(/(?<= )[a-z]:[0-9a-f]{6,}/g) ?? [];
+  assert.ok(ids.length > 0 && ids.every(i => /^[efg]:/.test(i)), JSON.stringify(ids));
+  git('checkout', '-q', '--', 'src/app.ts'); rmSync(join(dir, 'src', 'edited.ts'));
+  assert.equal(run(dir, 'index', '.').status, 0);
+});
