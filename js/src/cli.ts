@@ -408,10 +408,20 @@ async function read(root: string, o: { json: boolean; force: boolean; build: boo
       // The other readers are asked which build they are: a part written by another build is read again.
       const builds = (kept.engine ?? '').split('+').filter(e => kept.schema_version === harvest.MergedSchema && e.length > 0);
       const otherBuild = builds.filter(e => !kept.pipeline_version.split(', ').includes(harvest.pipelineNow([e])));
-      const more = kept.not_read !== undefined || (!builds.includes('dotnet') && harvest.hasDotnet(root));
+      // Code the last read left unread because its reader was not on this machine is tried again once that reader is
+      // here; while it is not, reading again would give the same store, and the same is said without reading.
+      let unread: { engine: string; why: string }[] = [];
+      try { unread = JSON.parse(kept.not_read ?? '[]') as { engine: string; why: string }[]; } catch { /* none recorded */ }
+      const here = (e: string) => !harvest.pipelineNow([e]).endsWith('@not installed');
+      const more = unread.some(n => here(n.engine)) || (kept.not_read === undefined && !builds.includes('dotnet') && harvest.hasDotnet(root));
       if (stale === null && otherBuild.length === 0 && !more) {
-        if (json) say(JSON.stringify({ up_to_date: true, wrote: null }));
-        else say('Nothing changed since the last read: the context is up to date. To read everything again anyway: contexus index --force');
+        if (json) say(JSON.stringify({ up_to_date: true, wrote: null, ...(unread.length > 0 ? { not_read: unread } : {}) }));
+        else {
+          // Never "up to date" with code left unread.
+          say(unread.length === 0 ? 'Nothing changed since the last read: the context is up to date. To read everything again anyway: contexus index --force'
+            : 'Nothing changed since the last read, and the code it left unread still cannot be read here: nothing was read again. To read everything again anyway: contexus index --force');
+          for (const n of unread) say(`Not read: ${n.engine === 'dotnet' ? 'the C# and Visual Basic code here' : `the ${n.engine} code here`}, because ${n.why}. What is in .ctx/ is the rest of the repository only.`);
+        }
         return 0;
       }
       if (kept.schema_version === harvest.MergedSchema && !more) only = [...new Set([...(stale?.engines ?? []), ...otherBuild])];

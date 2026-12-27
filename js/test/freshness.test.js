@@ -375,3 +375,39 @@ test('.NET: a store read with the build is not replaced by a read in the backgro
   assert.ok(taken(dir).files.includes('App/B.cs'));
   same(dir, [], more);
 });
+
+test('code whose reader is not on this machine is not a reason to read again, until the reader is there', () => {
+  const dir = shop('mixed');
+  put(dir, 'tools/Report/Report.csproj', '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>\n');
+  put(dir, 'tools/Report/Report.cs', 'namespace Report; public class Totals { public int Sum(int a, int b) => a + b; }\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'a tool in C#');
+  // No .NET reader: the JavaScript is read and the C# is said to be unread.
+  assert.match(index(dir), /Not read: the C# and Visual Basic code here, because the \.NET reader was not found/);
+  const was = identity(dir);
+  for (let n = 0; n < 3; n++) {
+    const out = index(dir);
+    assert.match(out, /Nothing changed since the last read, and the code it left unread still cannot be read here: nothing was read again/);
+    assert.doesNotMatch(out, /up to date/);
+    assert.match(out, /Not read: the C# and Visual Basic code here/, 'what was left unread is still said');
+    assert.equal(identity(dir), was, 'the store was written again');
+  }
+  const j = JSON.parse(run(dir, ['index', '.', '--json']).stdout);
+  assert.equal(j.up_to_date, true);
+  assert.equal(j.not_read[0].engine, 'dotnet');
+  same(dir, []);
+  // A change to the JavaScript is still read, with the C# still unread.
+  put(dir, 'src/extra.ts', 'export function extra() { return 1; }\n');
+  assert.match(index(dir), /Not read: the C# and Visual Basic code here/);
+  assert.ok(taken(dir).files.includes('src/extra.ts'));
+  assert.match(index(dir), /Nothing changed since the last read/);
+  if (!dotnetReader) return;
+  // The reader is installed: the next index that is asked for reads the C#, with nothing else changed.
+  const more = { CONTEXUS_DOTNET: dotnetReader };
+  const out = index(dir, more);
+  assert.match(out, /Reading the \.NET code/);
+  assert.doesNotMatch(out, /Not read:/);
+  assert.ok(taken(dir).files.includes('tools/Report/Report.cs'));
+  assert.equal(taken(dir).meta.not_read, undefined);
+  assert.match(index(dir, more), /Nothing changed since the last read/);
+  same(dir, [], more);
+});

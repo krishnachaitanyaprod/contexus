@@ -432,8 +432,11 @@ test('C# code with no .NET reader on the machine is said to be unread, and the r
   assert.match(meta('engine'), /\njs\n?$/);
   assert.match(meta('not_read'), /"engine":"dotnet"/);
   assert.deepEqual(readdirSync(join(dir, '.ctx', 'parts')), ['js.db.gz']);
-  // Said again by every index until the code is read: never "up to date" with code left unread.
-  assert.doesNotMatch(withReader(dir, 'none', 'index', '.').stdout, /^Nothing changed/);
+  // Said again by every index until the code is read: never "up to date" with code left unread. Nothing is read
+  // again for it while the reader is still not here (freshness.test.js).
+  const again = withReader(dir, 'none', 'index', '.').stdout;
+  assert.doesNotMatch(again, /up to date/);
+  assert.match(again, /Not read: the C# and Visual Basic code here, because the \.NET reader was not found on this machine/);
   const j = JSON.parse(withReader(dir, 'none', 'index', '.', '--json').stdout);
   assert.equal(j.not_read[0].engine, 'dotnet');
 });
