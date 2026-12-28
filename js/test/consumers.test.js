@@ -48,9 +48,16 @@ test('asked who consumes a message, the handlers elsewhere are given from the li
     for (const i of found) for (const k of ['does', 'carries', 'handed_on', 'fields']) assert.equal(i.other_repository[k], undefined, k);
 
     const text = ask('neighbours', 'entity=order.paid', 'relations=consumes', 'direction=in');
-    assert.match(text, /catalog: OrderPaidHandler\.Handle {2}src\/catalog\/OrderPaidHandler\.cs:8 {2}registered src\/catalog\/Extensions\.cs:33 \(AddSubscription\) {2}\[same message; handler inferred; their context: commit abc1234/);
-    assert.match(text, /webapp: .*registration: none seen there {2}\[possible match, by the name of the message class/);
-    assert.match(text, /legacy: .*registration: not recorded/);
+    // Each consumer on lines of its own: the handler, where it is registered, what its context is of.
+    assert.match(text, /\n {2}catalog {2}OrderPaidHandler\.Handle\n {4}handler {8}src\/catalog\/OrderPaidHandler\.cs:8\n {4}registered at {2}src\/catalog\/Extensions\.cs:33 \(AddSubscription\)\n {4}context {8}commit abc1234/);
+    assert.match(text, /\n {2}webapp {2}OrderPaidHandler\.Handle\n.*\n {4}registered at {2}none seen there\n/);
+    assert.match(text, /\n {2}legacy {2}OrderPaidHandler\.Handle\n.*\n {4}registered at {2}not recorded\n/);
+    // What a registration line is, why one is not recorded and how sure each match is are said once, the matches by what they share.
+    assert.equal(text.split("the registration call in that repository's code").length, 2);
+    assert.equal(text.split('from before registrations were read').length, 2);
+    assert.match(text, /match of handler to this message \(catalog, legacy\): the same message; handler inferred\n/);
+    assert.match(text, /match of handler to this message \(webapp\): possible, by the name of the message class; handler inferred\n/);
+    assert.equal(text.split('handler inferred').length, 3);
     assert.doesNotMatch(text, /members read there|Stock|OrderPaid\.Total|Logger\.Log/);
     assert.match(text, /Sent from here at src\/app\.js:3\..*`impact entity=order\.paid`/);
     // Asked for everything one step away, they are there too, beside the fact of the sending itself.
@@ -75,6 +82,14 @@ test('asked who consumes a message, the handlers elsewhere are given from the li
     const odd = JSON.parse(ask('neighbours', 'entity=order.paid', 'relations=consumes', 'direction=in', 'format=json')).items[0].other_repository;
     assert.deepEqual(odd.registered, []);
     assert.equal(odd.registrations_recorded, false);
-    assert.match(ask('neighbours', 'entity=order.paid', 'relations=consumes', 'direction=in'), /registration: not recorded/);
+    const oddText = ask('neighbours', 'entity=order.paid', 'relations=consumes', 'direction=in');
+    assert.match(oddText, /registered at {2}not recorded\n/);
+    assert.match(oddText, /match of handler to this message: the same message; handler inferred/);
+    // A registration the other reader worked out says so, on its line and once under the list.
+    write([there('catalog', { registrations_recorded: true, registered: [{ in: 'X.Y', file: 'src/catalog/Extensions.cs', line: 33, how: 'AddSubscription', inferred: true, when: 'options.Enabled' }] }), there('webapp', { exact: true, registrations_recorded: true, registered: [{ in: 'X.Y', file: 'src/webapp/Extensions.cs', line: 12 }] })]);
+    const worked = ask('neighbours', 'entity=order.paid', 'relations=consumes', 'direction=in');
+    assert.match(worked, /registered at {2}src\/catalog\/Extensions\.cs:33 \(AddSubscription, inferred, when options\.Enabled\)\n/);
+    assert.match(worked, /registered at {2}src\/webapp\/Extensions\.cs:12\n/);
+    assert.match(worked, /registered at: the registration call in that repository's code; \(inferred\) where/);
   } finally { rmSync(work, { recursive: true, force: true }); }
 });

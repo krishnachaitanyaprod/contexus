@@ -1,5 +1,5 @@
 // Presentation only: the same reply as compact text or as JSON, cut to a size. Nothing is decided here.
-import { Documents, Item, Memories, Memory, Reply, Retriever, inQuotes, quoted, short } from './retrieve.js';
+import { ConsumedElsewhere, Documents, Item, Memories, Memory, Reply, Retriever, inQuotes, quoted, short } from './retrieve.js';
 import type { Knowledge } from '../knowledge/overlay.js';
 import { Revision } from './store.js';
 import * as session from './session.js';
@@ -163,10 +163,38 @@ function registration(o: NonNullable<Item['other_repository']>): string {
   return o.registrations_recorded ? 'registration: none seen there' : 'registration: not recorded (their context or the link is from before registrations were read: index there, link again)';
 }
 
-/** One consumer in another repository, in one line: the service, its handler with file and line, where it is registered, how sure the match is and what its context is of. */
+/** How sure it is that a handler elsewhere receives this message: said once for the consumers it holds for. */
+const matchOf = (o: NonNullable<Item['other_repository']>) => `${o.exact ? 'the same message' : 'possible, by the name of the message class'}${o.inferred ? '; handler inferred' : ''}`;
+/** What another repository's context is of, and whether it can be told to have changed. */
+const snapshot = (i: Item, o: NonNullable<Item['other_repository']>) => `${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''}${i.state === 'stale' ? '; STALE' : ''}`;
+
+/** One consumer in another repository, in one line: what a consumer costs of the budget is counted on this. */
 function consumer(i: Item, o: NonNullable<Item['other_repository']>): string {
-  const sure = `${o.exact ? 'same message' : 'possible match, by the name of the message class'}${o.inferred ? '; handler inferred' : ''}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''}${i.state === 'stale' ? '; STALE' : ''}`;
-  return `${o.service}: ${short(o.member)}  ${o.file ?? 'no file'}${o.line ? `:${o.line}` : ''}  ${registration(o)}  [${sure}]`;
+  return `${o.service}: ${short(o.member)}  ${o.file ?? 'no file'}${o.line ? `:${o.line}` : ''}  ${registration(o)}  [${matchOf(o)}; their context: ${snapshot(i, o)}]`;
+}
+
+/**
+ * The consumers of a message in other repositories: each with its handler, where it is registered and what its
+ * context is of, on lines of their own; then, once, what a registration line is and how sure the matches are.
+ */
+function consumers(mine: Item[], out: string[]): void {
+  const said = mine.filter(i => i.other_repository);
+  for (const i of said) {
+    const o = i.other_repository!, g = o.registered ?? [];
+    out.push(`  ${o.service}  ${short(o.member)}`);
+    out.push(`    handler        ${o.file ?? 'no file'}${o.line ? `:${o.line}` : ''}`);
+    out.push(`    registered at  ${g.length > 0 ? `${g.map(r => `${r.file}:${r.line}${r.how || r.inferred || r.when ? ` (${[r.how, r.inferred ? 'inferred' : '', r.when ? `when ${r.when}` : ''].filter(Boolean).join(', ')})` : ''}`).join(', ')}${o.registered_more ? ` and ${o.registered_more} more` : ''}` : o.registrations_recorded ? 'none seen there' : 'not recorded'}`);
+    out.push(`    context        ${snapshot(i, o)}`);
+  }
+  const some = (f: (o: NonNullable<Item['other_repository']>) => boolean) => said.some(i => f(i.other_repository!));
+  if (some(o => (o.registered?.length ?? 0) > 0))
+    out.push(`  registered at: the registration call in that repository's code${some(o => (o.registered ?? []).some(r => r.inferred)) ? '; (inferred) where its bus library did not resolve and the call was read from its words' : ''}`);
+  if (some(o => !o.registered?.length && !o.registrations_recorded))
+    out.push('  not recorded: their context or the link is from before registrations were read (index there, link again)');
+  const by = new Map<string, string[]>();
+  for (const i of said) { const m = matchOf(i.other_repository!); (by.get(m) ?? by.set(m, []).get(m)!).push(i.other_repository!.service); }
+  for (const [m, who] of by)
+    out.push(`  match of handler to this message${by.size === 1 ? (who.length > 1 ? `, all ${who.length}` : '') : ` (${who.join(', ')})`}: ${m}`);
 }
 
 const Role = { caller: 'called by', sender: 'sent by (not a consumer)', callee: 'answered by', receiver: 'received by' } as const;
@@ -385,6 +413,7 @@ function sectionsOf(shown: Item[], left: Record<string, number>, out: string[]):
     const mine = shown.filter(i => i.section === s);
     out.push(`${s === 'steps' ? 'steps (calls on the way down, in the order of the code; a line that starts with : is in the file named above it; `slice <handle>` gives one branch)' : s} (${mine.length}${left[s] ? ` of ${mine.length + left[s]}` : ''})`);
     if (s === 'steps') mine.forEach((i, k) => out.push('  ' + step(i, k > 0 && mine[k - 1].file === i.file)));
+    else if (s === ConsumedElsewhere) consumers(mine, out);
     else if (Grouped.has(s)) grouped(mine, out);
     else {
       const fans = new Map<string, Item[]>();
