@@ -371,7 +371,9 @@ function linksJson(services: Service[], hits: Hit[], unmatched: Door[]): string 
     links.push({ dir: out ? 'out' : 'in', kind: h.call.kind, exact: h.exact, ...(h.otherHost ? { host_names_another: h.otherHost } : {}), here: side(out ? h.call : h.serve),
       there: { service: other.name, ...side(theirs), ...(theirs.does?.length ? { does: theirs.does, does_more: theirs.does_more } : {}),
         ...(theirs.reads_recorded ? { reads_recorded: true } : {}), ...(theirs.carries?.length ? { carries: theirs.carries, carries_more: theirs.carries_more } : {}),
-        ...(theirs.handed_on?.length ? { handed_on: theirs.handed_on } : {}) },
+        ...(theirs.handed_on?.length ? { handed_on: theirs.handed_on } : {}),
+        // Where the other side registers its handler for the message, as its boundary file says; and whether its reader records that at all.
+        ...(theirs.registrations_recorded ? { registrations_recorded: true } : {}), ...(theirs.registered?.length ? { registered: theirs.registered, registered_more: theirs.registered_more } : {}) },
       // The fields each side's reader saw, side by side: what differs, how names were compared, what was not seen.
       ...(fieldsSaid(h).length > 0 ? { fields: fieldsSaid(h) } : {}) });
   }
@@ -445,7 +447,8 @@ export function label(d: Door): string {
 }
 
 function site(d: Door, s: Service): string {
-  return `\`${d.member.length > 0 ? d.member : '?'}\`` + (d.file === null ? '' : ` (\`${d.file}:${d.line}\`${s.self ? '' : ` in ${s.name}`})`);
+  return `\`${d.member.length > 0 ? d.member : '?'}\`` + (d.file === null ? '' : ` (\`${d.file}:${d.line}\`${s.self ? '' : ` in ${s.name}`})`) +
+    (d.registered?.length ? `, registered at ${d.registered.map(r => `\`${r.file}:${r.line}\``).join(', ')}${d.registered_more ? ` and ${d.registered_more} more` : ''}` : '');
 }
 
 function pageText(self: Service, services: Service[], hits: Hit[], unmatched: Door[], external: Set<string>): string {

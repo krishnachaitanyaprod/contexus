@@ -30,6 +30,15 @@ export interface Door {
   handed_on?: { to: string; file?: string; line?: number }[];
   /** A member of what comes in whose name on the wire is written in the code: member -> wire name. */
   wire?: Record<string, string>;
+  /**
+   * For a handler of a message: where the code registers it for that message (bus.AddSubscription<Message, Handler>()),
+   * each with the method the registration is written in and the line of the call itself. Only a registration the reader
+   * recognised as one: a line that merely names the message and the handler together is not here.
+   */
+  registered?: Registration[];
+  registered_more?: number;
+  /** True when the reader that wrote the door records registrations: only then does an empty list say that none was seen. */
+  registrations_recorded?: boolean;
   /** For a call: the fields of the body or message given there, and the fields read from the answer. `_open`: not seen whole. */
   sends?: string[]; sends_named?: string; sends_wire?: Record<string, string>; sends_open?: boolean; sends_type?: string;
   reads?: string[]; reads_open?: boolean;
@@ -60,6 +69,29 @@ export function fieldsOf(a: Record<string, unknown>, dir: string): Partial<Door>
     const pairs = Object.entries(v as Record<string, unknown>).filter(([n, w]) => fieldName(n) && fieldName(w)).sort((x, y) => ordinal(x[0], y[0])).slice(0, MostFields) as [string, string][];
     if (pairs.length > 0) out[k] = Object.fromEntries(pairs);
   }
+  return out;
+}
+
+/** in: the method the registration is written in. how: the call that makes it (AddSubscription). when: the condition it is under. */
+export interface Registration { in: string; file: string; line: number; how?: string; when?: string; inferred?: boolean }
+const MostRegistrations = 4;
+
+/** Registrations from a file another repository wrote: only what has the right shape is taken. */
+function registrationsOf(o: Record<string, unknown>): Partial<Door> {
+  const out: Partial<Door> = {};
+  if (o.registrations_recorded === true) out.registrations_recorded = true;
+  if (!Array.isArray(o.registered)) return out;
+  const list: Registration[] = [];
+  for (const x of o.registered) {
+    if (list.length >= MostRegistrations) break;
+    if (typeof x !== 'object' || x === null || Array.isArray(x)) continue;
+    const r = x as Record<string, unknown>;
+    const file = clean(typeof r.file === 'string' ? r.file : ''), line = typeof r.line === 'number' && Number.isInteger(r.line) && r.line > 0 ? r.line : null;
+    if (file.length === 0 || line === null) continue;
+    const how = clean(typeof r.how === 'string' ? r.how : '', 60), when = clean(typeof r.when === 'string' ? r.when : '', 160);
+    list.push({ in: clean(typeof r.in === 'string' ? r.in : ''), file, line, how: how.length > 0 ? how : undefined, when: when.length > 0 ? when : undefined, inferred: r.inferred === true || undefined });
+  }
+  if (list.length > 0) { out.registered = list; if (typeof o.registered_more === 'number' && Number.isInteger(o.registered_more) && o.registered_more > 0) out.registered_more = o.registered_more; }
   return out;
 }
 
@@ -187,7 +219,7 @@ export function recordsReads(meta: Record<string, string> | undefined): boolean 
   return meta.engine === 'dotnet';
 }
 
-export function doorsOf(facts: Facts, reads: boolean | ((e: Edge) => boolean) = false): Door[] {
+export function doorsOf(facts: Facts, reads: boolean | ((e: Edge) => boolean) = false, registrations: boolean | ((e: Edge) => boolean) = false): Door[] {
   const seen = new Map<string, Door>();
   const from = new Map<string, Edge[]>();
   const ownerOf = new Map<string, string>();
@@ -195,9 +227,25 @@ export function doorsOf(facts: Facts, reads: boolean | ((e: Edge) => boolean) = 
     (from.get(e.src) ?? from.set(e.src, []).get(e.src)!).push(e);
     if (e.rel === 'has_member' && !ownerOf.has(e.dst)) ownerOf.set(e.dst, e.src);
   }
+  // Where a handler's class is registered for a message: by message and class.
+  const registered = new Map<string, Edge[]>();
+  for (const e of facts.edges.values())
+    if (e.rel === 'subscribes' && !e.attrs.test && typeof e.attrs.subscriber === 'string' && e.file !== null && e.line !== null) {
+      const k = `${e.dst}\n${e.attrs.subscriber}`;
+      (registered.get(k) ?? registered.set(k, []).get(k)!).push(e);
+    }
   for (const e of facts.edges.values()) {
     const d = doorOf(facts, e);
     if (!d) continue;
+    if (e.rel === 'consumes' && d.kind === 'message' && (typeof registrations === 'function' ? registrations(e) : registrations)) {
+      d.registrations_recorded = true;
+      const all = (registered.get(`${e.dst}\n${ownerOf.get(e.src) ?? ''}`) ?? []).sort((a, b) => ordinal(a.file, b.file) || (a.line ?? 0) - (b.line ?? 0) || ordinal(a.src, b.src));
+      if (all.length > 0) {
+        d.registered = all.slice(0, MostRegistrations).map(r => ({ in: facts.entities.get(r.src)?.name ?? '', file: r.file!, line: r.line!,
+          how: typeof r.attrs.how === 'string' ? r.attrs.how : undefined, when: typeof r.attrs.when === 'string' ? r.attrs.when : undefined, inferred: r.provenance === 'inferred' || undefined }));
+        if (all.length > MostRegistrations) d.registered_more = all.length - MostRegistrations;
+      }
+    }
     if (d.dir === 'serves') Object.assign(d, doesOf(facts, e, d.kind, from, ownerOf, typeof reads === 'function' ? reads(e) : reads));
     // One door from two edges keeps the fuller account.
     const had = seen.get(doorKey(d));
@@ -251,6 +299,8 @@ export function json(doors: Door[]): string {
     if (d.top && d.top.length > 0 && o.carries) o.top = d.top;
     if (d.handed_on && d.handed_on.length > 0) o.handed_on = d.handed_on;
     if (d.does && d.does.length > 0) { o.does = d.does; if (d.does_more) o.does_more = d.does_more; }
+    if (d.registrations_recorded) o.registrations_recorded = true;
+    if (d.registered && d.registered.length > 0) { o.registered = d.registered; if (d.registered_more) o.registered_more = d.registered_more; }
     for (const k of [...FieldLists, ...FieldFlags, ...FieldWords, ...FieldMaps]) if (d[k] !== undefined) o[k] = d[k];
     (d.dir === 'serves' ? out.serves : out.calls).push(o);
   }
@@ -266,6 +316,7 @@ export function note(d: Door): string {
     d.host !== null ? `host ${d.host}` : null,
     d.partial ? 'a prefix may come in front' : null,
     d.inferred && !d.partial ? 'worked out, not written in the code' : null,
+    d.registered && d.registered.length > 0 ? `registered at ${d.registered.map(r => `${r.file}:${r.line}`).join(', ')}${d.registered_more ? ` and ${d.registered_more} more` : ''}` : null,
   ].filter(x => x !== null).join('; ');
 }
 
@@ -347,6 +398,7 @@ export function parse(text: string): Door[] {
       if (does.length > 0) { door.does = does; if (typeof o.does_more === 'number' && Number.isInteger(o.does_more) && o.does_more > 0) door.does_more = o.does_more; }
       if (o.reads_recorded === true) door.reads_recorded = true;
       Object.assign(door, fieldsOf(o, dir));
+      if (dir === 'serves') Object.assign(door, registrationsOf(o));
       if (Array.isArray(o.carries)) {
         const c = o.carries.filter((x): x is string => typeof x === 'string').map(x => clean(x, 120)).filter(x => x.length > 0).slice(0, 40);
         if (c.length > 0) { door.carries = c; if (typeof o.carries_more === 'number' && Number.isInteger(o.carries_more) && o.carries_more > 0) door.carries_more = o.carries_more; }

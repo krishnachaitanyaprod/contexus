@@ -52,7 +52,8 @@ export function doors(facts: Facts, meta: load.Meta): boundary.Door[] {
   const parts = partsOf(meta);
   const reads = new Set(Object.entries(parts).filter(([, p]) => p.records.includes('member_reads')).map(([e]) => e));
   const whole = Object.keys(parts).length === 1 ? Object.keys(parts)[0] : null;
-  return boundary.doorsOf(facts, e => (e.engine ?? whole ?? '').split(',').some(x => reads.has(x)));
+  const registrations = new Set(Object.entries(parts).filter(([, p]) => p.records.includes('subscriptions')).map(([e]) => e));
+  return boundary.doorsOf(facts, e => (e.engine ?? whole ?? '').split(',').some(x => reads.has(x)), e => (e.engine ?? whole ?? '').split(',').some(x => registrations.has(x)));
 }
 
 /** The engines that wrote .ctx/store.db here, or null when there is none. */
