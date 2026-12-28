@@ -103,6 +103,7 @@ line the rule read, which is not always a line of the subject.
 | `event.subscription` | .NET | `calls` | Raising the event runs the method subscribed to it. Cited: where the event is raised; the subscription is in attrs.via. |
 | `mediator.handler` | .NET | `calls` | A request sent through a mediator runs the handler written for its type. Cited: the send. |
 | `mediator.pipeline-behaviour` | .NET | `calls` | A pipeline behaviour runs around every request sent. Cited: the send. |
+| `mediator.behaviour-registration` | .NET | `registered_as` | A pipeline behaviour named in a registration (AddOpenBehavior, AddBehavior) that the compiler could not bind because MediatR's package was not loaded: the class named is of the repository and implements IPipelineBehavior. Registered as itself, since the interface is not there to point at. Cited: the registration. |
 | `mediator.request-created-not-followed` | .NET | `calls` | The request is created here and the reader did not follow where it is sent: its handler is taken to run. |
 | `bus.wrapper` | .NET | `publishes` | The message is sent through a method of the repository that wraps a bus. Cited: the call of the wrapper. |
 | `bus.own-wrapper` | .NET | `publishes, consumes` | The bus is one the repository wrote itself. |

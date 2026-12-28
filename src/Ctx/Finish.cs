@@ -338,6 +338,9 @@ public sealed partial class CoreReader
         // The schema a context gives the tables that name none (HasDefaultSchema), when its code names one and only one.
         var defaultSchemas = Of("default-schema").Where(x => x.N.A != null).GroupBy(x => IdOf(x.N.A!.OriginalDefinition), StringComparer.Ordinal)
             .Where(g => g.Select(x => x.N.Text).Distinct(StringComparer.Ordinal).Count() == 1).ToDictionary(g => g.Key, g => g.First().N.Text!, StringComparer.Ordinal);
+        // Columns the model configuration names (Property(...).HasColumnName(...)), by the class they are of, in the order written.
+        var fluentColumns = Of("column").Where(x => x.N.A != null).OrderBy(x => x.N.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(x => x.N.Location.SourceSpan.Start)
+            .ToLookup(x => IdOf(x.N.A!.OriginalDefinition), x => x.N, StringComparer.Ordinal);
         var mapped = new Dictionary<string, string>(StringComparer.Ordinal); // row type id -> table id
         var rows = new List<INamedTypeSymbol>();
         void Map(INamedTypeSymbol row, string fallback, string? file, int? line, string? context, string? property, string? defaultSchema = null)
@@ -364,7 +367,7 @@ public sealed partial class CoreReader
             if (namedAt.ContainsKey(id)) edge.Attrs["named_by"] = "ToTable";
             if (context != null) edge.Attrs["context"] = context;
             if (property != null) edge.Attrs["property"] = property;
-            var columns = Columns(row);
+            var columns = Columns(row, fluentColumns[id]);
             if (columns.Count > 0) table.Attrs["columns"] = columns;
         }
         foreach (var (context, set, row) in _dbSets.OrderBy(d => IdOf(d.Set), StringComparer.Ordinal))
@@ -442,6 +445,7 @@ public sealed partial class CoreReader
         // Where each options class is filled, and by which method: each application binds its own.
         var bindSites = new List<(string Options, string Section, string By, string File, int Line)>();
         var ruleSets = new Dictionary<(string Validator, string Request), (string File, int Line, bool Test, List<string> Rules)>();
+        var behaviourSites = new List<(Edge Edge, Note N, string In, bool Test)>();
         foreach (var (n, test) in notes)
         {
             if (Site(n.Owner, n.Location) is not var (file, line, src)) continue;
@@ -459,6 +463,19 @@ public sealed partial class CoreReader
                     if (n.More is [var when]) reg.Attrs["when"] = when;
                     if (n.Key != null) reg.Attrs["key"] = n.Key;
                     if (n.Flag) reg.Attrs["only_if_none"] = true;
+                    if (n.B!.Name == "IPipelineBehavior") behaviourSites.Add((reg, n, src, test));
+                    break;
+                case "behaviour-register":
+                    // A MediatR pipeline behaviour the code registers by name. Without MediatR's package the interface it is asked for
+                    // by is not there to point at: the class is then registered as itself, and the fact is marked as read from the words.
+                    if (!InRepo(Canon(n.A!)) || Target(n.A!, allowSystem: true) is not { } behaviour) break;
+                    var askedFor = n.B != null ? Target(n.B, allowSystem: true) : null;
+                    var wraps = facts.Edge(behaviour, "registered_as", askedFor ?? behaviour, file, line, n.Flag ? "inferred" : "parsed");
+                    if (n.Flag) wraps.Rule("mediator.behaviour-registration");
+                    wraps.Attrs["lifetime"] = n.Text;
+                    wraps.Attrs["in"] = facts.Entities[src].Name;
+                    if (n.More is [var only]) wraps.Attrs["when"] = only;
+                    behaviourSites.Add((wraps, n, src, test));
                     break;
                 case "table-use":
                     var row = (INamedTypeSymbol)n.A!.OriginalDefinition;
@@ -531,7 +548,7 @@ public sealed partial class CoreReader
                     {
                         var repoUse = facts.Edge(src, n.Flag ? "writes_table" : "reads_table", kept, file, line, "inferred").Rule("ef.repository-call");
                         if (n.Flag && BodyNotes.Conditional(n.Location)) repoUse.Attrs["cond"] = true;
-                        repoUse.Attrs["via"] = n.Extra!.StartsWith("Set<", StringComparison.Ordinal) ? $"Entity Framework, read from the words {n.Extra}"
+                        repoUse.Attrs["via"] = n.Extra!.StartsWith("Set<", StringComparison.Ordinal) || n.Extra.StartsWith("Find<", StringComparison.Ordinal) || n.Extra.StartsWith("FindAsync<", StringComparison.Ordinal) ? $"Entity Framework, read from the words {n.Extra}"
                             : $"the repository call {n.Extra}{(unmapped ? $" (no table mapping found: named after the class {kept_row.Name})" : "")}";
                         if (n.Flag && OpOf(n.Extra[(n.Extra.LastIndexOf('.') + 1)..]) is { } repoOp) { repoUse.Attrs["op"] = repoOp; Soft(repoUse, kept_row); }
                         if (n.Flag && BodyNotes.InCatch(n.Location)) repoUse.Attrs["on_failure"] = true;
@@ -655,6 +672,21 @@ public sealed partial class CoreReader
                     // WaitFor only orders the start; WithReference hands the address over.
                     facts.Edge(AppPart(n.Text!, null, null, null).Id, n.Flag ? "waits_for" : "uses_resource", AppPart(n.Extra!, null, null, null).Id, file, line);
                     break;
+            }
+        }
+        // MediatR runs its behaviours in the order they are registered, the first outermost. The order is said only when the code
+        // settles it: every registration of the assembly in one method, none under a condition.
+        foreach (var g in behaviourSites.GroupBy(b => (b.N.Owner.ContainingAssembly?.Name, b.Test)))
+        {
+            var inOrder = g.OrderBy(b => b.N.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(b => b.N.Location.SourceSpan.Start).ToList();
+            var settled = inOrder.Select(b => b.In).Distinct(StringComparer.Ordinal).Count() == 1 && inOrder.All(b => b.N.More == null && !BodyNotes.Conditional(b.N.Location));
+            for (var k = 0; k < inOrder.Count; k++)
+            {
+                var e = inOrder[k].Edge;
+                e.Attrs["behaviour"] = "MediatR"; // every one registered runs, where of other registrations for one type the last is handed out
+                if (settled) e.Attrs["order"] = k + 1;
+                e.Attrs["how"] = settled ? $"MediatR pipeline behaviour, {k + 1} of {inOrder.Count} in the order they are registered, the first outermost"
+                    : "MediatR pipeline behaviour; the order is not settled by the code read: registered in more than one method, or under a condition";
             }
         }
         NamedAfterType(notes);
@@ -997,9 +1029,9 @@ public sealed partial class CoreReader
     }
 
     /// <summary>The columns a mapped class says its table has: "Id: int (key)", "Name: string (max 100)".</summary>
-    static List<string> Columns(INamedTypeSymbol row)
+    static List<string> Columns(INamedTypeSymbol row, IEnumerable<Note>? configured = null)
     {
-        var list = new List<string>();
+        var list = new List<(string Property, string Column, string? Type, List<string> Notes)>();
         foreach (var p in Properties(row).Where(p => IsColumn(p.Type) && p.SetMethod != null))
         {
             var attrs = p.GetAttributes().Where(a => a.AttributeClass != null).ToList();
@@ -1008,10 +1040,32 @@ public sealed partial class CoreReader
             if (attrs.Any(a => AttrName(a) == "Key") || p.Name.Equals("Id", StringComparison.OrdinalIgnoreCase) || p.Name.Equals(row.Name + "Id", StringComparison.OrdinalIgnoreCase)) notes.Add("key");
             if (attrs.Any(a => AttrName(a) == "Required")) notes.Add("required");
             if (attrs.FirstOrDefault(a => AttrName(a) is "MaxLength" or "StringLength") is { ConstructorArguments: [{ Value: int max }, ..] }) notes.Add($"max {max}");
-            if (column != p.Name) notes.Add($"property {p.Name}");
-            list.Add($"{column}: {p.Type.ToDisplayString(Short)}{(notes.Count > 0 ? $" ({string.Join(", ", notes)})" : "")}");
+            list.Add((p.Name, column, p.Type.ToDisplayString(Short), notes));
         }
-        return list;
+        // What the model configuration says of a column: its name, its length, that it is required; and the columns it names
+        // that no public property with a setter gives: a field, a property without a setter, one the class does not have.
+        foreach (var n in configured ?? [])
+        {
+            var at = list.FindIndex(x => x.Property == n.Text);
+            if (at < 0)
+            {
+                ISymbol? member = null;
+                for (var b = row; b != null && member == null; b = b.BaseType) member = b.GetMembers(n.Text!).FirstOrDefault(m => m is IFieldSymbol or IPropertySymbol);
+                var type = n.Key ?? (member switch { IFieldSymbol f => f.Type, IPropertySymbol p => p.Type, _ => null })?.ToDisplayString(Short);
+                list.Add((n.Text!, n.Text!, type, [member switch { IFieldSymbol => $"field {n.Text}", null => "not a member of the class", _ => "" }]));
+                at = list.Count - 1;
+            }
+            var (property, name, kind, said) = list[at];
+            if (n.Extra != null) name = n.Extra;
+            foreach (var more in n.More ?? []) if (!said.Contains(more)) said.Add(more);
+            list[at] = (property, name, kind, said);
+        }
+        return list.Select(x =>
+        {
+            var notes = x.Notes.Where(t => t.Length > 0).ToList();
+            if (x.Column != x.Property && !notes.Contains($"field {x.Property}")) notes.Add($"property {x.Property}");
+            return $"{x.Column}{(x.Type != null ? $": {x.Type}" : "")}{(notes.Count > 0 ? $" ({string.Join(", ", notes)})" : "")}";
+        }).ToList();
     }
 
     // ---------------------------------------------------------------- messages sent through a wrapper

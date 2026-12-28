@@ -998,7 +998,18 @@ static partial class BodyNotes
                 }
                 // AddKeyedSingleton<ICache, RedisCache>("redis"): the key it is asked for with; TryAdd…: only if nothing was registered before it.
                 var keyed = Lifetime.Match(name) is { Success: true } lm && lm.Groups[2].Success ? Eval.Constant(Arg(i, "serviceKey")) ?? "?" : null;
-                if (IsType(service) && IsType(impl)) notes.Add(new Note("register", owner, loc, impl!.OriginalDefinition, service!.OriginalDefinition, lifetime, how, Flag: name.StartsWith("TryAdd", StringComparison.Ordinal), More: When(i.Syntax), Key: keyed));
+                if (IsType(service) && IsType(impl)) notes.Add(new Note("register", owner, loc, impl!.OriginalDefinition, service!.OriginalDefinition, lifetime, how, Flag: name.StartsWith("TryAdd", StringComparison.Ordinal), More: When(i.Syntax), Key: keyed));                // services.AddTransient(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>)) read without MediatR's package: the class is still named.
+                else if (service is INamedTypeSymbol { TypeKind: TypeKind.Error, Name: "IPipelineBehavior" } && IsType(impl) && Behaviour(impl))
+                    Add("behaviour-register", impl!.OriginalDefinition, text: lifetime, extra: name, more: When(i.Syntax));
+            }
+            // MediatR: cfg.AddOpenBehavior(typeof(LoggingBehavior<,>)), cfg.AddBehavior<IPipelineBehavior<Ping, Pong>, PingBehavior>().
+            if (name is "AddOpenBehavior" or "AddBehavior" && container.Name == "MediatRServiceConfiguration"
+                && types.Concat(i.Arguments.Select(a => TypeOf(a.Value)).OfType<ITypeSymbol>()).LastOrDefault(t => IsType(t) && Behaviour(t)) is INamedTypeSymbol wraps)
+            {
+                var life = i.Arguments.FirstOrDefault(a => a.Parameter?.Type.Name == "ServiceLifetime");
+                var lives = life == null || life.ArgumentKind != ArgumentKind.Explicit ? "transient"
+                    : Eval.Strip(life.Value) is IFieldReferenceOperation { Field.Name: var given } ? given.ToLowerInvariant() : "not read from the code";
+                Add("behaviour-register", wraps.OriginalDefinition, wraps.OriginalDefinition.AllInterfaces.First(x => x.Name == "IPipelineBehavior").OriginalDefinition, text: lives, extra: name, more: When(i.Syntax));
             }
             if (name == "AddHttpClient" && types.Length > 0) BaseAddress(i, types, owner, notes);
             if (name == "Configure" && types.Length == 1 && i.Arguments.Select(a => Section(a.Value)).FirstOrDefault(s => s is { Length: > 0 }) is { } bound)
@@ -1047,6 +1058,10 @@ static partial class BodyNotes
         // modelBuilder.HasDefaultSchema("ordering") in a context's own code: the schema of its tables that name none.
         if (name == "HasDefaultSchema" && Derives(owner.ContainingType, "DbContext", "IdentityDbContext") && Eval.Constant(i.Arguments.FirstOrDefault(a => a.Parameter?.Type.SpecialType == SpecialType.System_String)?.Value ?? Arg(i, "schema")) is { Length: > 0 } defaultSchema)
             Add("default-schema", owner.ContainingType, text: defaultSchema);
+        // builder.Property("_alias").HasColumnName("Alias"): a column the model configuration names.
+        if (name == "Property" && ns.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) && i.Syntax is CS.InvocationExpressionSyntax propertyCall && i.SemanticModel != null
+            && FirstGeneric(Receiver(i)?.Type, "EntityTypeBuilder") is { } configured && IsType(configured))
+            Column(propertyCall, configured, i.SemanticModel, owner, notes);
         if (name == "ToTable" && (ns.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) || ns.StartsWith("System.Data.Entity", StringComparison.Ordinal)))
         {
             var builder = Receiver(i)?.Type as INamedTypeSymbol;
@@ -1089,6 +1104,8 @@ static partial class BodyNotes
             if (name == "Set" && types.Length == 1 && IsType(types[0]) && owner is not IPropertySymbol { Type.Name: "DbSet" }) Add("table-use", types[0], extra: "Set");
             else if (name is "Add" or "AddAsync" or "Remove" or "Update" or "Attach" && Eval.Strip(i.Arguments.FirstOrDefault()?.Value)?.Type is { } changed && IsType(changed))
                 Add("table-use", changed, flag: true, extra: name, more: Fresh());
+            // `context.FindAsync<ClientRequest>(id)`: the row with that key is read from the table of the class named.
+            else if (name is "Find" or "FindAsync" && types.Length == 1 && IsType(types[0])) Add("table-use", types[0], extra: name);
         }
         // db.UserData.Where(...).ExecuteDeleteAsync(), also through a local: the rows of the query are deleted or changed in the database.
         else if ((name.StartsWith("ExecuteDelete", StringComparison.Ordinal) || name.StartsWith("ExecuteUpdate", StringComparison.Ordinal)) && ns.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal)
@@ -1497,6 +1514,15 @@ static partial class BodyNotes
             notes.Add(new Note("repository-use", owner, set.GetLocation(), kept, Flag: then != null && Writes(then), Extra: $"Set<{kept.Name}>{(then != null ? "." + then : "")}"));
             return;
         }
+        // `context.FindAsync<ClientRequest>(id)` where the database library did not resolve: said only of something whose class
+        // derives from a DbContext, since Find<T> is a name other things have too.
+        if (x.SemanticModel != null && x.Syntax is CS.InvocationExpressionSyntax { Expression: CS.MemberAccessExpressionSyntax { Expression: var findOn, Name: CS.GenericNameSyntax { Identifier.ValueText: "Find" or "FindAsync", TypeArgumentList.Arguments: [var foundRow] } findName } } find &&
+            x.SemanticModel.GetTypeInfo(foundRow).Type is INamedTypeSymbol { TypeKind: TypeKind.Class } found && found.Locations.Any(l => l.IsInSource) &&
+            x.SemanticModel.GetTypeInfo(findOn).Type is { } context && Derives(context.BaseType, "DbContext", "IdentityDbContext"))
+        {
+            notes.Add(new Note("repository-use", owner, find.GetLocation(), found, Extra: $"{findName.Identifier.ValueText}<{found.Name}>"));
+            return;
+        }
         // A save, or a change to a row, in code whose database library did not resolve.
         if (x.SemanticModel != null && x.Syntax is CS.InvocationExpressionSyntax unresolvedCall)
         {
@@ -1523,6 +1549,27 @@ static partial class BodyNotes
             if (of != null) notes.Add(new Note("to-table", owner, loc, of, Text: table));
             return;
         }
+        // cfg.AddOpenBehavior(typeof(LoggingBehavior<,>)) where MediatR did not resolve: the class named is of the repository and
+        // says itself that it is a pipeline behaviour.
+        if (access.Name.Identifier.ValueText is "AddOpenBehavior" or "AddBehavior")
+        {
+            var named = (access.Name is CS.GenericNameSyntax { TypeArgumentList.Arguments: var generic } ? generic.AsEnumerable() : [])
+                .Concat(call.ArgumentList.Arguments.Select(a => a.Expression).OfType<CS.TypeOfExpressionSyntax>().Select(t => t.Type));
+            if (named.Select(t => x.SemanticModel.GetTypeInfo(t).Type).LastOrDefault(t => IsType(t) && t!.Locations.Any(l => l.IsInSource) && Behaviour(t)) is { } wraps)
+            {
+                var life = call.ArgumentList.Arguments.Select(a => a.Expression).OfType<CS.MemberAccessExpressionSyntax>().FirstOrDefault(m => m.Expression.ToString().EndsWith("ServiceLifetime", StringComparison.Ordinal));
+                var lives = life != null ? life.Name.Identifier.ValueText.ToLowerInvariant()
+                    : call.ArgumentList.Arguments.Count(a => a.Expression is not CS.TypeOfExpressionSyntax) == 0 ? "transient" : "not read from the code";
+                notes.Add(new Note("behaviour-register", owner, loc, wraps.OriginalDefinition, Text: lives, Extra: access.Name.Identifier.ValueText, Flag: true, More: When(call)));
+            }
+            return;
+        }
+        // builder.Property("_alias").HasColumnName("Alias") where Entity Framework did not resolve: only on a builder whose class the code names.
+        if (access.Name.Identifier.ValueText == "Property")
+        {
+            if (BuiltRow(access.Expression, x.SemanticModel) is { } built) Column(call, built, x.SemanticModel, owner, notes);
+            return;
+        }
         if (access.Name is Microsoft.CodeAnalysis.CSharp.Syntax.GenericNameSyntax { Identifier.ValueText: "AddGrpcClient", TypeArgumentList.Arguments: [var asked] })
         {
             if (x.SemanticModel.GetTypeInfo(asked).Type is { TypeKind: TypeKind.Error } client)
@@ -1532,6 +1579,64 @@ static partial class BodyNotes
         if (x.SemanticModel.GetTypeInfo(access.Expression).Type is not { TypeKind: TypeKind.Error, Name: { Length: > 6 } typeName } || !typeName.EndsWith("Client", StringComparison.Ordinal)) return;
         var method = access.Name.Identifier.ValueText;
         notes.Add(new Note("grpc-syntax", owner, loc, Text: typeName, Extra: method.EndsWith("Async", StringComparison.Ordinal) && method.Length > 5 ? method[..^5] : method));
+    }
+
+    /// <summary>A class that says it is a MediatR pipeline behaviour, also when MediatR's own interface did not resolve.
+    /// An interface that did not resolve, written first after the colon, is taken by the compiler for the base class.</summary>
+    static bool Behaviour(ITypeSymbol? t) => t?.OriginalDefinition is INamedTypeSymbol d &&
+        d.AllInterfaces.Concat(d.BaseType is { TypeKind: TypeKind.Error } unresolved ? [unresolved] : []).Any(x => x.Name == "IPipelineBehavior" && x.TypeArguments.Length == 2);
+
+    /// <summary>The class an entity builder is for, read from the words when its type did not resolve: a parameter declared
+    /// as EntityTypeBuilder&lt;T&gt;, the parameter of a lambda given to Entity&lt;T&gt;(...), or Entity&lt;T&gt;() itself, also after
+    /// ToTable. Anything else (a builder of an owned type, a local, a field) is not told.</summary>
+    static INamedTypeSymbol? BuiltRow(CS.ExpressionSyntax on, SemanticModel model)
+    {
+        INamedTypeSymbol? Row(CS.TypeSyntax t) => model.GetTypeInfo(t).Type is INamedTypeSymbol { TypeKind: TypeKind.Class } row && row.Locations.Any(l => l.IsInSource) ? row : null;
+        while (on is CS.InvocationExpressionSyntax { Expression: CS.MemberAccessExpressionSyntax made } chained)
+        {
+            if (made.Name is CS.GenericNameSyntax { Identifier.ValueText: "Entity", TypeArgumentList.Arguments: [var entity] }) return chained.ArgumentList.Arguments.Count == 0 ? Row(entity) : null;
+            if (made.Name.Identifier.ValueText != "ToTable") return null;
+            on = made.Expression;
+        }
+        if (on is not CS.IdentifierNameSyntax name || model.GetSymbolInfo(name).Symbol is not IParameterSymbol parameter ||
+            parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not CS.ParameterSyntax declared) return null;
+        if (declared.Type is { } type && type.DescendantNodesAndSelf().OfType<CS.GenericNameSyntax>().LastOrDefault() is { Identifier.ValueText: "EntityTypeBuilder", TypeArgumentList.Arguments: [var of] } outer
+            && (type == outer || type is CS.QualifiedNameSyntax { Right: var right } && right == outer)) return Row(of);
+        var lambda = declared.Parent is CS.SimpleLambdaExpressionSyntax simple ? (SyntaxNode)simple : declared.Parent is CS.ParameterListSyntax { Parameters.Count: 1, Parent: CS.ParenthesizedLambdaExpressionSyntax wide } ? wide : null;
+        return lambda?.Parent is CS.ArgumentSyntax { Parent: CS.ArgumentListSyntax { Arguments.Count: 1, Parent: CS.InvocationExpressionSyntax { Expression: CS.MemberAccessExpressionSyntax { Name: CS.GenericNameSyntax { Identifier.ValueText: "Entity", TypeArgumentList.Arguments: [var given] } } } } }
+            ? Row(given) : null;
+    }
+
+    public const string NameNotRead = "column name not read from the code";
+
+    /// <summary>A column the model configuration names for a class: builder.Property(x => x.PaymentId).HasColumnName("PaymentMethodId"),
+    /// builder.Property&lt;int&gt;("BuyerId"), builder.Property("_alias").HasColumnName("Alias").HasMaxLength(200).IsRequired().
+    /// Read from the words of the chain, so it is the same with and without Entity Framework's package.</summary>
+    static void Column(CS.InvocationExpressionSyntax call, ITypeSymbol row, SemanticModel model, ISymbol owner, ConcurrentBag<Note> notes)
+    {
+        string? Constant(CS.ExpressionSyntax? e) => e == null ? null : e is CS.LiteralExpressionSyntax { Token.Value: string s } ? s : model.GetConstantValue(e) is { HasValue: true, Value: string c } ? c : null;
+        if (call.Expression is not CS.MemberAccessExpressionSyntax access || call.ArgumentList.Arguments is not [var first]) return;
+        var property = first.Expression switch
+        {
+            CS.SimpleLambdaExpressionSyntax { Body: CS.MemberAccessExpressionSyntax { Expression: CS.IdentifierNameSyntax of, Name: var member } } l when of.Identifier.ValueText == l.Parameter.Identifier.ValueText => member.Identifier.ValueText,
+            CS.LambdaExpressionSyntax => null,
+            var e => Constant(e),
+        };
+        if (string.IsNullOrEmpty(property)) return;
+        var type = access.Name is CS.GenericNameSyntax { TypeArgumentList.Arguments: [var typed] } ? typed.ToString() : null;
+        string? column = null;
+        var said = new List<string>();
+        for (SyntaxNode at = call; at.Parent is CS.MemberAccessExpressionSyntax then && then.Expression == at && then.Parent is CS.InvocationExpressionSyntax next; at = next)
+        {
+            var given = next.ArgumentList.Arguments.FirstOrDefault()?.Expression;
+            switch (then.Name.Identifier.ValueText)
+            {
+                case "HasColumnName": column = Constant(given); if (column == null) said.Add(NameNotRead); break;
+                case "HasMaxLength": if (given != null && model.GetConstantValue(given) is { HasValue: true, Value: int max }) said.Add($"max {max}"); break;
+                case "IsRequired": if (given == null || model.GetConstantValue(given) is { HasValue: true, Value: true }) said.Add("required"); break;
+            }
+        }
+        notes.Add(new Note("column", owner, call.GetLocation(), row.OriginalDefinition, Text: property, Extra: column, More: said, Key: type));
     }
 
     /// <summary>Method names that ask a row something and leave it as it is.</summary>

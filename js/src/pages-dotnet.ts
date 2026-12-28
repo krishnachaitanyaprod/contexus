@@ -347,7 +347,7 @@ export class DotnetPages implements PageSet {
     l.push('| Asked for | Handed out | Lives | Registered at | In |', '|---|---|---|---|---|');
     for (const e of edges.slice().sort(by(e => this.name(e.dst), e => this.name(e.src), e => e.file, e => e.line)))
       l.push(`| ${this.link(e.dst, page)} | ${e.src === e.dst ? 'itself' : this.link(e.src, page)}${typeof e.attrs.how === 'string' ? ` (${cell(e.attrs.how)})` : ''} | ${this.val(e, 'lifetime')} | ${this.at(e)} | \`${cell(typeof e.attrs.in === 'string' ? e.attrs.in : '')}\` |`);
-    const several = [...groupBy(edges.filter(e => e.src !== e.dst), e => e.dst).entries()].filter(([, g]) => new Set(g.map(e => e.src)).size > 1).sort(by(([k]) => this.name(k), ([k]) => k));
+    const several = [...groupBy(edges.filter(e => e.src !== e.dst && e.attrs.behaviour === undefined), e => e.dst).entries()].filter(([, g]) => new Set(g.map(e => e.src)).size > 1).sort(by(([k]) => this.name(k), ([k]) => k));
     if (several.length > 0) {
       l.push('', '## Asked-for types with more than one class registered', '');
       l.push('Which one is used depends on the order and the conditions of the registrations: read the code at the places named above.', '');
