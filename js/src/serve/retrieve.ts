@@ -43,11 +43,12 @@ export const AsksAboutTime = /\b(since|regress\w*|used to|no longer|stopped work
 export const Written = 'written on the handler or its type';
 export const Rules = 'rules written for a type the handler uses';
 export const StartedElsewhere = 'started from other repositories';
+export const ConsumedElsewhere = 'consumed in other repositories';
 export const Triggers = ['serves_http', 'serves_grpc', 'serves_wcf', 'serves_graphql', 'runs_job', 'handles_event', 'consumes'] as const;
 const Emits = ['publishes', 'enqueues'] as const;
 const Answers = ['handles_event', 'consumes', 'runs_job'] as const;
 /** Every way one piece of code depends on another, for impact. */
-const Uses = [...Walk, 'uses_type', 'uses', 'inherits', 'implements', 'overrides', 'injects', 'uses_model', 'registered_as'] as const;
+const Uses = [...Walk, 'uses_type', 'uses', 'inherits', 'implements', 'overrides', 'injects', 'uses_model', 'registered_as', 'subscribes'] as const;
 const Data = ['writes_table', 'reads_table', 'relates_to', 'migrates', 'maps_to', 'watches_table', 'reads_config', 'binds_config', 'sets',
   'calls_http', 'calls_grpc', 'publishes', 'enqueues', 'reads_cache', 'writes_cache', 'calls_procedure', ...Triggers] as const;
 /** How deep the outline of calls goes; below that, a step's counts and handle stand for its branch. */
@@ -174,7 +175,15 @@ export interface Item {
     /** The members its own copy of the message has; and where the whole object is given to code that was not followed. */
     carries?: string[]; carries_more?: number; handed_on?: { to: string; file?: string; line?: number }[];
     /** The fields each side's reader saw, laid side by side when the link was made: sentences, with how names were compared and what was not seen. */
-    fields?: string[] };
+    fields?: string[];
+    /** Whether the other side's handler was worked out by a rule and not resolved by the compiler. */
+    inferred?: boolean;
+    /** Where the other repository registers its handler for the message, as its own context said when the link was made: the method the registration is written in, and the line of the call itself. Only what its reader recognised as a registration. */
+    registered?: { in: string; file: string; line: number; how?: string; when?: string; inferred?: boolean }[]; registered_more?: number;
+    /** Whether that repository's context records registrations. False: none is known, which is not "none is there". */
+    registrations_recorded?: boolean;
+    /** Asked only who consumes it: what the handler reads, writes and hands on is left out here (`impact` gives it). */
+    brief?: boolean };
   /** For a call of something this repository serves itself: the same, between the two projects. */
   fields?: string[];
   state: FileState;
@@ -710,7 +719,7 @@ export class Retriever {
       const l = this.links();
       notes = [...notes, `Connections to other repositories were made from doors that have changed since (${[l.ownMoved ? 'this repository was read again' : '', ...l.moved].filter(Boolean).join(', ')}): they are left out unless asked for. Run \`contexus link\` to match them again.`];
     }
-    if (list.some(i => i.other_repository !== undefined && i.other_repository?.dir === 'out'))
+    if (list.some(i => i.other_repository !== undefined && i.other_repository?.dir === 'out' && !i.other_repository.brief))
       notes = [...notes, 'What another repository does with a call or message ("there, by its own context") is what its context listed when the link was made, for its handler and three calls below. "members read there" are reads the reader saw; a member read through serialisation or reflection is never seen, so "no read seen" is not "not read". Where a line says NOT RECORDED or INCOMPLETE, that is all that is known: read the cited code there before relying on it.'];
     if (list.some(i => i.other_repository?.role === 'sender'))
       notes = [...notes, `"${StartedElsewhere}" lists code elsewhere that sends a message this code handles. It is upstream: it starts this code and receives nothing from it, so a change here does not reach it. What depends on this code elsewhere is under "other repositories".`];
@@ -842,12 +851,25 @@ export class Retriever {
     const r = this.find(term);
     if (r.match.length === 0) return this.unknown(`neighbours ${term}`, term, r.candidates, r.note);
     const items: Item[] = [];
+    const sentAt = new Set<string>();
     for (const e of r.match) {
       if (direction !== 'in') for (const x of this.store.from(e.id, rels ?? undefined)) if (rels || x.rel !== 'has_member') items.push(this.fact(x, `out: ${x.rel}`, 1));
       if (direction !== 'out') for (const x of this.store.to(e.id, rels ?? undefined)) if (rels || x.rel !== 'has_member') items.push(this.fact(x, `in: ${x.rel}`, 1, this.testSays(x)));
+      // Who consumes it: the handlers in linked repositories of what is sent from here, each with where it is registered there.
+      // Only that: what a handler reads, writes and hands on is `impact`'s to say.
+      if (direction !== 'out' && (rels === null || rels.includes('consumes')))
+        for (const x of this.store.to(e.id, ['publishes', 'enqueues'])) {
+          const receivers = this.links().out.get(`${x.file}:${x.line}`) ?? [];
+          for (const l of receivers)
+            items.push({ ...this.elsewhere(this.fact(x, '', 0), { ...l, does: undefined, does_more: undefined, carries: undefined, carries_more: undefined, handed_on: undefined, fields: undefined, brief: true }, 1, 'out'), section: ConsumedElsewhere });
+          if (receivers.length > 0 && rels !== null && !rels.some(k => k === 'publishes' || k === 'enqueues')) sentAt.add(`${x.file}:${x.line}`);
+        }
       for (const g of this.store.gapsOf([e.id])) items.push(this.gap(g, 1));
     }
-    return this.reply(`neighbours ${term}`, items, r.note ? [r.note] : []);
+    const notes = r.note ? [r.note] : [];
+    if (items.some(i => i.other_repository?.brief))
+      notes.push(`"${ConsumedElsewhere}": from the links \`contexus link\` made, as each repository's own context had it then; nothing there was read now.${sentAt.size > 0 ? ` Sent from here at ${[...sentAt].slice(0, 4).join(', ')}${sentAt.size > 4 ? ` and ${sentAt.size - 4} more places` : ''}.` : ''} What each handler reads, writes and hands on: \`impact entity=${term}\`.`);
+    return this.reply(`neighbours ${term}`, items, notes);
   }
 
   /** What a fact from test code has to do with the code it points at, as `impact` says it: direct (the test's own code calls, creates or requests it) or by name only. */
@@ -1727,13 +1749,19 @@ export class Retriever {
         }
         data.services = (doc.services ?? []).map(s => s.name);
         for (const l of doc.links ?? []) {
-          const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null; does?: unknown; does_more?: unknown; reads_recorded?: unknown; carries?: unknown; carries_more?: unknown; handed_on?: unknown };
+          const here = l.here as { key: string; file: string | null; line: number | null }, there = l.there as { service: string; member: string; file: string | null; line: number | null; inferred?: unknown; registered?: unknown; registered_more?: unknown; registrations_recorded?: unknown; does?: unknown; does_more?: unknown; reads_recorded?: unknown; carries?: unknown; carries_more?: unknown; handed_on?: unknown };
           const said = Array.isArray((l as { fields?: unknown }).fields) ? ((l as { fields: unknown[] }).fields).filter((x): x is string => typeof x === 'string').slice(0, 8).map(x => clean(x).slice(0, 400)) : [];
           const other = { dir: l.dir === 'in' ? 'in' as const : 'out' as const, ...(said.length > 0 ? { fields: said } : {}), service: clean(there.service), context_at: at.get(there.service) ?? null, revision_basis: data.thenBasis ? data.thenBasis.get(clean(there.service)) ?? 'candidate_by_time' as const : 'recorded' as const, member: clean(there.member), file: there.file ? clean(there.file) : null, line: there.line, exact: l.exact === true, moved: moved.get(there.service) ?? null,
             ...(Array.isArray(there.does) && there.does.length > 0 ? { does: (there.does as Record<string, unknown>[]).slice(0, 24).filter(a => a && typeof a.what === 'string' && typeof a.name === 'string')
               .map(a => ({ what: clean(a.what), name: clean(a.name), op: typeof a.op === 'string' ? clean(a.op) : undefined, file: typeof a.file === 'string' ? clean(a.file) : undefined, line: typeof a.line === 'number' ? a.line : undefined, inferred: a.inferred === true || undefined })),
               does_more: typeof there.does_more === 'number' ? there.does_more : undefined } : {}),
             reads_recorded: there.reads_recorded === true,
+            ...(there.inferred === true ? { inferred: true } : {}),
+            // Absent in a link made by an earlier build: nothing is then known about registrations, and that is what is said.
+            registrations_recorded: there.registrations_recorded === true,
+            ...(Array.isArray(there.registered) ? { registered: (there.registered as Record<string, unknown>[]).slice(0, 4).filter(g => g && typeof g.file === 'string' && typeof g.line === 'number')
+              .map(g => ({ in: clean(g.in), file: clean(g.file), line: g.line as number, how: typeof g.how === 'string' ? clean(g.how).slice(0, 60) : undefined, when: typeof g.when === 'string' ? clean(g.when).slice(0, 160) : undefined, inferred: g.inferred === true || undefined })),
+              registered_more: typeof there.registered_more === 'number' ? there.registered_more : undefined } : {}),
             ...(Array.isArray(there.carries) ? { carries: (there.carries as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 40).map(clean), carries_more: typeof there.carries_more === 'number' ? there.carries_more : undefined } : {}),
             ...(Array.isArray(there.handed_on) ? { handed_on: (there.handed_on as Record<string, unknown>[]).slice(0, 8).filter(h => h && typeof h.to === 'string')
               .map(h => ({ to: clean(h.to as string), file: typeof h.file === 'string' ? clean(h.file) : undefined, line: typeof h.line === 'number' ? h.line : undefined })) } : {}) };
@@ -1815,10 +1843,10 @@ const cmp = (a: string | null, b: string | null) => (a ?? '') < (b ?? '') ? -1 :
 /** Class.member of a dotted name; routes, tables and paths are left whole. */
 /** Said elsewhere on the line (or ids and line ranges, which are for the tools): not repeated in the detail. */
 const SaidElsewhere = new Set(['relationship', 'certainty', 'unreachable', 'op', 'text', 'type_arguments', 'when', 'error', 'message', 'how', 'via', 'rule', 'possible', 'cond', 'background', 'test',
-  'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'body_type', 'to', 'handed_on_in', 'constructors', 'handler',
+  'to_ids', 'type_argument_ids', 'try_lines', 'body_lines', 'body_type', 'to', 'handed_on_in', 'constructors', 'handler', 'subscriber',
   // What a member is called on, for the walk (walk.ts): it shows in which code the walk says runs. `self` stays in words, as it always was.
   'receivers', 'other_receivers', 'unkeyed_too']);
-const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v, service_keys: v => `asked of the container with the key ${v}`, key: v => `registered with the key ${v}`, case_by: v => `taken for a test by ${v}`, setup: v => `in ${v}`, degraded: v => `degraded: resolved through ${v}` };
+const Worded: Record<string, (v: string) => string> = { statuses: v => `status ${v}`, status: v => `status ${v}`, says: v => `"${v}"`, on_delete: v => `on delete ${v}`, api_version: v => `API version ${v}`, lifetime: v => v, registers: v => `registers ${short(v)}`, service_keys: v => `asked of the container with the key ${v}`, key: v => `registered with the key ${v}`, case_by: v => `taken for a test by ${v}`, setup: v => `in ${v}`, degraded: v => `degraded: resolved through ${v}` };
 /**
  * Whatever else the reader stored on a fact, each as it was stored: a fact is given whole, so that nothing the
  * store holds about it has to be looked up in the database. Short values only; lists up to eight.

@@ -160,7 +160,7 @@ Retrieval treats relations in four groups and nothing more:
 | Walk | `calls`, `creates`, `resolves_to`, `references`, `renders`, `includes` | Following code to the code it runs |
 | Triggers | `serves_http`, `serves_grpc`, `serves_wcf`, `serves_graphql`, `runs_job`, `handles_event`, `consumes` | What starts a piece of code |
 | Effects | `writes_table`, `reads_table`, `calls_http`, `calls_grpc`, `publishes`, `enqueues`, `reads_config`, `guards`, `refuses`, `validates`, `throws`, cache and procedure relations | What code does besides calling its own code |
-| Uses | Walk plus `uses_type`, `inherits`, `implements`, `overrides`, `injects`, `registered_as` | Impact |
+| Uses | Walk plus `uses_type`, `inherits`, `implements`, `overrides`, `injects`, `registered_as`, `subscribes` | Impact |
 
 Edge attributes retrieval passes on: `cond` (made under a condition), `background` (started and not waited
 for), `when`, `op`, `text`, `via`, `test`, `middleware`.
@@ -240,6 +240,26 @@ none of them):
 - In the store this comes from a relation `hands_on` (method → data class, `to`: the calls that take it,
   `to_ids`: those of them in the repository): a parameter whose class has no methods of its own, given whole as
   an argument. A value copied into a local first is not followed.
+
+Where a handler of a message is registered is said in the same way (added 2026-12-27; all optional, an older
+file has none of them):
+
+- In the store: a relation `subscribes` (the method the registration is written in → the message), with
+  `subscriber` (the id of the handler's class), `registers` (its name), `how` (the call: AddSubscription) and
+  `when` (a condition it is under). Written by the .NET reader for a call named like a registration
+  (AddSubscription, Subscribe; AddConsumer of MassTransit) whose type arguments are a class of the repository
+  that declares itself a handler of a message and, where two are given, that message. Its line is the line of
+  the call itself, also in a chain that began lines above. A statement that only names the two classes
+  (`uses_type`) is not one. `meta.records` holds `subscriptions` for a reader that writes it.
+- `registered: [{ "in", "file", "line", "how", "when", "inferred" }]` (and `registered_more`) on a way in for a
+  message, at most 4, and from there on `there` of a link.
+- `registrations_recorded: true`: the reader that wrote the door records registrations. Without it nothing is
+  known about where the handler is registered, and retrieval says "registration: not recorded"; with it and no
+  `registered`, "registration: none seen there".
+- `neighbours` asked with `relations=consumes` (or with no relations) about something this repository sends
+  lists the handlers in linked repositories under "consumed in other repositories", each with its file and line,
+  its registration, how sure the match is and what its context is of, from links.json alone; what a handler
+  reads, writes and hands on is left to `impact`, which is unchanged but for the registration beside the handler.
 
 In retrieval each connection has a `role`: `caller` (calls a route here) and `receiver` (handles a message sent
 here) depend on this repository's side; `callee` (answers a call made here) and `sender` (sends a message

@@ -156,6 +156,19 @@ function there(o: NonNullable<Item['other_repository']>): string {
   return lines.length > 0 ? `\n      there, by its own context: ${lines.join('\n        ')}` : '';
 }
 
+/** Where the other repository registers its handler, or that this is not known: never taken from a line that only names the two classes. */
+function registration(o: NonNullable<Item['other_repository']>): string {
+  if (o.registered && o.registered.length > 0)
+    return `registered ${o.registered.map(g => `${g.file}:${g.line}${g.how ? ` (${g.how}${g.inferred ? ', inferred' : ''}${g.when ? `, when ${g.when}` : ''})` : g.inferred ? ' (inferred)' : ''}`).join(', ')}${o.registered_more ? ` and ${o.registered_more} more` : ''}`;
+  return o.registrations_recorded ? 'registration: none seen there' : 'registration: not recorded (their context or the link is from before registrations were read: index there, link again)';
+}
+
+/** One consumer in another repository, in one line: the service, its handler with file and line, where it is registered, how sure the match is and what its context is of. */
+function consumer(i: Item, o: NonNullable<Item['other_repository']>): string {
+  const sure = `${o.exact ? 'same message' : 'possible match, by the name of the message class'}${o.inferred ? '; handler inferred' : ''}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''}${i.state === 'stale' ? '; STALE' : ''}`;
+  return `${o.service}: ${short(o.member)}  ${o.file ?? 'no file'}${o.line ? `:${o.line}` : ''}  ${registration(o)}  [${sure}]`;
+}
+
 const Role = { caller: 'called by', sender: 'sent by (not a consumer)', callee: 'answered by', receiver: 'received by' } as const;
 
 const SaidLeft = 'what sections say (evidence gives it)';
@@ -170,7 +183,9 @@ export function line(i: Item, printing = false): string {
   const at = i.file ? `${i.file}${i.line ? `:${i.line}` : ''}` : where;
   const sp = at ? `  ${at}` : '';
   const o = i.other_repository;
-  const other = o && i.other_repository !== undefined ? `  ${Role[o.role ?? (o.dir === 'in' ? 'caller' : 'receiver')]} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''})${there(o)}` : '';
+  if (o?.brief) return consumer(i, o);
+  const registered = o && (o.role === 'receiver' || o.role === 'sender') && i.dst_kind !== 'queue' && (o.registered?.length || o.registrations_recorded) ? `; ${registration(o)}` : '';
+  const other = o && i.other_repository !== undefined ? `  ${Role[o.role ?? (o.dir === 'in' ? 'caller' : 'receiver')]} ${o.service}: ${o.member} ${o.file ?? ''}${o.line ? `:${o.line}` : ''}${registered} (${o.exact ? 'same address' : 'possible match'}; their context: ${o.context_at ?? 'unknown revision'}${o.moved === null ? '; whether it has changed since cannot be checked from here' : ''})${there(o)}` : '';
   const detail = i.detail ? ` (${i.detail.slice(0, 320)})` : '';
   if (i.rel === 'unresolved') return `${i.src ? short(i.src) : '?'}: ${i.dst}${detail}${sp}${flags(i)}  ${i.id}`;
   // A commit is said with its own date and offset where the statement has the day in UTC.
