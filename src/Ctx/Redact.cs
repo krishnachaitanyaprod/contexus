@@ -139,7 +139,7 @@ public static partial class Redact
         s = Text(s, root);
         s = Phone().Replace(s, Mark);
         s = CardLike().Replace(s, m => Luhn(m.Value) && !Stamp(m, s) ? Mark : m.Value);
-        return LongToken().Replace(s, m => RandomLooking(m.Value) ? Mark : m.Value);
+        return LongToken().Replace(s, m => RandomLooking(m.Value) ? Mark : AfterStamp(m.Value));
     }
 
     /// <summary>For a value that has a name. A secret-sounding name hides the value unless the value is plainly
@@ -213,6 +213,19 @@ public static partial class Redact
 
     [GeneratedRegex(@"^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])([01]\d|2[0-3])[0-5]\d[0-5]\d$")]
     private static partial Regex MigrationStamp();
+
+    /// <summary>What is written straight after the time at the front of a migration id is judged by itself, as it was when
+    /// the time was masked and no longer part of it: keeping the time must not carry a token behind it through.</summary>
+    static string AfterStamp(string token)
+    {
+        var m = StampInToken().Match(token);
+        if (!m.Success) return token;
+        var rest = token[(m.Index + 14)..];
+        return rest.Length >= 24 && RandomLooking(rest) ? token[..(m.Index + 14)] + Mark : token;
+    }
+
+    [GeneratedRegex(@"(?<!\d)(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])([01]\d|2[0-3])[0-5]\d[0-5]\d(?=_[A-Za-z])")]
+    private static partial Regex StampInToken();
 
     static bool Luhn(string text)
     {

@@ -99,7 +99,18 @@ export function value(s: string | null | undefined, root?: string): string {
   s = text(s, root);
   s = s.replace(Phone, Mark);
   s = s.replace(CardLike, (m, at: number, all: string) => (luhn(m) && !stamp(m, all, at) ? Mark : m));
-  return s.replace(LongToken, m => (randomLooking(m) ? Mark : m));
+  return s.replace(LongToken, m => (randomLooking(m) ? Mark : afterStamp(m)));
+}
+
+const StampInToken = /(?<!\d)(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])([01]\d|2[0-3])[0-5]\d[0-5]\d(?=_[A-Za-z])/;
+
+/** What is written straight after the time at the front of a migration id is judged by itself, as it was when the time
+ * was masked and no longer part of it: keeping the time must not carry a token behind it through. */
+function afterStamp(token: string): string {
+  const m = StampInToken.exec(token);
+  if (!m) return token;
+  const rest = token.slice(m.index + 14);
+  return rest.length >= 24 && randomLooking(rest) ? token.slice(0, m.index + 14) + Mark : token;
 }
 
 /** For a value that has a name. A secret-sounding name hides the value unless it is plainly not a secret. */
