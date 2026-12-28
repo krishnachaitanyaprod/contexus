@@ -963,6 +963,11 @@ static partial class BodyNotes
             Add("auth-scheme-call", target.OriginalDefinition, extra: HeaderIn(i.Arguments),
                 more: i.Arguments.Where(a => a.Parameter != null && Eval.Constant(a.Value) is not null).Select(a => $"{a.Parameter!.Name}={Eval.Constant(a.Value)}").ToList());
 
+        // ---- a handler registered for a message on a bus: bus.AddSubscription<OrderPaid, OrderPaidHandler>(), x.AddConsumer<OrderPaidConsumer>().
+        // The place is the call itself, not the start of the statement: in a chain of registrations each has its own line.
+        foreach (var (subscriber, heard) in Subscribed(name, types))
+            notes.Add(new Note("subscribe", owner, CallName(i.Syntax) ?? loc, subscriber.OriginalDefinition, heard, Extra: name, More: When(i.Syntax)));
+
         // ---- a request handed to a mediator: the class that handles it is found once every project is read
         if (Dispatch.Sender(container, name) is { } mediator &&
             i.Arguments.Where(a => a.ArgumentKind == ArgumentKind.Explicit && a.Parameter != null && a.Parameter.Type.Name != "CancellationToken")
@@ -1501,6 +1506,30 @@ static partial class BodyNotes
             .Select(a => a.Right.DescendantTokens().FirstOrDefault(t => t.Value is string && t.Text.StartsWith('"')).Value as string).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) is { } text
             ? Redact.Value(text) : null;
 
+    /// <summary>Whether a method's name says it registers a handler for messages: AddSubscription, Subscribe, SubscribeAsync;
+    /// AddConsumer, Consumer and ConfigureConsumer (MassTransit). Taking one away (Unsubscribe) is not a registration.</summary>
+    static bool Subscribes(string name) =>
+        !name.StartsWith("Un", StringComparison.Ordinal) && !name.StartsWith("Remove", StringComparison.Ordinal) &&
+        (name.Contains("Subscri", StringComparison.Ordinal) || name is "AddConsumer" or "Consumer" or "ConfigureConsumer");
+
+    /// <summary>The handler a registration names and the messages it is registered for. Said only when both the name of the
+    /// call and its type arguments say so: one or two classes are named, one of them is a class of the repository that
+    /// declares itself a handler of a message (IIntegrationEventHandler&lt;T&gt;, IConsumer&lt;T&gt;), and where two are named the other
+    /// one is that message. A call that merely names a message and a handler together (a mapping, a test, a list) is not one.</summary>
+    internal static IEnumerable<(INamedTypeSymbol Handler, INamedTypeSymbol Message)> Subscribed(string name, IEnumerable<ITypeSymbol?> types)
+    {
+        if (!Subscribes(name)) yield break;
+        var given = types.ToList();
+        if (given.Count is 0 or > 2 || given.Any(t => t is not INamedTypeSymbol { TypeKind: not TypeKind.Error })) yield break;
+        foreach (var handler in given.OfType<INamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Class && t.Locations.Any(l => l.IsInSource)))
+            foreach (var iface in handler.AllInterfaces)
+            {
+                if (iface.TypeArguments.Length != 1 || BodyDoors.HandlerBus(iface) == null || iface.TypeArguments[0] is not INamedTypeSymbol { TypeKind: not TypeKind.Error } message) continue;
+                if (given.Count == 2 && !given.Any(t => !SymbolEqualityComparer.Default.Equals(t, handler) && SymbolEqualityComparer.Default.Equals(t, message))) continue;
+                yield return (handler, message);
+            }
+    }
+
     /// <summary>A call the compiler could not resolve because its target is generated during the build (a gRPC
     /// client): the words of the call still say which service and which of its calls is meant.</summary>
     static void Unresolved(IInvalidOperation x, ISymbol owner, ConcurrentBag<Note> notes)
@@ -1539,6 +1568,15 @@ static partial class BodyNotes
         }
         if (x.Syntax is not Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax { Expression: Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax access } call || x.SemanticModel == null) return;
         var loc = call.GetLocation();
+        // bus.AddSubscription<OrderPaid, OrderPaidHandler>() where the bus's own library did not resolve: the two classes named are
+        // still known, and the handler says itself that it handles that message.
+        if (access.Name is CS.GenericNameSyntax { TypeArgumentList.Arguments: var registered } registering &&
+            Subscribed(registering.Identifier.ValueText, registered.Select(t => x.SemanticModel.GetTypeInfo(t).Type)).ToList() is { Count: > 0 } subscriptions)
+        {
+            foreach (var (subscriber, heard) in subscriptions)
+                notes.Add(new Note("subscribe", owner, access.Name.GetLocation(), subscriber.OriginalDefinition, heard, Extra: registering.Identifier.ValueText, Flag: true, More: When(call)));
+            return;
+        }
         // `builder.Entity<Order>(b => b.ToTable("orders"))`, or the same inside a class that configures Order.
         if (access.Name.Identifier.ValueText == "ToTable" && call.ArgumentList.Arguments.FirstOrDefault()?.Expression is CS.LiteralExpressionSyntax { Token.Value: string table })
         {

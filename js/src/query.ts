@@ -774,7 +774,7 @@ const DotnetWords: Record<string, [string, string]> = {
   uses_sequence: ['takes the next number of the sequences', 'used by'],
   handles_event: ['is run by the event', 'runs'],
   resolves_to: ['when called, runs (by the registrations)', 'runs when this interface member is called'],
-  registered_as: ['is registered for dependency injection as', 'is handed out as'], maps_to: ['is stored in the table', 'holds the class'],
+  registered_as: ['is registered for dependency injection as', 'is handed out as'], subscribes: ['registers a handler for the messages', 'has a handler registered by'], maps_to: ['is stored in the table', 'holds the class'],
   relates_to: ['is related to', 'is related from'], reads_table: ['reads the tables', 'read by'], writes_table: ['writes the tables', 'written by'],
   calls_procedure: ['calls the stored procedures', 'called by'], migrates: ['changes the tables', 'changed by the migrations'],
   reads_config: ['reads the settings', 'read by'], binds_config: ['is filled from the settings', 'fills the class'], sets: ['sets', 'set in'],

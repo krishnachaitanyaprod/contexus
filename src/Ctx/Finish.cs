@@ -477,6 +477,18 @@ public sealed partial class CoreReader
                     if (n.More is [var only]) wraps.Attrs["when"] = only;
                     behaviourSites.Add((wraps, n, src, test));
                     break;
+                case "subscribe":
+                    // A handler registered for a message on a bus: where the registration is written, from the method that makes it
+                    // to the message, with the handler's class beside it. Read from the words when the bus's library did not resolve.
+                    if (!InRepo(Canon(n.A!)) || Target(n.A!, allowSystem: true) is not { } subscriber || Target(n.B!, allowSystem: true) is not { } heard) break;
+                    var subscription = facts.Edge(src, "subscribes", heard, file, line, n.Flag ? "inferred" : "parsed");
+                    if (n.Flag) subscription.Rule("bus.subscription-registration");
+                    subscription.Attrs["subscriber"] = subscriber;
+                    subscription.Attrs["registers"] = facts.Entities[subscriber].Name;
+                    subscription.Attrs["how"] = n.Extra;
+                    if (n.More is [var unless]) subscription.Attrs["when"] = unless;
+                    if (test) subscription.Attrs["test"] = true;
+                    break;
                 case "table-use":
                     var row = (INamedTypeSymbol)n.A!.OriginalDefinition;
                     string? table = null;

@@ -21,7 +21,7 @@ export const GroupOf: Record<string, Group> = {
   handles_exception: 'flows', exits: 'flows', resolves_to: 'flows',
   references_package: 'dependencies', calls_http: 'dependencies', calls_grpc: 'dependencies', calls_wcf: 'dependencies', imports: 'dependencies', packages: 'dependencies', depends_on: 'dependencies',
   contains_project: 'architecture', references_project: 'architecture', inherits: 'architecture', implements: 'architecture', overrides: 'architecture', injects: 'architecture',
-  registered_as: 'architecture', declares: 'architecture', builds: 'architecture', links_to: 'architecture',
+  registered_as: 'architecture', subscribes: 'architecture', declares: 'architecture', builds: 'architecture', links_to: 'architecture',
   reads_config: 'settings', binds_config: 'settings', sets: 'settings',
 };
 const KindGroup: Record<string, Group> = {
