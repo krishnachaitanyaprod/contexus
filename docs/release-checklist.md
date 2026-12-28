@@ -34,7 +34,7 @@ For 1.0.0-preview.4, what is verified, what must still be done and what ships as
 
 `install-check.sh` fails when a package holds tests, evaluations, the sandbox, reader sources, debug symbols of
 the tool, or a file that names the folder it was built in; and when a licence, notice or entry file is missing.
-Sizes at 1.0.0-preview.7: npm 378 kB (72 files), NuGet 39.0 MB (323 files). Sizes at 1.0.0-preview.6: npm 370 kB (72 files), NuGet 40.0 MB (the core is packed once, and SQLite for the common
+Sizes at 1.0.0-preview.8: npm 393 kB (73 files), NuGet 39.1 MB (324 files). Sizes at 1.0.0-preview.7: npm 378 kB (72 files), NuGet 39.0 MB (323 files). Sizes at 1.0.0-preview.6: npm 370 kB (72 files), NuGet 40.0 MB (the core is packed once, and SQLite for the common
 platforms only). Sizes at 1.0.0-preview.4: npm 437 kB (71 files), NuGet 56.0 MB (519 files: two .NET builds, each with the
 compiler, and the core with the TypeScript compiler). At 1.0.0-preview.3: npm 370 KB (57 files), NuGet 54.6 MB (491 files).
 
@@ -80,6 +80,25 @@ For 1.0.0-preview.7 (branch `hardening-p6`, not pushed when this was written, so
 | `npm publish --dry-run --tag next` | 72 files, 378.0 kB packed; nothing sent |
 | The Windows document store (`js/test/hardening.test.js`, Windows only): the account's folder under a folder every account may read, the store, its journal during a write and the sign-in files | fails without the correction (run 51873746204), passes with it (run 51873745727): this user, the system and the administrators, nobody else |
 | CI on Linux and Windows (run 51871026001, commit 238476f; run again on the released commit) | green: .NET 254 of 254 on each runtime on both; JavaScript on Node.js 22 and 24, on Windows 286 pass and 6 skipped by design; install check with the upgrade of each package from 1.0.0-preview.6 on both; `security-check.sh` 21 of 21 for each program on both. The run before it (51869538745) failed on a test that left a store open and on the security script itself; neither was a fault of the product |
+
+For 1.0.0-preview.8 (branch `event-consumer-lookup`; the implementation validated at 6be223c, then the version, the READMEs, the CI upgrade check and the documents) on the same Mac, on 2026-12-27:
+
+| Check | Result |
+|---|---|
+| `cd js && npm test`, with the reader built | 394 of 395, 1 skipped by design |
+| The same under Node.js 22.13.0, from a clean copy of 6be223c | 394 of 395, 1 skipped by design |
+| A Linux arm64 container holding Node.js 24 and the .NET SDKs 8 and 10, from a clean copy of the prepared tree, the core built first | JavaScript 392 of 395 and 3 skipped by design; .NET 283 of 283 on each runtime |
+| `OLD_NUPKG=<folder> OLD_NPM=1.0.0-preview.7 scripts/install-check.sh …` | passed: contents, each alone, both, the document tests through each installed program, upgrade of each from the published 1.0.0-preview.7, `-g` for both |
+| `scripts/security-check.sh <folder>` | 54 of 54 |
+| `scripts/clean-machine-check.sh …` | passed on `node:24` and `node:22`, `sdk:10.0` |
+| `npm audit --omit=dev`, `dotnet list src/Ctx package --vulnerable --include-transitive` (at 6be223c) | no known advisory |
+| `npm publish --dry-run --tag next` | 73 files, 393.1 kB packed; nothing sent |
+| CI on Linux and Windows | to be run on the pushed commit; not run when this was written |
+
+Two things this round taught too: the .NET tests need the core built first (`npm run build` in `js/`), or 245 of 283
+fail at once with "The core was not found"; and after a change of version the reader must be built again before the
+JavaScript suite, or the eight tests that run both readers fail, since a reader and a core of different versions are
+not run together.
 
 Two things this round taught about the checks themselves: the Linux container needs the .NET 8 SDK and its reference
 packs, not only the .NET 8 runtime (two tests of the .NET 8 build fail without them); and the install check must be

@@ -53,8 +53,8 @@ Nothing has to be installed first. Pick the line for your repository:
 
 | Your repository holds | The command (`CMD` below) | Needs |
 |---|---|---|
-| JavaScript or TypeScript | `npx -y contexus@1.0.0-preview.7` | Node.js 22.13 or later |
-| C# or Visual Basic, with or without JavaScript | `dnx Contexus@1.0.0-preview.7 -y --` | the .NET 10 SDK, and Node.js 22.13 or later |
+| JavaScript or TypeScript | `npx -y contexus@1.0.0-preview.8` | Node.js 22.13 or later |
+| C# or Visual Basic, with or without JavaScript | `dnx Contexus@1.0.0-preview.8 -y --` | the .NET 10 SDK, and Node.js 22.13 or later |
 
 Then, in the repository:
 
@@ -67,18 +67,18 @@ codex mcp add contexus -- CMD mcp                     # Codex
 For example, for a TypeScript repository and Claude Code:
 
 ```sh
-npx -y contexus@1.0.0-preview.7 init
-claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.7 mcp
+npx -y contexus@1.0.0-preview.8 init
+claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.8 mcp
 ```
 
 Any other agent that takes MCP servers is given the same thing as an entry:
 
 ```json
-{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.7", "mcp"] } } }
+{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.8", "mcp"] } } }
 ```
 
 ```json
-{ "mcpServers": { "contexus": { "command": "dnx", "args": ["Contexus@1.0.0-preview.7", "-y", "--", "mcp"] } } }
+{ "mcpServers": { "contexus": { "command": "dnx", "args": ["Contexus@1.0.0-preview.8", "-y", "--", "mcp"] } } }
 ```
 
 The agent starts the server in the repository's folder and gets the ten tools above. Your program is never run, and
@@ -133,7 +133,7 @@ exact names, paths, routes and issue keys.
 
 ### Documents without code
 
-*Not in 1.0.0-preview.7: from the next release.* A folder that has `.ctx/sources.json` and no code that was read (a
+*New in 1.0.0-preview.8.* A folder that has `.ctx/sources.json` and no code that was read (a
 planning or architecture workspace, a repository before its first source file, one never indexed) is answered from
 its documents alone. Steps 1 to 3 above are all it takes: there is nothing to index and no other setting.
 

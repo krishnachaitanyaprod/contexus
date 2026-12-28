@@ -48,15 +48,15 @@ on your machine; no model, account or hosted service is needed.
 Nothing has to be installed first; it needs Node.js 22.13 or later. In the repository:
 
 ```sh
-npx -y contexus@1.0.0-preview.7 init                                              # reads the code once and writes .ctx/
-claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.7 mcp    # Claude Code
-codex mcp add contexus -- npx -y contexus@1.0.0-preview.7 mcp                     # Codex
+npx -y contexus@1.0.0-preview.8 init                                              # reads the code once and writes .ctx/
+claude mcp add --scope project contexus -- npx -y contexus@1.0.0-preview.8 mcp    # Claude Code
+codex mcp add contexus -- npx -y contexus@1.0.0-preview.8 mcp                     # Codex
 ```
 
 Any other agent that takes MCP servers is given the same thing as an entry:
 
 ```json
-{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.7", "mcp"] } } }
+{ "mcpServers": { "contexus": { "command": "npx", "args": ["-y", "contexus@1.0.0-preview.8", "mcp"] } } }
 ```
 
 In .NET code:
@@ -83,8 +83,8 @@ Both write the same `.ctx/`, so the .NET and JavaScript services of one system a
 ### A repository that also holds C# or Visual Basic
 
 This package reads JavaScript and TypeScript. .NET code is read by the NuGet package `Contexus`, which holds the same
-server and reads both in one run: with the .NET 10 SDK, use `dnx Contexus@1.0.0-preview.7 -y --` in place of
-`npx -y contexus@1.0.0-preview.7` above. Or install it (`dotnet tool install -g Contexus --prerelease`; its command is
+server and reads both in one run: with the .NET 10 SDK, use `dnx Contexus@1.0.0-preview.8 -y --` in place of
+`npx -y contexus@1.0.0-preview.8` above. Or install it (`dotnet tool install -g Contexus --prerelease`; its command is
 `contexus-dotnet`) and this package finds it and reads the C# through it; the two must be the same version. Without
 it, the .NET code is said to be not read. Contexus installs no runtime.
 
@@ -104,7 +104,7 @@ only; access is read-only and you approve it in your own browser.
 
    Every list is optional: a project, single issues, a JQL filter, a space, a page, a page with the pages under it.
 
-2. Sign in and read them, with the same command you set up with (`CMD` is `npx -y contexus@1.0.0-preview.7`, or `contexus` when installed):
+2. Sign in and read them, with the same command you set up with (`CMD` is `npx -y contexus@1.0.0-preview.8`, or `contexus` when installed):
 
    ```sh
    CMD sources sign-in      # opens your browser; approve read-only access. It then asks once whether
@@ -127,7 +127,7 @@ exact names, paths, routes and issue keys.
 
 ### Documents without code
 
-*Not in 1.0.0-preview.7: from the next release.* A folder that has `.ctx/sources.json` and no code that was read (a
+*New in 1.0.0-preview.8.* A folder that has `.ctx/sources.json` and no code that was read (a
 planning or architecture workspace, a repository before its first source file, one never indexed) is answered from
 its documents alone. Steps 1 to 3 above are all it takes: there is nothing to index and no other setting.
 
