@@ -2,7 +2,7 @@
 // published packages on repositories and input they had not seen, reduced to the smallest code that showed it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { totalmem } from 'node:os';
 import { getHeapStatistics } from 'node:v8';
 import { tmpdir } from 'node:os';
@@ -376,6 +376,44 @@ test('Express: an app handed over under any parameter name is read when a reques
   assert.match(gapsOf(d), /Express app\.param\('id', …\): runs before every route with :id in its path/);
 });
 
+/**
+ * Where the time of a command goes: the command once more under Node's profiler (also in a process it starts), with
+ * ten minutes to end in, and from each profile the functions that held the most time themselves. A diagnostic only:
+ * nothing is asserted on it.
+ */
+function whereTheTimeWent(cwd, args) {
+  try {
+    const dir = join(cwd, 'cpu-prof');
+    rmSync(dir, { recursive: true, force: true });
+    const t = Date.now();
+    const r = spawnSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', env: { ...env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --cpu-prof --cpu-prof-dir=cpu-prof`.trim() }, timeout: 600000, maxBuffer: 1 << 28 });
+    const out = [`\n[timing] the same question under the profiler: ${Date.now() - t} ms, status ${r.status}, signal ${r.signal}`];
+    for (const f of existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.cpuprofile')).sort() : []) {
+      const p = JSON.parse(readFileSync(join(dir, f), 'utf8'));
+      const self = new Map(), byId = new Map(p.nodes.map(n => [n.id, n]));
+      let total = 0;
+      p.samples.forEach((id, i) => { const d = p.timeDeltas[i] ?? 0; total += d; self.set(id, (self.get(id) ?? 0) + d); });
+      const by = new Map();
+      for (const [id, us] of self) {
+        const c = byId.get(id).callFrame, name = `${c.functionName || '(anonymous)'} ${c.url ? `${c.url.split(/[\\/]/).slice(-2).join('/')}:${c.lineNumber + 1}` : ''}`.trim();
+        by.set(name, (by.get(name) ?? 0) + us);
+      }
+      // For each function that held time itself, the product's function that called it: the nearest frame above it in dist/.
+      const parent = new Map(); for (const n of p.nodes) for (const c of n.children ?? []) parent.set(c, n.id);
+      const under = new Map();
+      for (const [id, us] of self) {
+        let at = id, name = '(none of the product)';
+        while (at !== undefined) { const c = byId.get(at).callFrame; if (/[\\/]dist[\\/]/.test(c.url ?? '')) { name = `${c.functionName || '(anonymous)'} ${c.url.split(/[\\/]/).slice(-2).join('/')}:${c.lineNumber + 1}`; break; } at = parent.get(at); }
+        under.set(name, (under.get(name) ?? 0) + us);
+      }
+      const top = m => [...m].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([n, us]) => `    ${(us / 1000).toFixed(0).padStart(7)} ms  ${n}`).join('\n');
+      out.push(`  ${f}: ${(total / 1000).toFixed(0)} ms sampled`, '   by the function that held the time itself:', top(by), "   by the product's function it was held under:", top(under));
+    }
+    if (out.length === 1) out.push(`  no profile was written: ${(r.stderr ?? '').slice(-300)}`);
+    return out.join('\n');
+  } catch (e) { return `\n[timing] the profile could not be made: ${e}`; }
+}
+
 test('the first revision of a large store is kept with the same rows and indexes as a small one', () => {
   const small = indexed('keep-small', { 'package.json': express, 'app.js': "const app = require('express')();\nfunction a(q, s) { s.send('a'); }\napp.get('/a', a);\n" });
   const large = indexed('keep-large', { 'package.json': express, 'app.js': "const app = require('express')();\nfunction a(q, s) { s.send('a'); }\napp.get('/a', a);\n" });
@@ -389,7 +427,17 @@ test('the first revision of a large store is kept with the same rows and indexes
   for (let i = 0; i < 210000; i++) add.run(`bulk:${i}`, ...cols.map(c => c === 'disc' ? `d${i}` : one[c]));
   db.exec('COMMIT');
   db.close();
-  for (const d of [small, large]) assert.equal(run(d, 'retrieve', 'impact', 'entity=a').status, 0);
+  // Each question is timed, and one that fails or takes more than half its limit is asked once more under Node's
+  // profiler, with a limit that lets it end: the failure then says which functions the time went to. The question
+  // that is held, and its limit, are as they were.
+  for (const d of [small, large]) {
+    const t = Date.now();
+    const r = run(d, 'retrieve', 'impact', 'entity=a');
+    const ms = Date.now() - t;
+    const slow = r.status !== 0 || ms > 30000;
+    if (slow) console.log(`[timing] first question of ${d === large ? 'the large' : 'the small'} store: ${ms} ms, status ${r.status}, signal ${r.signal}${whereTheTimeWent(d, ['retrieve', 'impact', 'entity=a'])}`);
+    assert.equal(r.status, 0, `the question ended with status ${r.status}, signal ${r.signal}, after ${ms} ms (limit 60000): ${(r.stderr ?? '').slice(-400)}`);
+  }
   const schema = d => { const v = new DatabaseSync(join(d, '.ctx', 'versions.db')); try { return v.prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").all().map(r => `${r.name}: ${r.sql}`); } finally { v.close(); } };
   assert.deepEqual(schema(large), schema(small));
   const v = new DatabaseSync(join(large, '.ctx', 'versions.db'));

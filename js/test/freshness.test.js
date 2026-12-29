@@ -436,9 +436,18 @@ test('back on a branch that was read before: status says the tools answer from t
   const text = run(dir, ['status']).stdout;
   assert.match(text, new RegExp(`Tools: +the tools \\(MCP, \`contexus retrieve\`\\) answer from the revision kept for commit ${main.slice(0, 10)}`));
   const r = tool(dir);
-  assert.equal(r.state, 'current');
-  assert.equal(r.kept.rev, s.tools_answer_from.revision);
-  assert.equal(r.read_at_commit, main);
+  // Said with a failure: what status and the tool each hold, the revisions kept, and what git says of the folder.
+  const why = () => {
+    const g = (...a) => { const x = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8' }); return (x.stdout + x.stderr).trim(); };
+    let kept = 'not read';
+    try { const v = new DatabaseSync(join(dir, '.ctx', 'versions.db'), { readOnly: true }); try { kept = v.prepare('SELECT id, tree, how, complete, added_at, used_at FROM revisions').all(); } finally { v.close(); } } catch (e) { kept = String(e); }
+    return '\n' + JSON.stringify({ expected: { commit: main, revision: s.tools_answer_from?.revision, state: 'current' }, tool_revision: r, status: s, status_now: full(), kept_revisions: kept,
+      git: { head: g('rev-parse', 'HEAD'), branch: g('rev-parse', '--abbrev-ref', 'HEAD'), status: g('status', '--porcelain'), autocrlf: g('config', '--get', 'core.autocrlf'), eol: g('ls-files', '--eol'), version: g('--version') },
+      store_identity: { before: was, after: identity(dir) }, platform: process.platform }, null, 1);
+  };
+  assert.equal(r.state, 'current', `the tool's state is ${r.state}, not current${why()}`);
+  assert.equal(r.kept?.rev, s.tools_answer_from.revision, `the tool answers from another revision than status names${why()}`);
+  assert.equal(r.read_at_commit, main, `the tool's revision is of another commit${why()}`);
   assert.equal(identity(dir), was, 'status or the tools read the code again');
   // With an edit not committed the kept revision is not the folder as it is: the tools use the store, and status says no such thing.
   put(dir, 'src/edit.ts');
