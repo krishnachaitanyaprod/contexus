@@ -6,12 +6,13 @@
 // Run with: npm test (builds first).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import { covered, coveredBy, partsOf, JsCovers, DotnetCovers } from '../dist/parts.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -489,4 +490,122 @@ test('a checkout whose files git wrote with CR LF endings is read as unchanged, 
   // The same facts as the folder with LF endings gives.
   const facts = d => { const db = new DatabaseSync(join(d, '.ctx', 'store.db'), { readOnly: true }); try { return db.prepare('SELECT rel, src, dst, evidence_file, evidence_line FROM edges ORDER BY 1, 2, 3, 4, 5').all(); } finally { db.close(); } };
   assert.deepEqual(facts(dir), facts(origin));
+});
+
+// A revision kept for a commit is compared with the files of that commit as git has them. Where git writes files with
+// CR LF endings on the way out, the files that were read have CR LF and the commit has LF: the same files. These
+// tests make such folders on every system (a clone with core.autocrlf=true; an attribute eol=crlf) and hold that going
+// back to a branch read before is answered from its kept revision as current, with the source of what it cites; that
+// a file git never converts is compared as it is; and that a file that really differs is still said to differ.
+function crlfClone(name, { attributes, config = ['-c', 'core.autocrlf=true'] } = {}) {
+  const origin = join(work, `${name}-origin`);
+  cpSync(join(here, 'fixtures', 'shop'), origin, { recursive: true });
+  // The commits hold LF whatever endings this checkout of the fixture has (on Windows git may have written it with CR LF).
+  for (const f of readdirSync(origin, { recursive: true, withFileTypes: true })) if (f.isFile()) { const at = join(f.parentPath, f.name), b = readFileSync(at); if (b.includes('\r\n')) writeFileSync(at, b.toString('utf8').replace(/\r\n/g, '\n')); }
+  git(origin, 'init', '-q', '-b', 'main');
+  git(origin, 'config', 'core.autocrlf', 'false');
+  writeFileSync(join(origin, '.gitignore'), '.ctx/\nignored/\n');
+  if (attributes) writeFileSync(join(origin, '.gitattributes'), attributes);
+  git(origin, 'add', '-A'); git(origin, 'commit', '-q', '-m', 'start');
+  const dir = join(work, name);
+  const c = spawnSync('git', ['clone', '-q', ...config, `file://${origin}`, dir], { encoding: 'utf8' });
+  assert.equal(c.status, 0, c.stderr);
+  return dir;
+}
+const Cited = ['apps/api/src/routes/orders.ts', 'apps/api/src/services/orderService.ts'];
+const hasCrlf = (dir, f) => readFileSync(join(dir, f)).includes('\r\n');
+/** Reads main, keeps it, reads a branch, and goes back: the tools then answer from the revision kept for main. */
+function thereAndBack(dir) {
+  const main = git(dir, 'rev-parse', 'HEAD');
+  index(dir);
+  tool(dir);
+  git(dir, 'checkout', '-q', '-b', 'feature');
+  put(dir, 'src/feature.ts');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'feature');
+  index(dir);
+  tool(dir);
+  git(dir, 'checkout', '-q', 'main');
+  assert.equal(git(dir, 'status', '--porcelain'), '', 'git calls the folder unchanged');
+  return main;
+}
+const whole = (dir, ...args) => { const r = run(dir, ['retrieve', ...args, 'format=json']); assert.equal(r.status, 0, r.stderr + r.stdout); return JSON.parse(r.stdout); };
+
+test('back on a branch read before, in a checkout with CR LF endings: the kept revision is current and its source is shown', () => {
+  const dir = crlfClone('kept-crlf');
+  for (const f of Cited) assert.ok(hasCrlf(dir, f), `${f} has CR LF endings in the folder`);
+  assert.ok(!spawnSync('git', ['-C', dir, 'show', `HEAD:${Cited[0]}`], { encoding: 'utf8' }).stdout.includes('\r'), 'and LF in the commit');
+  const main = thereAndBack(dir);
+  const was = identity(dir);
+  const r = tool(dir);
+  assert.deepEqual(r.changed_since_read, []);
+  assert.equal(r.state, 'current');
+  assert.ok(r.kept, 'the tools answer from the kept revision');
+  assert.equal(r.read_at_commit, main);
+  assert.equal(JSON.parse(run(dir, ['status', '--json']).stdout).tools_answer_from.revision, r.kept.rev);
+  // What the kept revision cites is shown from the commit, at the lines the fact has: the history is whole.
+  const reply = whole(dir, 'context', 'task=checkout');
+  const cited = reply.items.filter(i => Cited.includes(i.file) && /^f:/.test(i.id));
+  assert.ok(cited.length > 0, 'the reply cites the files');
+  assert.ok(cited.every(i => i.state !== 'stale'), 'and none of them as stale');
+  const e = whole(dir, 'evidence', `id=${cited[0].id}`);
+  assert.notEqual(e.state, 'stale');
+  assert.ok(e.lines.length > 0, 'the source is shown');
+  assert.ok(e.lines.every(l => !l.text.includes('\r')), 'without the line endings');
+  assert.doesNotMatch(JSON.stringify(e.notes), /is not the file this revision was read from/);
+  assert.equal(identity(dir), was, 'nothing read the code again');
+  // The revision is the one kept when main was first read, and coming back made no other: its identity is not of the endings.
+  const v = new DatabaseSync(join(dir, '.ctx', 'versions.db'), { readOnly: true });
+  try {
+    const rows = v.prepare('SELECT id FROM revisions ORDER BY added_at, rowid').all();
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].id, r.kept.rev);
+  } finally { v.close(); }
+});
+
+test('a file that really differs is still said to differ, in a checkout with CR LF endings', () => {
+  const dir = crlfClone('kept-crlf-changed');
+  thereAndBack(dir);
+  assert.equal(tool(dir).state, 'current');
+  // An edit in the folder: the kept revision is not the folder as it is, and the file is named.
+  const a = Cited[0], before = readFileSync(join(dir, a));
+  writeFileSync(join(dir, a), Buffer.concat([before, Buffer.from('export const more = 1;\r\n')]));
+  const edited = tool(dir);
+  assert.equal(edited.kept, undefined);
+  assert.equal(edited.state, 'stale');
+  assert.ok(edited.changed_since_read.includes(a));
+  // Undone by git, which writes CR LF again: the kept revision answers, and is current.
+  git(dir, 'checkout', '-q', '--', a);
+  assert.deepEqual(readFileSync(join(dir, a)), before);
+  const back = tool(dir);
+  assert.ok(back.kept);
+  assert.equal(back.state, 'current');
+  // A revision whose record of a file is of other bytes than the commit's, with either ending: said to be stale, as before.
+  const v = new DatabaseSync(join(dir, '.ctx', 'versions.db'));
+  const other = createHash('sha1').update(Buffer.concat([before, Buffer.from('// another file\r\n')])).digest('hex');
+  let changed;
+  try { changed = v.prepare('UPDATE units SET file_hash = ? WHERE path = ? AND file_hash IS NOT NULL').run(other, a).changes; } finally { v.close(); }
+  assert.ok(changed > 0, 'the record was changed');
+  const wrong = tool(dir);
+  assert.ok(wrong.kept);
+  assert.equal(wrong.state, 'stale');
+  assert.deepEqual(wrong.changed_since_read, [a]);
+});
+
+test('the endings git writes are taken from the attributes of each file: eol=crlf without the setting, and -text with it', () => {
+  // No core.autocrlf: .gitattributes alone makes the TypeScript files CR LF on the way out.
+  const byAttr = crlfClone('kept-eol-attr', { attributes: '*.ts text eol=crlf\n', config: ['-c', 'core.autocrlf=false'] });
+  assert.ok(hasCrlf(byAttr, Cited[0]));
+  thereAndBack(byAttr);
+  const r = tool(byAttr);
+  assert.ok(r.kept);
+  assert.deepEqual(r.changed_since_read, []);
+  assert.equal(r.state, 'current');
+  // core.autocrlf=true, and the files said not to be text: git leaves them as they are, LF, and they are compared as they are.
+  const asIs = crlfClone('kept-no-text', { attributes: '*.ts -text\n' });
+  assert.ok(!hasCrlf(asIs, Cited[0]));
+  thereAndBack(asIs);
+  const s = tool(asIs);
+  assert.ok(s.kept);
+  assert.deepEqual(s.changed_since_read, []);
+  assert.equal(s.state, 'current');
 });
