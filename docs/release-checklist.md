@@ -99,10 +99,20 @@ For 1.0.0-preview.8 (branch `event-consumer-lookup`; the implementation validate
 | On ec51e2b on the Mac, 2026-12-28: `npm test` with the reader built, and with `TZ=UTC` | 400 of 401, 1 skipped by design, each time |
 | The same in a clone made with `git clone -c core.autocrlf=true`, with `GIT_CONFIG_GLOBAL` naming a file that sets `core.autocrlf=true` | 395 of 401, 6 skipped by design; without 6491609 the Windows failure is there |
 | `dotnet test test/Ctx.Tests`, install check with the upgrade from 1.0.0-preview.7, `security-check.sh`, on ec51e2b | 283 of 283; passed; 54 of 54 |
+| CI, run 52435980228 on main at 3344612 (documents only after ec51e2b) | seven of eight green; JavaScript on Node.js 22 on Windows red on one test: the large store's first question was stopped at its 60 s (53 s of them in `edges()`); Node.js 24 on Windows passed it at 55 s |
+| On fcb279a on the Mac, after the correction for speed (f636fc8) and its test: `npm test` with the reader built; `dotnet test test/Ctx.Tests`; install check with the upgrade from 1.0.0-preview.7; `security-check.sh` | 402 of 403, 1 skipped by design; 283 of 283 on each build; passed; 54 of 54 |
+| The same 1,248 questions (impact, slice, context, neighbours; JSON and text) to the stores of ten services and two fixtures, by the build of 3344612 and by fcb279a | the same replies, byte for byte |
+| A code store and a document store written by the published 1.0.0-preview.7, asked by the packed 1.0.0-preview.8 before and after a read and by preview.7 again; `tools/list` of both | 21 of 21 held |
 
-The large store's first question took 46 s on a Windows CI machine against the test's 60 s (13 s on the Mac), nearly
-all of it in reading the connections into one thing (`edges()` in `js/src/serve/store.ts`), which is as it was in
-1.0.0-preview.7. The limit was not changed; the cost is to be looked at apart from this release.
+The large store's first question took 46 to 60 s on a Windows CI machine against the test's 60 s (14 s on the Mac).
+The time was not in reading 210,000 connections but in asking for the same few 210,001 times: `impact` asked the
+store what a caller does once for each call into the function, and `edges()` in `js/src/serve/store.ts` made its
+statement anew each time (8.4 of the 14 s on the Mac, 53 of 60 s on Windows). Since f636fc8 a reply asks once for
+each caller and the store keeps the statement: 14.0 s to 6.1 s for the first question, 12.6 s to 4.7 s for a second,
+1,450 MB to 1,320 MB at the peak, on the same fixture. The test's limit and its fixture are as they were. To measure
+it again: make the fixture as the test does (a read of the small repository, then 210,000 copies of one row of
+`edges` with `disc` changed), copy it for each run, and time `contexus retrieve impact entity=a` with
+`/usr/bin/time -l`; `NODE_OPTIONS=--cpu-prof` says where the time goes.
 
 To have git on a Mac behave as on Windows, name a file that sets `core.autocrlf=true` in `GIT_CONFIG_GLOBAL` and
 work in a clone made with `-c core.autocrlf=true`, and look that the setting is there before trusting a run

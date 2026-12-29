@@ -3,9 +3,10 @@
 Prepared on 2026-12-28, not released when this was written. Both packages (`contexus` on npm, `Contexus` on NuGet)
 are 1.0.0-preview.8 and are released as a pair. It supersedes 1.0.0-preview.7.
 
-Five groups of corrections since preview.7: answers that hold when the folder or the history is unusual, replies an
+Six groups of corrections since preview.7: answers that hold when the folder or the history is unusual, replies an
 agent can use with fewer calls, .NET facts that were wrong or missing, a short answer to "where is this message
-consumed?", and two answers that were wrong in a checkout git wrote with CR LF line endings. No new tool, command, language or integration. No tool, parameter, command or flag was removed.
+consumed?", two answers that were wrong in a checkout git wrote with CR LF line endings, and a question that was slow where
+one piece of code makes very many calls. No new tool, command, language or integration. No tool, parameter, command or flag was removed.
 
 ## Upgrade if you use preview.7
 
@@ -114,6 +115,15 @@ for them anywhere. Both of these were wrong in 1.0.0-preview.7 too; CI on Window
     and the `text` and `eol` attributes of the file; no filter is run. A file that really differs is still said to
     differ. Nothing stored changes: stores and kept revisions written before are used as they are.
 
+## Speed
+
+32. **Asked who uses a function, the store is asked once for what each caller does.** It was asked once for each
+    call, with the statement made anew each time: with 210,000 connections from one module into one function,
+    210,001 times for the same answer. On that store the first question went from 14.0 s to 6.1 s on a Mac and a
+    second one from 12.6 s to 4.7 s, with less memory (1,450 MB to 1,320 MB at the peak). Replies are the same,
+    byte for byte: 1,248 questions to the stores of ten services and two fixtures, asked of the build before and
+    this one. In preview.7 too; CI on Windows ran into the test's limit of 60 s with it.
+
 ## Changes to notice
 
 - `neighbours` with no relations named now also lists consumers in other repositories.
@@ -133,9 +143,8 @@ for them anywhere. Both of these were wrong in 1.0.0-preview.7 too; CI on Window
   when each repository has its own copy of the class.
 - Assembly-scanned validators are not read.
 - `history=true` is slow on a large repository (about 10 s warm).
-- The first question to a very large store is slow, as in preview.7: with 210,000 connections in the store, 13 s
-  on the Mac and 46 s on a Windows CI machine. The time is in reading the connections into one thing; it is to be
-  looked at apart from this release.
+- A thing with very many connections is still read whole: with 210,000 connections into one function the first
+  question takes 6 s on a Mac (32), and about 1.3 GB of memory, as before.
 - A file whose endings are made by a filter of its own (not by `core.autocrlf`, `core.eol`, `text` or `eol`) is
   compared as the commit has it: back on a branch read before, such a file can be called changed.
 
@@ -143,22 +152,25 @@ for them anywhere. Both of these were wrong in 1.0.0-preview.7 too; CI on Window
 
 The implementation was validated at commit 6be223c (1b18950 since the history was rewritten to take a key-shaped
 test value out, which changed two lines of tests). After it: the version, the READMEs, the CI upgrade check and
-these documents (a4c372d); the two corrections for CR LF endings with their tests (8aa982e to ec51e2b). CI ran on
-ec51e2b; the commit after it changes this file and the checklist only.
+these documents (a4c372d); the two corrections for CR LF endings with their tests (8aa982e to ec51e2b), on which
+CI was green; and the correction for speed with its test (f636fc8, fcb279a). The commit after those changes this
+file and the checklist only; CI on it is in the checklist's account of the release.
 
 | Check | Result |
 |---|---|
 | CI on Linux and Windows, run 52424428088 on ec51e2b: .NET 8 and 10, Node.js 22 and 24, install check with the upgrade of each package from 1.0.0-preview.7, security scenarios | all eight jobs green |
-| Core and JavaScript reader, macOS, Node.js 24, with the reader built, on ec51e2b | 400 passed, 1 skipped by design; the same with `TZ=UTC` |
-| The same in a checkout git wrote with CR LF endings (`core.autocrlf=true`), on ec51e2b | 395 passed, 6 skipped by design |
-| .NET reader, macOS, on ec51e2b | 283 of 283 |
-| Install check, both packages, upgrade of each from the published 1.0.0-preview.7, on ec51e2b | passed |
-| Security scenarios on the installed programs, on ec51e2b | 54 of 54 |
+| CI, run 52435980228 on main at 3344612 (documents only after ec51e2b) | seven of eight green; Node.js 22 on Windows ran into the 60 s of the large store's first question (32), which Node.js 24 on Windows passed at 55 s |
+| Core and JavaScript reader, macOS, Node.js 24, with the reader built, on fcb279a | 402 passed, 1 skipped by design; the large store's test 8.8 s |
+| .NET reader, macOS, on fcb279a | 283 of 283 for the .NET 8 build and for the .NET 10 build |
+| Install check, both packages, upgrade of each from the published 1.0.0-preview.7, on fcb279a | passed |
+| Security scenarios on the installed programs, on fcb279a | 54 of 54 |
+| The same replies from the build before the correction for speed and after it | 1,248 of 1,248 questions |
+| A code store and a document store written by 1.0.0-preview.7, asked by this build before and after a read, and by preview.7 again; the MCP tools and their parameters of both (at 3344612) | 21 of 21: the same rows and schema in the document store throughout, the same ten tools, no parameter removed, retyped, newly required or added |
+| The suite in a checkout git wrote with CR LF endings (`core.autocrlf=true`), and with `TZ=UTC`, on ec51e2b | 395 passed, 6 skipped by design; 400 passed, 1 skipped by design |
 | Core and JavaScript reader, macOS, Node.js 22.13.0, clean copy of 6be223c | 394 passed, 1 skipped by design |
 | Linux arm64 container, .NET 8 and .NET 10 and Node.js 24, clean copy of a4c372d, core built first | 283 of 283 on each; 392 passed, 3 skipped by design |
 | Machines with one runtime (`node:24`, `node:22`, `sdk:10.0`), no network after the install, on a4c372d | passed |
-| A preview.7 store asked by this build before a read, and this build's store asked by preview.7 (at 6be223c) | both answer |
-| `npm audit --omit=dev`, `dotnet list package --vulnerable` (at 6be223c; no dependency changed since) | no known advisory |
+| `npm audit --omit=dev`, `dotnet list package --vulnerable` (at 3344612; no dependency changed since preview.7) | no known advisory |
 | Package sizes | npm 393 kB (73 files), NuGet 39.1 MB (324 files) |
 
 macOS is checked on one Mac (Apple silicon), not in CI. More in [release-checklist.md](release-checklist.md).
