@@ -6,7 +6,7 @@
 // Run with: npm test (builds first).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -191,6 +191,10 @@ test('a repository nobody edits: 50 questions to the server start no read, with 
 
 test('each change to the code is named by status and by the tools alike, and one read takes it in', () => {
   const dir = shop('changes');
+  // This test writes files with LF endings and has git write one back: with git set to convert endings on the way out
+  // (the default of Git for Windows) the file git writes has other bytes than the one that was read, which is a
+  // change of the file and is said to be. The folder is held to no conversion; a checkout that converts has its own test below.
+  git(dir, 'config', 'core.autocrlf', 'false');
   const a = 'apps/web/src/extra.ts', b = 'apps/web/src/moved.ts';
   // A file is made.
   put(dir, a);
@@ -446,4 +450,34 @@ test('back on a branch that was read before: status says the tools answer from t
   index(dir);
   assert.equal(full().tools_answer_from, undefined);
   same(dir, []);
+});
+
+// A folder as Git for Windows makes it by default: LF in the commits, CR LF in the files. Asked for here on every
+// system, so that it is held on each: such a checkout is read as it is, is not called changed by anyone, and a file
+// git writes back after an edit is the file that was read.
+test('a checkout whose files git wrote with CR LF endings is read as unchanged, and stays so when git writes a file back', () => {
+  const origin = shop('crlf-origin');
+  const dir = join(work, 'crlf-checkout');
+  const c = spawnSync('git', ['clone', '-q', '-c', 'core.autocrlf=true', `file://${origin}`, dir], { encoding: 'utf8' });
+  assert.equal(c.status, 0, c.stderr);
+  const a = 'apps/reviews/lib/reviews.ts';
+  assert.ok(existsSync(join(dir, a)), 'the fixture has the file');
+  const bytes = () => readFileSync(join(dir, a), 'utf8');
+  assert.ok(bytes().includes('\r\n'), 'the checkout has CR LF endings');
+  assert.equal(git(dir, 'status', '--porcelain'), '', 'git calls the checkout unchanged');
+  index(dir);
+  same(dir, []);
+  assert.equal(tool(dir).read_with_uncommitted, 0);
+  // Asked again and again, nothing is changed.
+  for (let i = 0; i < 3; i++) same(dir, []);
+  // An edit is a change; git writing the file back gives the file that was read.
+  const was = bytes();
+  writeFileSync(join(dir, a), was + 'export const more = 1;\r\n');
+  same(dir, [a]);
+  git(dir, 'checkout', '-q', '--', a);
+  assert.equal(bytes(), was);
+  same(dir, []);
+  // The same facts as the folder with LF endings gives.
+  const facts = d => { const db = new DatabaseSync(join(d, '.ctx', 'store.db'), { readOnly: true }); try { return db.prepare('SELECT rel, src, dst, evidence_file, evidence_line FROM edges ORDER BY 1, 2, 3, 4, 5').all(); } finally { db.close(); } };
+  assert.deepEqual(facts(dir), facts(origin));
 });
