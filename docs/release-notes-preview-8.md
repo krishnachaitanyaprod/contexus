@@ -1,11 +1,11 @@
 # Contexus 1.0.0-preview.8
 
-Prepared on 2026-12-27, not released when this was written. Both packages (`contexus` on npm, `Contexus` on NuGet)
+Prepared on 2026-12-28, not released when this was written. Both packages (`contexus` on npm, `Contexus` on NuGet)
 are 1.0.0-preview.8 and are released as a pair. It supersedes 1.0.0-preview.7.
 
-Four groups of corrections since preview.7: answers that hold when the folder or the history is unusual, replies an
-agent can use with fewer calls, .NET facts that were wrong or missing, and a short answer to "where is this message
-consumed?". No new tool, command, language or integration. No tool, parameter, command or flag was removed.
+Five groups of corrections since preview.7: answers that hold when the folder or the history is unusual, replies an
+agent can use with fewer calls, .NET facts that were wrong or missing, a short answer to "where is this message
+consumed?", and two answers that were wrong in a checkout git wrote with CR LF line endings. No new tool, command, language or integration. No tool, parameter, command or flag was removed.
 
 ## Upgrade if you use preview.7
 
@@ -101,6 +101,19 @@ are not run together.
     is of, and once how sure the match is. About 475 tokens for an event with three consumers, where `impact`
     gives 1,800. `impact` is whole, as before, with the registration beside each handler.
 
+## Checkouts with CR LF line endings
+
+Git for Windows writes files with CR LF endings by default (`core.autocrlf=true`), and a `.gitattributes` can ask
+for them anywhere. Both of these were wrong in 1.0.0-preview.7 too; CI on Windows found them.
+
+30. **A line of code that names an issue is found in a file with CR LF endings.** Such a line was dropped, so an
+    issue named in a comment was not tied to the code there.
+31. **Back on a branch that was read before, the kept revision is current.** Its files were compared with the
+    commit's as git stores them (LF) and were called changed in a checkout with CR LF endings, so the reply said
+    stale and showed no source. A file is now compared also as git writes it out, by `core.autocrlf`, `core.eol`
+    and the `text` and `eol` attributes of the file; no filter is run. A file that really differs is still said to
+    differ. Nothing stored changes: stores and kept revisions written before are used as they are.
+
 ## Changes to notice
 
 - `neighbours` with no relations named now also lists consumers in other repositories.
@@ -120,24 +133,32 @@ are not run together.
   when each repository has its own copy of the class.
 - Assembly-scanned validators are not read.
 - `history=true` is slow on a large repository (about 10 s warm).
+- The first question to a very large store is slow, as in preview.7: with 210,000 connections in the store, 13 s
+  on the Mac and 46 s on a Windows CI machine. The time is in reading the connections into one thing; it is to be
+  looked at apart from this release.
+- A file whose endings are made by a filter of its own (not by `core.autocrlf`, `core.eol`, `text` or `eol`) is
+  compared as the commit has it: back on a branch read before, such a file can be called changed.
 
 ## Checked
 
-The implementation was validated at commit 6be223c; the release preparation after it changes the version, the
-READMEs, the CI upgrade check and these documents only. On one Mac (Apple silicon) and in Linux arm64 containers,
-on the prepared tree:
+The implementation was validated at commit 6be223c (1b18950 since the history was rewritten to take a key-shaped
+test value out, which changed two lines of tests). After it: the version, the READMEs, the CI upgrade check and
+these documents (a4c372d); the two corrections for CR LF endings with their tests (8aa982e to ec51e2b). CI ran on
+ec51e2b; the commit after it changes this file and the checklist only.
 
 | Check | Result |
 |---|---|
-| Core and JavaScript reader, macOS, Node.js 24, with the reader built | 394 passed, 1 skipped by design |
+| CI on Linux and Windows, run 52424428088 on ec51e2b: .NET 8 and 10, Node.js 22 and 24, install check with the upgrade of each package from 1.0.0-preview.7, security scenarios | all eight jobs green |
+| Core and JavaScript reader, macOS, Node.js 24, with the reader built, on ec51e2b | 400 passed, 1 skipped by design; the same with `TZ=UTC` |
+| The same in a checkout git wrote with CR LF endings (`core.autocrlf=true`), on ec51e2b | 395 passed, 6 skipped by design |
+| .NET reader, macOS, on ec51e2b | 283 of 283 |
+| Install check, both packages, upgrade of each from the published 1.0.0-preview.7, on ec51e2b | passed |
+| Security scenarios on the installed programs, on ec51e2b | 54 of 54 |
 | Core and JavaScript reader, macOS, Node.js 22.13.0, clean copy of 6be223c | 394 passed, 1 skipped by design |
-| Core and JavaScript reader, Linux, Node.js 24 | 392 passed, 3 skipped by design |
-| .NET reader, Linux, .NET 8 and .NET 10, clean copy, core built first | 283 of 283 on each |
-| Install check, both packages, upgrade of each from the published 1.0.0-preview.7 | passed |
-| Security scenarios on the installed programs | 54 of 54 |
-| Machines with one runtime (`node:24`, `node:22`, `sdk:10.0`), no network after the install | passed |
+| Linux arm64 container, .NET 8 and .NET 10 and Node.js 24, clean copy of a4c372d, core built first | 283 of 283 on each; 392 passed, 3 skipped by design |
+| Machines with one runtime (`node:24`, `node:22`, `sdk:10.0`), no network after the install, on a4c372d | passed |
 | A preview.7 store asked by this build before a read, and this build's store asked by preview.7 (at 6be223c) | both answer |
-| `npm audit --omit=dev`, `dotnet list package --vulnerable` (at 6be223c) | no known advisory |
-| Package sizes | npm 393.1 kB (73 files), NuGet 39.1 MB (324 files) |
+| `npm audit --omit=dev`, `dotnet list package --vulnerable` (at 6be223c; no dependency changed since) | no known advisory |
+| Package sizes | npm 393 kB (73 files), NuGet 39.1 MB (324 files) |
 
-Windows runs in CI only; the CI result for the released commit is in [release-checklist.md](release-checklist.md).
+macOS is checked on one Mac (Apple silicon), not in CI. More in [release-checklist.md](release-checklist.md).

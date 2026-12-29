@@ -93,7 +93,22 @@ For 1.0.0-preview.8 (branch `event-consumer-lookup`; the implementation validate
 | `scripts/clean-machine-check.sh …` | passed on `node:24` and `node:22`, `sdk:10.0` |
 | `npm audit --omit=dev`, `dotnet list src/Ctx package --vulnerable --include-transitive` (at 6be223c) | no known advisory |
 | `npm publish --dry-run --tag next` | 73 files, 393.1 kB packed; nothing sent |
-| CI on Linux and Windows | to be run on the pushed commit; not run when this was written |
+| CI on Linux and Windows, run 52225704038 on a4c372d | .NET and install check green on both; the four JavaScript jobs red: two tests that held a commit's date to a written offset (the CI machines are in UTC, where git writes Z), and on Windows a line naming an issue dropped in a file with CR LF endings, a test that depended on how git converts endings, a kept revision called stale, and the large store's first question past its 60 s |
+| CI, run 52416424222 on 5e7b346, after the first correction (8aa982e) and the tests | six of eight green; both Windows JavaScript jobs red on one test: back on a branch read before, the kept revision was called stale (its files compared as the commit has them, LF, with files written CR LF). In 1.0.0-preview.7 too |
+| CI, run 52424428088 on ec51e2b, after the second correction (6491609) and its tests | green on all eight jobs: .NET 283 of 283 on each runtime on both; JavaScript on Node.js 22 and 24 on both; install check with the upgrade of each package from 1.0.0-preview.7 on both; `security-check.sh` on both |
+| On ec51e2b on the Mac, 2026-12-28: `npm test` with the reader built, and with `TZ=UTC` | 400 of 401, 1 skipped by design, each time |
+| The same in a clone made with `git clone -c core.autocrlf=true`, with `GIT_CONFIG_GLOBAL` naming a file that sets `core.autocrlf=true` | 395 of 401, 6 skipped by design; without 6491609 the Windows failure is there |
+| `dotnet test test/Ctx.Tests`, install check with the upgrade from 1.0.0-preview.7, `security-check.sh`, on ec51e2b | 283 of 283; passed; 54 of 54 |
+
+The large store's first question took 46 s on a Windows CI machine against the test's 60 s (13 s on the Mac), nearly
+all of it in reading the connections into one thing (`edges()` in `js/src/serve/store.ts`), which is as it was in
+1.0.0-preview.7. The limit was not changed; the cost is to be looked at apart from this release.
+
+To have git on a Mac behave as on Windows, name a file that sets `core.autocrlf=true` in `GIT_CONFIG_GLOBAL` and
+work in a clone made with `-c core.autocrlf=true`, and look that the setting is there before trusting a run
+(`git config --global --get core.autocrlf`): a setting given with `GIT_CONFIG_COUNT` is above a repository's own and
+hides what a test pins, and a file kept in a temporary folder is gone after a restart, when the run converts nothing
+and passes.
 
 Two things this round taught too: the .NET tests need the core built first (`npm run build` in `js/`), or 245 of 283
 fail at once with "The core was not found"; and after a change of version the reader must be built again before the
