@@ -1158,8 +1158,13 @@ export class Retriever {
   /** Facts the reader placed on the line of a call: what the caller does through this call (a write known from the called method). */
   private atCall(x: Edge, score: number, items: Item[]): void {
     if (!x.file || x.line === null || !(Walk as readonly string[]).includes(x.rel)) return;
-    for (const e of this.store.from(x.src, Effects)) if (e.file === x.file && e.line === x.line) items.push(this.fact(e, 'effects', score, { depth: 1 }));
+    // Many calls are made from one piece of code (a module that names a function on thousands of lines): what it
+    // does is asked of the store once for a question, not once for each of its calls.
+    let does = this.doneBy.get(x.src);
+    if (!does) this.doneBy.set(x.src, does = this.store.from(x.src, Effects));
+    for (const e of does) if (e.file === x.file && e.line === x.line) items.push(this.fact(e, 'effects', score, { depth: 1 }));
   }
+  private readonly doneBy = new Map<string, Edge[]>();
 
   // ---- slice, impact
 

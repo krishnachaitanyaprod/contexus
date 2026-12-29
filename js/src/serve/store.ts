@@ -205,9 +205,16 @@ export class Store {
   to(id: string, rels?: readonly string[]): Edge[] { return this.edges('dst', id, rels); }
   private edges(col: 'src' | 'dst', id: string, rels?: readonly string[]): Edge[] {
     const where = rels && rels.length > 0 ? ` AND rel IN (${rels.map(() => '?').join(',')})` : '';
-    const rows = this.db.prepare(`SELECT * FROM edges WHERE ${col} = ?${where} ORDER BY rel, evidence_file, evidence_line, id`).all(id, ...(rels ?? [])) as Record<string, unknown>[];
+    // The statement is made once for each form of the question (the column, and how many relations are named) and
+    // kept with this store: a question asks for the connections of many things, and making the statement anew for
+    // each took most of the time of asking.
+    const sql = `SELECT * FROM edges WHERE ${col} = ?${where} ORDER BY rel, evidence_file, evidence_line, id`;
+    let q = this.asked.get(sql);
+    if (!q) this.asked.set(sql, q = this.db.prepare(sql));
+    const rows = q.all(id, ...(rels ?? [])) as Record<string, unknown>[];
     return rows.map(r => this.edge(r));
   }
+  private readonly asked = new Map<string, ReturnType<Database['prepare']>>();
   inFile(file: string): Ent[] {
     return (this.db.prepare('SELECT * FROM entities WHERE file = ? ORDER BY line_start, id').all(file) as Record<string, unknown>[]).map(r => this.ent(r)!);
   }
