@@ -240,10 +240,49 @@ export class Store {
   private fingerprint(file: string): string | null {
     if (this.now.has(file)) return this.now.get(file)!;
     let h: string | null = null;
-    if (this.kept) { const b = this.atCommit(file); h = b ? sha1(b) : null; }
+    if (this.kept) {
+      const b = this.atCommit(file);
+      h = b ? sha1(b) : null;
+      // The revision was read from files git wrote, and where git converts line endings on the way out (Git for
+      // Windows by default, or by .gitattributes) those have CR LF where the commit has LF: the same file. It is the
+      // file that was read when the commit's bytes, with the endings git writes here, are the bytes that were read.
+      const read = this.files.get(file);
+      if (b && read !== undefined && h !== read) { const out = this.asCheckedOut(file, b); if (out && sha1(out) === read) h = read; }
+    }
     else try { const abs = join(this.root, file); if (statSync(abs).isFile()) h = sha1(readFileSync(abs)); } catch { /* gone */ }
     this.now.set(file, h);
     return h;
+  }
+
+  private endings: { autocrlf: string; eol: string } | null = null;
+  /**
+   * A commit's file with the line endings git gives it on checkout in this repository, when those are CR LF, else null:
+   * by the file's attributes (text, eol; .gitattributes as the kept commit has it, where this git can read that, else
+   * as the folder has it) and core.autocrlf and core.eol, as git decides it. Only git's own conversion of endings is
+   * followed: no filter the repository names is run or read, and git is asked only for attributes and settings.
+   */
+  private asCheckedOut(file: string, b: Buffer): Buffer | null {
+    if (!b.includes(10)) return null;
+    this.endings ??= { autocrlf: (this.git('config', '--get', 'core.autocrlf') ?? '').trim().toLowerCase(), eol: (this.git('config', '--get', 'core.eol') ?? '').trim().toLowerCase() };
+    const said = this.git('check-attr', '--source', this.kept!.commit, '-z', 'text', 'eol', '--', file) ?? this.git('check-attr', '-z', 'text', 'eol', '--', file);
+    if (said === null) return null;
+    const parts = said.split('\0'), attr: Record<string, string> = {};
+    for (let i = 0; i + 2 < parts.length; i += 3) attr[parts[i + 1]] = parts[i + 2];
+    const text = attr.text ?? 'unspecified', eol = attr.eol ?? 'unspecified', { autocrlf } = this.endings;
+    // -text: never converted. eol=lf, or core.autocrlf=input: LF on the way out.
+    if (text === 'unset' || eol === 'lf') return null;
+    const sure = text === 'set' || eol === 'crlf';   // said to be text: converted whatever is in it
+    let crlf: boolean;
+    if (eol === 'crlf') crlf = true;
+    else if (autocrlf === 'true') crlf = true;
+    else if (autocrlf === 'input' || text === 'unspecified') crlf = false;
+    else crlf = this.endings.eol === 'crlf' || ((this.endings.eol === '' || this.endings.eol === 'native') && process.platform === 'win32');
+    if (!crlf) return null;
+    // Where git decides by looking (text=auto, or core.autocrlf with no attribute), a file with a NUL or with a CR in the commit is left as it is.
+    if (!sure && (b.includes(0) || b.includes(13))) return null;
+    const out: number[] = [];
+    for (let i = 0; i < b.length; i++) { if (b[i] === 10 && (i === 0 || b[i - 1] !== 13)) out.push(13); out.push(b[i]); }
+    return Buffer.from(out);
   }
 
   stateOf(file: string | null): FileState {
