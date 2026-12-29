@@ -241,3 +241,42 @@ test('an issue with more commits than are kept is possible beside a thing none o
   assert.deepEqual(keysOf(clear), ['SHIP-2']);
   assert.ok(clear.every(i => i.possible !== true));
 });
+
+// Line endings. git grep gives a line of a file with CR LF endings with its CR, which is the end of the line and not
+// text of it: a line that names an issue is found whichever ending the file has, in the folder and in a commit.
+test('a line of code that names an issue is found in a file with LF endings and in one with CR LF endings', async () => {
+  const { mentions } = await import('../dist/knowledge/correlate.js');
+  const d = mkdtempSync(join(tmpdir(), 'ctx-issue-scope-endings-'));
+  others.push(d);
+  gitIn(d, 'init', '-q');
+  // The files are kept as they are written here, on every system: no conversion on the way in or out.
+  gitIn(d, 'config', 'core.autocrlf', 'false');
+  mkdirSync(join(d, 'src'));
+  writeFileSync(join(d, 'src/lf.ts'), ['export const a = 1;', '// SHIP-7: kept in cents', 'export const b = 2; // see SHIP-8', ''].join('\n'));
+  writeFileSync(join(d, 'src/crlf.ts'), ['export const c = 1;', '// SHIP-7: kept in cents', 'export const e = 2; // see SHIP-9', ''].join('\r\n'));
+  const head = commitIn(d, 'two files');
+  assert.ok(readFileSync(join(d, 'src/crlf.ts'), 'utf8').includes('\r\n'), 'the file has CR LF endings in the folder');
+  assert.ok(spawnSync('git', ['show', 'HEAD:src/crlf.ts'], { cwd: d, encoding: 'utf8' }).stdout.includes('\r\n'), 'and in the commit');
+  const expected = [
+    { key: 'SHIP-7', file: 'src/crlf.ts', line: 2 }, { key: 'SHIP-9', file: 'src/crlf.ts', line: 3 },
+    { key: 'SHIP-7', file: 'src/lf.ts', line: 2 }, { key: 'SHIP-8', file: 'src/lf.ts', line: 3 }];
+  const sorted = l => [...l].sort((x, y) => (x.file + x.line < y.file + y.line ? -1 : 1));
+  // In the folder as it is, and in the commit.
+  assert.deepEqual(sorted(mentions(d, null, ['SHIP']).list), expected);
+  assert.deepEqual(sorted(mentions(d, head, ['SHIP']).list), expected);
+});
+
+test('a clone whose files git wrote with CR LF endings, as on Windows: the issue a line of code names is beside the code', () => {
+  const to = mkdtempSync(join(tmpdir(), 'ctx-issue-scope-crlf-clone-'));
+  others.push(to);
+  // What Git for Windows does by default, asked for here on every system: LF in the commit, CR LF in the folder.
+  const r = spawnSync('git', ['clone', '-q', '-c', 'core.autocrlf=true', `file://${dir}`, to], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(readFileSync(join(to, 'src/util.ts'), 'utf8').includes('\r\n'), 'the clone has CR LF endings');
+  assert.equal(gitIn(to, 'status', '--porcelain'), '', 'and git calls it unchanged');
+  read(to);
+  assert.deepEqual(keysOf(ties(to, {}, 'code.issue-key', 'entity=formatMoney')), ['SHIP-4']);
+  assert.ok(askIn(to, {}, 'memory', 'about=SHIP-4').items.some(i => i.rule === 'code.issue-key' && i.dst === 'src/util.ts'));
+  // The commits are as in any clone.
+  assert.deepEqual(keysOf(ties(to, {}, 'git.issue-key', 'entity=validatePostalCode')), ['SHIP-1']);
+});
