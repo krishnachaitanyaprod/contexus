@@ -261,7 +261,8 @@ export function mentions(root: string, head: string | null, projects: string[]):
   if (r.status !== 0 && r.status !== 1) { lineCache.set(k, null); return null; }
   const re = new RegExp(`(?<![A-Za-z0-9_-])(${projects.map(esc).join('|')})-([1-9]\\d{0,6})(?![A-Za-z0-9_-])`, 'g');
   const list: { key: string; file: string; line: number }[] = [];
-  const lines = r.status === 1 ? [] : r.stdout.toString('utf8').split('\n');
+  // A line of a file with CR LF endings comes with its CR: it is the end of the line, not text of it.
+  const lines = r.status === 1 ? [] : r.stdout.toString('utf8').split(/\r?\n/);
   for (const raw of lines.slice(0, MaxLines)) {
     const l = head && raw.startsWith(`${head}:`) ? raw.slice(head.length + 1) : raw;
     const m = /^([^:]+):(\d+):(.*)$/.exec(l);
