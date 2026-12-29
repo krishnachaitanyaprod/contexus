@@ -1540,7 +1540,7 @@ test('brief says when the code it names last changed: the commit and its subject
   assert.match(h.items[1][1], /^[0-9a-f]{7} \d{4}-\d\d-\d\d "Merge pull request #12"$/);
   assert.doesNotMatch(h.out, /planted|Planted/);
   const text = run(dir, 'brief', 'deleteReview', '--history').stdout;
-  assert.match(text, new RegExp(`\\nchanged lately \\(3\\)\\n  commit ${sha} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d[+-]\\d\\d:\\d\\d "Keep votes for \\[masked\\], thanks @\\[masked\\]" \\(changed deleteReview\\)  lib/reviews\\.ts:\\d+`), text);
+  assert.match(text, new RegExp(`\\nchanged lately \\(3\\)\\n  commit ${sha} \\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:Z|[+-]\\d\\d:\\d\\d) "Keep votes for \\[masked\\], thanks @\\[masked\\]" \\(changed deleteReview\\)  lib/reviews\\.ts:\\d+`), text);
   assert.doesNotMatch(text, /planted|Planted/);
   // Not asked for: not given.
   assert.ok(!JSON.parse(run(dir, 'brief', 'deleteReview', '--json').stdout).depends_on_it.items.some(i => i.section === 'changed lately'));
