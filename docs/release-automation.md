@@ -11,13 +11,21 @@ this repository and this file name only.
 The workflow builds nothing. It sends the two files a person validated and attached to the GitHub release, after
 checking each against the release's `SHA256SUMS`. It runs only when a person starts it, for one tag.
 
-## State (2026-12-25)
+## State (2026-12-28)
 
 | Service | Trusts the workflow | Used for a release |
 |---|---|---|
-| nuget.org | yes: policy "contexus release workflow" on the owner's account | 1.0.0-preview.5, 1.0.0-preview.6 |
-| MCP Registry | yes: the `io.github.krishnachaitanyaprod/` name needs no setting | 1.0.0-preview.5, 1.0.0-preview.6, and the deprecation of 1.0.0-preview.4 |
-| npm | yes: set by the owner on 2026-12-25, label "contexus release workflow" | 1.0.0-preview.6, under the tag `latest`, with a signed provenance statement. This was the first publication through it, inside the two days npm asked for |
+| nuget.org | yes: policy "contexus release workflow" on the owner's account | 1.0.0-preview.5 to 1.0.0-preview.8 |
+| MCP Registry | yes: the `io.github.krishnachaitanyaprod/` name needs no setting | 1.0.0-preview.5 to 1.0.0-preview.8, and the deprecation of 1.0.0-preview.4 to 1.0.0-preview.6 |
+| npm | yes: set by the owner on 2026-12-25, label "contexus release workflow" | 1.0.0-preview.6, under the tag `latest`, with a signed provenance statement. This was the first publication through it, inside the two days npm asked for; 1.0.0-preview.7 and 1.0.0-preview.8 since |
+
+**1.0.0-preview.8 is published (2026-12-28).** Tag `v1.0.0-preview.8` is a97daab, with CI green on it (run
+52443513784). Run 52447999562 sent both files of the GitHub release, checked against its `SHA256SUMS`, to nuget.org
+and to npm under `latest`; both registries listed the version within about ten minutes, and run 52450415484 then listed
+it in the MCP Registry, where it is active and the latest. npm `next` still names 1.0.0-preview.7: the workflow sets
+one tag, and `npm dist-tag add contexus@1.0.0-preview.8 next` is the owner's to type. 1.0.0-preview.7 is not
+deprecated anywhere: it is superseded, not withdrawn, and its GitHub release says so in its title and first line.
+Checked from the public registries as written in [release-checklist.md](release-checklist.md).
 
 **1.0.0-preview.6 is closed (2026-12-25).** npm: `latest` and `next` both name it; 1.0.0-preview.5 and `0.0.0-stage`
 are deprecated there by the owner. nuget.org: 1.0.0-preview.5 is deprecated (critical bugs, with a message naming

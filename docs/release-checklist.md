@@ -103,6 +103,9 @@ For 1.0.0-preview.8 (branch `event-consumer-lookup`; the implementation validate
 | On fcb279a on the Mac, after the correction for speed (f636fc8) and its test: `npm test` with the reader built; `dotnet test test/Ctx.Tests`; install check with the upgrade from 1.0.0-preview.7; `security-check.sh` | 402 of 403, 1 skipped by design; 283 of 283 on each build; passed; 54 of 54 |
 | The same 1,248 questions (impact, slice, context, neighbours; JSON and text) to the stores of ten services and two fixtures, by the build of 3344612 and by fcb279a | the same replies, byte for byte |
 | A code store and a document store written by the published 1.0.0-preview.7, asked by the packed 1.0.0-preview.8 before and after a read and by preview.7 again; `tools/list` of both | 21 of 21 held |
+| CI, run 52443513784 on main at a97daab (f636fc8, fcb279a and documents after 3344612) | green on all eight jobs; the commit tagged `v1.0.0-preview.8` |
+| The packages built from a97daab: install check with the upgrade from 1.0.0-preview.7, `security-check.sh`, the 21 compatibility checks | passed; 54 of 54; 21 of 21 |
+| After publication (2026-12-28), from the public registries: `npx -y contexus@latest` and `@1.0.0-preview.8`, `dotnet tool install Contexus` with `--version` and with `--prerelease`, `dnx Contexus@1.0.0-preview.8`; a small repository read and asked `status` and `impact` over MCP by each program; the 21 compatibility checks against the published 1.0.0-preview.7; `install-check.sh` on the files the registries serve, with the upgrade of each from 1.0.0-preview.7 | each gives 1.0.0-preview.8 and answers; 21 of 21; passed. npm serves the file of `SHA256SUMS` unchanged |
 
 The large store's first question took 46 to 60 s on a Windows CI machine against the test's 60 s (14 s on the Mac).
 The time was not in reading 210,000 connections but in asking for the same few 210,001 times: `impact` asked the

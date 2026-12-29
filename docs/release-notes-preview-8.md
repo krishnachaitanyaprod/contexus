@@ -1,6 +1,6 @@
 # Contexus 1.0.0-preview.8
 
-Prepared on 2026-12-28, not released when this was written. Both packages (`contexus` on npm, `Contexus` on NuGet)
+Released on 2026-12-28. Both packages (`contexus` on npm, `Contexus` on NuGet)
 are 1.0.0-preview.8 and are released as a pair. It supersedes 1.0.0-preview.7.
 
 Six groups of corrections since preview.7: answers that hold when the folder or the history is unusual, replies an
@@ -154,12 +154,13 @@ The implementation was validated at commit 6be223c (1b18950 since the history wa
 test value out, which changed two lines of tests). After it: the version, the READMEs, the CI upgrade check and
 these documents (a4c372d); the two corrections for CR LF endings with their tests (8aa982e to ec51e2b), on which
 CI was green; and the correction for speed with its test (f636fc8, fcb279a). The commit after those changes this
-file and the checklist only; CI on it is in the checklist's account of the release.
+file and the checklist only (a97daab, the commit of the release); CI on it was green on all eight jobs.
 
 | Check | Result |
 |---|---|
 | CI on Linux and Windows, run 52424428088 on ec51e2b: .NET 8 and 10, Node.js 22 and 24, install check with the upgrade of each package from 1.0.0-preview.7, security scenarios | all eight jobs green |
 | CI, run 52435980228 on main at 3344612 (documents only after ec51e2b) | seven of eight green; Node.js 22 on Windows ran into the 60 s of the large store's first question (32), which Node.js 24 on Windows passed at 55 s |
+| CI, run 52443513784 on main at a97daab, the commit of the release (with the correction for speed, 32) | all eight jobs green: .NET 8 and 10 on Linux and Windows, Node.js 22 and 24 on Linux and Windows, install check on Linux and Windows |
 | Core and JavaScript reader, macOS, Node.js 24, with the reader built, on fcb279a | 402 passed, 1 skipped by design; the large store's test 8.8 s |
 | .NET reader, macOS, on fcb279a | 283 of 283 for the .NET 8 build and for the .NET 10 build |
 | Install check, both packages, upgrade of each from the published 1.0.0-preview.7, on fcb279a | passed |

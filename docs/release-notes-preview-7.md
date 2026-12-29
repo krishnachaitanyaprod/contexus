@@ -1,5 +1,8 @@
 # Contexus 1.0.0-preview.7
 
+Superseded by 1.0.0-preview.8 ([release-notes-preview-8.md](release-notes-preview-8.md)), which is the current
+version. Preview.7 is not deprecated and keeps working; what it wrote is read by preview.8 as it is.
+
 Released on 2026-12-26. Both packages (`contexus` on npm, `Contexus` on NuGet) are
 1.0.0-preview.7 and are released as a pair. It supersedes 1.0.0-preview.6.
 
